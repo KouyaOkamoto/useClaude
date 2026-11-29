@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>スクリプトダンジョン</title>
+  <script type="module" crossorigin src="./build/index-C8n5SiK1.js"></script>
+  <link rel="stylesheet" crossorigin href="./build/index-fci7xuuL.css">
+</head>
+<body>
+  <header class="top">
+    <a class="back" href="../../">← おもちゃ箱</a>
+    <h1>スクリプトダンジョン</h1>
+    <div class="profile" id="profile"></div>
+  </header>
+
+  <main class="layout">
+    <section class="col editor-col">
+      <div class="toolbar">
+        <button id="dive" class="primary">潜る</button>
+        <button id="practice" title="固定シードのマップ。何手番で探索率100%にできるか">練習フロア</button>
+        <select id="examples" aria-label="サンプルスクリプト"><option value="">サンプルを読み込む…</option></select>
+        <span class="check" id="check"></span>
+      </div>
+      <div id="editor" class="editor"></div>
+
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="api" aria-selected="true">API</button>
+        <button role="tab" data-tab="equip">装備</button>
+        <button role="tab" data-tab="shop">道具屋</button>
+        <button role="tab" data-tab="rebirth">転生</button>
+        <button role="tab" data-tab="record">成績</button>
+      </nav>
+      <div class="panel" id="panel-api"></div>
+      <div class="panel" id="panel-equip" hidden></div>
+      <div class="panel" id="panel-shop" hidden></div>
+      <div class="panel" id="panel-rebirth" hidden></div>
+      <div class="panel" id="panel-record" hidden></div>
+    </section>
+
+    <section class="col game-col">
+      <div class="hud" id="hud">準備フェーズ：スクリプトと装備を整えて「潜る」</div>
+      <div id="game" class="game"></div>
+      <div class="playback">
+        <span>再生速度</span>
+        <button data-speed="1" class="on">1×</button>
+        <button data-speed="4">4×</button>
+        <button data-speed="16">16×</button>
+        <button id="skip" disabled>結果まで飛ばす</button>
+      </div>
+      <ol class="log" id="log"></ol>
+    </section>
+  </main>
+
+  <dialog id="result">
+    <div id="result-body"></div>
+    <form method="dialog"><button class="primary">準備フェーズへ</button></form>
+  </dialog>
+
+</body>
+</html>

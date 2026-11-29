@@ -100,6 +100,7 @@
       { path: "toys/v86-link/", title: "ブラウザ内 Linux を LAN でつなぐ（スイッチ・VLAN・ルーター）", description: "エミュレータ v86 で Linux を 2〜8 台動かし、仮想のハブ / L2 スイッチでつなぐ。盗聴と MAC フラッディング、VLAN（アクセス/トランク）、ルーター役の Linux による複数サブネットのルーティング（TTL・ゲートウェイ・ip_forward）を試せる。" },
       { path: "toys/tinyswallow-chat/", title: "TinySwallow チャット（ブラウザ内 LLM）", description: "日本語の小さな言語モデル TinySwallow-1.5B を、Transformers.js でブラウザの中だけで動かすチャット。返答は少しずつ表示（ストリーミング）。WebGPU が無ければ WebAssembly で動く。2つのモデルに議題について話し合わせて眺めるディスカッションも。PC 向け。" },
       { path: "toys/ai-playground/", title: "AI の遊び場", description: "ブラウザの中の言語モデル（Qwen3 4B）が、キャンバス 1 枚に JavaScript で思うままに描いたり動かしたりするのを眺める。思考ログつき。ページは隔離された枠（サンドボックス）の中で動き、エラーはモデルに返して直させる。PC 向け（WebGPU）。" },
+      { path: "toys/script-dungeon/", title: "スクリプトダンジョン", description: "JavaScript のスクリプトを書いて探索者を自動で動かす、ターン制のダンジョン探索。見える情報はレベル差と装備で変わる。レベルで API が解放され、転生で知覚や記憶を鍛える。スクリプトは QuickJS（WebAssembly）のサンドボックスで実行。" },
     ];
 
     const list = document.getElementById("toys");
