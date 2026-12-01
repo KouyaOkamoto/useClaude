@@ -35,6 +35,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .check { color: var(--muted); font-size: .85rem; }
+.clip-msg { font-size: .85rem; color: var(--good); }
+.clip-msg.err { color: var(--bad); }
 .check.err { color: var(--bad); }
 .editor { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; height: 420px; }
 .editor .cm-editor { height: 100%; }
