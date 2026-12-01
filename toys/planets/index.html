@@ -9,7 +9,7 @@
       --bg: #05060c;
       --fg: #f4f1ea;
       --muted: #d6d2ca;
-      --panel: rgba(14, 16, 24, .55);
+      --panel: rgba(14, 16, 24, .58);
       --accent: #e8915f;
     }
     html, body {
@@ -36,6 +36,14 @@
       -webkit-backdrop-filter: blur(6px);
       backdrop-filter: blur(6px);
     }
+    .glass {
+      background: var(--panel);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+      border-radius: 12px;
+    }
+    body.photo .ui { opacity: 0 !important; pointer-events: none !important; }
+    .ui { transition: opacity .3s; }
     #hud {
       position: fixed;
       top: 0; left: 0; right: 0;
@@ -53,31 +61,90 @@
       position: fixed;
       left: 12px;
       top: calc(max(12px, env(safe-area-inset-top)) + 46px);
-      max-width: calc(100vw - 24px);
+      max-width: calc(100vw - 24px - 150px);
       box-sizing: border-box;
       padding: 8px 12px;
-      border-radius: 12px;
-      background: var(--panel);
-      -webkit-backdrop-filter: blur(6px);
-      backdrop-filter: blur(6px);
       pointer-events: none;
     }
     #info .name { font-size: 1.15rem; font-weight: 700; letter-spacing: .04em; }
     #info .traits { font-size: .75rem; color: var(--muted); margin-top: 2px; }
     #info .meta { font-size: .72rem; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+
+    #minimap {
+      position: fixed;
+      right: 12px;
+      top: calc(max(12px, env(safe-area-inset-top)) + 46px);
+      width: 170px; height: 170px;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 2px 12px rgba(0,0,0,.4);
+      cursor: crosshair;
+    }
+    #minimap canvas { width: 100%; height: 100%; }
+
     #controls {
       position: fixed;
       left: 12px;
+      right: 12px;
       bottom: max(14px, env(safe-area-inset-bottom));
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
+      pointer-events: none;
     }
-    #controls button[aria-pressed="true"] { background: rgba(232, 145, 95, .85); color: #1d2330; font-weight: 600; }
+    #controls > * { pointer-events: auto; }
+    .seg { display: flex; padding: 3px; border-radius: 999px; gap: 2px; }
+    .seg button { border: 0; background: transparent; padding: 4px 12px; border-radius: 999px; font-size: .85rem; }
+    .seg button[aria-pressed="true"], #controls .pill[aria-pressed="true"] { background: rgba(232, 145, 95, .9); color: #1d2330; font-weight: 600; }
+
+    #caption {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: calc(max(14px, env(safe-area-inset-bottom)) + 52px);
+      width: min(440px, calc(100vw - 24px));
+      box-sizing: border-box;
+      padding: 10px 14px;
+      text-align: center;
+      opacity: 0;
+      transition: opacity .8s;
+      pointer-events: none;
+    }
+    #caption.show { opacity: 1; }
+    #caption .count { font-size: .7rem; letter-spacing: .2em; color: var(--accent); }
+    #caption .title { font-size: 1.2rem; font-weight: 700; letter-spacing: .06em; margin: 2px 0; }
+    #caption .desc { font-size: .8rem; color: var(--muted); }
+
+    #guide {
+      position: fixed;
+      right: 12px;
+      top: calc(max(12px, env(safe-area-inset-top)) + 226px);
+      bottom: calc(max(14px, env(safe-area-inset-bottom)) + 52px);
+      width: min(280px, calc(100vw - 24px));
+      overflow-y: auto;
+      padding: 8px;
+      box-sizing: border-box;
+    }
+    #guide h2 { font-size: .8rem; letter-spacing: .15em; color: var(--muted); margin: 4px 6px 8px; font-weight: 600; }
+    #guide button {
+      display: flex;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: transparent;
+      padding: 8px;
+      border-radius: 8px;
+    }
+    #guide button:hover, #guide button.current { background: rgba(255,255,255,.1); }
+    #guide .num { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #1d2330; font-size: .75rem; font-weight: 700; display: grid; place-items: center; }
+    #guide .t { font-size: .88rem; font-weight: 600; }
+    #guide .d { font-size: .72rem; color: var(--muted); margin-top: 2px; }
+
     #help {
       position: fixed;
       left: 0; right: 0;
-      bottom: calc(max(14px, env(safe-area-inset-bottom)) + 44px);
+      bottom: calc(max(14px, env(safe-area-inset-bottom)) + 52px);
       text-align: center;
       font-size: .78rem;
       color: var(--muted);
@@ -91,7 +158,7 @@
     #arrival {
       position: fixed;
       left: 0; right: 0;
-      top: 38%;
+      top: 34%;
       text-align: center;
       pointer-events: none;
       opacity: 0;
@@ -110,11 +177,19 @@
       color: var(--muted);
       pointer-events: none;
     }
+    #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .5s; }
 
     #touch { display: none; }
     @media (pointer: coarse) {
       #touch { display: block; }
       #help { display: none; }
+      #minimap { width: 120px; height: 120px; }
+      #guide { top: calc(max(12px, env(safe-area-inset-top)) + 176px); }
+      #info { max-width: calc(100vw - 24px - 130px); }
+      #updown { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 50px); }
+    }
+    @media (max-width: 520px) {
+      #info .traits { display: none; }
     }
     #stick {
       position: fixed;
@@ -153,21 +228,30 @@
   </style>
 </head>
 <body>
-  <div id="hud">
+  <div id="hud" class="ui">
     <a class="pill" href="../../">← 一覧</a>
     <button class="pill" id="next" type="button">次の星へ</button>
   </div>
-  <div id="info">
+  <div id="info" class="glass ui">
     <div class="name" id="planet-name"></div>
     <div class="traits" id="planet-traits"></div>
     <div class="meta" id="meta"></div>
   </div>
-  <div id="help">WASD / 矢印で飛ぶ ・ ドラッグで見回す ・ Space 上昇 / Shift 下降 ・ 何もしなければ自動で景色を巡ります</div>
-  <div id="controls">
-    <button class="pill" id="cruise" type="button" aria-pressed="true">観光モード</button>
+  <div id="minimap" class="ui" title="地図: 押した場所へ飛ぶ"><canvas id="minimap-canvas" width="256" height="256"></canvas></div>
+  <div id="guide" class="glass ui" hidden><h2>名所ガイド</h2><div id="guide-list"></div></div>
+  <div id="help" class="ui">ツアーは名所を自動で巡ります ・ WASD / 矢印で動くと自由飛行 ・ ドラッグで見回す ・ Space 上昇 / Shift 下降（散歩では Space でジャンプ・Shift で走る）</div>
+  <div id="caption" class="glass ui"><div class="count" id="cap-count"></div><div class="title" id="cap-title"></div><div class="desc" id="cap-desc"></div></div>
+  <div id="controls" class="ui">
+    <div class="seg glass" role="group" aria-label="移動のしかた">
+      <button type="button" data-mode="tour" aria-pressed="true">ツアー</button>
+      <button type="button" data-mode="fly" aria-pressed="false">飛行</button>
+      <button type="button" data-mode="walk" aria-pressed="false">散歩</button>
+    </div>
+    <button class="pill" id="guide-btn" type="button" aria-pressed="false">名所ガイド</button>
     <button class="pill" id="time" type="button">時間: ふつう</button>
+    <button class="pill" id="photo" type="button">写真を撮る</button>
   </div>
-  <div id="touch">
+  <div id="touch" class="ui">
     <div id="stick" hidden><div></div></div>
     <div id="updown">
       <button type="button" id="btn-up">上昇</button>
@@ -177,20 +261,31 @@
   <div id="warp"><canvas id="warp-canvas"></canvas></div>
   <div id="arrival"><div class="small">到着</div><div class="big" id="arrival-name"></div><div class="traits" id="arrival-traits"></div></div>
   <div id="status-text"></div>
+  <div id="flash"></div>
 
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
   <script type="module">
-    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
-    import { makePlanet, describe, rng } from "./planet.js";
-    import { createWorld, WORLD } from "./world.js";
+    import * as THREE from "three";
+    import { makePlanet, describe, rng, mix } from "./planet.js";
+    import { createWorld, loadGroundTextures, WORLD } from "./world.js";
 
     // 色はすべて画面の色そのまま（sRGB）で扱う
     THREE.ColorManagement.enabled = false;
 
     const isTouch = matchMedia("(pointer: coarse)").matches;
     const N = isTouch ? 512 : 1024;        // 地形の細かさ
-    const LIMIT = WORLD * 0.43;             // 飛べる範囲
-    const MIN_AGL = 3;                      // 地面からの最低の高さ
+    const LIMIT = WORLD * 0.43;             // 動ける範囲
+    const MIN_AGL = 3;                      // 飛ぶときの地面からの最低の高さ
+    const EYE = 1.7;                        // 歩くときの目の高さ
     const TIME_MODES = [["ふつう", 1 / 600], ["早送り", 1 / 45], ["止める", 0]];
+    const ORBIT_TIME = 18;                  // 名所ひとつを眺める秒数
 
     const $ = id => document.getElementById(id);
 
@@ -200,9 +295,9 @@
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     document.body.prepend(renderer.domElement);
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(65, 1, 1, 60000);
+    const camera = new THREE.PerspectiveCamera(65, 1, 0.5, 60000);
     camera.rotation.order = "YXZ";
-    const world = createWorld(scene);
+    const warpCanvas = $("warp-canvas");
     function resize() {
       renderer.setSize(innerWidth, innerHeight);
       camera.aspect = innerWidth / innerHeight;
@@ -210,9 +305,15 @@
       warpCanvas.width = innerWidth * Math.min(devicePixelRatio, 2);
       warpCanvas.height = innerHeight * Math.min(devicePixelRatio, 2);
     }
-    const warpCanvas = $("warp-canvas");
     addEventListener("resize", resize);
     resize();
+
+    $("status-text").textContent = "景色の素材を読み込み中…";
+    const textures = await loadGroundTextures(isTouch ? 512 : 1024).catch(err => {
+      console.warn("地面のテクスチャを読み込めませんでした", err);
+      return null;
+    });
+    const world = createWorld(scene, renderer, { textures, mobile: isTouch });
 
     // --- 地形づくり（ワーカー） ---
     const worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
@@ -226,7 +327,7 @@
     };
 
     // --- 旅 ---
-    let planet = null;
+    let planet = null, sights = [];
     let dayTime = 0, timeMode = 0;
     let genMs = 0;
     const visitedKey = "toys-planets-visited";
@@ -272,6 +373,7 @@
       $("warp").style.opacity = 1;
       $("warp").hidden = false;
       $("arrival").style.opacity = 0;
+      $("caption").classList.remove("show");
       $("status-text").textContent = "ワープ中…";
       $("next").disabled = true;
       const next = makePlanet(seed);
@@ -294,10 +396,12 @@
     function arrive(next, terrain) {
       planet = next;
       genMs = terrain.ms;
-      world.setPlanet(planet, terrain);
+      sights = orderTour(world.setPlanet(planet, terrain));
       dayTime = startTime ?? planet.startTime;
       startTime = null;
-      placeAtStart();
+      world.setTime(dayTime);
+      buildGuide();
+      buildMinimap();
       try {
         localStorage.setItem(visitedKey, visited() + 1);
       } catch { /* 保存できなくても旅はできる */ }
@@ -305,7 +409,7 @@
       $("planet-name").textContent = planet.name;
       $("planet-traits").textContent = describe(planet);
       $("arrival-name").textContent = planet.name;
-      $("arrival-traits").textContent = describe(planet);
+      $("arrival-traits").textContent = `${describe(planet)} ・ 名所 ${sights.length}`;
       $("status-text").textContent = "";
       $("warp").style.opacity = 0;
       setTimeout(() => {
@@ -315,77 +419,195 @@
       }, 1200);
       $("arrival").style.opacity = 1;
       setTimeout(() => { $("arrival").style.opacity = 0; }, 4200);
-      setCruise(true);
-    }
 
-    // 景色のよい場所: 陸地の上で、遠くに高い山が見える向き
-    function placeAtStart() {
-      const r = rng(planet.seed ^ 0xabcdef);
-      const water = world.waterLevel;
-      let best = null;
-      for (let k = 0; k < 50; k++) {
-        const a = r() * Math.PI * 2, d = r() * 2400;
-        const x = Math.cos(a) * d, z = Math.sin(a) * d;
-        const h = world.heightAt(x, z);
-        if (h < water + 10) continue;
-        for (let i = 0; i < 16; i++) {
-          const yaw = (i / 16) * Math.PI * 2;
-          const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-          let peak = -1e9;
-          for (const dist of [1200, 1800, 2500, 3200]) peak = Math.max(peak, world.heightAt(x + fx * dist, z + fz * dist));
-          const score = peak - h * 0.3;
-          if (!best || score > best.score) best = { x, z, yaw, score };
-        }
+      // 最初の名所の少し手前から、ツアーを始める
+      if (sights.length) {
+        const s = sights[0];
+        const a = Math.atan2(s.z, s.x) + 0.6;
+        const d = s.radius * 2.2 + 600;
+        player.pos.set(s.x + Math.cos(a) * d, 0, s.z + Math.sin(a) * d);
+        player.pos.y = Math.max(groundAt(player.pos.x, player.pos.z) + 200, s.y + s.alt + 150);
+        lookAt(player, s.x, s.y, s.z);
+      } else {
+        player.pos.set(0, groundAt(0, 0) + 200, 0);
       }
-      best ??= { x: 0, z: 0, yaw: 0 };
-      const ground = Math.max(world.heightAt(best.x, best.z), water);
-      player.pos.set(best.x, ground + 140, best.z);
-      player.yaw = best.yaw;
-      player.pitch = -0.1;
+      setMode("tour");
+      startTour(0);
+      // ?sight=番号 で、その名所を眺める所から始める
+      if (startSight != null && sights.length) {
+        startTour(startSight - 1);
+        player.pos.copy(orbitPos(currentSight(), tour.angle));
+        lookAt(player, currentSight().x, currentSight().y, currentSight().z);
+        tour.phase = "orbit";
+        tour.t = 0;
+        startSight = null;
+      }
     }
 
-    // --- カメラ（飛行） ---
-    const player = { pos: new THREE.Vector3(), yaw: 0, pitch: -0.1 };
-    let cruising = true, idle = 0;
-    function setCruise(on) {
-      cruising = on;
-      $("cruise").setAttribute("aria-pressed", on);
+    // 近い順につないで、移動が短くなる巡り方にする（地図の真ん中に近いものから）
+    function orderTour(list) {
+      if (!list.length) return list;
+      const rest = [...list];
+      rest.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+      const out = [rest.shift()];
+      while (rest.length) {
+        const last = out[out.length - 1];
+        let bi = 0;
+        rest.forEach((s, i) => {
+          if (Math.hypot(s.x - last.x, s.z - last.z) < Math.hypot(rest[bi].x - last.x, rest[bi].z - last.z)) bi = i;
+        });
+        out.push(rest.splice(bi, 1)[0]);
+      }
+      return out;
     }
-    $("cruise").addEventListener("click", () => setCruise(!cruising));
-    $("time").addEventListener("click", () => {
-      timeMode = (timeMode + 1) % TIME_MODES.length;
-      $("time").textContent = `時間: ${TIME_MODES[timeMode][0]}`;
-    });
-    $("next").addEventListener("click", () => travel(Math.floor(Math.random() * 1e9)));
 
-    const groundAt = (x, z) => Math.max(world.heightAt(x, z), world.waterLevel);
+    // --- カメラ ---
+    const player = { pos: new THREE.Vector3(), yaw: 0, pitch: -0.1, vy: 0 };
+    function lookAt(p, x, y, z) {
+      const dx = x - p.pos.x, dy = y - p.pos.y, dz = z - p.pos.z;
+      p.yaw = Math.atan2(-dx, -dz);
+      p.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    }
+    const groundAt = (x, z) => Math.max(world.surfaceAt(x, z), world.waterAt(x, z));
     const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
 
-    function cruise(dt, t) {
-      const p = player;
-      const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-      // ゆっくり向きを変えながら進み、端に近づいたら内側へ戻る
-      let turn = Math.sin(t * 0.11) * 0.06 + Math.sin(t * 0.047 + 1.3) * 0.045;
-      const dist = Math.hypot(p.pos.x, p.pos.z);
-      if (dist > LIMIT * 0.7) {
-        const home = Math.atan2(p.pos.x, p.pos.z);
-        turn += Math.max(-0.25, Math.min(0.25, wrapAngle(home - p.yaw))) * Math.min(1, (dist - LIMIT * 0.7) / 800);
+    let mode = "tour";
+    function setMode(m) {
+      if (m === "walk" && mode !== "walk") {
+        // いま見ている所の足もとに降りる
+        player.vy = 0;
+        player.pos.y = Math.max(world.surfaceAt(player.pos.x, player.pos.z), world.waterAt(player.pos.x, player.pos.z) - 1.5) + EYE;
+        player.pitch = Math.max(-0.3, Math.min(0.2, player.pitch));
       }
-      p.yaw += turn * dt;
-      // 先の地形を見て、山が来る前に上がる
-      let ahead = 0;
-      for (const d of [0, 150, 300, 500, 800]) ahead = Math.max(ahead, groundAt(p.pos.x + fx * d, p.pos.z + fz * d));
-      const vy = Math.max(-12, Math.min(30, (ahead + 110 - p.pos.y) * 0.4));
-      p.pitch += (-0.1 + vy * 0.004 - p.pitch) * Math.min(1, dt * 0.8);
-      p.pos.x += fx * 42 * dt;
-      p.pos.z += fz * 42 * dt;
-      p.pos.y += vy * dt;
+      mode = m;
+      for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", b.dataset.mode === m);
+      $("btn-up").textContent = m === "walk" ? "ジャンプ" : "上昇";
+      $("btn-down").textContent = m === "walk" ? "走る" : "下降";
+      if (m !== "tour") $("caption").classList.remove("show");
+      if (m === "tour" && planet && tour.idx < 0) startTour(nearestSight());
+    }
+    for (const b of document.querySelectorAll("[data-mode]")) b.addEventListener("click", () => setMode(b.dataset.mode));
+
+    // --- ツアー: 名所へ曲線を描いて飛び、着いたらまわりをゆっくり回る ---
+    const tour = { idx: -1, phase: "travel", t: 0, dur: 1, from: null, c1: null, c2: null, to: null, angle: 0, custom: null, lookYaw: 0, lookPitch: 0 };
+    let lookOffset = { yaw: 0, pitch: 0, idle: 99 };
+
+    function nearestSight() {
+      let bi = 0;
+      sights.forEach((s, i) => {
+        if (Math.hypot(s.x - player.pos.x, s.z - player.pos.z) < Math.hypot(sights[bi].x - player.pos.x, sights[bi].z - player.pos.z)) bi = i;
+      });
+      return bi;
+    }
+    const currentSight = () => tour.custom ?? sights[tour.idx];
+
+    function startTour(idx, custom = null) {
+      if (!sights.length && !custom) {
+        tour.idx = -1;
+        return;
+      }
+      tour.idx = custom ? tour.idx : ((idx % sights.length) + sights.length) % sights.length;
+      tour.custom = custom;
+      const s = currentSight();
+      const p = player.pos;
+      // 近づく側から回り始める
+      tour.angle = Math.atan2(p.z - s.z, p.x - s.x);
+      const to = orbitPos(s, tour.angle);
+      const dist = p.distanceTo(to);
+      let peak = Math.max(p.y, to.y);
+      for (let k = 1; k < 12; k++) {
+        const t = k / 12;
+        peak = Math.max(peak, groundAt(p.x + (to.x - p.x) * t, p.z + (to.z - p.z) * t) + 150);
+      }
+      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+      tour.from = p.clone();
+      tour.c1 = new THREE.Vector3(p.x + fx * dist * 0.25, Math.max(peak, p.y) + dist * 0.05, p.z + fz * dist * 0.25);
+      tour.c2 = new THREE.Vector3(to.x + Math.cos(tour.angle) * dist * 0.25, Math.max(peak, to.y + dist * 0.04), to.z + Math.sin(tour.angle) * dist * 0.25);
+      tour.to = to;
+      tour.dur = Math.min(18, Math.max(dist < 50 ? 0.5 : 5, dist / 220));
+      tour.t = 0;
+      tour.phase = "travel";
+      showCaption();
+      updateGuide();
+    }
+    function orbitPos(s, angle) {
+      const x = s.x + Math.cos(angle) * s.radius, z = s.z + Math.sin(angle) * s.radius;
+      return new THREE.Vector3(x, Math.max(s.y + s.alt, groundAt(x, z) + 25), z);
+    }
+    function showCaption() {
+      const s = currentSight();
+      if (!s) return;
+      $("cap-count").textContent = tour.custom ? "寄り道" : `名所 ${tour.idx + 1} / ${sights.length}`;
+      $("cap-title").textContent = s.name;
+      $("cap-desc").textContent = s.desc;
+      $("caption").classList.add("show");
+      clearTimeout(showCaption.timer);
+      showCaption.timer = setTimeout(() => $("caption").classList.remove("show"), 9000);
+    }
+
+    const bez = (a, b, c, d, t) => {
+      const u = 1 - t;
+      return a.clone().multiplyScalar(u * u * u).addScaledVector(b, 3 * u * u * t).addScaledVector(c, 3 * u * t * t).addScaledVector(d, t * t * t);
+    };
+    const ease = t => t * t * (3 - 2 * t);
+    const tmpLook = new THREE.Vector3();
+    function runTour(dt) {
+      const s = currentSight();
+      if (!s) return;
+      const p = player;
+      let lookYaw, lookPitch;
+      if (tour.phase === "travel") {
+        tour.t = Math.min(1, tour.t + dt / tour.dur);
+        const e = ease(tour.t);
+        const pos = bez(tour.from, tour.c1, tour.c2, tour.to, e);
+        const ahead = bez(tour.from, tour.c1, tour.c2, tour.to, Math.min(1, e + 0.02));
+        p.pos.copy(pos);
+        // 進む向きを見ながら飛び、終わりに近づくと名所の方を向く
+        const k = ease(Math.min(1, Math.max(0, (tour.t - 0.45) / 0.5)));
+        const dir = ahead.sub(pos);
+        const yawA = dir.lengthSq() > 1e-6 ? Math.atan2(-dir.x, -dir.z) : p.yaw;
+        const pitA = dir.lengthSq() > 1e-6 ? Math.max(-0.5, Math.min(0.3, Math.atan2(dir.y, Math.hypot(dir.x, dir.z)) * 0.6)) - 0.05 : p.pitch;
+        tmpLook.set(s.x - pos.x, s.y - pos.y, s.z - pos.z);
+        const yawB = Math.atan2(-tmpLook.x, -tmpLook.z), pitB = Math.atan2(tmpLook.y, Math.hypot(tmpLook.x, tmpLook.z));
+        lookYaw = yawA + wrapAngle(yawB - yawA) * k;
+        lookPitch = pitA + (pitB - pitA) * k;
+        if (tour.t >= 1) {
+          tour.phase = "orbit";
+          tour.t = 0;
+        }
+      } else {
+        tour.t += dt;
+        // 地面から 25 m 以上を保ちながら、名所のまわりを回る
+        tour.angle += dt * Math.max(0.025, 22 / s.radius);
+        const target = orbitPos(s, tour.angle);
+        p.pos.lerp(target, Math.min(1, dt * 1.5));
+        tmpLook.set(s.x - p.pos.x, s.y - p.pos.y, s.z - p.pos.z);
+        lookYaw = Math.atan2(-tmpLook.x, -tmpLook.z);
+        lookPitch = Math.atan2(tmpLook.y, Math.hypot(tmpLook.x, tmpLook.z));
+        if (tour.t > ORBIT_TIME) {
+          if (tour.custom) {
+            tour.custom = null;
+            startTour(nearestSight());
+          } else {
+            startTour(tour.idx + 1);
+          }
+        }
+      }
+      // 向きはなめらかに追いかける。ドラッグで見回した分は、しばらくすると戻る
+      const sm = Math.min(1, dt * 3);
+      p.yaw += wrapAngle(lookYaw - p.yaw) * sm;
+      p.pitch += (lookPitch - p.pitch) * sm;
+      lookOffset.idle += dt;
+      if (lookOffset.idle > 2.5) {
+        lookOffset.yaw *= 1 - Math.min(1, dt * 1.5);
+        lookOffset.pitch *= 1 - Math.min(1, dt * 1.5);
+      }
     }
 
     function fly(dt, input) {
       const p = player;
       const agl = p.pos.y - groundAt(p.pos.x, p.pos.z);
-      const speed = Math.min(400, Math.max(15, agl * 0.8 + 15));
+      const speed = Math.min(400, Math.max(15, agl * 0.8 + 15)) * (input.boost ? 2.5 : 1);
       const cp = Math.cos(p.pitch);
       const f = new THREE.Vector3(-Math.sin(p.yaw) * cp, Math.sin(p.pitch), -Math.cos(p.yaw) * cp);
       const r = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
@@ -394,18 +616,184 @@
       p.pos.y += (input.up - input.down) * speed * 0.6 * dt;
     }
 
+    function walk(dt, input) {
+      const p = player;
+      const run = input.down ? 2.6 : 1;
+      const speed = 5 * run;
+      const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+      const len = Math.hypot(input.forward, input.strafe) || 1;
+      const mx = (fx * input.forward + Math.cos(p.yaw) * input.strafe) / Math.max(1, len);
+      const mz = (fz * input.forward - Math.sin(p.yaw) * input.strafe) / Math.max(1, len);
+      // 急な坂は登れない
+      const nx = p.pos.x + mx * speed * dt, nz = p.pos.z + mz * speed * dt;
+      const g0 = world.surfaceAt(p.pos.x, p.pos.z), g1 = world.surfaceAt(nx, nz);
+      const climb = (g1 - g0) / Math.max(1e-3, Math.hypot(nx - p.pos.x, nz - p.pos.z));
+      if (climb < 1.3) {
+        p.pos.x = nx;
+        p.pos.z = nz;
+      }
+      // 深い水では浮かぶ（泳ぐ）
+      const water = world.waterAt(p.pos.x, p.pos.z);
+      const floor = Math.max(world.surfaceAt(p.pos.x, p.pos.z), water - 1.5) + EYE;
+      p.vy -= 22 * dt;
+      p.pos.y += p.vy * dt;
+      if (p.pos.y <= floor) {
+        p.pos.y = floor;
+        p.vy = input.up ? 7.5 : 0;
+      }
+    }
+
     function keepInWorld() {
       const p = player.pos;
       p.x = Math.max(-LIMIT, Math.min(LIMIT, p.x));
       p.z = Math.max(-LIMIT, Math.min(LIMIT, p.z));
-      p.y = Math.min(6000, Math.max(p.y, groundAt(p.x, p.z) + MIN_AGL));
+      if (mode !== "walk") p.y = Math.min(7000, Math.max(p.y, groundAt(p.x, p.z) + MIN_AGL));
     }
 
-    // --- 入力（ボクセル世界と同じ操作） ---
+    $("time").addEventListener("click", () => {
+      timeMode = (timeMode + 1) % TIME_MODES.length;
+      $("time").textContent = `時間: ${TIME_MODES[timeMode][0]}`;
+    });
+    $("next").addEventListener("click", () => travel(Math.floor(Math.random() * 1e9)));
+
+    // --- 名所ガイド ---
+    $("guide-btn").addEventListener("click", () => {
+      $("guide").hidden = !$("guide").hidden;
+      $("guide-btn").setAttribute("aria-pressed", !$("guide").hidden);
+    });
+    function buildGuide() {
+      const list = $("guide-list");
+      list.textContent = "";
+      if (!sights.length) list.textContent = "この星には目立った名所がありません";
+      sights.forEach((s, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.innerHTML = `<span class="num">${i + 1}</span><span><div class="t"></div><div class="d"></div></span>`;
+        b.querySelector(".t").textContent = s.name;
+        b.querySelector(".d").textContent = s.desc;
+        b.addEventListener("click", () => {
+          setMode("tour");
+          startTour(i);
+          if (isTouch) {
+            $("guide").hidden = true;
+            $("guide-btn").setAttribute("aria-pressed", false);
+          }
+        });
+        list.append(b);
+      });
+    }
+    function updateGuide() {
+      [...$("guide-list").children].forEach((b, i) => b.classList.toggle("current", i === tour.idx && !tour.custom));
+    }
+
+    // --- 地図 ---
+    let minimapBase = null;
+    const toMap = (x, z) => [(x / WORLD + 0.5) * 256, (z / WORLD + 0.5) * 256];
+    function buildMinimap() {
+      const d = world.data;
+      const img = new ImageData(256, 256);
+      const sea = world.waterLevel, top = Math.max(world.maxHeight, sea + 1);
+      const sun = [-0.6, 0.6, -0.5];
+      for (let j = 0; j < 256; j++) {
+        for (let i = 0; i < 256; i++) {
+          const x = (i / 255 - 0.5) * WORLD, z = (j / 255 - 0.5) * WORLD;
+          const h = world.heightAt(x, z), w = world.waterAt(x, z);
+          const e = Math.max(0, Math.min(1, (h - sea) / (top - sea)));
+          const dx = world.heightAt(x + 50, z) - world.heightAt(x - 50, z), dz = world.heightAt(x, z + 50) - world.heightAt(x, z - 50);
+          const len = Math.hypot(dx, 100, dz);
+          const light = Math.max(0.25, (-dx * sun[0] + 100 * sun[1] - dz * sun[2]) / len + 0.25);
+          let c = mix(mix(planet.ground, planet.ground2, 0.5), planet.rock, Math.min(1, e * 1.4));
+          if (h > d.snowH) c = [0.92, 0.94, 0.97];
+          if (w > h + 0.2 && planet.waterFraction + planet.terrain.rivers > 0) c = mix(planet.water.shallow, planet.water.deep, Math.min(1, (w - h) / 40));
+          else c = c.map(v => v * light);
+          const o = (j * 256 + i) * 4;
+          img.data[o] = c[0] * 255;
+          img.data[o + 1] = c[1] * 255;
+          img.data[o + 2] = c[2] * 255;
+          img.data[o + 3] = 255;
+        }
+      }
+      minimapBase = img;
+    }
+    let mapTime = 0;
+    function drawMinimap() {
+      if (!minimapBase) return;
+      const c = $("minimap-canvas").getContext("2d");
+      c.putImageData(minimapBase, 0, 0);
+      c.font = "bold 13px system-ui, sans-serif";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      sights.forEach((s, i) => {
+        const [x, y] = toMap(s.x, s.z);
+        c.fillStyle = i === tour.idx && mode === "tour" ? "#ffffff" : "#e8915f";
+        c.beginPath();
+        c.arc(x, y, 9, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = "#1d2330";
+        c.fillText(i + 1, x, y + 1);
+      });
+      const [px, py] = toMap(player.pos.x, player.pos.z);
+      c.save();
+      c.translate(px, py);
+      c.rotate(-player.yaw);
+      c.fillStyle = "#fff";
+      c.strokeStyle = "#1d2330";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(0, -11);
+      c.lineTo(7, 8);
+      c.lineTo(0, 4);
+      c.lineTo(-7, 8);
+      c.closePath();
+      c.stroke();
+      c.fill();
+      c.restore();
+    }
+    $("minimap").addEventListener("click", e => {
+      if (!planet) return;
+      const r = $("minimap").getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width - 0.5) * WORLD, z = ((e.clientY - r.top) / r.height - 0.5) * WORLD;
+      // 名所の近くなら、その名所へ
+      const hit = sights.findIndex(s => Math.hypot(s.x - x, s.z - z) < WORLD * 0.04);
+      setMode("tour");
+      if (hit >= 0) {
+        startTour(hit);
+        return;
+      }
+      const g = groundAt(x, z);
+      startTour(0, { name: "地図で選んだ場所", desc: `標高 ${Math.round(g - world.waterLevel)} m`, x, z, y: g, radius: 500, alt: 220 });
+    });
+
+    // --- 写真 ---
+    $("photo").addEventListener("click", () => {
+      document.body.classList.add("photo");
+      setTimeout(() => {
+        renderer.render(scene, camera);
+        const url = renderer.domElement.toDataURL("image/png");
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${planet?.name ?? "planet"}.png`;
+        a.click();
+        $("flash").style.transition = "none";
+        $("flash").style.opacity = 0.8;
+        requestAnimationFrame(() => {
+          $("flash").style.transition = "";
+          $("flash").style.opacity = 0;
+        });
+        setTimeout(() => document.body.classList.remove("photo"), 600);
+      }, 350);
+    });
+
+    // --- 入力 ---
     const keys = new Set();
     addEventListener("keydown", e => {
       keys.add(e.code);
       if (["Space", "ArrowUp", "ArrowDown"].includes(e.code)) e.preventDefault();
+      if (e.code === "KeyP") $("photo").click();
+      if (e.code === "KeyG") $("guide-btn").click();
+      if (e.code === "Digit1") setMode("tour");
+      if (e.code === "Digit2") setMode("fly");
+      if (e.code === "Digit3") setMode("walk");
     });
     addEventListener("keyup", e => keys.delete(e.code));
     addEventListener("blur", () => keys.clear());
@@ -439,8 +827,15 @@
       const l = look.get(e.pointerId);
       if (!l) return;
       const k = e.pointerType === "touch" ? 0.005 : 0.0035;
-      player.yaw -= (e.clientX - l.x) * k;
-      player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - (e.clientY - l.y) * k));
+      const dyaw = -(e.clientX - l.x) * k, dpitch = -(e.clientY - l.y) * k;
+      if (mode === "tour") {
+        lookOffset.yaw += dyaw;
+        lookOffset.pitch = Math.max(-1, Math.min(1, lookOffset.pitch + dpitch));
+        lookOffset.idle = 0;
+      } else {
+        player.yaw += dyaw;
+        player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch + dpitch));
+      }
       l.x = e.clientX;
       l.y = e.clientY;
     });
@@ -471,7 +866,7 @@
       }
       const up = k("Space") || k("KeyE") || held.up ? 1 : 0;
       const down = k("ShiftLeft") || k("ShiftRight") || k("KeyQ") || held.down ? 1 : 0;
-      return { forward, strafe, up, down };
+      return { forward, strafe, up, down, boost: k("KeyF") };
     }
 
     // --- ループ ---
@@ -485,23 +880,38 @@
       if (planet) {
         const input = readInput();
         const moving = input.forward || input.strafe || input.up || input.down;
-        // 自分で操作したら観光モードを止める（見回すだけなら続ける）
-        if (moving && cruising) setCruise(false);
-        if (cruising) cruise(dt, t);
+        // ツアー中に自分で動いたら、自由飛行に切り替える（見回すだけなら続ける）
+        if (moving && mode === "tour") {
+          player.yaw += lookOffset.yaw;
+          player.pitch += lookOffset.pitch;
+          lookOffset = { yaw: 0, pitch: 0, idle: 99 };
+          setMode("fly");
+          tour.idx = -1;
+          $("caption").classList.remove("show");
+          updateGuide();
+        }
+        if (mode === "tour") runTour(dt);
+        else if (mode === "walk") walk(dt, input);
         else fly(dt, input);
         keepInWorld();
 
         dayTime = (dayTime + dt * TIME_MODES[timeMode][1]) % 1;
         world.setTime(dayTime);
         camera.position.copy(player.pos);
-        camera.rotation.set(player.pitch, player.yaw, 0);
-        world.update(camera, t);
+        const off = mode === "tour" ? lookOffset : { yaw: 0, pitch: 0 };
+        camera.rotation.set(Math.max(-1.55, Math.min(1.55, player.pitch + off.pitch)), player.yaw + off.yaw, 0);
+        world.update(camera, t, dt);
         renderer.render(scene, camera);
 
+        if (now - mapTime > 100) {
+          mapTime = now;
+          drawMinimap();
+        }
         if (now - metaTime > 500) {
           metaTime = now;
           const agl = Math.round(player.pos.y - groundAt(player.pos.x, player.pos.z));
-          $("meta").textContent = `高度 ${agl} m ・ 地形の生成 ${Math.round(genMs)} ms（Wasm）・ 訪れた星 ${visited()}`;
+          const elev = Math.round(player.pos.y - world.waterLevel);
+          $("meta").textContent = `標高 ${elev} m ・ 地上 ${Math.max(0, agl)} m ・ 地形の生成 ${Math.round(genMs)} ms（Wasm）・ 訪れた星 ${visited()}`;
         }
       }
       requestAnimationFrame(frame);
@@ -511,6 +921,7 @@
     const params = new URLSearchParams(location.search);
     const fromUrl = Number.parseInt(params.get("planet"), 10);
     // ?t=0〜1 で最初の時刻を決められる（0 が日の出、0.25 が昼、0.5 が日の入り）
+    let startSight = params.has("sight") ? Number.parseInt(params.get("sight"), 10) || 1 : null;
     let startTime = params.has("t") ? ((Number(params.get("t")) % 1) + 1) % 1 : null;
     travel(Number.isFinite(fromUrl) && fromUrl >= 0 ? fromUrl >>> 0 : Math.floor(Math.random() * 1e9));
     requestAnimationFrame(frame);

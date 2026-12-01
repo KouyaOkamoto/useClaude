@@ -1,8 +1,10 @@
-// 惑星の景色を three.js で描く: 地面・海・空・植物。
-// 地面はカメラのまわりに「近いほど細かい」格子を何重にも置き、高さはシェーダーで地形のテクスチャから読む。
+// 惑星の景色を three.js で描く: 地面・水（海・湖・川）・空・雲・山の影。植物や名所は props.js。
+// 地面と水はカメラのまわりに「近いほど細かい」格子を何重にも置き、高さはシェーダーで地形のテクスチャから読む。
 
-import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
-import { hsl, mix, rng } from "./planet.js";
+import * as THREE from "three";
+import { mix } from "./planet.js";
+import { COMMON, FOG, detailH } from "./shaders.js";
+import { createProps } from "./props.js";
 
 export const WORLD = 12000;     // 地形の一辺 (m)
 
@@ -10,131 +12,233 @@ const GRID = 64;                // 1段の格子のマス数
 const LEVELS = 8;
 const BASE_CELL = 2;            // 一番細かい段のマスの大きさ (m)
 
-// 地形の高さ（テクスチャから4点を読んで補間）と、簡単なノイズ
-const COMMON = /* glsl */ `
-  uniform sampler2D uHeight;
-  uniform float uN;
-  uniform float uWorld;
-  uniform vec3 uCam;
-  float heightAt(vec2 p) {
-    vec2 t = clamp((p / uWorld + 0.5) * (uN - 1.0), vec2(0.0), vec2(uN - 1.001));
-    ivec2 i = ivec2(floor(t));
-    vec2 f = t - vec2(i);
-    float a = texelFetch(uHeight, i, 0).r, b = texelFetch(uHeight, i + ivec2(1, 0), 0).r;
-    float c = texelFetch(uHeight, i + ivec2(0, 1), 0).r, d = texelFetch(uHeight, i + ivec2(1, 1), 0).r;
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-  float hash(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-  float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+// 格子の頂点の位置（地面と水で共通）。外側に近い頂点は一段粗い格子の位置へ寄せて、段の境目をつなぐ
+const CLIPMAP_VERTEX = /* glsl */ `
+  attribute vec2 grid;
+  uniform float uCell;
+  uniform float uLevelHalf;
+  uniform float uMorph;
+  uniform vec2 uCenter;
+  vec2 clipmapXZ() {
+    vec2 p = uCenter + grid * uCell;
+    float d = max(abs(p.x - uCam.x), abs(p.y - uCam.z)) / uLevelHalf;
+    return p - mod(grid, 2.0) * uCell * uMorph * smoothstep(0.62, 0.85, d);
   }
 `;
 
-// 遠くほど大気の色に霞む。太陽の方を見ると霞が明るく色づく
-const FOG = /* glsl */ `
-  uniform vec3 uFogColor;
-  uniform float uFogDensity;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  vec3 applyFog(vec3 col, vec3 world) {
-    vec3 d = world - uCam;
-    float dist = length(d);
-    float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-    float sun = pow(max(dot(d / dist, uSunDir), 0.0), 8.0);
-    return mix(col, uFogColor + uSunColor * sun * 0.25, f);
+const TERRAIN_FRAGMENT = /* glsl */ `
+  ${COMMON}
+  ${FOG}
+  uniform sampler2D uMap;
+  uniform sampler2DArray uAlb;
+  uniform sampler2DArray uNrm;
+  uniform vec3 uMean[6];
+  uniform vec3 uGround, uGround2, uRock, uSand, uSnow, uForestCol;
+  uniform float uSea, uSnowH, uChroma, uForestAmt, uTexOn;
+  uniform vec3 uLayers;   // 平地・崖・平地2 のテクスチャ番号
+  varying vec3 vWorld;
+
+  vec3 detailCol(float layer, vec2 uv) {
+    vec3 t = texture(uAlb, vec3(uv, layer)).rgb / uMean[int(layer)];
+    float l = dot(t, vec3(0.3, 0.55, 0.15));
+    return mix(vec3(l), t, uChroma);
+  }
+  // 同じ模様の繰り返しが目立たないよう、大きさと向きの違う2枚を重ねる
+  vec3 planar(float layer, vec2 p) {
+    vec3 a = detailCol(layer, p / 7.0);
+    vec3 b = detailCol(layer, mat2(0.8, 0.6, -0.6, 0.8) * p / 29.0);
+    return mix(a, b, 0.4);
+  }
+  // 崖は横・縦の3方向から貼る（地層は水平な縞になる）
+  vec3 triplanar(float layer, vec3 w, vec3 n, float s) {
+    vec3 bw = pow(abs(n), vec3(4.0));
+    bw /= dot(bw, vec3(1.0));
+    return detailCol(layer, w.zy / s) * bw.x + detailCol(layer, w.xz / s) * bw.y + detailCol(layer, w.xy / s) * bw.z;
+  }
+
+  void main() {
+    vec2 p = vWorld.xz;
+    vec4 m = texture2D(uMap, mapUV(p));
+    vec2 nxz = m.rg * 2.0 - 1.0;
+    vec3 n = normalize(vec3(nxz.x, sqrt(max(0.0, 1.0 - dot(nxz, nxz))), nxz.y));
+    float flow = m.b;
+    float slope = 1.0 - n.y;
+    float dist = length(vWorld - uCam);
+    float n1 = vnoise((p + uSeedOff) * 0.004), n2 = vnoise(p * 0.03), n3 = vnoise(p * 0.3);
+
+    float rock = smoothstep(0.2, 0.34, slope + (n2 - 0.5) * 0.12);
+    float beach = 1.0 - smoothstep(uSea + 1.0, uSea + 5.0 + n2 * 6.0, vWorld.y);
+    float snow = smoothstep(uSnowH - 30.0, uSnowH + 15.0, vWorld.y + (n1 - 0.5) * 90.0) * (1.0 - smoothstep(0.32, 0.55, slope));
+    float flat2 = smoothstep(0.4, 0.6, vnoise(p / 260.0 + 4.0) + (flow - 0.3) * 0.5);
+
+    // 写真のテクスチャ（近くだけ。遠くは色だけで描く）
+    float k = uTexOn * (1.0 - smoothstep(900.0, 2600.0, dist));
+    vec3 tFlat = vec3(1.0), tCliff = vec3(1.0), tSand = vec3(1.0), tSnow = vec3(1.0);
+    if (k > 0.0) {
+      tFlat = planar(uLayers.x, p);
+      if (uLayers.z != uLayers.x && flat2 > 0.01) tFlat = mix(tFlat, planar(uLayers.z, p), flat2);
+      if (rock > 0.01) tCliff = triplanar(uLayers.y, vWorld, n, uLayers.y == 2.0 ? 46.0 : 16.0);
+      if (beach > 0.01) tSand = planar(3.0, p);
+      if (snow > 0.01) tSnow = planar(4.0, p);
+      tFlat = mix(vec3(1.0), tFlat, k);
+      tCliff = mix(vec3(1.0), tCliff, k);
+      tSand = mix(vec3(1.0), tSand, k);
+      tSnow = mix(vec3(1.0), tSnow, k);
+      // 凹凸（法線マップ）で光の当たり方に細かい変化をつける
+      vec2 dn = texture(uNrm, vec3(p / 7.0, uLayers.x)).xy * 2.0 - 1.0;
+      n = normalize(n + vec3(dn.x, 0.0, -dn.y) * 0.45 * k * (1.0 - rock));
+    }
+
+    vec3 col = mix(uGround, uGround2, smoothstep(0.3, 0.7, n1)) * tFlat;
+    col = mix(col, col * 0.74, smoothstep(0.15, 0.7, flow));            // 水の集まる谷は濃く
+    col = mix(col, uRock * (0.85 + 0.3 * n2) * tCliff, rock);
+    col = mix(col, uSand * tSand, beach * (1.0 - rock * 0.6));
+    col = mix(col, uSnow * tSnow, snow);
+    col *= 0.9 + 0.2 * n3;
+
+    // 遠くの森: 1本ずつの木は近くにしか置かないので、遠くは木々の色で塗る
+    float fz = forest(p) * uForestAmt * (1.0 - rock) * (1.0 - beach) * (1.0 - snow) * smoothstep(0.9, 0.95, n.y)
+      * smoothstep(250.0, 750.0, dist);
+    col = mix(col, uForestCol * (0.7 + 0.6 * vnoise(p * 0.08)), fz * 0.85);
+
+    float sh = sunShadow(vWorld);
+    float diff = max(dot(n, uSunDir), 0.0);
+    float ao = 0.8 + 0.2 * smoothstep(0.5, 1.0, n.y) - flow * 0.15;
+    vec3 lit = col * (uSunLight * diff * sh + uAmbient * (0.55 + 0.45 * n.y) * ao);
+
+    // 溶岩: ゆっくりうねる明るい部分と、冷えて固まりかけた黒い膜
+    float lava = m.a;
+    if (lava > 0.0) {
+      float pulse = vnoise(p * 0.05 + uTime * 0.25) * 0.6 + vnoise(p * 0.21 - uTime * 0.4) * 0.4;
+      float crust = smoothstep(0.55, 0.72, vnoise(p * 0.11 + uTime * 0.03));
+      vec3 hot = mix(vec3(0.75, 0.08, 0.0), vec3(1.0, 0.62, 0.15), pulse) * (1.7 - crust * 1.3);
+      lit = mix(lit, hot, smoothstep(0.0, 0.35, lava));
+    }
+    gl_FragColor = vec4(applyFog(lit, vWorld), 1.0);
   }
 `;
 
-const LIGHT = /* glsl */ `
-  uniform vec3 uSunLight;
-  uniform vec3 uAmbient;
+const WATER_FRAGMENT = /* glsl */ `
+  ${COMMON}
+  ${FOG}
+  uniform sampler2D uWaterNormal;
+  uniform float uFrozen;
+  uniform vec3 uShallow, uDeep, uZenith, uHorizon;
+  varying vec3 vWorld;
+  void main() {
+    vec2 p = vWorld.xz;
+    float depth = vWorld.y - heightAt(p);
+    if (depth < 0.03) discard;
+    float cell = uWorld / (uN - 1.0);
+    // 水面の傾き: 川は下流へ流れ、急な所は白く泡立つ（早瀬・滝）
+    // 岸（隣が乾いた地面）では水面が地面の下へ落ち込むので、両隣とも水のある向きだけで傾きを測る
+    vec2 ex = vec2(cell, 0.0), ez = vec2(0.0, cell);
+    float wa = waterAt(p + ex), wb = waterAt(p - ex), wc = waterAt(p + ez), wd = waterAt(p - ez);
+    float okx = step(heightAt(p + ex) + 0.1, wa) * step(heightAt(p - ex) + 0.1, wb);
+    float okz = step(heightAt(p + ez) + 0.1, wc) * step(heightAt(p - ez) + 0.1, wd);
+    vec2 g = vec2((wa - wb) * okx, (wc - wd) * okz) / (2.0 * cell);
+    float steep = length(g);
+    vec2 fdir = steep > 1e-4 ? -g / steep : vec2(1.0, 0.0);
+    float run = smoothstep(0.002, 0.03, steep);
+    float t = uTime;
+    float dist = length(uCam - vWorld);
+
+    vec2 uv1 = p / 41.0 + vec2(t * 0.011, t * 0.007) - fdir * t * 0.3 * run;
+    vec2 uv2 = p / 13.0 + vec2(-t * 0.019, t * 0.013) - fdir * t * 0.9 * run;
+    vec3 wn = texture2D(uWaterNormal, uv1).rgb * 2.0 - 1.0 + texture2D(uWaterNormal, uv2).rgb * 2.0 - 1.0;
+    float k = (1.0 - uFrozen * 0.85) / (1.0 + dist / 500.0);
+    vec3 n = normalize(vec3(wn.x * k * 0.5 - g.x, 1.0, wn.y * k * 0.5 - g.y));
+    vec3 view = normalize(uCam - vWorld);
+    float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
+    vec3 r = reflect(-view, n);
+    vec3 sky = mix(uHorizon, uZenith, pow(clamp(r.y, 0.0, 1.0), 0.5));
+    float sh = sunShadow(vWorld);
+    vec3 base = mix(uShallow, uDeep, smoothstep(0.0, 30.0, depth)) * (uAmbient + uSunLight * max(uSunDir.y, 0.0) * (0.4 + 0.6 * sh));
+    vec3 col = mix(base, sky, fres * mix(0.9, 0.3, uFrozen));
+    col += uSunLight * pow(max(dot(r, uSunDir), 0.0), 250.0) * 2.5 * (1.0 - uFrozen) * sh;
+
+    float foam = (1.0 - smoothstep(0.0, 1.2, depth)) * smoothstep(0.5, 0.65, vnoise(p * 0.5 + t * 0.4)) * 0.7;
+    vec2 along = vec2(dot(p, fdir), dot(p, vec2(-fdir.y, fdir.x)));
+    float streak = vnoise(vec2(along.x * 0.07 - t * (2.0 + steep * 12.0), along.y * 0.7));
+    foam = max(foam, smoothstep(0.03, 0.2, steep) * (0.5 + 0.5 * streak));
+    foam *= 1.0 - uFrozen;
+    col = mix(col, (uAmbient + uSunLight * sh) * 0.95, clamp(foam, 0.0, 1.0) * 0.85);
+
+    float alpha = mix(0.35, 0.95, smoothstep(0.0, 7.0, depth));
+    if (uFrozen > 0.5) {
+      // 氷: ひび割れの線と、ところどころ青く透ける面
+      float crack = 1.0 - smoothstep(0.0, 0.02, abs(vnoise(p * 0.02) - 0.5)) * (1.0 - smoothstep(300.0, 900.0, dist));
+      col = mix(col, uDeep * (uAmbient + uSunLight * 0.5), 0.25 * vnoise(p * 0.004));
+      col *= 1.0 - crack * 0.3;
+      alpha = 1.0;
+    }
+    gl_FragColor = vec4(applyFog(col, vWorld), max(alpha, clamp(foam, 0.0, 1.0)));
+  }
 `;
 
-export function createWorld(scene) {
+export function createWorld(scene, renderer, { textures, mobile }) {
   // 惑星ごとに入れ替える値（すべてのシェーダーで同じオブジェクトを共有する）
   const shared = {
     uHeight: { value: null },
+    uWaterH: { value: null },
+    uShadow: { value: null },
     uN: { value: 2 },
     uWorld: { value: WORLD },
+    uTime: { value: 0 },
     uCam: { value: new THREE.Vector3() },
-    uFogColor: { value: new THREE.Color() },
-    uFogDensity: { value: 0.0002 },
+    uSeedOff: { value: new THREE.Vector2() },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunColor: { value: new THREE.Color() },
     uSunLight: { value: new THREE.Color() },
     uAmbient: { value: new THREE.Color() },
-    uTime: { value: 0 },
+    uCloudCover: { value: 0 },
+    uCloudH: { value: 1800 },
+    uWind: { value: new THREE.Vector2(0.004, 0.002) },
+    uFogColor: { value: new THREE.Color() },
+    uFogDensity: { value: 0.0002 },
+    uMist: { value: 0 },
+    uFogBase: { value: 0 },
   };
 
   // --- 地面 ---
   const terrainUniforms = {
     ...shared,
     uMap: { value: null },
+    uAlb: { value: textures?.albedo ?? null },
+    uNrm: { value: textures?.normal ?? null },
+    uMean: { value: (textures?.means ?? Array(6).fill([1, 1, 1])).map(c => new THREE.Vector3(...c)) },
+    uTexOn: { value: textures ? 1 : 0 },
     uGround: { value: new THREE.Color() },
     uGround2: { value: new THREE.Color() },
     uRock: { value: new THREE.Color() },
     uSand: { value: new THREE.Color() },
     uSnow: { value: new THREE.Color() },
-    uWater: { value: 0 },
+    uForestCol: { value: new THREE.Color() },
+    uForestAmt: { value: 0 },
+    uSea: { value: 0 },
     uSnowH: { value: 1e5 },
+    uChroma: { value: 0.5 },
+    uLayers: { value: new THREE.Vector3(0, 1, 0) },
   };
   const terrainVertex = /* glsl */ `
     ${COMMON}
-    attribute vec2 grid;
-    uniform float uCell;
-    uniform float uLevelHalf;
-    uniform float uMorph;
-    uniform vec2 uCenter;
+    ${CLIPMAP_VERTEX}
     varying vec3 vWorld;
     void main() {
-      vec2 p = uCenter + grid * uCell;
-      // 外側に近い頂点は、一段粗い格子の位置へ寄せて、段の境目をつなぐ
-      float d = max(abs(p.x - uCam.x), abs(p.y - uCam.z)) / uLevelHalf;
-      p -= mod(grid, 2.0) * uCell * uMorph * smoothstep(0.62, 0.85, d);
-      float h = heightAt(p);
-      // 近くには細かい凹凸を足す（地形の格子より細かい起伏）
-      float near = 1.0 - smoothstep(150.0, 450.0, length(p - uCam.xz));
-      h += ((vnoise(p * 0.12) - 0.5) * 2.4 + (vnoise(p * 0.45) - 0.5) * 0.7) * near;
+      vec2 p = clipmapXZ();
+      float h = heightAt(p) + detailH(p) * nearK(p);
       vWorld = vec3(p.x, h, p.y);
       gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
     }
   `;
-  const terrainFragment = /* glsl */ `
+  const waterVertex = /* glsl */ `
     ${COMMON}
-    ${FOG}
-    ${LIGHT}
-    uniform sampler2D uMap;
-    uniform vec3 uGround, uGround2, uRock, uSand, uSnow;
-    uniform float uWater, uSnowH;
+    ${CLIPMAP_VERTEX}
     varying vec3 vWorld;
     void main() {
-      vec2 p = vWorld.xz;
-      vec4 m = texture2D(uMap, ((p / uWorld + 0.5) * (uN - 1.0) + 0.5) / uN);
-      vec2 nxz = m.rg * 2.0 - 1.0;
-      vec3 n = normalize(vec3(nxz.x, sqrt(max(0.0, 1.0 - dot(nxz, nxz))), nxz.y));
-      float flow = m.b;
-      float slope = 1.0 - n.y;
-      float n1 = vnoise(p * 0.004), n2 = vnoise(p * 0.03), n3 = vnoise(p * 0.3);
-
-      vec3 col = mix(uGround, uGround2, smoothstep(0.3, 0.7, n1));
-      col = mix(col, uGround * 0.72, smoothstep(0.15, 0.7, flow));          // 水の集まる谷は濃く
-      float rock = smoothstep(0.2, 0.34, slope + (n2 - 0.5) * 0.12);
-      col = mix(col, uRock * (0.8 + 0.4 * n2), rock);
-      float beach = 1.0 - smoothstep(uWater + 1.0, uWater + 5.0 + n2 * 6.0, vWorld.y);
-      col = mix(col, uSand, beach * (1.0 - rock * 0.6));
-      float snow = smoothstep(uSnowH - 30.0, uSnowH + 15.0, vWorld.y + (n1 - 0.5) * 90.0) * (1.0 - smoothstep(0.32, 0.55, slope));
-      col = mix(col, uSnow, snow);
-      col *= 0.86 + 0.28 * n3;
-
-      float diff = max(dot(n, uSunDir), 0.0);
-      col *= uSunLight * diff + uAmbient * (0.55 + 0.45 * n.y);
-      gl_FragColor = vec4(applyFog(col, vWorld), 1.0);
+      vec2 p = clipmapXZ();
+      vWorld = vec3(p.x, waterAt(p), p.y);
+      gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
     }
   `;
 
@@ -160,85 +264,47 @@ export function createWorld(scene) {
     return geo;
   }
   const fullGrid = gridGeometry(false), ringGrid = gridGeometry(true);
-  const levels = [];
-  for (let l = 0; l < LEVELS; l++) {
-    const cell = BASE_CELL * 2 ** l;
-    const material = new THREE.ShaderMaterial({
-      uniforms: {
-        ...terrainUniforms,
-        uCell: { value: cell },
-        uLevelHalf: { value: (GRID / 2) * cell },
-        uMorph: { value: l < LEVELS - 1 ? 1 : 0 },
-        uCenter: { value: new THREE.Vector2() },
-      },
-      vertexShader: terrainVertex,
-      fragmentShader: terrainFragment,
-    });
-    const mesh = new THREE.Mesh(l === 0 ? fullGrid : ringGrid, material);
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    levels.push({ cell, mesh });
-  }
 
-  // --- 海 ---
+  // 水: 海・湖・川をひとつの水面で描く（水面の高さもテクスチャから読む）
   const waterUniforms = {
     ...shared,
-    uWater: terrainUniforms.uWater,
+    uWaterNormal: { value: makeWaterNormals() },
     uShallow: { value: new THREE.Color() },
     uDeep: { value: new THREE.Color() },
     uZenith: { value: new THREE.Color() },
     uHorizon: { value: new THREE.Color() },
     uFrozen: { value: 0 },
   };
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(80000, 80000).rotateX(-Math.PI / 2),
-    new THREE.ShaderMaterial({
-      uniforms: waterUniforms,
+
+  const levels = [];
+  for (let l = 0; l < LEVELS; l++) {
+    const cell = BASE_CELL * 2 ** l;
+    const own = {
+      uCell: { value: cell },
+      uLevelHalf: { value: (GRID / 2) * cell },
+      uMorph: { value: l < LEVELS - 1 ? 1 : 0 },
+      uCenter: { value: new THREE.Vector2() },
+    };
+    const geo = l === 0 ? fullGrid : ringGrid;
+    const ground = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+      uniforms: { ...terrainUniforms, ...own },
+      vertexShader: terrainVertex,
+      fragmentShader: TERRAIN_FRAGMENT,
+    }));
+    const water = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+      uniforms: { ...waterUniforms, ...own },
+      vertexShader: waterVertex,
+      fragmentShader: WATER_FRAGMENT,
       transparent: true,
       depthWrite: false,
-      vertexShader: /* glsl */ `
-        varying vec3 vWorld;
-        void main() {
-          vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-          gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        ${COMMON}
-        ${FOG}
-        ${LIGHT}
-        uniform float uWater, uFrozen, uTime;
-        uniform vec3 uShallow, uDeep, uZenith, uHorizon;
-        varying vec3 vWorld;
-        void main() {
-          vec2 q = vWorld.xz;
-          float t = uTime;
-          float depth = uWater - heightAt(q);
-          float dist = length(uCam - vWorld);
-          // 波: 向きの違う波を重ね、遠くでは弱めてちらつきを抑える
-          float k = (1.0 - uFrozen) / (1.0 + dist / 400.0);
-          vec3 n = normalize(vec3(
-            (sin(q.x * 0.07 + t * 1.1) * 0.5 + sin(q.x * 0.21 + q.y * 0.13 + t * 1.7) * 0.3 + (vnoise(q * 0.4 + t) - 0.5) * 0.4) * k,
-            4.0,
-            (sin(q.y * 0.09 - t * 1.3) * 0.5 + sin(q.y * 0.23 - q.x * 0.11 + t * 2.1) * 0.3 + (vnoise(q.yx * 0.4 - t) - 0.5) * 0.4) * k));
-          vec3 view = normalize(uCam - vWorld);
-          float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
-          vec3 r = reflect(-view, n);
-          vec3 sky = mix(uHorizon, uZenith, pow(clamp(r.y, 0.0, 1.0), 0.5));
-          vec3 base = mix(uShallow, uDeep, smoothstep(0.0, 30.0, depth)) * (uAmbient + uSunLight * max(uSunDir.y, 0.0));
-          vec3 col = mix(base, sky, fres * mix(0.9, 0.35, uFrozen));
-          col += uSunLight * pow(max(dot(r, uSunDir), 0.0), 250.0) * 2.5 * (1.0 - uFrozen);
-          float foam = (1.0 - smoothstep(0.0, 1.6, depth)) * smoothstep(0.45, 0.6, vnoise(q * 0.5 + t * 0.4)) * (1.0 - uFrozen);
-          col = mix(col, (uAmbient + uSunLight) * 0.95, foam * 0.7);
-          float alpha = uFrozen > 0.5 ? 1.0 : mix(0.35, 0.95, smoothstep(0.0, 7.0, depth));
-          gl_FragColor = vec4(applyFog(col, vWorld), alpha);
-        }
-      `,
-    }),
-  );
-  water.frustumCulled = false;
-  water.renderOrder = 1;
-  scene.add(water);
+    }));
+    for (const m of [ground, water]) {
+      m.frustumCulled = false;
+      scene.add(m);
+    }
+    water.renderOrder = 2;
+    levels.push({ cell, own, water });
+  }
 
   // --- 空 ---
   const skyUniforms = {
@@ -271,7 +337,7 @@ export function createWorld(scene) {
       `,
       fragmentShader: /* glsl */ `
         ${COMMON}
-        uniform vec3 uZenith, uHorizon, uSunDir, uSunColor;
+        uniform vec3 uZenith, uHorizon;
         uniform float uSunSize, uNight;
         uniform vec3 uMoonDir[3];
         uniform vec3 uMoonColor[3];
@@ -281,17 +347,24 @@ export function createWorld(scene) {
         uniform vec3 uRingNormal, uRingColor;
         uniform vec2 uRingRadii;
         varying vec3 vWorld;
+        float shash(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
         void main() {
           vec3 dir = normalize(vWorld - uCam);
           vec3 col = mix(uHorizon, uZenith, pow(clamp(dir.y, 0.0, 1.0), 0.45));
           if (dir.y < 0.0) col = uHorizon * mix(1.0, 0.8, clamp(-dir.y * 4.0, 0.0, 1.0));
           float sd = max(dot(dir, uSunDir), 0.0);
-          col += uSunColor * (pow(sd, 6.0) * 0.18 + pow(sd, 64.0) * 0.35);
+          col += uSunColor * (pow(sd, 6.0) * 0.18 + pow(sd, 64.0) * 0.35 + pow(sd, 900.0) * 0.6);
 
-          // 星（夜と、大気の薄い惑星）
+          // 星（夜と、大気の薄い惑星）。天の川のような濃い帯もある
           vec3 c = floor(dir * 300.0);
-          float star = step(0.9972, hash(c.xy + c.z * 17.31)) * (0.4 + 0.6 * hash(c.yz + 3.7));
-          col += star * uNight * smoothstep(-0.02, 0.15, dir.y);
+          float band = exp(-pow(dot(dir, normalize(vec3(0.3, 0.5, 0.8))) * 3.0, 2.0));
+          float star = step(0.9972 - band * 0.004, shash(c.xy + c.z * 17.31)) * (0.4 + 0.6 * shash(c.yz + 3.7));
+          star *= 0.75 + 0.25 * sin(uTime * 3.0 + shash(c.zx) * 40.0);
+          col += (star + band * 0.025 * vnoise(dir.xz * 40.0)) * uNight * smoothstep(-0.02, 0.15, dir.y);
 
           // 環: 足もとの惑星の中心を通る板と、視線が交わる所に帯を描く
           if (uRingOn > 0.5 && dir.y > -0.02) {
@@ -301,15 +374,15 @@ export function createWorld(scene) {
             if (t > 0.0) {
               float rr = length(dir * t - center);
               if (rr > uRingRadii.x && rr < uRingRadii.y) {
-                float band = 0.55 + 0.45 * sin(rr * 41.0) * sin(rr * 13.0 + 1.0);
+                float bnd = 0.55 + 0.45 * sin(rr * 41.0) * sin(rr * 13.0 + 1.0);
                 float edge = smoothstep(uRingRadii.x, uRingRadii.x + 0.06, rr) * smoothstep(uRingRadii.y, uRingRadii.y - 0.12, rr);
                 float lit = 0.35 + 0.65 * max(uSunDir.y + 0.2, 0.0);
-                col = mix(col, uRingColor * lit, band * edge * 0.65);
+                col = mix(col, uRingColor * lit, bnd * edge * 0.65);
               }
             }
           }
 
-          // 衛星: 太陽の向きから満ち欠けを付ける
+          // 衛星: 太陽の向きから満ち欠けを付け、表面に海のような模様
           for (int i = 0; i < 3; i++) {
             if (i >= uMoonCount) break;
             float md = dot(dir, uMoonDir[i]);
@@ -319,7 +392,8 @@ export function createWorld(scene) {
             if (md > 0.0 && l2 < 1.0) {
               vec3 normal = local + uMoonDir[i] * sqrt(1.0 - l2);
               float lit = smoothstep(-0.05, 0.25, dot(normal, uSunDir));
-              vec3 moon = uMoonColor[i] * (0.06 + 0.94 * lit);
+              float mare = 0.8 + 0.2 * vnoise(local.xy * 4.0 + float(i) * 7.0);
+              vec3 moon = uMoonColor[i] * mare * (0.06 + 0.94 * lit);
               col = mix(col, moon, mix(1.0, 0.75, 1.0 - uNight) * smoothstep(1.0, 0.92, l2));
             }
           }
@@ -336,53 +410,156 @@ export function createWorld(scene) {
   sky.frustumCulled = false;
   scene.add(sky);
 
-  // --- 植物 ---
-  const sunLight = new THREE.DirectionalLight(0xffffff, Math.PI);
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, Math.PI);
-  scene.add(sunLight, sunLight.target, hemi);
-  scene.fog = new THREE.FogExp2(0xffffff, 0.0002);
-  let flora = [];
+  // --- 雲: 高い所にある1枚の層。太陽の側が明るく、裏側が暗い ---
+  const cloudUniforms = { ...shared, uCloudLit: { value: new THREE.Color() }, uCloudDark: { value: new THREE.Color() } };
+  const clouds = new THREE.Mesh(
+    new THREE.PlaneGeometry(70000, 70000).rotateX(-Math.PI / 2),
+    new THREE.ShaderMaterial({
+      uniforms: cloudUniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorld;
+        void main() {
+          vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+          gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        ${COMMON}
+        ${FOG}
+        uniform vec3 uCloudLit, uCloudDark;
+        varying vec3 vWorld;
+        void main() {
+          float d = cloudDensity(vWorld.xz);
+          if (d < 0.01) discard;
+          float toward = cloudDensity(vWorld.xz + normalize(uSunDir.xz + 1e-4) * 260.0);
+          float lit = clamp(0.65 + (d - toward) * 1.6, 0.0, 1.0);
+          float below = step(uCam.y, vWorld.y);
+          vec3 col = mix(uCloudDark, uCloudLit, mix(lit, lit * 0.55 + 0.15, below * d));
+          float dist = length(vWorld - uCam);
+          float a = smoothstep(0.0, 0.55, d) * 0.92 * (1.0 - smoothstep(18000.0, 32000.0, dist));
+          gl_FragColor = vec4(applyFog(col, vWorld), a);
+        }
+      `,
+    }),
+  );
+  clouds.frustumCulled = false;
+  clouds.renderOrder = 3;
+  scene.add(clouds);
+
+  // --- 山の影: 地形の各点から太陽の方へ歩いて、山にさえぎられるかを調べる（太陽が動いた時だけ計算） ---
+  const shadowScene = new THREE.Scene();
+  const shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const shadowUniforms = { ...shared, uRT: { value: 1 } };
+  shadowScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: shadowUniforms,
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: "void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }",
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      uniform float uRT;
+      void main() {
+        vec2 t = gl_FragCoord.xy / uRT * uN - 0.5;
+        vec2 p = (t / (uN - 1.0) - 0.5) * uWorld;
+        float vis = smoothstep(-0.06, 0.04, uSunDir.y);
+        if (vis > 0.0) {
+          float h0 = heightAt(p) + 1.5;
+          vec2 dir = normalize(uSunDir.xz + 1e-5);
+          float rise = uSunDir.y / max(length(uSunDir.xz), 1e-3);
+          float step = uWorld / (uN - 1.0);
+          float s = step;
+          for (int i = 0; i < 48; i++) {
+            float above = h0 + s * rise - heightAt(p + dir * s);
+            vis = min(vis, clamp(above / (s * 0.04 + 1.5), 0.0, 1.0));
+            if (vis <= 0.0) break;
+            s *= 1.13;
+          }
+        }
+        gl_FragColor = vec4(vis, vis, vis, 1.0);
+      }
+    `,
+  })));
+  let shadowRT = null;
+  const lastShadowSun = new THREE.Vector3();
+  function renderShadows(force) {
+    if (!shadowRT) return;
+    if (!force && lastShadowSun.distanceTo(shared.uSunDir.value) < 0.004) return;
+    lastShadowSun.copy(shared.uSunDir.value);
+    renderer.setRenderTarget(shadowRT);
+    renderer.render(shadowScene, shadowCam);
+    renderer.setRenderTarget(null);
+  }
+
+  // --- 植物・岩・名所 ---
+  const props = createProps(scene, shared, { textures, mobile, heightAt: (x, z) => heightAt(x, z), mapAt: (x, z) => mapAt(x, z), waterAt: (x, z) => waterAt(x, z) });
 
   // --- 惑星の入れ替え ---
   let planet = null, data = null;
-  const heightTex = { tex: null }, mapTex = { tex: null };
+  const texs = [];
 
   function setPlanet(p, terrain) {
     planet = p;
     const n = Math.round(Math.sqrt(terrain.heights.length));
-    // 水面の高さは「地形の何割が海に沈むか」から決める
-    const sorted = terrain.heights.filter((_, i) => i % 7 === 0).sort();
-    const max = sorted[sorted.length - 1];
-    const waterLevel = p.waterFraction > 0 ? sorted[Math.floor(sorted.length * p.waterFraction)] : sorted[0] - 50;
-    const snowH = p.snowLine < 0 ? -1e5 : p.snowLine > 1 ? 1e5 : waterLevel + (max - waterLevel) * p.snowLine;
-    data = { ...terrain, n, waterLevel, snowH, maxH: max };
+    let max = -1e9;
+    for (let i = 0; i < terrain.heights.length; i += 5) max = Math.max(max, terrain.heights[i]);
+    const sea = terrain.sea;
+    const snowH = p.snowLine < 0 ? -1e5 : p.snowLine > 1 ? 1e5 : sea + (max - sea) * p.snowLine;
+    data = { ...terrain, n, waterLevel: sea, snowH, maxH: max };
 
-    heightTex.tex?.dispose();
-    mapTex.tex?.dispose();
-    heightTex.tex = new THREE.DataTexture(terrain.heights, n, n, THREE.RedFormat, THREE.FloatType);
-    heightTex.tex.needsUpdate = true;
-    mapTex.tex = new THREE.DataTexture(terrain.map, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
-    mapTex.tex.magFilter = THREE.LinearFilter;
-    mapTex.tex.minFilter = THREE.LinearMipmapLinearFilter;
-    mapTex.tex.generateMipmaps = true;
-    mapTex.tex.needsUpdate = true;
-    shared.uHeight.value = heightTex.tex;
-    terrainUniforms.uMap.value = mapTex.tex;
+    for (const t of texs) t.dispose();
+    texs.length = 0;
+    const floatTex = arr => {
+      const t = new THREE.DataTexture(arr, n, n, THREE.RedFormat, THREE.FloatType);
+      t.needsUpdate = true;
+      texs.push(t);
+      return t;
+    };
+    shared.uHeight.value = floatTex(terrain.heights);
+    shared.uWaterH.value = floatTex(terrain.water);
+    const mapTex = new THREE.DataTexture(terrain.map, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
+    mapTex.magFilter = THREE.LinearFilter;
+    mapTex.minFilter = THREE.LinearMipmapLinearFilter;
+    mapTex.generateMipmaps = true;
+    mapTex.needsUpdate = true;
+    texs.push(mapTex);
+    terrainUniforms.uMap.value = mapTex;
+    props.setMap(mapTex);
     shared.uN.value = n;
+    shared.uSeedOff.value.set((p.seed % 997) * 13.1, ((p.seed >>> 10) % 991) * 11.3);
+
+    shadowRT?.dispose();
+    const size = mobile ? Math.min(n, 512) : n;
+    shadowRT = new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    shadowUniforms.uRT.value = size;
+    shared.uShadow.value = shadowRT.texture;
 
     const set = (u, rgb) => u.value.setRGB(...rgb);
     set(terrainUniforms.uGround, p.ground);
     set(terrainUniforms.uGround2, p.ground2);
     set(terrainUniforms.uRock, p.rock);
     set(terrainUniforms.uSand, p.sand);
-    set(terrainUniforms.uSnow, p.type === "ice" ? p.ground : [0.93, 0.95, 0.98]);
-    terrainUniforms.uWater.value = waterLevel;
+    set(terrainUniforms.uSnow, p.typeKey === "ice" ? p.ground : [0.93, 0.95, 0.98]);
+    terrainUniforms.uSea.value = p.waterFraction > 0 ? sea : -1e5;
     terrainUniforms.uSnowH.value = snowH;
+    terrainUniforms.uChroma.value = p.chroma;
+    terrainUniforms.uLayers.value.set(...p.layers);
+    const kinds = p.flora.kinds;
+    terrainUniforms.uForestAmt.value = kinds.some(k => ["broadleaf", "conifer", "palm", "mushroom"].includes(k)) ? Math.min(1, p.flora.density * 1.1) : p.flora.density * 0.4;
+    set(terrainUniforms.uForestCol, props.leafColor(p).map(v => v * 0.85));
     set(waterUniforms.uShallow, p.water.shallow);
     set(waterUniforms.uDeep, p.water.deep);
     waterUniforms.uFrozen.value = p.water.frozen ? 1 : 0;
-    water.visible = p.waterFraction > 0;
-    water.position.y = waterLevel;
+    for (const l of levels) l.water.visible = p.waterFraction > 0 || p.terrain.rivers > 0;
+
+    shared.uCloudCover.value = p.clouds;
+    shared.uCloudH.value = Math.max(sea, 0) + 1500 + (p.seed % 7) * 120;
+    const wa = (p.seed % 360) * Math.PI / 180;
+    shared.uWind.value.set(Math.cos(wa) * 0.004, Math.sin(wa) * 0.004);
+    clouds.visible = p.clouds > 0;
+    shared.uFogBase.value = sea;
 
     skyUniforms.uSunSize.value = p.sunSize;
     skyUniforms.uMoonCount.value = p.moons.length;
@@ -398,178 +575,37 @@ export function createWorld(scene) {
       set(skyUniforms.uRingColor, p.rings.color);
       skyUniforms.uRingRadii.value.set(p.rings.inner, p.rings.inner + p.rings.width);
     }
-    buildFlora();
-    lastFloraCenter = null;
+    const sights = props.setPlanet(p, data);
+    renderShadows(true);
+    return sights;
   }
 
   // 地形の高さ（JS 側。カメラの当たり判定と植物の配置に使う）
-  function heightAt(x, z) {
-    if (!data) return 0;
-    const { n, heights } = data;
+  function sample(arr, x, z) {
+    const { n } = data;
     const tx = Math.min(Math.max((x / WORLD + 0.5) * (n - 1), 0), n - 1.001);
     const tz = Math.min(Math.max((z / WORLD + 0.5) * (n - 1), 0), n - 1.001);
     const i = Math.floor(tx), j = Math.floor(tz), fx = tx - i, fz = tz - j;
-    const a = heights[j * n + i], b = heights[j * n + i + 1], c = heights[(j + 1) * n + i], d = heights[(j + 1) * n + i + 1];
+    const a = arr[j * n + i], b = arr[j * n + i + 1], c = arr[(j + 1) * n + i], d = arr[(j + 1) * n + i + 1];
     return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
   }
+  const heightAt = (x, z) => (data ? sample(data.heights, x, z) : 0);
+  const waterAt = (x, z) => (data ? sample(data.water, x, z) : -1e9);
   function mapAt(x, z) {
     const { n, map } = data;
     const i = Math.min(Math.max(Math.round((x / WORLD + 0.5) * (n - 1)), 0), n - 1);
     const j = Math.min(Math.max(Math.round((z / WORLD + 0.5) * (n - 1)), 0), n - 1);
     const o = (j * n + i) * 4;
     const nx = map[o] / 127.5 - 1, nz = map[o + 1] / 127.5 - 1;
-    return { ny: Math.sqrt(Math.max(0, 1 - nx * nx - nz * nz)), flow: map[o + 2] / 255 };
+    return { ny: Math.sqrt(Math.max(0, 1 - nx * nx - nz * nz)), flow: map[o + 2] / 255, lava: map[o + 3] / 255 };
   }
-
-  // --- 植物（カメラのまわりだけ、タイルごとに決まった場所に生やす） ---
-  const TILE = 48;
-  const floraRadius = matchMedia("(pointer: coarse)").matches ? 550 : 900;
-  let lastFloraCenter = null;
-
-  function partsFor(kind, leaf, trunk, accent) {
-    const parts = [];
-    const add = (geo, color, y = 0, sx = 1, sy = 1, sz = 1, x = 0, rotZ = 0) => {
-      geo = geo.toNonIndexed();
-      geo.scale(sx, sy, sz);
-      if (rotZ) geo.rotateZ(rotZ);
-      geo.translate(x, y, 0);
-      parts.push({ geo, color });
-    };
-    switch (kind) {
-      case "broadleaf":
-        add(new THREE.CylinderGeometry(0.25, 0.4, 4, 6), trunk, 2);
-        add(new THREE.IcosahedronGeometry(3, 0), leaf, 5.6, 1, 0.85, 1);
-        add(new THREE.IcosahedronGeometry(2, 0), leaf, 7.2, 1, 0.8, 1, 0.8);
-        break;
-      case "conifer":
-        add(new THREE.CylinderGeometry(0.2, 0.35, 3, 6), trunk, 1.5);
-        add(new THREE.ConeGeometry(2.6, 5, 7), leaf, 5);
-        add(new THREE.ConeGeometry(1.9, 4, 7), leaf, 7.6);
-        break;
-      case "bush":
-        add(new THREE.IcosahedronGeometry(1.6, 0), leaf, 0.9, 1.3, 0.7, 1.3);
-        break;
-      case "palm":
-        add(new THREE.CylinderGeometry(0.18, 0.3, 8, 6), trunk, 4, 1, 1, 1, 0.4, -0.1);
-        add(new THREE.ConeGeometry(3.6, 1.2, 7), leaf, 8.2, 1, 1, 1, 0.8);
-        break;
-      case "mushroom":
-        add(new THREE.CylinderGeometry(0.45, 0.65, 5, 7), [0.86, 0.84, 0.78], 2.5);
-        add(new THREE.SphereGeometry(3, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), accent, 4.8, 1, 0.6, 1);
-        break;
-      case "spire":
-        add(new THREE.ConeGeometry(0.9, 9, 5), accent, 4.5);
-        add(new THREE.ConeGeometry(0.6, 5, 5), leaf, 2.5, 1, 1, 1, 1.1, 0.25);
-        break;
-      case "crystal":
-        add(new THREE.OctahedronGeometry(1.2, 0), accent, 2.6, 0.55, 2.4, 0.55);
-        add(new THREE.OctahedronGeometry(0.8, 0), accent, 1.4, 0.5, 2, 0.5, 0.9, 0.5);
-        break;
-      case "cactus":
-        add(new THREE.CylinderGeometry(0.5, 0.6, 4.5, 7), leaf, 2.25);
-        add(new THREE.CylinderGeometry(0.32, 0.32, 1.4, 6), leaf, 2.4, 1, 1, 1, 0.9, Math.PI / 2);
-        add(new THREE.CylinderGeometry(0.3, 0.3, 1.6, 6), leaf, 3.1, 1, 1, 1, 1.5);
-        break;
-    }
-    // 頂点色付きで1つにまとめる
-    const count = parts.reduce((s, p) => s + p.geo.attributes.position.count, 0);
-    const pos = new Float32Array(count * 3), col = new Float32Array(count * 3);
-    let o = 0;
-    for (const p of parts) {
-      pos.set(p.geo.attributes.position.array, o * 3);
-      for (let i = 0; i < p.geo.attributes.position.count; i++) col.set(p.color, (o + i) * 3);
-      o += p.geo.attributes.position.count;
-      p.geo.dispose();
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  function buildFlora() {
-    for (const f of flora) {
-      scene.remove(f.mesh);
-      f.mesh.geometry.dispose();
-      f.mesh.material.dispose();
-      f.mesh.dispose();
-    }
-    flora = [];
-    const p = planet;
-    const r = rng(p.seed ^ 0x51ed);
-    const leaf = hsl(p.flora.hue, 0.45, 0.3);
-    const trunk = mix(p.rock, [0.3, 0.2, 0.12], 0.6);
-    const accent = hsl(p.flora.hue + 40 * (r() - 0.5), 0.6, 0.55);
-    const tiles = Math.ceil(Math.PI * (floraRadius / TILE + 1) ** 2);
-    const perTile = Math.round(7 * p.flora.density);
-    for (const kind of [...new Set(p.flora.kinds)]) {
-      const glow = kind === "crystal";
-      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-      if (glow) material.emissive.setRGB(...accent.map(v => v * 0.35));
-      const mesh = new THREE.InstancedMesh(partsFor(kind, leaf, trunk, accent), material, tiles * perTile);
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      scene.add(mesh);
-      flora.push({ kind, mesh, perTile });
-    }
-  }
-
-  // 大きな範囲で増えたり減ったりする茂り具合（森と草原のまだら）
-  function patch(x, z) {
-    const s = planet.seed;
-    const cell = 350;
-    const gx = Math.floor(x / cell), gz = Math.floor(z / cell), fx = x / cell - gx, fz = z / cell - gz;
-    const h = (i, j) => rng((s * 73856093) ^ (i * 19349663) ^ (j * 83492791))();
-    const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
-    return (h(gx, gz) * (1 - u) + h(gx + 1, gz) * u) * (1 - v) + (h(gx, gz + 1) * (1 - u) + h(gx + 1, gz + 1) * u) * v;
-  }
-
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(), pv = new THREE.Vector3(), cv = new THREE.Color();
-  const up = new THREE.Vector3(0, 1, 0);
-  function placeFlora(cam) {
-    if (!flora.length) return;
-    if (lastFloraCenter && Math.hypot(cam.x - lastFloraCenter.x, cam.z - lastFloraCenter.z) < TILE) return;
-    lastFloraCenter = { x: cam.x, z: cam.z };
-    const counts = flora.map(() => 0);
-    const tr = Math.ceil(floraRadius / TILE);
-    const ctx = Math.floor(cam.x / TILE), ctz = Math.floor(cam.z / TILE);
-    for (let tz = ctz - tr; tz <= ctz + tr; tz++) {
-      for (let tx = ctx - tr; tx <= ctx + tr; tx++) {
-        const dx = (tx + 0.5) * TILE - cam.x, dz = (tz + 0.5) * TILE - cam.z;
-        if (dx * dx + dz * dz > floraRadius * floraRadius) continue;
-        const r = rng((planet.seed * 2654435761) ^ (tx * 73856093) ^ (tz * 19349663));
-        for (let k = 0; k < flora[0].perTile; k++) {
-          const x = (tx + r()) * TILE, z = (tz + r()) * TILE;
-          const pick = r() < 0.7 || flora.length === 1 ? 0 : 1;
-          const scale = 0.65 + r() * 0.8, yaw = r() * Math.PI * 2, shade = 0.8 + r() * 0.35, chance = r();
-          const h = heightAt(x, z);
-          if (h < data.waterLevel + 2 || Math.abs(x) > WORLD * 0.45 || Math.abs(z) > WORLD * 0.45) continue;
-          const { ny, flow } = mapAt(x, z);
-          if (ny < 0.9) continue;
-          const kind = flora[pick].kind;
-          if (h > data.snowH && kind !== "crystal" && kind !== "conifer") continue;
-          if (chance > (0.25 + flow * 0.9) * (0.15 + 1.1 * patch(x, z))) continue;
-          const f = flora[pick];
-          if (counts[pick] >= f.mesh.instanceMatrix.count) continue;
-          q.setFromAxisAngle(up, yaw);
-          m4.compose(pv.set(x, h - 0.3, z), q, sv.setScalar(scale));
-          f.mesh.setMatrixAt(counts[pick], m4);
-          f.mesh.setColorAt(counts[pick], cv.setScalar(shade));
-          counts[pick]++;
-        }
-      }
-    }
-    flora.forEach((f, i) => {
-      f.mesh.count = counts[i];
-      f.mesh.instanceMatrix.needsUpdate = true;
-      if (f.mesh.instanceColor) f.mesh.instanceColor.needsUpdate = true;
-    });
-  }
+  // 歩く時の足もと（近くの細かい起伏も足す）
+  const surfaceAt = (x, z) => heightAt(x, z) + detailH(x, z);
 
   // --- 時刻と光 ---
   // dayTime: 0 で日の出、0.25 で南中、0.5 で日の入り、0.5〜1 は夜
   const tmp = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
   function setTime(dayTime) {
     const p = planet;
     const a = dayTime * Math.PI * 2;
@@ -599,30 +635,28 @@ export function createWorld(scene) {
     shared.uSunLight.value.setRGB(...light);
     shared.uAmbient.value.setRGB(...ambient);
     shared.uFogDensity.value = 0.000105 * atm.density;
-    skyUniforms.uNight.value = Math.max(1 - day, (0.8 - atm.density) * 0.35);
+    // 朝と夕方は谷に霧がたまる
+    shared.uMist.value = p.thinAir ? 0 : atm.density * (0.5 + 2.5 * (1 - smooth(0.05, 0.45, sunY)) * smooth(-0.2, 0.0, sunY));
+    skyUniforms.uNight.value = Math.max(1 - day, (0.8 - atm.density) * 0.35 + (p.thinAir ? 0.4 : 0));
 
-    sunLight.position.copy(tmp).multiplyScalar(1000);
-    sunLight.color.setRGB(...light);
-    hemi.color.setRGB(...ambient);
-    hemi.groundColor.setRGB(...ambient.map(v => v * 0.6));
-    scene.fog.color.setRGB(...horizon);
-    scene.fog.density = shared.uFogDensity.value;
+    const cc = p.cloudColor ?? [1, 1, 1];
+    cloudUniforms.uCloudLit.value.setRGB(...light.map((v, i) => (v * 0.85 + ambient[i] * 0.9 + 0.02) * cc[i]));
+    cloudUniforms.uCloudDark.value.setRGB(...ambient.map((v, i) => (v * 0.9 + light[i] * 0.15) * cc[i]));
     return { sunY, day };
   }
 
-  function update(camera, time) {
+  function update(camera, time, dt) {
     const cam = camera.position;
     shared.uCam.value.copy(cam);
     shared.uTime.value = time;
-    for (const { cell, mesh } of levels) {
+    for (const { cell, own } of levels) {
       const snap = cell * 2;
-      mesh.material.uniforms.uCenter.value.set(Math.round(cam.x / snap) * snap, Math.round(cam.z / snap) * snap);
+      own.uCenter.value.set(Math.round(cam.x / snap) * snap, Math.round(cam.z / snap) * snap);
     }
-    water.position.x = cam.x;
-    water.position.z = cam.z;
     sky.position.copy(cam);
-    sunLight.target.position.set(0, 0, 0);
-    placeFlora(cam);
+    clouds.position.set(cam.x, shared.uCloudH.value, cam.z);
+    renderShadows(false);
+    props.update(camera, time, dt);
   }
 
   return {
@@ -630,7 +664,98 @@ export function createWorld(scene) {
     setTime,
     update,
     heightAt,
+    waterAt,
+    surfaceAt,
+    mapAt,
     get waterLevel() { return data?.waterLevel ?? -1e9; },
     get maxHeight() { return data?.maxH ?? 0; },
+    get data() { return data; },
   };
+}
+
+// 水面の細かい波の向き（法線）を、継ぎ目なく並べられる模様として作る
+function makeWaterNormals() {
+  const S = 256;
+  const h = new Float32Array(S * S);
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const waves = Array.from({ length: 28 }, (_, i) => {
+    const f = 1 + (i % 9) + Math.floor(rand() * 4);
+    const a = rand() * Math.PI * 2;
+    return { kx: Math.round(Math.cos(a) * f), ky: Math.round(Math.sin(a) * f), ph: rand() * Math.PI * 2, amp: 1 / (f + 1) };
+  });
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      let v = 0;
+      for (const w of waves) v += Math.sin(((w.kx * x + w.ky * y) / S) * Math.PI * 2 + w.ph) * w.amp;
+      h[y * S + x] = v;
+    }
+  }
+  const out = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const at = (i, j) => h[((j + S) % S) * S + ((i + S) % S)];
+      const dx = (at(x + 1, y) - at(x - 1, y)) * 2.5, dy = (at(x, y + 1) - at(x, y - 1)) * 2.5;
+      const len = Math.hypot(dx, dy, 1);
+      const o = (y * S + x) * 4;
+      out[o] = (-dx / len * 0.5 + 0.5) * 255;
+      out[o + 1] = (-dy / len * 0.5 + 0.5) * 255;
+      out[o + 2] = (1 / len * 0.5 + 0.5) * 255;
+      out[o + 3] = 255;
+    }
+  }
+  const t = new THREE.DataTexture(out, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+// 地面のテクスチャ（assets/）を読み込んで、層の重なったテクスチャ（配列テクスチャ）にする
+export async function loadGroundTextures(size) {
+  const load = src => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = new URL(src, import.meta.url).href;
+  });
+  const COUNT = 6;
+  const imgs = await Promise.all(Array.from({ length: COUNT }, (_, i) => [load(`assets/ground${i}.jpg`), load(`assets/ground${i}_n.jpg`)]).flat());
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const albedo = new Uint8Array(size * size * 4 * COUNT), normal = new Uint8Array(size * size * 4 * COUNT);
+  const means = [];
+  for (let i = 0; i < COUNT; i++) {
+    for (const [img, out, isAlbedo] of [[imgs[i * 2], albedo, true], [imgs[i * 2 + 1], normal, false]]) {
+      ctx.drawImage(img, 0, 0, size, size);
+      const px = ctx.getImageData(0, 0, size, size).data;
+      out.set(px, i * size * size * 4);
+      if (isAlbedo) {
+        const m = [0, 0, 0];
+        let c = 0;
+        for (let o = 0; o < px.length; o += 4 * 13) {
+          m[0] += px[o];
+          m[1] += px[o + 1];
+          m[2] += px[o + 2];
+          c++;
+        }
+        means.push(m.map(v => Math.max(v / c / 255, 0.02)));
+      }
+    }
+  }
+  const make = arr => {
+    const t = new THREE.DataArrayTexture(arr, size, size, COUNT);
+    t.format = THREE.RGBAFormat;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
+  };
+  return { albedo: make(albedo), normal: make(normal), means };
 }

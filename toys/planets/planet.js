@@ -25,6 +25,18 @@ const SYLLABLES = ["ア", "カ", "サ", "タ", "ナ", "ラ", "ヴェ", "ゼ", "�
 const ENDINGS = ["ス", "ア", "ン", "ラ", "ト", "ル", "ド", "ナ", "ム"];
 const NUMERALS = ["", "", "", "・II", "・III", "・IV", "・V", "・VII", "・IX"];
 
+// 地形の設定（rust/src/lib.rs の Params と同じ順）
+export const TERRAIN_KEYS = ["amp", "rough", "ridge", "warp", "terrace", "erosion", "islands", "volcanoes", "craters", "canyons", "dunes", "pillars", "alpine", "rivers", "waterFrac", "lava", "plateau", "thermal"];
+const terrain = (r, t) => ({
+  amp: 500, rough: 0.52, ridge: 0.7, warp: 0.7, terrace: 0, erosion: 0.3, islands: r.range(0, 0.35),
+  volcanoes: 0, craters: 0, canyons: 0, dunes: 0, pillars: 0, alpine: r.range(0.2, 0.7), rivers: 0,
+  waterFrac: 0, lava: 0, plateau: 0, thermal: 0.3,
+  ...t,
+});
+
+// 地面のテクスチャの番号（fetch-assets.py の並び）
+const L = { grass: 0, rock: 1, strata: 2, sand: 3, snow: 4, dry: 5 };
+
 // 惑星の型ごとの作り方
 const TYPES = {
   temperate: {
@@ -39,8 +51,13 @@ const TYPES = {
       water: { shallow: hsl(r.range(175, 195), 0.5, 0.45), deep: hsl(r.range(205, 220), 0.6, 0.18), frozen: false },
       waterFraction: r.range(0.25, 0.45),
       snowLine: r.range(0.72, 0.9),
+      layers: [L.grass, r.chance(0.3) ? L.strata : L.rock, L.grass],
+      chroma: 0.55,
       flora: { kinds: [r.pick(["broadleaf", "conifer"]), r.pick(["broadleaf", "conifer", "bush"])], density: r.range(0.6, 1), hue: r.range(90, 140) },
-      terrain: { amp: r.range(350, 650), rough: r.range(0.48, 0.56), ridge: r.range(0.5, 1), warp: r.range(0.4, 0.9), terrace: 0, erosion: r.range(0.25, 0.4) },
+      grass: { density: r.range(0.7, 1), hue: r.range(75, 120) },
+      clouds: r.range(0.25, 0.65),
+      sights: { arch: r.chance(0.3), ruins: r.chance(0.6), islands: false, crystals: false },
+      terrain: terrain(r, { amp: r.range(380, 680), rough: r.range(0.48, 0.56), ridge: r.range(0.6, 1), warp: r.range(0.4, 0.9), erosion: r.range(0.25, 0.4), rivers: r.range(0.8, 1.4), volcanoes: r.chance(0.25) ? 1 : 0, canyons: r.chance(0.25) ? r.range(0.25, 0.45) : 0, plateau: r.chance(0.2) ? r.range(0.3, 0.6) : 0 }),
     }),
   },
   alien: {
@@ -57,8 +74,13 @@ const TYPES = {
         water: { shallow: hsl(r.range(0, 360), 0.55, 0.45), deep: hsl(r.range(0, 360), 0.6, 0.18), frozen: false },
         waterFraction: r.range(0.15, 0.4),
         snowLine: r.range(0.8, 0.95),
+        layers: [r.chance(0.5) ? L.grass : L.dry, r.chance(0.5) ? L.strata : L.rock, L.sand],
+        chroma: 0.15,
         flora: { kinds: [r.pick(["mushroom", "spire", "crystal"]), r.pick(["mushroom", "spire", "crystal", "bush"])], density: r.range(0.5, 1), hue: h + r.range(90, 270) },
-        terrain: { amp: r.range(300, 700), rough: r.range(0.45, 0.58), ridge: r.range(0.3, 1), warp: r.range(0.5, 1), terrace: r.chance(0.25) ? r.range(0.3, 0.7) : 0, erosion: r.range(0.15, 0.35) },
+        grass: { density: r.range(0.4, 0.9), hue: h + r.range(-40, 40) },
+        clouds: r.range(0.1, 0.6),
+        sights: { arch: r.chance(0.5), ruins: r.chance(0.4), islands: r.chance(0.75), crystals: r.chance(0.6) },
+        terrain: terrain(r, { amp: r.range(320, 720), rough: r.range(0.45, 0.58), ridge: r.range(0.3, 1), warp: r.range(0.5, 1), terrace: r.chance(0.3) ? r.range(0.3, 0.7) : 0, erosion: r.range(0.15, 0.35), islands: r.range(0.1, 0.7), pillars: r.chance(0.65) ? r.range(0.3, 0.9) : 0, rivers: r.range(0.5, 1.1), volcanoes: r.chance(0.3) ? 1 : 0, lava: r.chance(0.5) ? 1 : 0 }),
       };
     },
   },
@@ -74,8 +96,13 @@ const TYPES = {
       water: { shallow: hsl(r.range(170, 190), 0.45, 0.45), deep: hsl(r.range(195, 210), 0.5, 0.22), frozen: false },
       waterFraction: r.chance(0.5) ? r.range(0.02, 0.12) : 0,
       snowLine: 2,
+      layers: [L.sand, L.strata, L.dry],
+      chroma: 0.35,
       flora: { kinds: ["cactus", r.pick(["spire", "bush"])], density: r.range(0.15, 0.4), hue: r.range(70, 130) },
-      terrain: { amp: r.range(300, 550), rough: r.range(0.45, 0.52), ridge: r.range(0, 0.5), warp: r.range(0.5, 1), terrace: r.range(0.75, 1), erosion: r.range(0.04, 0.1) },
+      grass: { density: r.range(0.1, 0.3), hue: r.range(40, 70) },
+      clouds: r.range(0, 0.25),
+      sights: { arch: true, ruins: r.chance(0.7), islands: false, crystals: false },
+      terrain: terrain(r, { amp: r.range(320, 560), rough: r.range(0.45, 0.52), ridge: r.range(0, 0.5), warp: r.range(0.5, 1), terrace: r.range(0.75, 1), erosion: r.range(0.04, 0.1), canyons: r.range(0.5, 1), dunes: r.range(0.4, 1), plateau: r.range(0.4, 0.9), pillars: r.chance(0.5) ? r.range(0.2, 0.6) : 0, thermal: 0 }),
     }),
   },
   ice: {
@@ -90,8 +117,13 @@ const TYPES = {
       water: { shallow: hsl(r.range(185, 200), 0.35, 0.78), deep: hsl(r.range(195, 210), 0.4, 0.6), frozen: true },
       waterFraction: r.range(0.2, 0.4),
       snowLine: -1,
+      layers: [L.snow, L.rock, L.snow],
+      chroma: 0.2,
       flora: { kinds: ["crystal", "conifer"], density: r.range(0.1, 0.3), hue: r.range(170, 230) },
-      terrain: { amp: r.range(400, 750), rough: r.range(0.5, 0.58), ridge: r.range(0.6, 1), warp: r.range(0.3, 0.7), terrace: 0, erosion: r.range(0.2, 0.35) },
+      grass: { density: 0, hue: 0 },
+      clouds: r.range(0.3, 0.7),
+      sights: { arch: r.chance(0.3), ruins: r.chance(0.4), islands: false, crystals: true },
+      terrain: terrain(r, { amp: r.range(450, 800), rough: r.range(0.5, 0.58), ridge: r.range(0.7, 1), warp: r.range(0.3, 0.7), erosion: r.range(0.2, 0.35), alpine: r.range(0.7, 1), rivers: r.range(0.4, 0.8), craters: r.chance(0.3) ? 6 : 0 }),
     }),
   },
   ocean: {
@@ -106,8 +138,57 @@ const TYPES = {
       water: { shallow: hsl(r.range(165, 185), 0.65, 0.5), deep: hsl(r.range(200, 215), 0.7, 0.2), frozen: false },
       waterFraction: r.range(0.55, 0.7),
       snowLine: 2,
+      layers: [L.grass, L.rock, L.grass],
+      chroma: 0.55,
       flora: { kinds: ["palm", "broadleaf"], density: r.range(0.6, 1), hue: r.range(95, 135) },
-      terrain: { amp: r.range(300, 500), rough: r.range(0.5, 0.56), ridge: r.range(0.3, 0.8), warp: r.range(0.5, 1), terrace: 0, erosion: r.range(0.25, 0.4) },
+      grass: { density: r.range(0.7, 1), hue: r.range(85, 125) },
+      clouds: r.range(0.35, 0.7),
+      sights: { arch: r.chance(0.6), ruins: r.chance(0.5), islands: false, crystals: false },
+      terrain: terrain(r, { amp: r.range(320, 520), rough: r.range(0.5, 0.56), ridge: r.range(0.3, 0.8), warp: r.range(0.5, 1), erosion: r.range(0.25, 0.4), islands: r.range(0.6, 1), volcanoes: r.pick([1, 2, 3]), rivers: r.range(0.8, 1.2) }),
+    }),
+  },
+  volcanic: {
+    label: "火山の星",
+    weight: 1.3,
+    make: r => ({
+      sky: r.hue(5, 40),
+      ground: hsl(r.range(10, 35), r.range(0.05, 0.15), r.range(0.16, 0.24)),
+      ground2: hsl(r.range(0, 30), r.range(0.1, 0.2), r.range(0.22, 0.3)),
+      rock: hsl(r.range(0, 30), r.range(0.05, 0.12), r.range(0.14, 0.22)),
+      sand: hsl(r.range(20, 40), r.range(0.05, 0.15), r.range(0.3, 0.4)),
+      water: { shallow: hsl(r.range(160, 190), 0.3, 0.4), deep: hsl(r.range(190, 210), 0.4, 0.15), frozen: false },
+      waterFraction: r.chance(0.5) ? r.range(0.05, 0.2) : 0,
+      snowLine: 2,
+      layers: [L.dry, L.rock, L.sand],
+      chroma: 0.1,
+      flora: { kinds: ["spire", "crystal"], density: r.range(0.05, 0.2), hue: r.range(0, 40) },
+      grass: { density: 0, hue: 0 },
+      clouds: r.range(0.3, 0.6),
+      cloudColor: [0.55, 0.5, 0.48],
+      sights: { arch: r.chance(0.3), ruins: r.chance(0.4), islands: false, crystals: r.chance(0.5) },
+      terrain: terrain(r, { amp: r.range(380, 620), rough: r.range(0.5, 0.56), ridge: r.range(0.3, 0.7), erosion: r.range(0.12, 0.25), volcanoes: r.pick([3, 4, 5]), lava: 1, craters: r.pick([2, 4, 8]) }),
+    }),
+  },
+  barren: {
+    label: "クレーターの荒野",
+    weight: 1.2,
+    make: r => ({
+      sky: r.hue(0, 360),
+      ground: hsl(r.range(20, 45), r.range(0.03, 0.15), r.range(0.45, 0.6)),
+      ground2: hsl(r.range(0, 50), r.range(0.03, 0.12), r.range(0.38, 0.5)),
+      rock: hsl(r.range(20, 40), r.range(0.03, 0.1), r.range(0.3, 0.4)),
+      sand: hsl(r.range(30, 45), r.range(0.05, 0.15), r.range(0.55, 0.65)),
+      water: { shallow: [0.5, 0.5, 0.5], deep: [0.3, 0.3, 0.3], frozen: true },
+      waterFraction: 0,
+      snowLine: 2,
+      layers: [L.dry, L.rock, L.sand],
+      chroma: 0.05,
+      flora: { kinds: ["crystal"], density: r.range(0, 0.08), hue: r.range(0, 360) },
+      grass: { density: 0, hue: 0 },
+      clouds: 0,
+      sights: { arch: r.chance(0.3), ruins: r.chance(0.6), islands: false, crystals: r.chance(0.6) },
+      thinAir: true,
+      terrain: terrain(r, { amp: r.range(260, 460), rough: r.range(0.48, 0.55), ridge: r.range(0.2, 0.6), erosion: r.range(0.03, 0.07), craters: r.range(70, 160) | 0, thermal: 0.5 }),
     }),
   },
 };
@@ -135,11 +216,12 @@ export function makePlanet(seed) {
   r.hue = (a, b) => r.range(a, b);
 
   const typeKey = r.weighted(Object.entries(TYPES).map(([key, t]) => ({ key, weight: t.weight }))).key;
-  const p = TYPES[typeKey].make(r);
+  const p = { typeKey, ...TYPES[typeKey].make(r) };
+  p.terrain.waterFrac = p.waterFraction;
   const star = r.weighted(STARS);
 
   // 大気: 濃いほど遠くが霞み、空の色も淡くなる
-  const density = r.range(0.55, 1.5);
+  const density = p.thinAir ? r.range(0.3, 0.5) : p.typeKey === "volcanic" ? r.range(1.2, 1.7) : r.range(0.55, 1.5);
   const skyHue = p.sky;
   const zenith = hsl(skyHue, r.range(0.45, 0.7), r.range(0.38, 0.5) - density * 0.06);
   const horizon = mix(hsl(skyHue + r.range(-15, 15), r.range(0.3, 0.5), 0.75), star.color, 0.15);
@@ -182,4 +264,12 @@ export function describe(p) {
   const water = p.waterFraction <= 0 ? "海なし" : p.water.frozen ? "凍った海" : p.waterFraction > 0.5 ? "広い海" : "海あり";
   const extras = [p.moons.length ? `衛星 ${p.moons.length}` : "衛星なし", p.rings ? "環あり" : ""].filter(Boolean);
   return [p.typeLabel, air, water, p.star.label, ...extras].join(" ・ ");
+}
+
+// 名所の名前に使う、短い地名（2〜3音）
+export function placeName(rand) {
+  const n = 2 + (rand() < 0.4 ? 1 : 0);
+  let s = "";
+  for (let i = 0; i < n; i++) s += SYLLABLES[(rand() * SYLLABLES.length) | 0];
+  return s;
 }
