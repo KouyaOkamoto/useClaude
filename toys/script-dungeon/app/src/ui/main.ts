@@ -3,6 +3,7 @@ import "./style.css";
 import { basicSetup, EditorView } from "codemirror";
 import { javascript } from "@codemirror/lang-javascript";
 import { Compartment, EditorState } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { oneDark } from "@codemirror/theme-one-dark";
 import * as D from "../sim/data";
 import type { DiveEvent, DiveResult, EquipId, ItemKind } from "../sim/types";
@@ -62,6 +63,52 @@ exSel.onchange = () => {
   if (!ex || diving) return;
   if (!confirm(`「${ex.name}」で今のスクリプトを置き換えますか？`)) return;
   editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: ex.code } });
+};
+
+// ---------- コピー / ペースト（いつもコード全体） ----------
+// クリップボードが使えない環境（権限の拒否・非 HTTPS など）に備え、コピーボタンで写したものを手元にも持っておく
+let copied: string | null = null;
+let clipTimer = 0;
+function clipMessage(text: string, error = false) {
+  const el = $("clip-msg");
+  el.textContent = text;
+  el.className = error ? "clip-msg err" : "clip-msg";
+  clearTimeout(clipTimer);
+  clipTimer = window.setTimeout(() => { el.textContent = ""; }, 4000);
+}
+
+function copyByTextarea(text: string): boolean {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+$("copy").onclick = async () => {
+  const code = editor.state.doc.toString();
+  copied = code;
+  let ok = false;
+  try { await navigator.clipboard.writeText(code); ok = true; } catch { ok = copyByTextarea(code); }
+  clipMessage(ok ? `コードをすべてコピーした（${code.split("\n").length} 行）` : "クリップボードに書き込めなかった（このページのペーストボタンでは使える）", !ok);
+};
+
+$("paste").onclick = async () => {
+  if (diving) return;
+  let text: string | null = null;
+  try { text = await navigator.clipboard.readText(); } catch { text = copied; }
+  if (text === null) { clipMessage("クリップボードを読めなかった。先にコピーボタンを押すか、ブラウザの許可を確かめて", true); return; }
+  if (!text.trim()) { clipMessage("クリップボードが空なので置き換えなかった", true); return; }
+  // 直前の入力とまとめず、ペーストだけを1回の Ctrl+Z で戻せるようにする
+  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text }, annotations: isolateHistory.of("full") });
+  editor.focus(); // すぐ Ctrl+Z で戻せるように
+  clipMessage(`エディタのコードをすべて置き換えた（${text.split("\n").length} 行）。元に戻すには Ctrl+Z`);
 };
 
 // ---------- タブ ----------
@@ -231,6 +278,7 @@ function setDiving(on: boolean) {
   ($("dive") as HTMLButtonElement).disabled = on;
   ($("practice") as HTMLButtonElement).disabled = on;
   exSel.disabled = on;
+  ($("paste") as HTMLButtonElement).disabled = on;
   ($("skip") as HTMLButtonElement).disabled = !on;
   editor.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(on)) });
   $("editor").classList.toggle("locked", on);
