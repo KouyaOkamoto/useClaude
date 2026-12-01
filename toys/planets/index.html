@@ -379,24 +379,29 @@
       const next = makePlanet(seed);
       history.replaceState(null, "", `?planet=${seed}`);
       const id = ++jobId;
-      let terrain = null;
+      let terrain = null, assets;
       onTerrain = data => { terrain = data; };
       worker.postMessage({ id, seed, n: N, world: WORLD, terrain: next.terrain });
+      // 木や岩のモデルも、ワープしている間に読み込む（読めなければ手続きで作った形で代わりにする）
+      world.prepare(next).then(a => { assets = a; }, err => {
+        console.warn("モデルを読み込めませんでした", err);
+        assets = null;
+      });
       const land = () => {
         if (id !== jobId) return;
-        if (!terrain || performance.now() - warpStart < 2200) {
+        if (!terrain || assets === undefined || performance.now() - warpStart < 2200) {
           setTimeout(land, 100);
           return;
         }
-        arrive(next, terrain);
+        arrive(next, terrain, assets);
       };
       land();
     }
 
-    function arrive(next, terrain) {
+    function arrive(next, terrain, assets) {
       planet = next;
       genMs = terrain.ms;
-      sights = orderTour(world.setPlanet(planet, terrain));
+      sights = orderTour(world.setPlanet(planet, terrain, assets));
       dayTime = startTime ?? planet.startTime;
       startTime = null;
       world.setTime(dayTime);

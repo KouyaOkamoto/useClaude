@@ -5,12 +5,31 @@ import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { hsl, mix, rng, placeName } from "./planet.js";
 import { COMMON, FOG, forest, vnoise } from "./shaders.js";
+import { loadInfo, loadTree, loadRock, createImpostorMesh } from "./models.js";
 
 const WORLD = 12000;
 const TILE = 48;
 
 // 名所の種類（rust/src/lib.rs の F_* と同じ番号。9 からは JS で置くもの）
 const K = { peak: 1, volcano: 2, crater: 3, lake: 4, fall: 5, canyon: 6, pillar: 7, mesa: 8, arch: 9, ruins: 10, islands: 11, crystals: 12 };
+
+// 木の種類ごとに使う Poly Haven のモデル（assets/trees/）。h は置くときの高さの範囲 (m)
+const MODEL_FLORA = {
+  broadleaf: [{ name: "island_tree_02", h: [8, 14] }],
+  conifer: [{ name: "fir_sapling_medium_0", h: [11, 20] }, { name: "fir_sapling_medium_1", h: [8, 15] }],
+  bush: [{ name: "searsia_lucida_0", h: [1.6, 3.2] }, { name: "searsia_lucida_1", h: [1.3, 2.6] }, { name: "othonna_cerarioides_0", h: [1.0, 2.2] }],
+  cactus: [{ name: "quiver_tree_01", h: [4, 8], wind: 0.3 }, { name: "quiver_tree_02", h: [3, 6], wind: 0.3 }],
+};
+// 星の型ごとに使う岩のモデル（assets/rocks/）
+const ROCKS = {
+  temperate: ["boulder_01", "rock_moss_set_01", "rock_07", "moon_rock_03"],
+  ocean: ["boulder_01", "rock_moss_set_01", "rock_07"],
+  desert: ["namaqualand_boulder_04", "stone_01", "rock_09", "boulder_01"],
+  alien: ["moon_rock_01", "rock_09", "namaqualand_boulder_04"],
+  ice: ["moon_rock_03", "rock_07", "moon_rock_01"],
+  volcanic: ["rock_07", "moon_rock_01", "rock_09"],
+  barren: ["moon_rock_01", "moon_rock_03", "stone_01"],
+};
 
 // --- シェーダー ---
 
@@ -106,13 +125,15 @@ const ROCK_VERTEX = /* glsl */ `
   attribute float aTop;
   varying vec3 vWorld, vNormal;
   varying float vTop;
+  varying vec2 vUv;
   #ifdef BOULDER
     uniform sampler2D uMap;
     attribute vec2 aCell;
-    uniform float uSpacing, uRadius, uRockAmt;
+    uniform float uSpacing, uRadius, uRockAmt, uIndex, uCount;
   #endif
   void main() {
     vTop = aTop;
+    vUv = uv;
     #ifdef BOULDER
       ivec2 ci = ivec2(floor(uCam.xz / uSpacing) + aCell);
       float r1 = hashi(ci + ivec2(3, 1)), r2 = hashi(ci + ivec2(7, 11)), r3 = hashi(ci + ivec2(19, 5)), r4 = hashi(ci + ivec2(23, 29));
@@ -123,11 +144,17 @@ const ROCK_VERTEX = /* glsl */ `
       float slope = 1.0 - sqrt(max(0.0, 1.0 - dot(nxz, nxz)));
       float want = uRockAmt * (0.04 + smoothstep(0.06, 0.3, slope) * 0.5) * (1.0 - m.a);
       float s = r3 < want ? (1.0 - smoothstep(uRadius * 0.7, uRadius, d)) * (0.5 + 3.5 * pow(r4, 3.0)) : 0.0;
+      // 岩の種類ごとに別のメッシュなので、自分の番の場所だけに置く
+      if (floor(hashi(ci + ivec2(41, 43)) * uCount) != uIndex) s = 0.0;
       float a = r1 * 6.2832;
       mat3 rot = mat3(cos(a), 0.0, -sin(a), 0.0, 1.0, 0.0, sin(a), 0.0, cos(a));
       vec3 lp = rot * (position * vec3(1.0, 0.75 + 0.4 * r2, 1.0 + 0.5 * r4)) * s;
       float h = heightAt(wp) + detailH(wp) * nearK(wp);
-      vec4 wpos = vec4(vec3(wp.x, h - s * 0.3, wp.y) + lp, 1.0);
+      #ifdef MODEL
+        vec4 wpos = vec4(vec3(wp.x, h - s * 0.12, wp.y) + lp, 1.0);
+      #else
+        vec4 wpos = vec4(vec3(wp.x, h - s * 0.3, wp.y) + lp, 1.0);
+      #endif
       vNormal = rot * normal;
     #else
       vec4 wpos = modelMatrix * vec4(position, 1.0);
@@ -146,16 +173,37 @@ const ROCK_FRAGMENT = /* glsl */ `
   uniform vec3 uTint, uTopTint, uGlow;
   varying vec3 vWorld, vNormal;
   varying float vTop;
+  varying vec2 vUv;
+  #ifdef MODEL
+    uniform sampler2D uDiff, uNrmMap;
+    uniform vec3 uDiffMean;
+    // 接線を持たないモデルでも法線マップを使えるよう、画面上の微分から向きを作る
+    vec3 perturb(vec3 N, vec3 p, vec2 uv, vec3 m) {
+      vec3 dp1 = dFdx(p), dp2 = dFdy(p);
+      vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
+      vec3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+      vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+      vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+      float inv = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12));
+      return normalize(mat3(T * inv, B * inv, N) * m);
+    }
+  #endif
   vec3 tex(vec2 uv, float layer) {
     vec3 t = texture(uAlb, vec3(uv, layer)).rgb / uMean[int(layer)];
     return mix(vec3(dot(t, vec3(0.3, 0.55, 0.15))), t, 0.3);
   }
   void main() {
     vec3 n = normalize(vNormal);
-    vec3 bw = pow(abs(n), vec3(4.0));
-    bw /= dot(bw, vec3(1.0));
-    vec3 w = vWorld / uScale;
-    vec3 t = uTexOn > 0.5 ? tex(w.zy, uLayer) * bw.x + tex(w.xz, uLayer) * bw.y + tex(w.xy, uLayer) * bw.z : vec3(1.0);
+    #ifdef MODEL
+      vec3 t = texture2D(uDiff, vUv).rgb / uDiffMean;
+      t = mix(vec3(dot(t, vec3(0.3, 0.55, 0.15))), t, 0.35);
+      n = perturb(n, vWorld, vUv, texture2D(uNrmMap, vUv).rgb * 2.0 - 1.0);
+    #else
+      vec3 bw = pow(abs(n), vec3(4.0));
+      bw /= dot(bw, vec3(1.0));
+      vec3 w = vWorld / uScale;
+      vec3 t = uTexOn > 0.5 ? tex(w.zy, uLayer) * bw.x + tex(w.xz, uLayer) * bw.y + tex(w.xy, uLayer) * bw.z : vec3(1.0);
+    #endif
     vec3 col = uTint * t;
     if (vTop > 0.0) col = mix(col, uTopTint * (uTexOn > 0.5 ? tex(vWorld.xz / 7.0, 0.0) : vec3(1.0)), vTop * smoothstep(0.5, 0.8, n.y));
     // 山の影の地図は地面の高さでの影なので、宙に浮いた物には使わない
@@ -389,12 +437,26 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
   const dispose = [];     // 惑星ごとに作り直すもの
 
   // --- 木 ---
+  // 種類ごとに使う Poly Haven のモデル（h は高さの範囲 m）。ないもの（異星の植物など）は手続きで作った形
   const floraRadius = mobile ? 600 : 1000;
   let flora = [];
   let lastCenter = null;
   const leafColor = p => hsl(p.flora.hue, 0.45, 0.3);
+  const infoReady = loadInfo().catch(err => {
+    console.warn("モデルの情報を読み込めませんでした", err);
+    return null;
+  });
 
-  function buildFlora() {
+  // 次の惑星で使うモデルを先に読み込む（ワープ中に呼ぶ）
+  async function prepare(p) {
+    if (!(await infoReady)) return null;
+    const names = [...new Set(p.flora.kinds.flatMap(k => MODEL_FLORA[k] ?? []).map(v => v.name))];
+    const rocks = ROCKS[p.typeKey] ?? [];
+    const [trees, rockModels] = await Promise.all([Promise.all(names.map(loadTree)), Promise.all(rocks.map(loadRock))]);
+    return { trees: Object.fromEntries(names.map((n, i) => [n, trees[i]])), rocks: rockModels };
+  }
+
+  function buildFlora(assets) {
     const p = planet;
     const r = rng(p.seed ^ 0x51ed);
     const leaf = leafColor(p);
@@ -402,22 +464,38 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
     const accent = hsl(p.flora.hue + 40 * (r() - 0.5), 0.6, 0.55);
     const tiles = Math.ceil(Math.PI * (floraRadius / TILE + 1) ** 2);
     const perTile = Math.round(8 * p.flora.density);
+    const max = Math.max(1, tiles * perTile);
+    // 写真の木は、星の葉の色に少しだけ寄せる
+    const tint = hsl(p.flora.hue, 0.55, 0.5);
+    const lum = tint[0] * 0.3 + tint[1] * 0.55 + tint[2] * 0.15;
     for (const kind of [...new Set(p.flora.kinds)]) {
-      const glow = kind === "crystal" || kind === "mushroom";
-      const material = new THREE.ShaderMaterial({
-        uniforms: { ...shared, uWindAmt: { value: kind === "crystal" || kind === "spire" ? 0 : 1 }, uEmissive: { value: new THREE.Color(...(glow ? [0.25, 0.25, 0.25] : [0, 0, 0])) } },
-        vertexShader: FLORA_VERTEX,
-        fragmentShader: FLORA_FRAGMENT,
-        vertexColors: true,
-        side: kind === "palm" ? THREE.DoubleSide : THREE.FrontSide,
-      });
-      const mesh = new THREE.InstancedMesh(floraGeometry(kind, leaf, trunk, accent, r), material, Math.max(1, tiles * perTile));
-      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(mesh.count * 3).fill(1), 3);
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      scene.add(mesh);
-      dispose.push(mesh);
-      flora.push({ kind, mesh, perTile });
+      const models = (MODEL_FLORA[kind] ?? []).filter(v => assets?.trees[v.name]);
+      let variants;
+      if (models.length) {
+        variants = models.map(spec => {
+          const mesh = createImpostorMesh(shared, assets.trees[spec.name], max, { tint: tint.map(v => v / lum), tintAmt: p.typeKey === "alien" ? 0.8 : 0.22, wind: spec.wind ?? 1 });
+          return { spec, mesh, info: assets.trees[spec.name].info };
+        });
+      } else {
+        const glow = kind === "crystal" || kind === "mushroom";
+        const material = new THREE.ShaderMaterial({
+          uniforms: { ...shared, uWindAmt: { value: kind === "crystal" || kind === "spire" ? 0 : 1 }, uEmissive: { value: new THREE.Color(...(glow ? [0.25, 0.25, 0.25] : [0, 0, 0])) } },
+          vertexShader: FLORA_VERTEX,
+          fragmentShader: FLORA_FRAGMENT,
+          vertexColors: true,
+          side: kind === "palm" ? THREE.DoubleSide : THREE.FrontSide,
+        });
+        const mesh = new THREE.InstancedMesh(floraGeometry(kind, leaf, trunk, accent, r), material, max);
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3);
+        mesh.count = 0;
+        variants = [{ mesh }];
+      }
+      for (const v of variants) {
+        v.mesh.frustumCulled = false;
+        scene.add(v.mesh);
+        dispose.push(v.mesh);
+      }
+      flora.push({ kind, variants, perTile });
     }
   }
 
@@ -427,7 +505,7 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
     if (!flora.length || !flora[0].perTile) return;
     if (lastCenter && Math.hypot(cam.x - lastCenter.x, cam.z - lastCenter.z) < TILE) return;
     lastCenter = { x: cam.x, z: cam.z };
-    const counts = flora.map(() => 0);
+    for (const f of flora) for (const v of f.variants) v.count = 0;
     const tr = Math.ceil(floraRadius / TILE);
     const ctx = Math.floor(cam.x / TILE), ctz = Math.floor(cam.z / TILE);
     const off = [shared.uSeedOff.value.x, shared.uSeedOff.value.y];
@@ -439,29 +517,46 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
         for (let k = 0; k < flora[0].perTile; k++) {
           const x = (tx + r()) * TILE, z = (tz + r()) * TILE;
           const pick = r() < 0.7 || flora.length === 1 ? 0 : 1;
-          const scale = 0.65 + r() * 0.8, yaw = r() * Math.PI * 2, shade = 0.8 + r() * 0.35, chance = r();
+          const scale = r(), yaw = r() * Math.PI * 2, shade = 0.8 + r() * 0.35, chance = r(), which = r();
           const h = heightAt(x, z);
           if (h < data.waterLevel + 2 || waterAt(x, z) > h - 0.5 || Math.abs(x) > WORLD * 0.45 || Math.abs(z) > WORLD * 0.45) continue;
           const { ny, flow, lava } = mapAt(x, z);
           if (ny < 0.9 || lava > 0) continue;
-          const kind = flora[pick].kind;
-          if (h > data.snowH && kind !== "crystal" && kind !== "conifer") continue;
-          if (chance > (0.2 + flow * 0.9) * (0.08 + 1.25 * forest(x, z, off))) continue;
           const f = flora[pick];
-          if (counts[pick] >= f.mesh.instanceMatrix.count) continue;
-          q.setFromAxisAngle(up, yaw);
-          m4.compose(pv.set(x, h - 0.3, z), q, sv.setScalar(scale));
-          f.mesh.setMatrixAt(counts[pick], m4);
-          f.mesh.setColorAt(counts[pick], cv.setScalar(shade));
-          counts[pick]++;
+          if (h > data.snowH && f.kind !== "crystal" && f.kind !== "conifer") continue;
+          if (chance > (0.2 + flow * 0.9) * (0.08 + 1.25 * forest(x, z, off))) continue;
+          const v = f.variants[Math.floor(which * f.variants.length)];
+          if (v.spec) {
+            if (v.count >= v.mesh.userData.max) continue;
+            const height = v.spec.h[0] + (v.spec.h[1] - v.spec.h[0]) * scale;
+            const geo = v.mesh.geometry;
+            geo.attributes.aInst.array.set([x, z, height / v.info.height, yaw], v.count * 4);
+            geo.attributes.aExtra.array.set([h - 0.15, shade], v.count * 2);
+          } else {
+            if (v.count >= v.mesh.instanceMatrix.count) continue;
+            q.setFromAxisAngle(up, yaw);
+            m4.compose(pv.set(x, h - 0.3, z), q, sv.setScalar(0.65 + scale * 0.8));
+            v.mesh.setMatrixAt(v.count, m4);
+            v.mesh.setColorAt(v.count, cv.setScalar(shade));
+          }
+          v.count++;
         }
       }
     }
-    flora.forEach((f, i) => {
-      f.mesh.count = counts[i];
-      f.mesh.instanceMatrix.needsUpdate = true;
-      if (f.mesh.instanceColor) f.mesh.instanceColor.needsUpdate = true;
-    });
+    for (const f of flora) {
+      for (const v of f.variants) {
+        if (v.spec) {
+          const geo = v.mesh.geometry;
+          geo.instanceCount = v.count;
+          geo.attributes.aInst.needsUpdate = true;
+          geo.attributes.aExtra.needsUpdate = true;
+        } else {
+          v.mesh.count = v.count;
+          v.mesh.instanceMatrix.needsUpdate = true;
+          if (v.mesh.instanceColor) v.mesh.instanceColor.needsUpdate = true;
+        }
+      }
+    }
   }
 
   // --- 草（GPU で並べる） ---
@@ -510,23 +605,46 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
     ...extra,
   });
   const boulderUniforms = rockUniforms([0.5, 0.5, 0.5], { ...own, uSpacing: { value: rockSpacing }, uRadius: { value: rockRadius }, uRockAmt: { value: 1 } });
-  const boulders = (() => {
-    const base = rockGeometry(3.1);
-    const geo = new THREE.InstancedBufferGeometry();
-    geo.index = base.index;
-    geo.setAttribute("position", base.attributes.position);
-    geo.setAttribute("normal", base.attributes.normal);
-    geo.setAttribute("aTop", new THREE.Float32BufferAttribute(new Float32Array(base.attributes.position.count), 1));
+  const rockCells = (() => {
     const cells = [];
     const g = Math.ceil(rockRadius / rockSpacing);
     for (let j = -g; j <= g; j++) for (let i = -g; i <= g; i++) if (i * i + j * j <= g * g) cells.push(i, j);
-    geo.setAttribute("aCell", new THREE.InstancedBufferAttribute(new Float32Array(cells), 2));
-    geo.instanceCount = cells.length / 2;
-    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: boulderUniforms, vertexShader: ROCK_VERTEX, fragmentShader: ROCK_FRAGMENT, defines: { BOULDER: 1 } }));
+    return new THREE.InstancedBufferAttribute(new Float32Array(cells), 2);
+  })();
+  function boulderMesh(base, extra = {}, defines = {}) {
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = base.index;
+    for (const k of ["position", "normal", "uv"]) if (base.attributes[k]) geo.setAttribute(k, base.attributes[k]);
+    if (!geo.attributes.uv) geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(base.attributes.position.count * 2), 2));
+    geo.setAttribute("aTop", new THREE.Float32BufferAttribute(new Float32Array(base.attributes.position.count), 1));
+    geo.setAttribute("aCell", rockCells);
+    geo.instanceCount = rockCells.count;
+    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: { ...boulderUniforms, uIndex: { value: 0 }, uCount: { value: 1 }, ...extra }, vertexShader: ROCK_VERTEX, fragmentShader: ROCK_FRAGMENT, defines: { BOULDER: 1, ...defines } }));
     mesh.frustumCulled = false;
     scene.add(mesh);
     return mesh;
-  })();
+  }
+  // モデルを読み込めなかったときの、手続きで作った岩
+  const fallbackBoulders = boulderMesh(rockGeometry(3.1));
+  let boulders = [fallbackBoulders];
+  function buildRocks(assets) {
+    const models = assets?.rocks ?? [];
+    fallbackBoulders.visible = !models.length;
+    boulders = models.length ? [] : [fallbackBoulders];
+    models.forEach((m, i) => {
+      const mesh = boulderMesh(m.geo, {
+        uIndex: { value: i },
+        uCount: { value: models.length },
+        uDiff: { value: m.diffuse },
+        uNrmMap: { value: m.normal },
+        uDiffMean: { value: new THREE.Vector3(...m.mean) },
+      }, { MODEL: 1 });
+      // ジオメトリと写真は使い回すので、惑星を離れるときは材質だけ捨てる
+      mesh.userData.keepGeometry = true;
+      dispose.push(mesh);
+      boulders.push(mesh);
+    });
+  }
 
   // --- 名所の置物 ---
   let animated = [];
@@ -786,13 +904,13 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
     return sights;
   }
 
-  function setPlanet(p, d) {
+  function setPlanet(p, d, assets) {
     planet = p;
     data = d;
     for (const obj of dispose) {
       scene.remove(obj);
       obj.traverse?.(o => {
-        o.geometry?.dispose();
+        if (!o.userData.keepGeometry) o.geometry?.dispose();
         o.material?.dispose();
       });
     }
@@ -800,7 +918,8 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
     flora = [];
     animated = [];
     lastCenter = null;
-    buildFlora();
+    buildFlora(assets);
+    buildRocks(assets);
 
     const grassAmt = p.grass.density;
     grass.visible = grassAmt > 0;
@@ -826,11 +945,11 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
     placeFlora(cam);
     const agl = cam.y - heightAt(cam.x, cam.z);
     grass.visible = planet?.grass.density > 0 && agl < 160;
-    boulders.visible = agl < 900;
+    for (const b of boulders) b.visible = agl < 900;
     for (const a of animated) a.obj.position.y = a.base + Math.sin(time * a.speed + a.phase) * a.amp;
   }
 
-  return { setPlanet, setMap, update, leafColor };
+  return { prepare, setPlanet, setMap, update, leafColor };
 }
 
 function mergeAll(parts) {

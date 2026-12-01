@@ -500,7 +500,7 @@ export function createWorld(scene, renderer, { textures, mobile }) {
   let planet = null, data = null;
   const texs = [];
 
-  function setPlanet(p, terrain) {
+  function setPlanet(p, terrain, assets) {
     planet = p;
     const n = Math.round(Math.sqrt(terrain.heights.length));
     let max = -1e9;
@@ -575,7 +575,7 @@ export function createWorld(scene, renderer, { textures, mobile }) {
       set(skyUniforms.uRingColor, p.rings.color);
       skyUniforms.uRingRadii.value.set(p.rings.inner, p.rings.inner + p.rings.width);
     }
-    const sights = props.setPlanet(p, data);
+    const sights = props.setPlanet(p, data, assets);
     renderShadows(true);
     return sights;
   }
@@ -660,6 +660,7 @@ export function createWorld(scene, renderer, { textures, mobile }) {
   }
 
   return {
+    prepare: p => props.prepare(p),
     setPlanet,
     setTime,
     update,
