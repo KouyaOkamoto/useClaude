@@ -19,9 +19,11 @@
 | `world.js` | 地面・水（海・湖・川）・空・雲・山の影 |
 | `props.js` | 木・草・岩と、名所の置物（岩の門・遺跡・浮島・結晶林）と名所の一覧 |
 | `shaders.js` | シェーダーの共通部品と、同じ計算をする JS 版 |
+| `models.js` | Poly Haven のモデルから作った木（インポスター）と岩を読み込んで描く |
+| `tools/` | 木と岩の素材を作る道具（`tools/README.md`） |
 | `worker.js` | Wasm で地形を作るワーカー |
 | `rust/` | 地形の生成（ノイズ・火山・浸食・クレーター・石柱・湖と川・名所の位置） |
-| `assets/` | 地面の写真テクスチャ |
+| `assets/` | 地面の写真テクスチャ、木（`trees/`）と岩（`rocks/`） |
 
 Rust を直したら `./build.sh` で `terrain.wasm` を作り直す。
 地形を画像で確かめるには `cd rust && cargo run --release --example preview -- 7 desert > out.ppm`。
@@ -38,3 +40,16 @@ Rust を直したら `./build.sh` で `terrain.wasm` を作り直す。
 | ground3 | coast_sand_01 |
 | ground4 | snow_01 |
 | ground5 | dry_ground_01 |
+
+`assets/trees/` と `assets/rocks/` は、Poly Haven のモデル（CC0）から `tools/` で作ったもの。
+木は見る方向ごとに撮った写真の束（インポスター）、岩は三角形を約 1,400 まで減らしたモデル。素材がないときは、手続きで作った形を代わりに使う。
+
+| 用途 | 元のモデル |
+|---|---|
+| 広葉樹 | island_tree_02 |
+| 針葉樹 | fir_sapling_medium（2本） |
+| 低木 | searsia_lucida（2株）、othonna_cerarioides |
+| 乾いた土地の木 | quiver_tree_01、quiver_tree_02 |
+| 岩 | boulder_01、moon_rock_01、moon_rock_03、namaqualand_boulder_04、rock_07、rock_09、stone_01、rock_moss_set_01 |
+
+異星の植物（キノコ・尖塔・結晶）とヤシは、合うモデルがないので手続きで作った形のまま。

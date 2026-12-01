@@ -97,7 +97,7 @@ const IMPOSTOR_FRAGMENT = /* glsl */ `
     float diff = max(dot(n, uSunDir) * 0.7 + 0.3, 0.0);
     float sh = sunShadow(vWorld);
     vec3 albedo = col.rgb * mix(vec3(1.0), uTint, uTintAmt) * vShade;
-    vec3 lit = albedo * (uSunLight * diff * sh * (0.4 + 0.6 * ao) + uAmbient * (0.6 + 0.4 * n.y) * ao);
+    vec3 lit = albedo * 1.2 * (uSunLight * diff * sh * (0.55 + 0.45 * ao) + uAmbient * (0.8 + 0.2 * n.y) * (0.55 + 0.45 * ao));
     gl_FragColor = vec4(applyFog(lit, vWorld), 1.0);
   }
 `;

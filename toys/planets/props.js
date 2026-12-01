@@ -89,6 +89,8 @@ const GRASS_VERTEX = /* glsl */ `
     float g = (1.0 - smoothstep(uRadius * 0.55, uRadius, d)) * smoothstep(0.84, 0.92, ny)
       * step(waterAt(wp) + 0.2, h) * smoothstep(uSea + 1.5, uSea + 4.0, h) * (1.0 - smoothstep(uSnowH - 40.0, uSnowH, h))
       * smoothstep(0.25, 0.55, vnoise(wp * 0.045) * 0.7 + r3 * 0.3 + uAmount * 0.35) * (1.0 - m.a);
+    // 草の少ない星では、株そのものを間引く
+    g *= step(hashi(ci + ivec2(5, 77)), uAmount * uAmount);
     float s = g * (0.55 + 0.7 * r3);
     float a = r1 * 6.2832;
     mat2 rot = mat2(cos(a), sin(a), -sin(a), cos(a));
@@ -449,9 +451,11 @@ export function createProps(scene, shared, { textures, mobile, heightAt, mapAt, 
 
   // 次の惑星で使うモデルを先に読み込む（ワープ中に呼ぶ）
   async function prepare(p) {
-    if (!(await infoReady)) return null;
-    const names = [...new Set(p.flora.kinds.flatMap(k => MODEL_FLORA[k] ?? []).map(v => v.name))];
-    const rocks = ROCKS[p.typeKey] ?? [];
+    const info = await infoReady;
+    if (!info) return null;
+    // 素材のあるものだけ（ないものは手続きで作った形になる）
+    const names = [...new Set(p.flora.kinds.flatMap(k => MODEL_FLORA[k] ?? []).map(v => v.name))].filter(n => info.trees[n]);
+    const rocks = (ROCKS[p.typeKey] ?? []).filter(n => info.rocks[n]);
     const [trees, rockModels] = await Promise.all([Promise.all(names.map(loadTree)), Promise.all(rocks.map(loadRock))]);
     return { trees: Object.fromEntries(names.map((n, i) => [n, trees[i]])), rocks: rockModels };
   }

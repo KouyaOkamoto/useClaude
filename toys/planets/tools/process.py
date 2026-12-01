@@ -4,45 +4,38 @@
 - 岩: モデルの写真テクスチャを 512 に縮め、平均の色を記録する
 """
 import json, pathlib, sys
-from PIL import Image, ImageFilter
+import numpy as np
+from PIL import Image
 
 work, out, grid = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), int(sys.argv[3])
 
 def bleed(img):
-    rgb = img.convert("RGB")
-    alpha = img.getchannel("A")
-    mask = alpha.point(lambda a: 255 if a > 8 else 0)
-    filled = rgb.copy()
-    cur_mask = mask
-    for r in (2, 4, 8, 16, 32):
-        # 色を持つ所だけをぼかして広げ、まだ空いている所に入れる
-        blurred = Image.composite(filled, Image.new("RGB", rgb.size), cur_mask).filter(ImageFilter.BoxBlur(r))
-        weight = cur_mask.filter(ImageFilter.BoxBlur(r))
-        px_b, px_w = blurred.load(), weight.load()
-        norm = Image.new("RGB", rgb.size)
-        pn = norm.load()
-        w, h = rgb.size
-        for y in range(h):
-            for x in range(w):
-                k = px_w[x, y]
-                if k:
-                    c = px_b[x, y]
-                    pn[x, y] = tuple(min(255, v * 255 // k) for v in c)
-        filled = Image.composite(filled, norm, cur_mask)
-        cur_mask = weight.point(lambda a: 255 if a > 0 else 0)
-    filled.putalpha(alpha)
-    return filled
+    """透明な所の色を、周りの色を広げて埋める（縮小したときに縁が黒くならないように）"""
+    a = np.asarray(img, dtype=np.float32)
+    rgb, alpha = a[..., :3], a[..., 3:] / 255.0
+    mask = (alpha > 0.03).astype(np.float32)
+    acc, w = rgb * mask, mask.copy()
+    out = rgb.copy()
+    filled = mask[..., 0] > 0
+    for r in (1, 2, 4, 8, 16, 32, 64):
+        # 縦横にずらして足すだけの、簡単なぼかし
+        acc2, w2 = acc.copy(), w.copy()
+        for dy, dx in ((r, 0), (-r, 0), (0, r), (0, -r)):
+            acc2 += np.roll(acc, (dy, dx), axis=(0, 1))
+            w2 += np.roll(w, (dy, dx), axis=(0, 1))
+        acc, w = acc2, w2
+        new = (~filled) & (w[..., 0] > 0)
+        out[new] = acc[new] / w[new]
+        filled |= new
+    res = np.concatenate([out, a[..., 3:]], axis=-1)
+    return Image.fromarray(np.clip(res, 0, 255).astype(np.uint8), "RGBA")
 
 trees = json.loads((work / "out/impostor/info.json").read_text())
 (out / "trees").mkdir(parents=True, exist_ok=True)
 for name, info in trees.items():
     a = Image.open(work / f"out/impostor/{name}_albedo.png")
     n = Image.open(work / f"out/impostor/{name}_normal.png")
-    # 小さく縮めた画像で埋めてから元の大きさへ（速さのため）
-    small = bleed(a.resize((a.width // 2, a.height // 2), Image.LANCZOS)).resize(a.size, Image.BILINEAR)
-    filled = Image.composite(a.convert("RGB"), small.convert("RGB"), a.getchannel("A").point(lambda v: 255 if v > 8 else 0))
-    filled.putalpha(a.getchannel("A"))
-    filled.save(out / f"trees/{name}.webp", quality=84, method=6)
+    bleed(a.convert("RGBA")).save(out / f"trees/{name}.webp", quality=84, method=6)
     nfill = Image.composite(n.convert("RGBA"), Image.new("RGBA", n.size, (128, 255, 128, 200)), a.getchannel("A").point(lambda v: 255 if v > 8 else 0))
     nfill.resize((n.width // 2, n.height // 2), Image.LANCZOS).save(out / f"trees/{name}_n.webp", quality=88, method=6)
     info["grid"] = grid

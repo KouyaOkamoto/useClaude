@@ -3,8 +3,11 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 const { names, cell, grid } = JSON.parse(await getArg());
+// 色は画像の値そのままで扱う（ゲーム側と同じ）
+THREE.ColorManagement.enabled = false;
 const size = cell * grid;
 const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 renderer.setSize(64, 64);
 const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
 const loader = new GLTFLoader();
@@ -58,6 +61,12 @@ for (const spec of names) {
   const meshes = [];
   root.traverse(o => { if (o.isMesh) meshes.push(o); });
   const orig = meshes.map(m => m.material);
+  for (const m of orig) {
+    if (m.map) {
+      m.map.colorSpace = THREE.NoColorSpace;
+      m.map.needsUpdate = true;
+    }
+  }
   const albedoMats = orig.map(m => new THREE.MeshBasicMaterial({ map: m.map, color: m.color, alphaTest: 0.5, side: THREE.DoubleSide }));
   const normalMats = orig.map(m => new THREE.ShaderMaterial({
     uniforms: { map: { value: m.map }, hasMap: { value: m.map ? 1 : 0 }, uC: { value: c }, uR: { value: R } },
@@ -85,6 +94,11 @@ for (const spec of names) {
   const out = {};
   for (const [pass, mats] of [["albedo", albedoMats], ["normal", normalMats]]) {
     meshes.forEach((m, i) => { m.material = mats[i]; });
+    // 全体を消してから、1方向ずつ自分のマスにだけ描く
+    // （three.js は setRenderTarget を呼んだときに rt.viewport を読むので、マスごとに呼び直す）
+    rt.viewport.set(0, 0, size, size);
+    rt.scissor.set(0, 0, size, size);
+    rt.scissorTest = false;
     renderer.setRenderTarget(rt);
     renderer.setClearColor(0x000000, 0);
     renderer.clear();
@@ -99,9 +113,11 @@ for (const spec of names) {
         cam.updateMatrixWorld();
         rt.viewport.set(i * cell, j * cell, cell, cell);
         rt.scissor.set(i * cell, j * cell, cell, cell);
+        renderer.setRenderTarget(rt);
         renderer.render(scene, cam);
       }
     }
+    rt.scissorTest = false;
     const px = new Uint8Array(size * size * 4);
     renderer.readRenderTargetPixels(rt, 0, 0, size, size, px);
     // 画像は上の行から並べる（読み出しは下の行から）

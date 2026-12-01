@@ -1,0 +1,66 @@
+{
+ "island_tree_02": {
+  "radius": 2.906,
+  "center": 1.703,
+  "height": 3.407,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ },
+ "quiver_tree_01": {
+  "radius": 1.41,
+  "center": 1.358,
+  "height": 2.715,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ },
+ "quiver_tree_02": {
+  "radius": 0.782,
+  "center": 0.734,
+  "height": 1.469,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ },
+ "searsia_lucida_0": {
+  "radius": 1.257,
+  "center": 1.169,
+  "height": 2.339,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ },
+ "searsia_lucida_1": {
+  "radius": 1.033,
+  "center": 0.997,
+  "height": 1.994,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ },
+ "othonna_cerarioides_0": {
+  "radius": 1.035,
+  "center": 0.985,
+  "height": 1.97,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ },
+ "fir_sapling_medium_0": {
+  "radius": 4.581,
+  "center": 4.413,
+  "height": 8.826,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ },
+ "fir_sapling_medium_1": {
+  "radius": 4.016,
+  "center": 3.898,
+  "height": 7.795,
+  "dx": 0,
+  "dz": 0,
+  "grid": 8
+ }
+}

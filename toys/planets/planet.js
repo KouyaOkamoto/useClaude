@@ -98,7 +98,7 @@ const TYPES = {
       snowLine: 2,
       layers: [L.sand, L.strata, L.dry],
       chroma: 0.35,
-      flora: { kinds: ["cactus", r.pick(["spire", "bush"])], density: r.range(0.15, 0.4), hue: r.range(70, 130) },
+      flora: { kinds: ["cactus", r.pick(["bush", "bush"])], density: r.range(0.15, 0.4), hue: r.range(70, 130) },
       grass: { density: r.range(0.1, 0.3), hue: r.range(40, 70) },
       clouds: r.range(0, 0.25),
       sights: { arch: true, ruins: r.chance(0.7), islands: false, crystals: false },
