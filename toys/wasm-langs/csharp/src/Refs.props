@@ -1,0 +1,11 @@
+<!-- ユーザーのコードをコンパイルするときに渡す参照アセンブリ（API の型と名前だけの dll）。
+     SDK に入っている targeting pack から取り出して、CsLab.dll にリソースとして埋め込む。 -->
+<Project>
+  <PropertyGroup>
+    <LabRefDir>$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Ref/$(BundledNETCoreAppPackageVersion)/ref/$(TargetFramework)</LabRefDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <LabRef Include="System.Runtime;System.Console;System.Collections;System.Collections.Concurrent;System.Linq;System.Linq.Expressions;System.Text.RegularExpressions;System.Runtime.Numerics;System.Threading;System.Threading.Tasks;System.Memory;System.ObjectModel;System.Text.Encoding.Extensions;System.Runtime.InteropServices;System.Runtime.Intrinsics;System.Diagnostics.Debug;System.Diagnostics.Tracing;System.Runtime.Extensions;System.IO;System.Text.Encoding;System.Globalization;System.Diagnostics.Process;System.ComponentModel;System.ComponentModel.Primitives" />
+    <EmbeddedResource Include="@(LabRef->'$(LabRefDir)/%(Identity).dll')" LogicalName="ref/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

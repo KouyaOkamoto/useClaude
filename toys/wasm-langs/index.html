@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>いろんな言語を Wasm で（ブラウザ内コンパイラ）</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <a class="back" href="../../">← 一覧</a>
+      <h1>いろんな言語を Wasm で</h1>
+    </header>
+
+    <main>
+      <section class="card intro">
+        <p>
+          C / C++ / Java / C# / Python のコードを、<strong>ブラウザの中だけで</strong>コンパイルして実行します（サーバーには何も送りません）。
+          どの言語も WebAssembly（Wasm）の上で動いていますが、<strong>「どこが Wasm なのか」は言語によって違います</strong>。
+          緑の枠が Wasm の部分です。
+        </p>
+        <div class="ways">
+          <div class="way">
+            <h3>① コードを Wasm にコンパイル</h3>
+            <p class="langs">C ・ C++</p>
+            <div class="flow mini"><span>ソース</span>→<span class="wasm">clang</span>→<span class="wasm">.wasm</span>→<span>ブラウザが実行</span></div>
+            <p>あなたのコードそのものが Wasm の機械語になる。コンパイラ（clang）自体も Wasm。</p>
+          </div>
+          <div class="way">
+            <h3>② ランタイムを Wasm に</h3>
+            <p class="langs">Java ・ C#</p>
+            <div class="flow mini"><span>ソース</span>→<span>javac / Roslyn</span>→<span>バイトコード / IL</span>→<span class="wasm">JVM / .NET</span></div>
+            <p>コードは各言語の中間コードのまま。それを動かす仮想マシンの方が Wasm でできている。</p>
+          </div>
+          <div class="way">
+            <h3>③ インタプリタを Wasm に</h3>
+            <p class="langs">Python</p>
+            <div class="flow mini"><span>ソース</span>→<span class="wasm">CPython</span>（バイトコードにして実行）</div>
+            <p>C で書かれた Python 本体（CPython）を Wasm にコンパイルしたものが、その場で解釈して動かす。</p>
+          </div>
+        </div>
+      </section>
+
+      <nav class="tabs" id="langTabs" aria-label="言語"></nav>
+
+      <section class="card how" id="how"></section>
+
+      <section class="workspace">
+        <div class="card editor">
+          <div class="toolbar">
+            <label>サンプル <select id="sample"></select></label>
+            <label id="optLabel"><span id="optName">最適化</span> <select id="opt"></select></label>
+          </div>
+          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="ソースコード"></textarea>
+          <label class="stdin-label" for="stdin">標準入力（プログラムが読む文字）</label>
+          <textarea id="stdin" class="stdin" spellcheck="false" aria-label="標準入力"></textarea>
+          <div class="actions">
+            <button id="run" title="Ctrl + Enter">▶ コンパイルして実行</button>
+            <button id="compile" class="ghost">コンパイルだけ</button>
+            <button id="stop" class="ghost danger" disabled>■ 停止</button>
+            <button id="reset" class="ghost">サンプルに戻す</button>
+          </div>
+          <p class="hint" id="hint"></p>
+        </div>
+
+        <div class="card result">
+          <div class="status">
+            <span id="status">言語を選んで「コンパイルして実行」を押してください。</span>
+            <progress id="progress" max="1" hidden></progress>
+          </div>
+          <div class="out-tabs" role="tablist">
+            <button data-out="run" class="on">実行結果</button>
+            <button data-out="compiler">コンパイラ</button>
+            <button data-out="ir" id="irTab">中間表現</button>
+            <button data-out="info">情報</button>
+          </div>
+          <pre id="out-run" class="out"></pre>
+          <pre id="out-compiler" class="out" hidden></pre>
+          <pre id="out-ir" class="out" hidden></pre>
+          <div id="out-info" class="out info" hidden></div>
+        </div>
+      </section>
+
+      <section class="card notes">
+        <h2>知っておくと良いこと</h2>
+        <ul>
+          <li>初回はコンパイラや実行環境をダウンロードします（C/C++ は約 100MB、C# は約 25MB、Python は約 10MB、Java は CheerpJ の本体と約 2.5MB）。2 回目からはブラウザのキャッシュから読むので速くなります。<strong>PC 向け</strong>です（スマホではメモリが足りないことがあります）。</li>
+          <li>C / C++ / C# / Python の実行は Web Worker（別スレッド）で動くので、無限ループは「停止」で止められます。Java（CheerpJ）は止められないので、そのときはページを再読み込みしてください。</li>
+          <li>C / C++ は WASI（Wasm 用の OS インターフェース）向けにコンパイルします。ファイル・標準入出力以外の OS 機能（スレッドやネットワークなど）は使えません。C++ の例外は無効（-fno-exceptions）です。</li>
+          <li>Java は CheerpJ の Java 8 の上で、OpenJDK 8 の javac を動かしています。var や record など Java 9 以降の書き方は使えません。</li>
+          <li>C# は .NET 10 のランタイムと Roslyn（C# のコンパイラ）。Console.ReadLine は「標準入力」欄から読みます。</li>
+          <li>入力したコードは、このブラウザの localStorage に言語ごとに保存されます。</li>
+        </ul>
+        <p class="credit">
+          使っているもの:
+          <a href="https://yowasp.org/" target="_blank" rel="noopener">YoWASP Clang</a>（LLVM）、
+          <a href="https://github.com/bjorn3/browser_wasi_shim" target="_blank" rel="noopener">browser_wasi_shim</a>、
+          <a href="https://cheerpj.com/" target="_blank" rel="noopener">CheerpJ</a> と OpenJDK 8 の javac / javap（GPLv2 + Classpath Exception）、
+          <a href="https://dotnet.microsoft.com/" target="_blank" rel="noopener">.NET</a> と
+          <a href="https://github.com/dotnet/roslyn" target="_blank" rel="noopener">Roslyn</a>（MIT）、
+          <a href="https://pyodide.org/" target="_blank" rel="noopener">Pyodide</a>。
+        </p>
+      </section>
+    </main>
+
+    <!-- CheerpJ（Java）の System.out はこの要素に書かれる。main.js が出力欄へ写す -->
+    <pre id="console" hidden></pre>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
