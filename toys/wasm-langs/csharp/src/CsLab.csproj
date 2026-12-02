@@ -20,6 +20,7 @@
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
     <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <Import Project="Refs.props" />
   <ItemGroup>
