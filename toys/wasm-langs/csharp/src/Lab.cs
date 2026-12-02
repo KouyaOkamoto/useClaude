@@ -83,7 +83,8 @@ public static class Lab
     {
         if (lastImage == null) { write("先にコンパイルしてください\n"); return; }
         var outWriter = new CallbackWriter(write);
-        var oldOut = Console.Out; var oldErr = Console.Error; var oldIn = Console.In;
+        // Console.In の読み出しはブラウザ版 .NET では使えない（PlatformNotSupported）。SetIn だけ使う
+        var oldOut = Console.Out; var oldErr = Console.Error;
         Console.SetOut(outWriter); Console.SetError(outWriter); Console.SetIn(new StringReader(stdin));
         try
         {
@@ -107,7 +108,7 @@ public static class Lab
         }
         finally
         {
-            Console.SetOut(oldOut); Console.SetError(oldErr); Console.SetIn(oldIn);
+            Console.SetOut(oldOut); Console.SetError(oldErr); Console.SetIn(TextReader.Null);
         }
     }
 

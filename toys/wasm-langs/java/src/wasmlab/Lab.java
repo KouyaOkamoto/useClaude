@@ -40,6 +40,17 @@ public class Lab {
         return (rc == 0 ? "OK " : "FAIL ") + (System.currentTimeMillis() - t) + "\n" + sw;
     }
 
+    /** 前回のビルド結果を消す（/files/ はブラウザに残り続けるため） */
+    public static void clean(String dir) {
+        delete(new File(dir));
+    }
+
+    private static void delete(File f) {
+        File[] children = f.listFiles();
+        if (children != null) for (File c : children) delete(c);
+        f.delete();
+    }
+
     /** できた .class の一覧（パッケージなしのクラス名、内部クラスを含む） */
     public static String classes(String outDir) {
         List<String> names = new ArrayList<String>();

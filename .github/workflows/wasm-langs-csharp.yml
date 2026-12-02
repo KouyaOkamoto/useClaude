@@ -49,7 +49,7 @@ jobs:
           {
             echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "commit: $GITHUB_SHA"
-            dotnet --version | sed 's/^/sdk: /'
+            (cd toys/wasm-langs/csharp/src && dotnet --version) | sed "s/^/sdk: /"
           } > "$OUT/../build-info.txt"
           rm -f toys/wasm-langs/csharp/build-log.txt
 

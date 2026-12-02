@@ -19,6 +19,8 @@
     <!-- フレームワークだけ削る（Roslyn は削らない）。ユーザーのコードが使う主な dll は丸ごと残す -->
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
+    <!-- 例外のメッセージ（Index was outside the bounds of the array. など）を残す -->
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
     <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
