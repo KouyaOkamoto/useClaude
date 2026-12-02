@@ -1,6 +1,7 @@
 // Python（Pyodide = CPython を Wasm にしたもの）を動かす Web Worker。
 // 受け取るもの: { id, type: 'init' | 'compile' | 'run', source, stdin }
 import { CDN } from '../cdn.js';
+import { makeOutput } from './output.js';
 
 const { loadPyodide } = await import(CDN.pyodide);
 const t0 = performance.now();
@@ -43,9 +44,10 @@ def _lab_run(src):
         sys.stderr.flush()
 `);
 
+const output = makeOutput();
 const writer = (type) => {
   const dec = new TextDecoder();
-  return { isatty: true, write: (b) => { postMessage({ type, text: dec.decode(b, { stream: true }) }); return b.length; } };
+  return { isatty: true, write: (b) => { output.write(type, dec.decode(b, { stream: true })); return b.length; } };
 };
 py.setStdout(writer('out'));
 py.setStderr(writer('err'));
@@ -63,8 +65,10 @@ onmessage = ({ data }) => {
       const lines = data.stdin.split('\n');
       if (lines.at(-1) === '') lines.pop();
       py.setStdin({ stdin: () => (lines.length ? lines.shift() : null) });
+      output.reset();
       const t = performance.now();
       const code = py.globals.get('_lab_run')(data.source);
+      output.flush();
       postMessage({ id, type: 'exit', code, ms: performance.now() - t });
     }
   } catch (e) {

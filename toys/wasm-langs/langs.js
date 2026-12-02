@@ -5,6 +5,7 @@
 //   stop()                      … 止められるなら止めて true
 import { CDN } from './cdn.js';
 
+const LIMIT_MSG = '\n…出力が多すぎるので止めました\n';
 const workerUrl = (name) => new URL(`./workers/${name}`, import.meta.url);
 const kb = (n) => (n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : (n / 1024).toFixed(1) + ' KB');
 
@@ -84,6 +85,7 @@ class ClangRunner {
       this.finish = resolve;
       worker.onmessage = ({ data }) => {
         if (data.type === 'out' || data.type === 'err') ui.out(data.text, data.type);
+        else if (data.type === 'limit') { ui.out(LIMIT_MSG, 'sys'); this.stop(); }
         else if (data.type === 'exit') { this.cleanup(); resolve({ code: data.code, ms: data.ms }); }
         else if (data.type === 'trap') {
           ui.out(`\n実行時エラー（Wasm のトラップ）: ${data.message}\n`, 'err');
@@ -110,10 +112,11 @@ function tidyAsm(text) {
   for (const line of text.split('\n')) {
     if (/^\s*\.section\s+\.custom_section/.test(line)) break; // ここから先はメタデータ
     if (/^\s*\.(file|ident|size|type|hidden|globl|p2align|no_dead_strip)\b/.test(line)) continue;
+    if (/^\s*\.section\s+\.text\./.test(line)) continue;
     if (/^\s*#\s*-- End function/.test(line)) continue;
     out.push(line);
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '') + '\n';
 }
 
 // .wasm の中身（外から借りる関数 = import、外に見せる関数 = export、各セクションの大きさ）
@@ -181,6 +184,7 @@ class PythonRunner {
       const w = this.worker;
       const onMsg = ({ data }) => {
         if (data.type === 'out' || data.type === 'err') ui.out(data.text, data.type);
+        else if (data.type === 'limit') { ui.out(LIMIT_MSG, 'sys'); this.stop(); }
         else if (data.type === 'exit') { w.removeEventListener('message', onMsg); resolve({ code: data.code, ms: data.ms }); }
         else if (data.type === 'error') { w.removeEventListener('message', onMsg); reject(new Error(data.message)); }
       };
@@ -240,6 +244,7 @@ class CSharpRunner {
       const w = this.worker;
       const onMsg = ({ data }) => {
         if (data.type === 'out') ui.out(data.text, 'out');
+        else if (data.type === 'limit') { ui.out(LIMIT_MSG, 'sys'); this.stop(); }
         else if (data.type === 'exit') { w.removeEventListener('message', onMsg); resolve({ code: data.code, ms: data.ms }); }
         else if (data.type === 'error') { w.removeEventListener('message', onMsg); reject(new Error(data.message)); }
       };
@@ -312,10 +317,9 @@ class JavaRunner {
     const log = text.slice(text.indexOf('\n') + 1);
     if (!ok) return { ok, log, ms };
     const classes = String(await this.lab.classes(outDir)).trim().split('\n').filter(Boolean).map((l) => l.split(' '));
-    const verbose = opt === 'verbose';
     const ir = (async () => {
       let all = '';
-      for (const [cls] of classes) all += String(await this.lab.javap(outDir, cls, verbose)) + '\n';
+      for (const [cls] of classes) all += String(await this.lab.javap(outDir, cls, opt === 'verbose' ? 'verbose' : 'c')) + '\n';
       return all;
     })();
     return {

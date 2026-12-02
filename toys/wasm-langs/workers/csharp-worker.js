@@ -1,7 +1,10 @@
 // C#（.NET ランタイムを Wasm にしたもの + Roslyn）を動かす Web Worker。
 // _framework/ は GitHub Actions がビルドしてコミットする（README）。
 // 受け取るもの: { id, type: 'init' | 'compile' | 'disasm' | 'run', source, optimize, stdin }
+import { makeOutput } from './output.js';
+
 const t0 = performance.now();
+const output = makeOutput();
 let lab;
 try {
   const { dotnet } = await import('../csharp/_framework/dotnet.js');
@@ -9,7 +12,7 @@ try {
     .withConfig({ loadAllSatelliteResources: true }) // コンパイラの日本語メッセージ
     .create();
   rt.setModuleImports('cslab', {
-    output: (text) => postMessage({ type: 'out', text }),
+    output: (text) => output.write('out', text),
   });
   await rt.runMain();
   const exports = await rt.getAssemblyExports('CsLab.dll');
@@ -33,8 +36,10 @@ onmessage = ({ data }) => {
     } else if (data.type === 'disasm') {
       postMessage({ id, type: 'disasm', text: lab.Disassemble() });
     } else if (data.type === 'run') {
+      output.reset();
       const t = performance.now();
       const code = lab.Run(data.stdin);
+      output.flush();
       postMessage({ id, type: 'exit', code, ms: performance.now() - t });
     }
   } catch (e) {

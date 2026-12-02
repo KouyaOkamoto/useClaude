@@ -75,7 +75,7 @@ const store = {
 let lang = location.hash.slice(1) in LANGS ? location.hash.slice(1) : store.get('lang') in LANGS ? store.get('lang') : 'c';
 let busy = false;
 let outLength = 0;
-const OUT_LIMIT = 300_000;
+const OUT_LIMIT = 400_000; // Worker 側の上限（30 万文字）より少し大きく。Java（CheerpJ）用の安全策
 
 // ---------------------------------------------------------------------------
 // 表示
@@ -229,7 +229,7 @@ async function go(andRun) {
   selectOut('run');
   const ui = {
     status: (t, p) => setStatus(t, '', p ?? null),
-    out: (t, kind) => append(t, kind === 'err' ? 'err' : ''),
+    out: (t, kind) => append(t, kind === 'err' || kind === 'sys' ? kind : ''),
   };
   try {
     const t0 = performance.now();

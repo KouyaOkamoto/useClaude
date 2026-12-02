@@ -71,8 +71,9 @@ public class Lab {
         }
     }
 
-    /** javap -c -p（バイトコードの逆アセンブル） */
-    public static String javap(String outDir, String className, boolean verbose) {
+    /** javap -c -p（バイトコードの逆アセンブル）。mode が "verbose" なら -v（定数プールも） */
+    public static String javap(String outDir, String className, String mode) {
+        boolean verbose = "verbose".equals(mode);
         Locale.setDefault(Locale.JAPAN);
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
@@ -166,7 +167,7 @@ public class Lab {
         String out = args.length > 2 ? args[2] : "/tmp/wasmlab-out";
         System.out.println(compile(args[0], out));
         System.out.println(classes(out));
-        System.out.println(javap(out, args[1], false));
+        System.out.println(javap(out, args[1], "c"));
         System.out.println("=> " + run(out, args[1], "Taro\n3 4\n"));
         System.out.println("=> " + run(out, args[1], "Hanako\n10 20\n"));
     }
