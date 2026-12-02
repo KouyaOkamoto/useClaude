@@ -14,7 +14,7 @@ public static partial class Interop
     [JSExport] public static string Compile(string source, bool optimize) => Lab.Compile(source, optimize);
     [JSExport] public static int ImageSize() => Lab.ImageSize;
     [JSExport] public static string Disassemble() => Lab.Disassemble();
-    [JSExport] public static void Run(string stdin) => Lab.Run(stdin, Output);
+    [JSExport] public static int Run(string stdin) => Lab.Run(stdin, Output);
 
     public static void Main()
     {

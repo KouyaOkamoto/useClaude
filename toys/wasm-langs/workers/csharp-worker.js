@@ -34,8 +34,8 @@ onmessage = ({ data }) => {
       postMessage({ id, type: 'disasm', text: lab.Disassemble() });
     } else if (data.type === 'run') {
       const t = performance.now();
-      lab.Run(data.stdin);
-      postMessage({ id, type: 'exit', code: 0, ms: performance.now() - t });
+      const code = lab.Run(data.stdin);
+      postMessage({ id, type: 'exit', code, ms: performance.now() - t });
     }
   } catch (e) {
     postMessage({ id, type: 'error', message: String(e?.message || e) });

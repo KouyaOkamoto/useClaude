@@ -79,9 +79,10 @@ public static class Lab
     public static string Disassemble() => lastImage == null ? "" : IlDump.Dump(lastImage);
 
     // 実行。出力は write に少しずつ渡す（ブラウザでは JS へ送る）
-    public static void Run(string stdin, Action<string> write)
+    // 戻り値は終了コード（Main が int を返せばその値、未処理の例外なら 1）
+    public static int Run(string stdin, Action<string> write)
     {
-        if (lastImage == null) { write("先にコンパイルしてください\n"); return; }
+        if (lastImage == null) { write("先にコンパイルしてください\n"); return 1; }
         var outWriter = new CallbackWriter(write);
         // Console.In の読み出しはブラウザ版 .NET では使えない（PlatformNotSupported）。SetIn だけ使う
         var oldOut = Console.Out; var oldErr = Console.Error;
@@ -94,22 +95,32 @@ public static class Lab
             var args = entry.GetParameters().Length == 0 ? null : new object[] { Array.Empty<string>() };
             var ret = entry.Invoke(null, args);
             outWriter.Flush();
-            if (ret is int code) write($"\n[終了コード {code}]\n");
+            return ret is int code ? code : 0;
         }
         catch (TargetInvocationException e) when (e.InnerException != null)
         {
             outWriter.Flush();
-            write("\nハンドルされていない例外: " + e.InnerException + "\n");
+            write("ハンドルされていない例外: " + TrimTrace(e.InnerException.ToString()) + "\n");
+            return 1;
         }
         catch (Exception e)
         {
             outWriter.Flush();
-            write("\n実行できませんでした: " + e + "\n");
+            write("実行できませんでした: " + e + "\n");
+            return 1;
         }
         finally
         {
             Console.SetOut(oldOut); Console.SetError(oldErr); Console.SetIn(TextReader.Null);
         }
+    }
+
+    // スタックトレースから、呼び出しの仕組み（リフレクション）の行を除く
+    static string TrimTrace(string text)
+    {
+        var lines = text.Split('\n');
+        var kept = lines.TakeWhile(l => !l.TrimStart().StartsWith("at System.Reflection.") && !l.TrimStart().StartsWith("at CsLab."));
+        return string.Join('\n', kept).TrimEnd();
     }
 
     // 改行ごと（または一定量ごと）に write を呼ぶ TextWriter
