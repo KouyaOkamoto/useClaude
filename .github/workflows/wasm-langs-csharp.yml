@@ -1,0 +1,74 @@
+# wasm-langs（多言語 Wasm 学習）の C# 環境をビルドする。
+# toys/wasm-langs/csharp/src/ を .NET の browser-wasm 向けに publish し、_framework/ を作る。
+#   - main 以外のブランチへの push: ビルドして、_framework/ をそのブランチにコミットする
+#     （失敗したときは build-log.txt をコミットする。ログを Actions の画面にログインせず見られるように）
+#   - main への push・手動実行: ビルドが通るかだけ確かめる（main へ直接は push しない）
+# GitHub Pages の公開方法は変えない（このワークフローは Pages に触らない）
+name: wasm-langs C#
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - toys/wasm-langs/csharp/src/**
+      - .github/workflows/wasm-langs-csharp.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wasm-langs-csharp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OUT: toys/wasm-langs/csharp/_framework
+      COMMIT: ${{ github.event_name == 'push' && github.ref_name != 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: publish
+        run: |
+          set -o pipefail
+          cd toys/wasm-langs/csharp/src
+          dotnet publish -c Release -o ../../../../publish-out 2>&1 | tee ../../../../build-log.txt
+
+      - name: copy _framework
+        run: |
+          rm -rf "$OUT"
+          cp -r publish-out/wwwroot/_framework "$OUT"
+          ls -la "$OUT"
+          du -sh "$OUT"
+          {
+            echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "commit: $GITHUB_SHA"
+            dotnet --version | sed 's/^/sdk: /'
+          } > "$OUT/../build-info.txt"
+          rm -f toys/wasm-langs/csharp/build-log.txt
+
+      - name: commit
+        if: env.COMMIT == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "$OUT" toys/wasm-langs/csharp/build-info.txt toys/wasm-langs/csharp/build-log.txt
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "wasm-langs: C# の _framework を再ビルド"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: commit build log on failure
+        if: failure() && env.COMMIT == 'true'
+        run: |
+          cp build-log.txt toys/wasm-langs/csharp/build-log.txt || echo "no log" > toys/wasm-langs/csharp/build-log.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add toys/wasm-langs/csharp/build-log.txt
+          git commit -m "wasm-langs: C# のビルドに失敗（build-log.txt）"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

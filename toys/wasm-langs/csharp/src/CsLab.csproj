@@ -1,0 +1,31 @@
+<!-- ブラウザ内 C# 環境。GitHub Actions（.github/workflows/wasm-langs-csharp.yml）で publish して、
+     出力の _framework/ を toys/wasm-langs/csharp/_framework/ にコミットする。 -->
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>CsLab</AssemblyName>
+    <RootNamespace>CsLab</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- 文化圏データ（ICU）は持たない。ja の名前だけ使えるようにして、コンパイラのメッセージを日本語にする -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
+    <SatelliteResourceLanguages>ja</SatelliteResourceLanguages>
+    <!-- GitHub Pages に置くだけで動くように: ファイル名にハッシュを付けない・事前圧縮しない -->
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+    <CompressionEnabled>false</CompressionEnabled>
+    <!-- フレームワークだけ削る（Roslyn は削らない）。ユーザーのコードが使う主な dll は丸ごと残す -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+  </PropertyGroup>
+  <Import Project="Refs.props" />
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <TrimmerRootAssembly Include="System.Private.CoreLib;System.Runtime;System.Console;System.Collections;System.Collections.Concurrent;System.Linq;System.Linq.Expressions;System.Text.RegularExpressions;System.Runtime.Numerics;System.Memory;System.ObjectModel" />
+  </ItemGroup>
+</Project>
