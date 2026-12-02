@@ -119,7 +119,8 @@ public static class Lab
     static string TrimTrace(string text)
     {
         var lines = text.Split('\n');
-        var kept = lines.TakeWhile(l => !l.TrimStart().StartsWith("at System.Reflection.") && !l.TrimStart().StartsWith("at CsLab."));
+        string[] hidden = ["at System.Reflection.", "at System.RuntimeMethodHandle.", "at CsLab."];
+        var kept = lines.TakeWhile(l => !hidden.Any(h => l.TrimStart().StartsWith(h)));
         return string.Join('\n', kept).TrimEnd();
     }
 
