@@ -1,0 +1,682 @@
+{
+  "level": 1,
+  "title": "素手で書く",
+  "summary": "配列・文字列・ループ・条件分岐。補完なしで指が覚えているかを確かめる。",
+  "problems": [
+    {
+      "id": "n1-01",
+      "level": 1,
+      "type": "implement",
+      "title": "配列の合計・最大・平均",
+      "statement": [
+        "`int` の配列を受け取る3つのメソッドを実装してください。",
+        "",
+        "- `sum(nums)` … 合計を返す。空の配列なら `0`",
+        "- `max(nums)` … 最大値を返す。空の配列なら `IllegalArgumentException` を投げる",
+        "- `average(nums)` … 平均を `double` で返す。空の配列なら `0.0`",
+        "",
+        "ライブラリ（`Arrays.stream` など）は使わず、ループで書いてみましょう。"
+      ],
+      "starter": [
+        "public class Solution {",
+        "",
+        "    static int sum(int[] nums) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static int max(int[] nums) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static double average(int[] nums) {",
+        "        // ここに書く",
+        "        return 0.0;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "sum: 1,2,3",
+          "expr": "Solution.sum(new int[]{1, 2, 3})",
+          "expected": "6"
+        },
+        {
+          "name": "sum: 空の配列",
+          "expr": "Solution.sum(new int[]{})",
+          "expected": "0"
+        },
+        {
+          "name": "sum: 負の数を含む",
+          "expr": "Solution.sum(new int[]{-5, 5, -2})",
+          "expected": "-2"
+        },
+        {
+          "name": "max: 3,9,2",
+          "expr": "Solution.max(new int[]{3, 9, 2})",
+          "expected": "9"
+        },
+        {
+          "name": "max: すべて負",
+          "expr": "Solution.max(new int[]{-3, -1, -7})",
+          "expected": "-1"
+        },
+        {
+          "name": "max: 空の配列は例外",
+          "expr": "Solution.max(new int[]{})",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "average: 1,2",
+          "expr": "Solution.average(new int[]{1, 2})",
+          "expected": "1.5"
+        },
+        {
+          "name": "average: 割り切れない",
+          "expr": "Solution.average(new int[]{1, 2, 2})",
+          "expected": "1.6666666666666667"
+        },
+        {
+          "name": "average: 空の配列",
+          "expr": "Solution.average(new int[]{})",
+          "expected": "0.0"
+        }
+      ],
+      "hints": [
+        "拡張 for 文 `for (int n : nums)` を使うと添字を書かずに回せます。",
+        "最大値の初期値を `0` にすると、すべて負の配列で失敗します。`nums[0]` から始めましょう。",
+        "`int` どうしの割り算は小数点以下が切り捨てられます。どちらかを `double` にしてから割ります。",
+        "例外は `throw new IllegalArgumentException(\"空です\");` のように投げます。"
+      ],
+      "solution": [
+        "public class Solution {",
+        "",
+        "    static int sum(int[] nums) {",
+        "        int total = 0;",
+        "        for (int n : nums) {",
+        "            total += n;",
+        "        }",
+        "        return total;",
+        "    }",
+        "",
+        "    static int max(int[] nums) {",
+        "        if (nums.length == 0) {",
+        "            throw new IllegalArgumentException(\"空の配列です\");",
+        "        }",
+        "        int max = nums[0];",
+        "        for (int n : nums) {",
+        "            if (n > max) {",
+        "                max = n;",
+        "            }",
+        "        }",
+        "        return max;",
+        "    }",
+        "",
+        "    static double average(int[] nums) {",
+        "        if (nums.length == 0) {",
+        "            return 0.0;",
+        "        }",
+        "        return (double) sum(nums) / nums.length;",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n1-02",
+      "level": 1,
+      "type": "implement",
+      "title": "FizzBuzz",
+      "statement": [
+        "定番の FizzBuzz です。2つのメソッドを実装してください。",
+        "",
+        "- `fizzBuzz(n)` … `n` が 3 と 5 の両方の倍数なら `\"FizzBuzz\"`、3 の倍数なら `\"Fizz\"`、5 の倍数なら `\"Buzz\"`、それ以外は数字の文字列を返す",
+        "- `printAll(n)` … 1 から `n` までの `fizzBuzz` の結果を、1行に1つずつ `System.out.println` で出力する",
+        "",
+        "`printAll(5)` の出力:",
+        "",
+        "```",
+        "1",
+        "2",
+        "Fizz",
+        "4",
+        "Buzz",
+        "```"
+      ],
+      "starter": [
+        "public class Solution {",
+        "",
+        "    static String fizzBuzz(int n) {",
+        "        // ここに書く",
+        "        return \"\";",
+        "    }",
+        "",
+        "    static void printAll(int n) {",
+        "        // ここに書く",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "fizzBuzz(1)",
+          "expr": "Solution.fizzBuzz(1)",
+          "expected": "\"1\""
+        },
+        {
+          "name": "fizzBuzz(3)",
+          "expr": "Solution.fizzBuzz(3)",
+          "expected": "\"Fizz\""
+        },
+        {
+          "name": "fizzBuzz(5)",
+          "expr": "Solution.fizzBuzz(5)",
+          "expected": "\"Buzz\""
+        },
+        {
+          "name": "fizzBuzz(15)",
+          "expr": "Solution.fizzBuzz(15)",
+          "expected": "\"FizzBuzz\""
+        },
+        {
+          "name": "fizzBuzz(30)",
+          "expr": "Solution.fizzBuzz(30)",
+          "expected": "\"FizzBuzz\""
+        },
+        {
+          "name": "fizzBuzz(7)",
+          "expr": "Solution.fizzBuzz(7)",
+          "expected": "\"7\""
+        },
+        {
+          "name": "printAll(5) の出力",
+          "run": "Solution.printAll(5);",
+          "expected": [
+            "1",
+            "2",
+            "Fizz",
+            "4",
+            "Buzz"
+          ]
+        },
+        {
+          "name": "printAll(15) の最後まで",
+          "run": "Solution.printAll(15);",
+          "expected": [
+            "1",
+            "2",
+            "Fizz",
+            "4",
+            "Buzz",
+            "Fizz",
+            "7",
+            "8",
+            "Fizz",
+            "Buzz",
+            "11",
+            "Fizz",
+            "13",
+            "14",
+            "FizzBuzz"
+          ]
+        }
+      ],
+      "hints": [
+        "条件を調べる順番が大事です。15 の倍数（3 と 5 の両方）を最初に調べます。",
+        "数字を文字列にするには `String.valueOf(n)` か `\"\" + n` を使います。",
+        "`printAll` は `fizzBuzz` を呼び出せば、判定を2回書かずに済みます。"
+      ],
+      "solution": [
+        "public class Solution {",
+        "",
+        "    static String fizzBuzz(int n) {",
+        "        if (n % 15 == 0) {",
+        "            return \"FizzBuzz\";",
+        "        } else if (n % 3 == 0) {",
+        "            return \"Fizz\";",
+        "        } else if (n % 5 == 0) {",
+        "            return \"Buzz\";",
+        "        }",
+        "        return String.valueOf(n);",
+        "    }",
+        "",
+        "    static void printAll(int n) {",
+        "        for (int i = 1; i <= n; i++) {",
+        "            System.out.println(fizzBuzz(i));",
+        "        }",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n1-03",
+      "level": 1,
+      "type": "implement",
+      "title": "文字列をひっくり返す",
+      "statement": [
+        "文字列を扱う3つのメソッドを実装してください。",
+        "",
+        "- `reverse(s)` … 文字列を逆順にして返す（`StringBuilder` の `reverse()` は**使わない**）",
+        "- `isPalindrome(s)` … 前から読んでも後ろから読んでも同じなら `true`。大文字と小文字は区別しない",
+        "- `countChar(s, c)` … 文字 `c` が `s` に何回出てくるかを返す",
+        "",
+        "`charAt(i)` と `length()` を使って、1文字ずつ見ていきましょう。"
+      ],
+      "starter": [
+        "public class Solution {",
+        "",
+        "    static String reverse(String s) {",
+        "        // ここに書く",
+        "        return s;",
+        "    }",
+        "",
+        "    static boolean isPalindrome(String s) {",
+        "        // ここに書く",
+        "        return false;",
+        "    }",
+        "",
+        "    static int countChar(String s, char c) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "reverse(\"abc\")",
+          "expr": "Solution.reverse(\"abc\")",
+          "expected": "\"cba\""
+        },
+        {
+          "name": "reverse(\"\")",
+          "expr": "Solution.reverse(\"\")",
+          "expected": "\"\""
+        },
+        {
+          "name": "reverse(\"あいう\")",
+          "expr": "Solution.reverse(\"あいう\")",
+          "expected": "\"ういあ\""
+        },
+        {
+          "name": "isPalindrome(\"level\")",
+          "expr": "Solution.isPalindrome(\"level\")",
+          "expected": "true"
+        },
+        {
+          "name": "isPalindrome(\"Level\")",
+          "expr": "Solution.isPalindrome(\"Level\")",
+          "expected": "true"
+        },
+        {
+          "name": "isPalindrome(\"java\")",
+          "expr": "Solution.isPalindrome(\"java\")",
+          "expected": "false"
+        },
+        {
+          "name": "isPalindrome(\"\")",
+          "expr": "Solution.isPalindrome(\"\")",
+          "expected": "true"
+        },
+        {
+          "name": "countChar(\"banana\", 'a')",
+          "expr": "Solution.countChar(\"banana\", 'a')",
+          "expected": "3"
+        },
+        {
+          "name": "countChar(\"banana\", 'z')",
+          "expr": "Solution.countChar(\"banana\", 'z')",
+          "expected": "0"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\.reverse\\s*\\(",
+          "max": 0,
+          "message": "StringBuilder の reverse() を使わない"
+        }
+      ],
+      "hints": [
+        "後ろから前へ回すループは `for (int i = s.length() - 1; i >= 0; i--)` です。",
+        "文字列を少しずつ組み立てるときは `StringBuilder` の `append` が速いです。",
+        "大文字小文字をそろえるには `toLowerCase()` を使います。",
+        "`char` どうしは `==` で比べられます（`String` は `equals`）。"
+      ],
+      "solution": [
+        "public class Solution {",
+        "",
+        "    static String reverse(String s) {",
+        "        StringBuilder sb = new StringBuilder();",
+        "        for (int i = s.length() - 1; i >= 0; i--) {",
+        "            sb.append(s.charAt(i));",
+        "        }",
+        "        return sb.toString();",
+        "    }",
+        "",
+        "    static boolean isPalindrome(String s) {",
+        "        String lower = s.toLowerCase();",
+        "        int left = 0;",
+        "        int right = lower.length() - 1;",
+        "        while (left < right) {",
+        "            if (lower.charAt(left) != lower.charAt(right)) {",
+        "                return false;",
+        "            }",
+        "            left++;",
+        "            right--;",
+        "        }",
+        "        return true;",
+        "    }",
+        "",
+        "    static int countChar(String s, char c) {",
+        "        int count = 0;",
+        "        for (int i = 0; i < s.length(); i++) {",
+        "            if (s.charAt(i) == c) {",
+        "                count++;",
+        "            }",
+        "        }",
+        "        return count;",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n1-04",
+      "level": 1,
+      "type": "predict",
+      "title": "ループと演算子の落とし穴",
+      "statement": [
+        "次のコードを実行すると、何が出力されるでしょうか。**実行せずに**読んで、出力をそのまま答えてください（1行に1つ）。",
+        "",
+        "`continue` と `break` の違い、整数の割り算、文字列の連結の順番、`i++` と `++i` に気をつけましょう。"
+      ],
+      "starter": [
+        "public class Main {",
+        "    public static void main(String[] args) {",
+        "        int[] a = {3, 1, 4, 1, 5, 9};",
+        "        int total = 0;",
+        "        for (int i = 0; i < a.length; i++) {",
+        "            if (a[i] == 1) continue;",
+        "            if (a[i] == 5) break;",
+        "            total += a[i];",
+        "        }",
+        "        System.out.println(total);",
+        "        System.out.println(7 / 2);",
+        "        System.out.println(7 / 2.0);",
+        "        System.out.println(1 + 2 + \"3\");",
+        "        System.out.println(\"1\" + 2 + 3);",
+        "        int i = 5;",
+        "        int j = i++ + ++i;",
+        "        System.out.println(i + \" \" + j);",
+        "        String s = \"hello\";",
+        "        s.toUpperCase();",
+        "        System.out.println(s);",
+        "        System.out.println('a' + 1);",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "7",
+        "3",
+        "3.5",
+        "33",
+        "123",
+        "7 12",
+        "hello",
+        "98"
+      ],
+      "hints": [
+        "1 が出てきたら何もせず次へ、5 が出てきたらループ自体が終わります。",
+        "`+` は左から順に評価されます。最初の2つが両方数値なら、まず足し算です。",
+        "`String` のメソッドは元の文字列を書き換えません。"
+      ],
+      "explanation": [
+        "- `continue` は残りを飛ばして次の周へ、`break` はループを抜けます。3 と 4 だけが足されて `7`",
+        "- `int` どうしの割り算は切り捨てで `3`。片方が `double` なら `3.5`",
+        "- `+` は左から順に計算します。`1 + 2` が先に `3` になってから `\"3\"` とつながるので `33`。文字列が先なら `\"12\"` → `\"123\"`",
+        "- `i++` は「使ってから増やす」（5 を使って i は 6）、`++i` は「増やしてから使う」（i は 7 になって 7 を使う）。`j = 5 + 7 = 12`",
+        "- `String` は変更できません。`toUpperCase()` は新しい文字列を返すだけなので、`s` は `hello` のまま",
+        "- `char` と `int` を足すと `int` になります。`'a'` は 97 なので `98`"
+      ]
+    },
+    {
+      "id": "n1-05",
+      "level": 1,
+      "type": "bugfix",
+      "title": "バグだらけの集計",
+      "statement": [
+        "同僚が書いた3つのメソッドが、ときどき間違った答えを返したり、例外で落ちたりします。テストが通るように直してください。",
+        "",
+        "- `max(nums)` … 最大値を返す（空でない配列が渡される）",
+        "- `countAboveAverage(nums)` … 平均より大きい要素の個数を返す（空でない配列が渡される）",
+        "- `same(a, b)` … 2つの文字列の中身が等しければ `true`。`null` は `null` とだけ等しい",
+        "",
+        "まずは「判定」を押して、どのテストが落ちるかを見てみましょう。"
+      ],
+      "starter": [
+        "public class Solution {",
+        "",
+        "    static int max(int[] nums) {",
+        "        int max = 0;",
+        "        for (int i = 0; i <= nums.length; i++) {",
+        "            if (nums[i] > max) {",
+        "                max = nums[i];",
+        "            }",
+        "        }",
+        "        return max;",
+        "    }",
+        "",
+        "    static int countAboveAverage(int[] nums) {",
+        "        int sum = 0;",
+        "        for (int n : nums) {",
+        "            sum += n;",
+        "        }",
+        "        int avg = sum / nums.length;",
+        "        int count = 0;",
+        "        for (int n : nums) {",
+        "            if (n > avg) {",
+        "                count++;",
+        "            }",
+        "        }",
+        "        return count;",
+        "    }",
+        "",
+        "    static boolean same(String a, String b) {",
+        "        return a == b;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "max: 3,9,2",
+          "expr": "Solution.max(new int[]{3, 9, 2})",
+          "expected": "9"
+        },
+        {
+          "name": "max: すべて負",
+          "expr": "Solution.max(new int[]{-5, -2, -9})",
+          "expected": "-2"
+        },
+        {
+          "name": "max: 1要素",
+          "expr": "Solution.max(new int[]{7})",
+          "expected": "7"
+        },
+        {
+          "name": "countAboveAverage: 1,2,3,4",
+          "expr": "Solution.countAboveAverage(new int[]{1, 2, 3, 4})",
+          "expected": "2"
+        },
+        {
+          "name": "countAboveAverage: -1,-2",
+          "expr": "Solution.countAboveAverage(new int[]{-1, -2})",
+          "expected": "1"
+        },
+        {
+          "name": "countAboveAverage: 全部同じ",
+          "expr": "Solution.countAboveAverage(new int[]{5, 5, 5})",
+          "expected": "0"
+        },
+        {
+          "name": "same: 別々に作った同じ文字列",
+          "expr": "Solution.same(new String(\"java\"), \"java\")",
+          "expected": "true"
+        },
+        {
+          "name": "same: 違う文字列",
+          "expr": "Solution.same(\"java\", \"Java\")",
+          "expected": "false"
+        },
+        {
+          "name": "same: null と null",
+          "expr": "Solution.same(null, null)",
+          "expected": "true"
+        },
+        {
+          "name": "same: null と文字列",
+          "expr": "Solution.same(null, \"a\")",
+          "expected": "false"
+        },
+        {
+          "name": "same: 文字列と null",
+          "expr": "Solution.same(\"a\", null)",
+          "expected": "false"
+        }
+      ],
+      "hints": [
+        "配列の最後の添字は `length - 1` です。`<=` だと1つはみ出します。",
+        "最大値の初期値が `0` だと、すべて負の配列で困ります。",
+        "`-3 / 2` は Java では `-1`（0 の方向へ切り捨て）。平均は `double` で計算しましょう。",
+        "`String` の中身は `==` ではなく `equals` で比べます。`null` にも気をつけて（`java.util.Objects.equals` という便利なメソッドもあります）。"
+      ],
+      "solution": [
+        "public class Solution {",
+        "",
+        "    static int max(int[] nums) {",
+        "        int max = nums[0];",
+        "        for (int i = 1; i < nums.length; i++) {",
+        "            if (nums[i] > max) {",
+        "                max = nums[i];",
+        "            }",
+        "        }",
+        "        return max;",
+        "    }",
+        "",
+        "    static int countAboveAverage(int[] nums) {",
+        "        int sum = 0;",
+        "        for (int n : nums) {",
+        "            sum += n;",
+        "        }",
+        "        double avg = (double) sum / nums.length;",
+        "        int count = 0;",
+        "        for (int n : nums) {",
+        "            if (n > avg) {",
+        "                count++;",
+        "            }",
+        "        }",
+        "        return count;",
+        "    }",
+        "",
+        "    static boolean same(String a, String b) {",
+        "        if (a == null) {",
+        "            return b == null;",
+        "        }",
+        "        return a.equals(b);",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n1-06",
+      "level": 1,
+      "type": "refactor",
+      "title": "if だらけの母音カウント",
+      "statement": [
+        "母音（a i u e o、大文字も含む）の個数を数えるメソッドがあります。テストは通りますが、同じような `if` が10個も並んでいます。",
+        "",
+        "**テストを通したまま**、次の決まりを守るように書き直してください。",
+        "",
+        "- `if` は1個まで",
+        "- `charAt` は1回まで",
+        "",
+        "ヒント: 「母音の一覧」を文字列で持っておくと、1回の判定で済みます。"
+      ],
+      "starter": [
+        "public class Solution {",
+        "",
+        "    static int countVowels(String s) {",
+        "        int count = 0;",
+        "        for (int i = 0; i < s.length(); i = i + 1) {",
+        "            if (s.charAt(i) == 'a') { count = count + 1; }",
+        "            if (s.charAt(i) == 'i') { count = count + 1; }",
+        "            if (s.charAt(i) == 'u') { count = count + 1; }",
+        "            if (s.charAt(i) == 'e') { count = count + 1; }",
+        "            if (s.charAt(i) == 'o') { count = count + 1; }",
+        "            if (s.charAt(i) == 'A') { count = count + 1; }",
+        "            if (s.charAt(i) == 'I') { count = count + 1; }",
+        "            if (s.charAt(i) == 'U') { count = count + 1; }",
+        "            if (s.charAt(i) == 'E') { count = count + 1; }",
+        "            if (s.charAt(i) == 'O') { count = count + 1; }",
+        "        }",
+        "        return count;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "banana",
+          "expr": "Solution.countVowels(\"banana\")",
+          "expected": "3"
+        },
+        {
+          "name": "JAVA",
+          "expr": "Solution.countVowels(\"JAVA\")",
+          "expected": "2"
+        },
+        {
+          "name": "空文字列",
+          "expr": "Solution.countVowels(\"\")",
+          "expected": "0"
+        },
+        {
+          "name": "rhythm",
+          "expr": "Solution.countVowels(\"rhythm\")",
+          "expected": "0"
+        },
+        {
+          "name": "AiUeO",
+          "expr": "Solution.countVowels(\"AiUeO\")",
+          "expected": "5"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bif\\b",
+          "max": 1,
+          "message": "if は1個まで"
+        },
+        {
+          "pattern": "\\bcharAt\\b",
+          "max": 1,
+          "message": "charAt は1回まで"
+        }
+      ],
+      "hints": [
+        "`\"aiueoAIUEO\".indexOf(c)` は、`c` が含まれていれば 0 以上、なければ -1 を返します。",
+        "大文字小文字は、先に `toLowerCase()` でそろえる手もあります。",
+        "`count = count + 1` は `count++` と書けます。"
+      ],
+      "solution": [
+        "public class Solution {",
+        "",
+        "    static int countVowels(String s) {",
+        "        int count = 0;",
+        "        for (int i = 0; i < s.length(); i++) {",
+        "            if (\"aiueoAIUEO\".indexOf(s.charAt(i)) >= 0) {",
+        "                count++;",
+        "            }",
+        "        }",
+        "        return count;",
+        "    }",
+        "}"
+      ]
+    }
+  ]
+}

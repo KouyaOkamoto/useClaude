@@ -102,6 +102,7 @@
       { path: "toys/ai-playground/", title: "AI の遊び場", description: "ブラウザの中の言語モデル（Qwen3 4B）が、キャンバス 1 枚に JavaScript で思うままに描いたり動かしたりするのを眺める。思考ログつき。ページは隔離された枠（サンドボックス）の中で動き、エラーはモデルに返して直させる。PC 向け（WebGPU）。" },
       { path: "toys/script-dungeon/", title: "スクリプトダンジョン", description: "JavaScript のスクリプトを書いて探索者を自動で動かす、ターン制のダンジョン探索。見える情報はレベル差と装備で変わる。レベルで API が解放され、転生で知覚や記憶を鍛える。スクリプトは QuickJS（WebAssembly）のサンドボックスで実行。" },
       { path: "toys/wasm-langs/", title: "いろんな言語を Wasm で（ブラウザ内コンパイラ）", description: "C / C++ / Java / C# / Python をブラウザの中だけでコンパイルして実行。Wasm アセンブリ・JVM バイトコード・IL・Python バイトコードを見比べて、言語ごとに「どこが WebAssembly なのか」を学べる。PC 向け。" },
+      { path: "toys/java-dojo/", title: "Java 道場（補完なしで書くリハビリ）", description: "ブラウザの中の本物の javac（CheerpJ・Java 21）でコンパイルし、隠しテストで自動判定する Java の練習問題集。実装・出力予測・バグ修正・リファクタの 4 形式。「AI断ち」モードで補完と貼り付けを封じて、タイムを競える。PC 向け。" },
     ];
 
     const list = document.getElementById("toys");

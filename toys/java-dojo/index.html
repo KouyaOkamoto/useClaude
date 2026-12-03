@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Java 道場</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="modulepreload" href="vendor/codemirror.js">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/">☕ Java 道場</a>
+    <a class="home" href="../../">おもちゃ箱</a>
+    <span class="spacer"></span>
+    <label class="switch" title="補完なし・貼り付け禁止・タイム計測">
+      <input type="checkbox" id="ai-free">
+      <span class="slider" aria-hidden="true"></span>
+      <span class="switch-label">AI断ち</span>
+    </label>
+  </header>
+  <main id="app"><p class="muted">読み込み中…</p></main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <footer class="foot">
+    Java の実行は <a href="https://cheerpj.com/" rel="noopener">CheerpJ</a>（Leaning Technologies）による。
+    エディタは <a href="https://codemirror.net/" rel="noopener">CodeMirror</a>。
+  </footer>
+  <noscript>このページは JavaScript が必要です。</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
