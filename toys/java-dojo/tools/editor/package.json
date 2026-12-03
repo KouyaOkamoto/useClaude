@@ -1,0 +1,16 @@
+{
+  "name": "java-dojo-editor",
+  "private": true,
+  "description": "vendor/codemirror.js を作るためだけのパッケージ（build.sh）",
+  "devDependencies": {
+    "@codemirror/autocomplete": "^6.18.0",
+    "@codemirror/commands": "^6.7.0",
+    "@codemirror/lang-java": "^6.0.1",
+    "@codemirror/language": "^6.10.0",
+    "@codemirror/search": "^6.5.0",
+    "@codemirror/state": "^6.4.0",
+    "@codemirror/theme-one-dark": "^6.1.0",
+    "@codemirror/view": "^6.34.0",
+    "esbuild": "^0.24.0"
+  }
+}

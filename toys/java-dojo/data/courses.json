@@ -1,0 +1,33 @@
+{
+  "courses": [
+    {
+      "id": "normal",
+      "title": "ノーマル",
+      "subtitle": "バニラ Java",
+      "description": "ライブラリもフレームワークもなし。配列・文字列・コレクションから、モダン Java とアルゴリズムまで。",
+      "status": "open",
+      "index": "normal/course.json"
+    },
+    {
+      "id": "web",
+      "title": "Web",
+      "subtitle": "HTTP とサーブレット的な書き方",
+      "description": "リクエストを受けてレスポンスを返す。ルーティング・JSON・入力チェック。",
+      "status": "soon"
+    },
+    {
+      "id": "db",
+      "title": "DB",
+      "subtitle": "SQL と JDBC",
+      "description": "テーブル設計、SQL、JDBC でのデータの読み書き。",
+      "status": "soon"
+    },
+    {
+      "id": "web-db",
+      "title": "Web + DB",
+      "subtitle": "小さなアプリを通しで",
+      "description": "Web と DB を組み合わせて、小さな業務アプリを作る。",
+      "status": "soon"
+    }
+  ]
+}

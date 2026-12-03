@@ -1,0 +1,671 @@
+{
+  "level": 2,
+  "title": "コレクション",
+  "summary": "List / Map / Set / Deque の使い分け、集計、頻度カウント。import も自分で書く。",
+  "problems": [
+    {
+      "id": "n2-01",
+      "level": 2,
+      "type": "implement",
+      "title": "単語の出現回数",
+      "statement": [
+        "英文の単語を数える2つのメソッドを実装してください。",
+        "",
+        "- `wordCount(text)` … 空白で区切られた単語ごとの出現回数を `Map` で返す。大文字小文字は区別せず、**小文字にそろえて**数える。連続した空白や前後の空白があってもよい",
+        "- `mostFrequent(text)` … いちばん多く出てくる単語（小文字）を返す。同じ回数なら**辞書順で先**の単語。単語が1つもなければ `null`",
+        "",
+        "`wordCount(\"the cat and the hat\")` は `{the=2, cat=1, and=1, hat=1}`（順番は問わない）です。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<String, Integer> wordCount(String text) {",
+        "        // ここに書く",
+        "        return new HashMap<>();",
+        "    }",
+        "",
+        "    static String mostFrequent(String text) {",
+        "        // ここに書く",
+        "        return null;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "wordCount: the cat and the hat",
+          "expr": "new TreeMap<>(Solution.wordCount(\"the cat and the hat\"))",
+          "expected": "{\"and\"=1, \"cat\"=1, \"hat\"=1, \"the\"=2}"
+        },
+        {
+          "name": "wordCount: 大文字小文字と余分な空白",
+          "expr": "new TreeMap<>(Solution.wordCount(\"  Java java   JAVA \"))",
+          "expected": "{\"java\"=3}"
+        },
+        {
+          "name": "wordCount: 空文字列",
+          "expr": "new TreeMap<>(Solution.wordCount(\"\"))",
+          "expected": "{}"
+        },
+        {
+          "name": "wordCount: 空白だけ",
+          "expr": "new TreeMap<>(Solution.wordCount(\"   \"))",
+          "expected": "{}"
+        },
+        {
+          "name": "mostFrequent: x y y",
+          "expr": "Solution.mostFrequent(\"x y y\")",
+          "expected": "\"y\""
+        },
+        {
+          "name": "mostFrequent: 同数なら辞書順",
+          "expr": "Solution.mostFrequent(\"b a b a c\")",
+          "expected": "\"a\""
+        },
+        {
+          "name": "mostFrequent: 大文字小文字をまとめる",
+          "expr": "Solution.mostFrequent(\"Cat dog CAT\")",
+          "expected": "\"cat\""
+        },
+        {
+          "name": "mostFrequent: 単語なし",
+          "expr": "Solution.mostFrequent(\"   \")",
+          "expected": "null"
+        }
+      ],
+      "hints": [
+        "`text.trim().split(\"\\\\s+\")` で、1つ以上の空白で区切れます。ただし空文字列を split すると `[\"\"]` になるので注意。",
+        "数えるには `map.merge(word, 1, Integer::sum)` か `map.put(word, map.getOrDefault(word, 0) + 1)` が定番です。",
+        "`TreeMap` に入れると、キーが辞書順に並びます。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<String, Integer> wordCount(String text) {",
+        "        Map<String, Integer> counts = new HashMap<>();",
+        "        String trimmed = text.trim();",
+        "        if (trimmed.isEmpty()) {",
+        "            return counts;",
+        "        }",
+        "        for (String w : trimmed.split(\"\\\\s+\")) {",
+        "            counts.merge(w.toLowerCase(), 1, Integer::sum);",
+        "        }",
+        "        return counts;",
+        "    }",
+        "",
+        "    static String mostFrequent(String text) {",
+        "        Map<String, Integer> counts = new TreeMap<>(wordCount(text));",
+        "        String best = null;",
+        "        int bestCount = 0;",
+        "        for (Map.Entry<String, Integer> e : counts.entrySet()) {",
+        "            if (e.getValue() > bestCount) {",
+        "                best = e.getKey();",
+        "                bestCount = e.getValue();",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n2-02",
+      "level": 2,
+      "type": "implement",
+      "title": "重複を取り除く",
+      "statement": [
+        "`Set` を使いこなす問題です。3つのメソッドを実装してください。",
+        "",
+        "- `dedupe(list)` … 重複を取り除いたリストを返す。**最初に出てきた順番**は保つ",
+        "- `common(a, b)` … 2つのリストの両方に含まれる値を、**小さい順**に、重複なしで返す",
+        "- `hasDuplicate(nums)` … 配列に同じ値が2回以上出てくれば `true`",
+        "",
+        "引数のリストは書き換えないでください（`List.of` で作った変更できないリストが渡されます）。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<Integer> dedupe(List<Integer> list) {",
+        "        // ここに書く",
+        "        return new ArrayList<>();",
+        "    }",
+        "",
+        "    static List<Integer> common(List<Integer> a, List<Integer> b) {",
+        "        // ここに書く",
+        "        return new ArrayList<>();",
+        "    }",
+        "",
+        "    static boolean hasDuplicate(int[] nums) {",
+        "        // ここに書く",
+        "        return false;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "dedupe: 3,1,3,2,1",
+          "expr": "Solution.dedupe(List.of(3, 1, 3, 2, 1))",
+          "expected": "[3, 1, 2]"
+        },
+        {
+          "name": "dedupe: 空",
+          "expr": "Solution.dedupe(List.of())",
+          "expected": "[]"
+        },
+        {
+          "name": "dedupe: 重複なし",
+          "expr": "Solution.dedupe(List.of(5, 4))",
+          "expected": "[5, 4]"
+        },
+        {
+          "name": "common: 5,1,3,3 と 3,5,7",
+          "expr": "Solution.common(List.of(5, 1, 3, 3), List.of(3, 5, 7))",
+          "expected": "[3, 5]"
+        },
+        {
+          "name": "common: 共通なし",
+          "expr": "Solution.common(List.of(1), List.of(2))",
+          "expected": "[]"
+        },
+        {
+          "name": "hasDuplicate: 1,2,3",
+          "expr": "Solution.hasDuplicate(new int[]{1, 2, 3})",
+          "expected": "false"
+        },
+        {
+          "name": "hasDuplicate: 1,2,1",
+          "expr": "Solution.hasDuplicate(new int[]{1, 2, 1})",
+          "expected": "true"
+        },
+        {
+          "name": "hasDuplicate: 空",
+          "expr": "Solution.hasDuplicate(new int[]{})",
+          "expected": "false"
+        }
+      ],
+      "hints": [
+        "`LinkedHashSet` は入れた順番を覚えている `Set` です。",
+        "`TreeSet` は小さい順に並ぶ `Set` です。`retainAll` で共通部分だけ残せます。",
+        "`Set.add` は、すでに入っていたら `false` を返します。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<Integer> dedupe(List<Integer> list) {",
+        "        return new ArrayList<>(new LinkedHashSet<>(list));",
+        "    }",
+        "",
+        "    static List<Integer> common(List<Integer> a, List<Integer> b) {",
+        "        Set<Integer> result = new TreeSet<>(a);",
+        "        result.retainAll(new HashSet<>(b));",
+        "        return new ArrayList<>(result);",
+        "    }",
+        "",
+        "    static boolean hasDuplicate(int[] nums) {",
+        "        Set<Integer> seen = new HashSet<>();",
+        "        for (int n : nums) {",
+        "            if (!seen.add(n)) {",
+        "                return true;",
+        "            }",
+        "        }",
+        "        return false;",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n2-03",
+      "level": 2,
+      "type": "implement",
+      "title": "Deque で括弧と計算",
+      "statement": [
+        "スタック（後入れ先出し）を使う問題です。Java では `Stack` クラスより `ArrayDeque` を使うのがおすすめです。",
+        "",
+        "- `isBalanced(s)` … `()` `[]` `{}` の対応が正しければ `true`。括弧以外の文字は無視する",
+        "- `evalRpn(expr)` … 逆ポーランド記法の式を計算する。数と演算子は空白1つで区切られ、演算子は `+` `-` `*` `/`（整数の計算）",
+        "",
+        "逆ポーランド記法では `3 4 + 2 *` が `(3 + 4) * 2 = 14` を表します。数が来たら積み、演算子が来たら2つ取り出して計算し、結果を積みます。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static boolean isBalanced(String s) {",
+        "        // ここに書く",
+        "        return false;",
+        "    }",
+        "",
+        "    static int evalRpn(String expr) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "isBalanced: ([]{})",
+          "expr": "Solution.isBalanced(\"([]{})\")",
+          "expected": "true"
+        },
+        {
+          "name": "isBalanced: ([)]",
+          "expr": "Solution.isBalanced(\"([)]\")",
+          "expected": "false"
+        },
+        {
+          "name": "isBalanced: 閉じていない ((",
+          "expr": "Solution.isBalanced(\"((\")",
+          "expected": "false"
+        },
+        {
+          "name": "isBalanced: 開いていない ))",
+          "expr": "Solution.isBalanced(\"))\")",
+          "expected": "false"
+        },
+        {
+          "name": "isBalanced: 空文字列",
+          "expr": "Solution.isBalanced(\"\")",
+          "expected": "true"
+        },
+        {
+          "name": "isBalanced: 括弧以外は無視",
+          "expr": "Solution.isBalanced(\"a(b[c]d)e\")",
+          "expected": "true"
+        },
+        {
+          "name": "evalRpn: 3 4 + 2 *",
+          "expr": "Solution.evalRpn(\"3 4 + 2 *\")",
+          "expected": "14"
+        },
+        {
+          "name": "evalRpn: 5 1 2 + 4 * + 3 -",
+          "expr": "Solution.evalRpn(\"5 1 2 + 4 * + 3 -\")",
+          "expected": "14"
+        },
+        {
+          "name": "evalRpn: 7 2 /",
+          "expr": "Solution.evalRpn(\"7 2 /\")",
+          "expected": "3"
+        },
+        {
+          "name": "evalRpn: 引き算の順番 2 3 -",
+          "expr": "Solution.evalRpn(\"2 3 -\")",
+          "expected": "-1"
+        }
+      ],
+      "hints": [
+        "`Deque<Character> stack = new ArrayDeque<>();` を作り、`push` / `pop` / `peek` / `isEmpty` を使います。",
+        "閉じ括弧が来たとき、スタックが空だったら、その時点で `false` です。",
+        "最後にスタックが空になっていなければ、閉じていない括弧が残っています。",
+        "引き算と割り算は順番が大事です。先に取り出したほうが「右側」の数です。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static boolean isBalanced(String s) {",
+        "        Deque<Character> stack = new ArrayDeque<>();",
+        "        for (char c : s.toCharArray()) {",
+        "            if (c == '(' || c == '[' || c == '{') {",
+        "                stack.push(c);",
+        "            } else if (c == ')' || c == ']' || c == '}') {",
+        "                if (stack.isEmpty()) {",
+        "                    return false;",
+        "                }",
+        "                char open = stack.pop();",
+        "                if ((c == ')' && open != '(') || (c == ']' && open != '[') || (c == '}' && open != '{')) {",
+        "                    return false;",
+        "                }",
+        "            }",
+        "        }",
+        "        return stack.isEmpty();",
+        "    }",
+        "",
+        "    static int evalRpn(String expr) {",
+        "        Deque<Integer> stack = new ArrayDeque<>();",
+        "        for (String token : expr.split(\" \")) {",
+        "            switch (token) {",
+        "                case \"+\", \"-\", \"*\", \"/\" -> {",
+        "                    int right = stack.pop();",
+        "                    int left = stack.pop();",
+        "                    stack.push(switch (token) {",
+        "                        case \"+\" -> left + right;",
+        "                        case \"-\" -> left - right;",
+        "                        case \"*\" -> left * right;",
+        "                        default -> left / right;",
+        "                    });",
+        "                }",
+        "                default -> stack.push(Integer.parseInt(token));",
+        "            }",
+        "        }",
+        "        return stack.pop();",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n2-04",
+      "level": 2,
+      "type": "predict",
+      "title": "コレクションの挙動",
+      "statement": [
+        "次のコードの出力を答えてください（1行に1つ）。",
+        "",
+        "`List.remove` の2つの意味、`Set.add` の戻り値、`TreeMap` の並び順、`ArrayDeque` をスタックとキューとして使ったときの順番がポイントです。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Main {",
+        "    public static void main(String[] args) {",
+        "        List<Integer> list = new ArrayList<>(List.of(10, 20, 30, 40));",
+        "        list.remove(1);",
+        "        list.remove(Integer.valueOf(30));",
+        "        System.out.println(list);",
+        "",
+        "        Set<String> set = new HashSet<>();",
+        "        System.out.println(set.add(\"a\") + \" \" + set.add(\"a\"));",
+        "",
+        "        Map<String, Integer> map = new TreeMap<>();",
+        "        map.put(\"banana\", 2);",
+        "        map.put(\"apple\", 5);",
+        "        map.put(\"cherry\", 1);",
+        "        map.put(\"apple\", map.get(\"apple\") + 1);",
+        "        System.out.println(map);",
+        "        System.out.println(map.getOrDefault(\"durian\", 0));",
+        "",
+        "        Deque<Integer> stack = new ArrayDeque<>();",
+        "        stack.push(1);",
+        "        stack.push(2);",
+        "        stack.push(3);",
+        "        System.out.println(stack.pop() + \" \" + stack.peek());",
+        "",
+        "        Deque<Integer> queue = new ArrayDeque<>();",
+        "        queue.offer(1);",
+        "        queue.offer(2);",
+        "        queue.offer(3);",
+        "        System.out.println(queue.poll() + \" \" + queue.peek());",
+        "",
+        "        List<String> names = new ArrayList<>(List.of(\"b\", \"a\", \"c\"));",
+        "        Collections.sort(names);",
+        "        System.out.println(names.indexOf(\"c\") + \" \" + names.contains(\"z\"));",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "[10, 40]",
+        "true false",
+        "{apple=6, banana=2, cherry=1}",
+        "0",
+        "3 2",
+        "1 2",
+        "2 false"
+      ],
+      "hints": [
+        "`remove(int)` と `remove(Object)` は別のメソッドです。`Integer.valueOf` を渡すとどちらが呼ばれるでしょう。",
+        "`ArrayDeque` の `push` は先頭に、`offer` は末尾に入れます。"
+      ],
+      "explanation": [
+        "- `list.remove(1)` は**添字 1**（20）を消し、`list.remove(Integer.valueOf(30))` は**値 30** を消します。残りは `[10, 40]`",
+        "- `Set.add` は追加できたら `true`、すでにあれば `false`",
+        "- `TreeMap` はキーの辞書順に並びます。`put` で同じキーに入れると上書き（5 + 1 = 6）",
+        "- `getOrDefault` はキーがなければ既定値を返します",
+        "- `push` / `pop` は先頭に出し入れするのでスタック（後入れ先出し）。3 を取り出すと、先頭は 2",
+        "- `offer` は末尾に入れ、`poll` は先頭から取り出すのでキュー（先入れ先出し）",
+        "- 並べ替えると `[a, b, c]`。`c` の添字は 2"
+      ]
+    },
+    {
+      "id": "n2-05",
+      "level": 2,
+      "type": "bugfix",
+      "title": "売上集計のバグ",
+      "statement": [
+        "`\"カテゴリ,金額\"` 形式の行を集計するコードに、バグがいくつか入っています。テストが通るように直してください。",
+        "",
+        "- `totalByCategory(lines)` … カテゴリごとの金額の合計を返す。行の前後やカンマの前後に空白が入っていることがある",
+        "- `bestCategory(lines)` … 合計が最も大きいカテゴリを返す（`lines` は空でない。合計がすべてマイナスのこともある）",
+        "- `amountsByCategory(lines)` … カテゴリごとに、出てきた金額のリストを出てきた順で返す"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<String, Integer> totalByCategory(List<String> lines) {",
+        "        Map<String, Integer> totals = new HashMap<>();",
+        "        for (String line : lines) {",
+        "            String[] parts = line.split(\",\");",
+        "            String category = parts[0];",
+        "            int amount = Integer.parseInt(parts[1]);",
+        "            totals.put(category, amount);",
+        "        }",
+        "        return totals;",
+        "    }",
+        "",
+        "    static String bestCategory(List<String> lines) {",
+        "        Map<String, Integer> totals = totalByCategory(lines);",
+        "        String best = null;",
+        "        int bestTotal = 0;",
+        "        for (String c : totals.keySet()) {",
+        "            if (totals.get(c) > bestTotal) {",
+        "                best = c;",
+        "                bestTotal = totals.get(c);",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "",
+        "    static Map<String, List<Integer>> amountsByCategory(List<String> lines) {",
+        "        Map<String, List<Integer>> result = new HashMap<>();",
+        "        for (String line : lines) {",
+        "            String[] parts = line.split(\",\");",
+        "            List<Integer> list = new ArrayList<>();",
+        "            list.add(Integer.parseInt(parts[1].trim()));",
+        "            result.put(parts[0].trim(), list);",
+        "        }",
+        "        return result;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "totalByCategory: 合計する",
+          "expr": "new TreeMap<>(Solution.totalByCategory(List.of(\"food,100\", \"book,50\", \"food,30\")))",
+          "expected": "{\"book\"=50, \"food\"=130}"
+        },
+        {
+          "name": "totalByCategory: 空白が入っている",
+          "expr": "new TreeMap<>(Solution.totalByCategory(List.of(\" food , 100 \", \"food,1\")))",
+          "expected": "{\"food\"=101}"
+        },
+        {
+          "name": "bestCategory: 合計で比べる",
+          "expr": "Solution.bestCategory(List.of(\"a,10\", \"b,20\", \"a,15\"))",
+          "expected": "\"a\""
+        },
+        {
+          "name": "bestCategory: すべてマイナス",
+          "expr": "Solution.bestCategory(List.of(\"refund,-5\", \"fee,-3\"))",
+          "expected": "\"fee\""
+        },
+        {
+          "name": "amountsByCategory: 出てきた順に集める",
+          "expr": "new TreeMap<>(Solution.amountsByCategory(List.of(\"x,1\", \"y,2\", \"x,3\")))",
+          "expected": "{\"x\"=[1, 3], \"y\"=[2]}"
+        }
+      ],
+      "hints": [
+        "`put` は上書きです。足し込むには `merge(category, amount, Integer::sum)` を使います。",
+        "`Integer.parseInt(\" 100 \")` は例外になります。`trim()` で空白を落としましょう。",
+        "最大値を探すときの初期値 `0` は、すべてマイナスのときに困ります。",
+        "リストを毎回 `new` していませんか？ `computeIfAbsent(key, k -> new ArrayList<>())` が便利です。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<String, Integer> totalByCategory(List<String> lines) {",
+        "        Map<String, Integer> totals = new HashMap<>();",
+        "        for (String line : lines) {",
+        "            String[] parts = line.split(\",\");",
+        "            String category = parts[0].trim();",
+        "            int amount = Integer.parseInt(parts[1].trim());",
+        "            totals.merge(category, amount, Integer::sum);",
+        "        }",
+        "        return totals;",
+        "    }",
+        "",
+        "    static String bestCategory(List<String> lines) {",
+        "        Map<String, Integer> totals = totalByCategory(lines);",
+        "        String best = null;",
+        "        int bestTotal = Integer.MIN_VALUE;",
+        "        for (Map.Entry<String, Integer> e : totals.entrySet()) {",
+        "            if (e.getValue() > bestTotal) {",
+        "                best = e.getKey();",
+        "                bestTotal = e.getValue();",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "",
+        "    static Map<String, List<Integer>> amountsByCategory(List<String> lines) {",
+        "        Map<String, List<Integer>> result = new HashMap<>();",
+        "        for (String line : lines) {",
+        "            String[] parts = line.split(\",\");",
+        "            result.computeIfAbsent(parts[0].trim(), k -> new ArrayList<>())",
+        "                  .add(Integer.parseInt(parts[1].trim()));",
+        "        }",
+        "        return result;",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "id": "n2-06",
+      "level": 2,
+      "type": "refactor",
+      "title": "配列で頑張る頻度カウント",
+      "statement": [
+        "いちばん多く出てくる単語を返すメソッドです（同じ回数なら**先に出てきた**単語）。テストは通りますが、配列を2本並べて自前で管理し、二重ループで探しています。",
+        "",
+        "**テストを通したまま**、次の決まりを守るように書き直してください。",
+        "",
+        "- `Map` を使う",
+        "- 配列を `new` しない（`new String[...]` や `new int[...]` を使わない）",
+        "- `for` は2個まで"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static String mostFrequent(String[] words) {",
+        "        String[] seen = new String[words.length];",
+        "        int[] counts = new int[words.length];",
+        "        int size = 0;",
+        "        for (int i = 0; i < words.length; i++) {",
+        "            boolean found = false;",
+        "            for (int j = 0; j < size; j++) {",
+        "                if (seen[j].equals(words[i])) {",
+        "                    counts[j] = counts[j] + 1;",
+        "                    found = true;",
+        "                }",
+        "            }",
+        "            if (found == false) {",
+        "                seen[size] = words[i];",
+        "                counts[size] = 1;",
+        "                size = size + 1;",
+        "            }",
+        "        }",
+        "        String best = seen[0];",
+        "        int bestCount = counts[0];",
+        "        for (int k = 1; k < size; k++) {",
+        "            if (counts[k] > bestCount) {",
+        "                best = seen[k];",
+        "                bestCount = counts[k];",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "a b a",
+          "expr": "Solution.mostFrequent(new String[]{\"a\", \"b\", \"a\"})",
+          "expected": "\"a\""
+        },
+        {
+          "name": "同数なら先に出てきた方",
+          "expr": "Solution.mostFrequent(new String[]{\"x\", \"y\", \"y\", \"x\"})",
+          "expected": "\"x\""
+        },
+        {
+          "name": "1語だけ",
+          "expr": "Solution.mostFrequent(new String[]{\"solo\"})",
+          "expected": "\"solo\""
+        },
+        {
+          "name": "後から追い抜く",
+          "expr": "Solution.mostFrequent(new String[]{\"b\", \"a\", \"a\", \"b\", \"c\", \"c\", \"c\"})",
+          "expected": "\"c\""
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bMap\\b",
+          "min": 1,
+          "message": "Map を使う"
+        },
+        {
+          "pattern": "\\bnew\\s+\\w+\\s*\\[",
+          "max": 0,
+          "message": "配列を new しない"
+        },
+        {
+          "pattern": "\\bfor\\b",
+          "max": 2,
+          "message": "for は2個まで"
+        }
+      ],
+      "hints": [
+        "`LinkedHashMap` なら、最初に入れた順番を覚えています。「同数なら先に出てきた方」はこれで解決します。",
+        "数えるのは `counts.merge(w, 1, Integer::sum)` の1行で済みます。",
+        "最大を探すときは `entrySet()` を回して、`>`（`>=` ではなく）で比べます。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static String mostFrequent(String[] words) {",
+        "        Map<String, Integer> counts = new LinkedHashMap<>();",
+        "        for (String w : words) {",
+        "            counts.merge(w, 1, Integer::sum);",
+        "        }",
+        "        String best = null;",
+        "        int bestCount = 0;",
+        "        for (Map.Entry<String, Integer> e : counts.entrySet()) {",
+        "            if (e.getValue() > bestCount) {",
+        "                best = e.getKey();",
+        "                bestCount = e.getValue();",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "}"
+      ]
+    }
+  ]
+}

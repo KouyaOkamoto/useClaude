@@ -1,0 +1,144 @@
+package dojo;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Array;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.StringJoiner;
+
+/**
+ * 自作の小さいテストランナー（JUnit の代わり）。隠しテストの Main（__DojoTest）から呼ばれる。
+ * 期待値は show() の書式の文字列で比べる（例: 6 / "abc" / [1, 2] / {"a"=1} / throws IllegalArgumentException）。
+ */
+public final class T {
+    private T() { }
+
+    public interface Expr { Object get() throws Throwable; }
+    public interface Block { void run() throws Throwable; }
+
+    /** 1件の結果: 名前, 合否, 期待値, 実際の値, 補足, 種類（value / out） */
+    static final List<String[]> results = new ArrayList<>();
+    static int perTestMs = 2000;
+
+    static void reset(int ms) {
+        results.clear();
+        perTestMs = ms;
+    }
+
+    /** 式の値を比べる */
+    public static void eq(String name, Expr expr, String expected) {
+        String actual;
+        String detail = "";
+        begin();
+        try {
+            actual = clip(show(expr.get()));
+        } catch (Throwable e) {
+            String[] r = describe(e);
+            actual = r[0];
+            detail = r[1];
+        } finally {
+            end();
+        }
+        results.add(new String[] {name, String.valueOf(expected.equals(actual)), expected, actual, detail, "value"});
+    }
+
+    /** 標準出力を比べる（行末の空白と最後の改行は無視） */
+    public static void out(String name, Block block, String expected) {
+        PrintStream old = System.out;
+        ByteArrayOutputStream buf = new Runner.Capture(32 * 1024);
+        String detail = "";
+        begin();
+        try {
+            System.setOut(new PrintStream(buf, true, StandardCharsets.UTF_8));
+            block.run();
+        } catch (Throwable e) {
+            detail = describe(e)[1];
+            if (detail.isEmpty()) detail = describe(e)[0];
+        } finally {
+            System.out.flush();
+            System.setOut(old);
+            end();
+        }
+        String actual = clip(buf.toString(StandardCharsets.UTF_8));
+        boolean pass = detail.isEmpty() && normalize(expected).equals(normalize(actual));
+        results.add(new String[] {name, String.valueOf(pass), expected, actual, detail, "out"});
+    }
+
+    private static void begin() {
+        G.deadline = Math.min(G.total, System.currentTimeMillis() + perTestMs);
+    }
+
+    private static void end() {
+        G.deadline = G.total;
+    }
+
+    /** 例外を「実際の値」と「補足」に分ける */
+    private static String[] describe(Throwable e) {
+        if (e instanceof G.Timeout) {
+            return new String[] {"(時間切れ)", perTestMs + "ms 以内に終わりませんでした。無限ループになっていませんか？"};
+        }
+        if (e instanceof StackOverflowError) {
+            return new String[] {"throws StackOverflowError", "再帰が深すぎます。終わらない再帰になっていませんか？"};
+        }
+        String where = Runner.userFrame(e);
+        return new String[] {"throws " + e.getClass().getSimpleName(), e + (where.isEmpty() ? "" : "（" + where + "）")};
+    }
+
+    static String normalize(String s) {
+        String[] lines = s.replace("\r", "").split("\n", -1);
+        StringBuilder sb = new StringBuilder();
+        for (String l : lines) sb.append(l.stripTrailing()).append('\n');
+        return sb.toString().stripTrailing();
+    }
+
+    private static String clip(String s) {
+        return s.length() > 4000 ? s.substring(0, 4000) + "…（省略）" : s;
+    }
+
+    /** 値を見やすい文字列にする。文字列は "…"、文字は '…'、配列・コレクションは中身まで */
+    public static String show(Object o) {
+        if (o == null) return "null";
+        if (o instanceof String s) return quote(s, '"');
+        if (o instanceof Character c) return quote(String.valueOf(c), '\'');
+        if (o.getClass().isArray()) {
+            StringJoiner j = new StringJoiner(", ", "[", "]");
+            int n = Array.getLength(o);
+            for (int i = 0; i < n; i++) j.add(show(Array.get(o, i)));
+            return j.toString();
+        }
+        if (o instanceof Map<?, ?> m) {
+            StringJoiner j = new StringJoiner(", ", "{", "}");
+            for (Map.Entry<?, ?> e : m.entrySet()) j.add(show(e.getKey()) + "=" + show(e.getValue()));
+            return j.toString();
+        }
+        if (o instanceof Collection<?> c) {
+            StringJoiner j = new StringJoiner(", ", "[", "]");
+            for (Object e : c) j.add(show(e));
+            return j.toString();
+        }
+        if (o instanceof Optional<?> op) return op.map(v -> "Optional[" + show(v) + "]").orElse("Optional.empty");
+        return String.valueOf(o);
+    }
+
+    private static String quote(String s, char q) {
+        StringBuilder sb = new StringBuilder().append(q);
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '\n' -> sb.append("\\n");
+                case '\t' -> sb.append("\\t");
+                case '\r' -> sb.append("\\r");
+                case '\\' -> sb.append("\\\\");
+                default -> {
+                    if (c == q) sb.append('\\');
+                    sb.append(c);
+                }
+            }
+        }
+        return sb.append(q).toString();
+    }
+}
