@@ -1,0 +1,1076 @@
+{
+  "level": 6,
+  "title": "例外とジェネリクス",
+  "summary": "独自例外、try-with-resources、検査 / 非検査、境界付き型と PECS",
+  "problems": [
+    {
+      "id": "n6-01",
+      "level": 6,
+      "type": "implement",
+      "title": "独自の例外を作る",
+      "statement": [
+        "銀行口座 `Account` に、2種類の独自の例外を作って組み込んでください。",
+        "",
+        "- `InsufficientBalanceException` … 残高不足。**検査例外**（`Exception` を継承）。不足額を `getShortage()` で返す",
+        "- `InvalidAmountException` … 0 以下の金額。**非検査例外**（`RuntimeException` を継承）。呼ぶ側のプログラムの誤り",
+        "",
+        "`Account`:",
+        "",
+        "- `deposit(amount)` … 金額が 0 以下なら `InvalidAmountException`",
+        "- `withdraw(amount)` … 金額が 0 以下なら `InvalidAmountException`。残高より多ければ `InsufficientBalanceException`（`throws` で宣言する）。どちらの場合も残高は変えない",
+        "",
+        "`Atm.tryWithdraw(account, amount)` … 結果を文字列で返す（例外を外に出さない）",
+        "",
+        "- 成功: `\"OK 残高 700 円\"`",
+        "- 残高不足: `\"残高不足: あと 200 円\"`",
+        "- 金額が不正: `\"金額が不正です\"`"
+      ],
+      "starter": [
+        "// ここに例外クラスを2つ書く",
+        "",
+        "class Account {",
+        "    private long balance;",
+        "",
+        "    Account(long balance) {",
+        "        this.balance = balance;",
+        "    }",
+        "",
+        "    long balance() {",
+        "        return balance;",
+        "    }",
+        "",
+        "    void deposit(long amount) {",
+        "        balance += amount;",
+        "    }",
+        "",
+        "    void withdraw(long amount) {",
+        "        balance -= amount;",
+        "    }",
+        "}",
+        "",
+        "class Atm {",
+        "    static String tryWithdraw(Account account, long amount) {",
+        "        // ここに書く",
+        "        return \"\";",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "InsufficientBalanceException は検査例外",
+          "expr": "Exception.class.isAssignableFrom(InsufficientBalanceException.class) && !RuntimeException.class.isAssignableFrom(InsufficientBalanceException.class)",
+          "expected": "true"
+        },
+        {
+          "name": "InvalidAmountException は非検査例外",
+          "expr": "RuntimeException.class.isAssignableFrom(InvalidAmountException.class)",
+          "expected": "true"
+        },
+        {
+          "name": "withdraw は throws で宣言している",
+          "expr": "Arrays.asList(Account.class.getDeclaredMethod(\"withdraw\", long.class).getExceptionTypes()).contains(InsufficientBalanceException.class)",
+          "expected": "true"
+        },
+        {
+          "name": "withdraw: 成功",
+          "body": "Account a = new Account(1000); a.withdraw(300); return a.balance();",
+          "expected": "700"
+        },
+        {
+          "name": "withdraw: 残高不足なら例外",
+          "body": "Account a = new Account(100); a.withdraw(300); return a.balance();",
+          "expected": "throws InsufficientBalanceException"
+        },
+        {
+          "name": "getShortage は不足額",
+          "body": "Account a = new Account(100); try { a.withdraw(300); return -1; } catch (InsufficientBalanceException e) { return e.getShortage(); }",
+          "expected": "200"
+        },
+        {
+          "name": "残高不足のとき残高は変わらない",
+          "body": "Account a = new Account(100); try { a.withdraw(300); } catch (InsufficientBalanceException e) { } return a.balance();",
+          "expected": "100"
+        },
+        {
+          "name": "deposit: 0 以下は例外",
+          "body": "new Account(0).deposit(0); return \"例外なし\";",
+          "expected": "throws InvalidAmountException"
+        },
+        {
+          "name": "Atm: 成功",
+          "expr": "Atm.tryWithdraw(new Account(1000), 300)",
+          "expected": "\"OK 残高 700 円\""
+        },
+        {
+          "name": "Atm: 残高不足",
+          "expr": "Atm.tryWithdraw(new Account(100), 300)",
+          "expected": "\"残高不足: あと 200 円\""
+        },
+        {
+          "name": "Atm: 金額が不正",
+          "expr": "Atm.tryWithdraw(new Account(100), -5)",
+          "expected": "\"金額が不正です\""
+        }
+      ],
+      "hints": [
+        "呼ぶ側が「起こり得る」と考えて備えるべきもの（残高不足）は検査例外、呼ぶ側のプログラムの誤り（負の金額）は非検査例外にします。例外クラスにも、フィールドやメソッドを持たせられます。",
+        "`class X extends Exception`、`class Y extends RuntimeException`、`super(message)`、`void withdraw(long amount) throws X`、`try { ... } catch (X e) { ... } catch (Y e) { ... }`。",
+        "残高を変える前に検査して `throw` すれば、失敗したときに残高は変わりません。"
+      ],
+      "explanation": [
+        "- **検査例外**（`Exception` の子）は、`throws` で宣言し、呼ぶ側に `catch` か `throws` を強制します。「起こり得る失敗で、呼ぶ側が対処できるもの」に使います",
+        "- **非検査例外**（`RuntimeException` の子）は宣言不要。「呼び出し方の誤り（バグ）」を知らせるのに使います（`IllegalArgumentException` など）",
+        "- 独自の例外にフィールド（不足額など）を持たせると、受け取った側が文字列を解析せずに対処できます",
+        "- 状態を変える前に検査して投げる（失敗したら何も変わらない）と、呼ぶ側が安心して再試行できます"
+      ],
+      "solution": [
+        "class InsufficientBalanceException extends Exception {",
+        "    private final long shortage;",
+        "",
+        "    InsufficientBalanceException(long shortage) {",
+        "        super(\"残高不足: あと \" + shortage + \" 円\");",
+        "        this.shortage = shortage;",
+        "    }",
+        "",
+        "    long getShortage() {",
+        "        return shortage;",
+        "    }",
+        "}",
+        "",
+        "class InvalidAmountException extends RuntimeException {",
+        "    InvalidAmountException(long amount) {",
+        "        super(\"金額が不正です: \" + amount);",
+        "    }",
+        "}",
+        "",
+        "class Account {",
+        "    private long balance;",
+        "",
+        "    Account(long balance) {",
+        "        this.balance = balance;",
+        "    }",
+        "",
+        "    long balance() {",
+        "        return balance;",
+        "    }",
+        "",
+        "    void deposit(long amount) {",
+        "        if (amount <= 0) {",
+        "            throw new InvalidAmountException(amount);",
+        "        }",
+        "        balance += amount;",
+        "    }",
+        "",
+        "    void withdraw(long amount) throws InsufficientBalanceException {",
+        "        if (amount <= 0) {",
+        "            throw new InvalidAmountException(amount);",
+        "        }",
+        "        if (amount > balance) {",
+        "            throw new InsufficientBalanceException(amount - balance);",
+        "        }",
+        "        balance -= amount;",
+        "    }",
+        "}",
+        "",
+        "class Atm {",
+        "    static String tryWithdraw(Account account, long amount) {",
+        "        try {",
+        "            account.withdraw(amount);",
+        "            return \"OK 残高 \" + account.balance() + \" 円\";",
+        "        } catch (InsufficientBalanceException e) {",
+        "            return \"残高不足: あと \" + e.getShortage() + \" 円\";",
+        "        } catch (InvalidAmountException e) {",
+        "            return \"金額が不正です\";",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "残高不足を非検査例外にした",
+          "code": [
+            "class InsufficientBalanceException extends RuntimeException {",
+            "    private final long shortage;",
+            "    InsufficientBalanceException(long s) { shortage = s; }",
+            "    long getShortage() { return shortage; }",
+            "}",
+            "class InvalidAmountException extends RuntimeException { }",
+            "class Account {",
+            "    private long balance;",
+            "    Account(long b) { balance = b; }",
+            "    long balance() { return balance; }",
+            "    void deposit(long a) { if (a <= 0) throw new InvalidAmountException(); balance += a; }",
+            "    void withdraw(long a) { if (a <= 0) throw new InvalidAmountException(); if (a > balance) throw new InsufficientBalanceException(a - balance); balance -= a; }",
+            "}",
+            "class Atm {",
+            "    static String tryWithdraw(Account acc, long a) {",
+            "        try { acc.withdraw(a); return \"OK 残高 \" + acc.balance() + \" 円\"; }",
+            "        catch (InsufficientBalanceException e) { return \"残高不足: あと \" + e.getShortage() + \" 円\"; }",
+            "        catch (InvalidAmountException e) { return \"金額が不正です\"; }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "残高を減らしてから検査している",
+          "code": [
+            "class InsufficientBalanceException extends Exception {",
+            "    private final long shortage;",
+            "    InsufficientBalanceException(long s) { shortage = s; }",
+            "    long getShortage() { return shortage; }",
+            "}",
+            "class InvalidAmountException extends RuntimeException { }",
+            "class Account {",
+            "    private long balance;",
+            "    Account(long b) { balance = b; }",
+            "    long balance() { return balance; }",
+            "    void deposit(long a) { if (a <= 0) throw new InvalidAmountException(); balance += a; }",
+            "    void withdraw(long a) throws InsufficientBalanceException {",
+            "        if (a <= 0) throw new InvalidAmountException();",
+            "        balance -= a;",
+            "        if (balance < 0) throw new InsufficientBalanceException(-balance);",
+            "    }",
+            "}",
+            "class Atm {",
+            "    static String tryWithdraw(Account acc, long a) {",
+            "        try { acc.withdraw(a); return \"OK 残高 \" + acc.balance() + \" 円\"; }",
+            "        catch (InsufficientBalanceException e) { return \"残高不足: あと \" + e.getShortage() + \" 円\"; }",
+            "        catch (InvalidAmountException e) { return \"金額が不正です\"; }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n6-02",
+      "level": 6,
+      "type": "bugfix",
+      "title": "例外の握りつぶしとリソース漏れ",
+      "statement": [
+        "設定を読む `Config` に、例外の扱いの間違いが3つあります。テストが通るように直してください。",
+        "",
+        "- `parsePort(s)` … 数でなければ `ConfigException`。**元の例外（`NumberFormatException`）を原因（cause）として残す**",
+        "- `load(source)` … `source` を読んで返す。**読むのに失敗しても、`source` は必ず閉じる**",
+        "- `portOrDefault(s)` … `parsePort` が失敗したら `8080`",
+        "",
+        "`Source` は `AutoCloseable` です（`closed` で閉じたかどうかが分かります）。"
+      ],
+      "starter": [
+        "class ConfigException extends Exception {",
+        "    ConfigException(String message) {",
+        "        super(message);",
+        "    }",
+        "",
+        "    ConfigException(String message, Throwable cause) {",
+        "        super(message, cause);",
+        "    }",
+        "}",
+        "",
+        "class Source implements AutoCloseable {",
+        "    private final String text;",
+        "    boolean closed = false;",
+        "",
+        "    Source(String text) {",
+        "        this.text = text;",
+        "    }",
+        "",
+        "    String read() {",
+        "        if (text == null) {",
+        "            throw new IllegalStateException(\"読めません\");",
+        "        }",
+        "        return text;",
+        "    }",
+        "",
+        "    @Override",
+        "    public void close() {",
+        "        closed = true;",
+        "    }",
+        "}",
+        "",
+        "class Config {",
+        "",
+        "    static int parsePort(String s) throws ConfigException {",
+        "        try {",
+        "            return Integer.parseInt(s);",
+        "        } catch (NumberFormatException e) {",
+        "            throw new ConfigException(\"ポート番号が数ではありません: \" + s);",
+        "        }",
+        "    }",
+        "",
+        "    static String load(Source source) {",
+        "        String text = source.read();",
+        "        source.close();",
+        "        return text;",
+        "    }",
+        "",
+        "    static int portOrDefault(String s) {",
+        "        try {",
+        "            return parsePort(s);",
+        "        } catch (ConfigException e) {",
+        "        }",
+        "        return 0;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "parsePort: 数",
+          "expr": "Config.parsePort(\"443\")",
+          "expected": "443"
+        },
+        {
+          "name": "parsePort: 数でなければ ConfigException",
+          "expr": "Config.parsePort(\"abc\")",
+          "expected": "throws ConfigException"
+        },
+        {
+          "name": "parsePort: 原因の例外が残っている",
+          "body": "try { Config.parsePort(\"abc\"); return \"例外なし\"; } catch (ConfigException e) { return String.valueOf(e.getCause()); }",
+          "expected": "\"java.lang.NumberFormatException: For input string: \\\"abc\\\"\""
+        },
+        {
+          "name": "load: 読めたら閉じる",
+          "body": "Source s = new Source(\"port=80\"); String t = Config.load(s); return t + \" \" + s.closed;",
+          "expected": "\"port=80 true\""
+        },
+        {
+          "name": "load: 失敗しても閉じる",
+          "body": "Source s = new Source(null); try { Config.load(s); } catch (IllegalStateException e) { } return s.closed;",
+          "expected": "true"
+        },
+        {
+          "name": "load: 失敗は呼び出し元に伝わる",
+          "expr": "Config.load(new Source(null))",
+          "expected": "throws IllegalStateException"
+        },
+        {
+          "name": "portOrDefault: 数",
+          "expr": "Config.portOrDefault(\"8443\")",
+          "expected": "8443"
+        },
+        {
+          "name": "portOrDefault: 数でなければ 8080",
+          "expr": "Config.portOrDefault(\"http\")",
+          "expected": "8080"
+        }
+      ],
+      "hints": [
+        "例外を投げ直すときに元の例外を捨てると、原因が分からなくなります。リソースは、途中で例外が起きても閉じられる書き方にします。`catch` で何もしないのは、ほとんどの場合バグです。",
+        "`new ConfigException(message, e)`、`try (source) { return source.read(); }`（Java 9 からは変数をそのまま書ける）、`catch` の中で `return 8080;`。",
+        "`load` の中で `catch` する必要はありません。try-with-resources は、例外が起きても `close()` を呼んでから、例外をそのまま外に伝えます。"
+      ],
+      "explanation": [
+        "- 例外を別の例外に包むときは `new XxxException(message, cause)` で**原因を残す**。スタックトレースに `Caused by:` として出て、調査の決め手になります",
+        "- `close()` を本体の後ろに書くと、途中で例外が起きたときに呼ばれません。**try-with-resources** なら必ず閉じます（`finally` で閉じるより短く安全）",
+        "- 空の `catch` は「失敗を握りつぶす」書き方。少なくとも、代わりの値を返す・ログに残す・包んで投げ直す、のどれかをします"
+      ],
+      "solution": [
+        "class ConfigException extends Exception {",
+        "    ConfigException(String message) {",
+        "        super(message);",
+        "    }",
+        "",
+        "    ConfigException(String message, Throwable cause) {",
+        "        super(message, cause);",
+        "    }",
+        "}",
+        "",
+        "class Source implements AutoCloseable {",
+        "    private final String text;",
+        "    boolean closed = false;",
+        "",
+        "    Source(String text) {",
+        "        this.text = text;",
+        "    }",
+        "",
+        "    String read() {",
+        "        if (text == null) {",
+        "            throw new IllegalStateException(\"読めません\");",
+        "        }",
+        "        return text;",
+        "    }",
+        "",
+        "    @Override",
+        "    public void close() {",
+        "        closed = true;",
+        "    }",
+        "}",
+        "",
+        "class Config {",
+        "",
+        "    static int parsePort(String s) throws ConfigException {",
+        "        try {",
+        "            return Integer.parseInt(s);",
+        "        } catch (NumberFormatException e) {",
+        "            throw new ConfigException(\"ポート番号が数ではありません: \" + s, e);",
+        "        }",
+        "    }",
+        "",
+        "    static String load(Source source) {",
+        "        try (source) {",
+        "            return source.read();",
+        "        }",
+        "    }",
+        "",
+        "    static int portOrDefault(String s) {",
+        "        try {",
+        "            return parsePort(s);",
+        "        } catch (ConfigException e) {",
+        "            return 8080;",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "load で例外を握りつぶして null を返す",
+          "code": [
+            "class ConfigException extends Exception {",
+            "    ConfigException(String m) { super(m); }",
+            "    ConfigException(String m, Throwable c) { super(m, c); }",
+            "}",
+            "class Source implements AutoCloseable {",
+            "    private final String text;",
+            "    boolean closed = false;",
+            "    Source(String t) { text = t; }",
+            "    String read() { if (text == null) throw new IllegalStateException(\"読めません\"); return text; }",
+            "    @Override public void close() { closed = true; }",
+            "}",
+            "class Config {",
+            "    static int parsePort(String s) throws ConfigException {",
+            "        try { return Integer.parseInt(s); } catch (NumberFormatException e) { throw new ConfigException(\"ポート番号が数ではありません: \" + s, e); }",
+            "    }",
+            "    static String load(Source source) {",
+            "        try (source) { return source.read(); } catch (IllegalStateException e) { return null; }",
+            "    }",
+            "    static int portOrDefault(String s) {",
+            "        try { return parsePort(s); } catch (ConfigException e) { return 8080; }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n6-03",
+      "level": 6,
+      "type": "implement",
+      "title": "ジェネリックメソッドと PECS",
+      "statement": [
+        "ジェネリックメソッドを集めたクラス `G` を作ってください。**メソッドの宣言（型引数とワイルドカード）も自分で書きます**。どんな型でも使えるように、境界（`extends` / `super`）を正しく付けるのがポイントです。",
+        "",
+        "- `max(c)` … コレクションの最大値。空なら `NoSuchElementException`。`compareTo` で比べられる型なら何でも（`java.time.LocalDate` のように、**親の型で `Comparable` を実装している型**でも）使える",
+        "- `copy(dst, src)` … `src` の要素を全部 `dst` の末尾に追加する。`List<Integer>` を `List<Number>` や `List<Object>` にコピーできる",
+        "- `sum(nums)` … 数のコレクションの合計を `double` で。`List<Integer>` も `Set<Double>` も渡せる",
+        "- `invert(map)` … キーと値を入れ替えた `Map`。値が重複していたら `IllegalArgumentException`",
+        "",
+        "覚え方: **PECS** — Producer（値を取り出す側）は `extends`、Consumer（値を入れる側）は `super`。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class G {",
+        "    // ここに max, copy, sum, invert を書く",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "max: 整数",
+          "expr": "G.max(List.of(3, 9, 2))",
+          "expected": "9"
+        },
+        {
+          "name": "max: 文字列",
+          "expr": "G.max(Set.of(\"pear\", \"apple\", \"melon\"))",
+          "expected": "\"pear\""
+        },
+        {
+          "name": "max: 空なら例外",
+          "expr": "G.max(new ArrayList<Integer>())",
+          "expected": "throws NoSuchElementException"
+        },
+        {
+          "name": "max: LocalDate（Comparable は親の型で実装）",
+          "body": "java.time.LocalDate d = G.max(List.of(java.time.LocalDate.of(2024, 1, 1), java.time.LocalDate.of(2025, 5, 5))); return d.toString();",
+          "expected": "\"2025-05-05\""
+        },
+        {
+          "name": "copy: Integer を Number のリストへ",
+          "body": "List<Number> dst = new ArrayList<>(List.of(0.5)); List<Integer> src = List.of(1, 2); G.copy(dst, src); return dst.toString();",
+          "expected": "\"[0.5, 1, 2]\""
+        },
+        {
+          "name": "copy: Object のリストへ",
+          "body": "List<Object> dst = new ArrayList<>(); List<String> src = List.of(\"a\"); G.copy(dst, src); return dst.size();",
+          "expected": "1"
+        },
+        {
+          "name": "sum: List<Integer>",
+          "body": "List<Integer> xs = List.of(1, 2, 3); return G.sum(xs);",
+          "expected": "6.0"
+        },
+        {
+          "name": "sum: 型がまざっていても",
+          "expr": "G.sum(List.<Number>of(1, 2.5, 3L))",
+          "expected": "6.5"
+        },
+        {
+          "name": "invert",
+          "expr": "G.invert(Map.of(\"one\", 1)).get(1)",
+          "expected": "\"one\""
+        },
+        {
+          "name": "invert: 値が重複していたら例外",
+          "expr": "G.invert(Map.of(\"a\", 1, \"b\", 1))",
+          "expected": "throws IllegalArgumentException"
+        }
+      ],
+      "hints": [
+        "値を**取り出すだけ**の引数は `? extends T`、値を**入れるだけ**の引数は `? super T`。`max` で比べる相手は「T そのもの」とは限らず「T の親の型」かもしれません。",
+        "`static <T extends Comparable<? super T>> T max(Collection<? extends T> c)`、`static <T> void copy(List<? super T> dst, List<? extends T> src)`、`Collection<? extends Number>`、`Number#doubleValue`、`Map#put` の戻り値。",
+        "`LocalDate` は `Comparable<ChronoLocalDate>` を実装しています。`<T extends Comparable<T>>` だと `LocalDate` を渡せません。"
+      ],
+      "explanation": [
+        "- ジェネリクスは**共変ではありません**。`List<Integer>` は `List<Number>` ではないので、引数の型にワイルドカードを付けて受け口を広げます",
+        "- **PECS**: 取り出す（Producer）引数は `? extends T`、入れる（Consumer）引数は `? super T`。`Collections.copy` などの標準 API も同じ形です",
+        "- `<T extends Comparable<? super T>>` は「T は、T か T の親の型と比べられる」。`Collections.max` の宣言と同じで、`LocalDate` のような型にも使えます",
+        "- `Map#put` は前の値を返すので、重複の検出に使えます"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class G {",
+        "",
+        "    static <T extends Comparable<? super T>> T max(Collection<? extends T> c) {",
+        "        Iterator<? extends T> it = c.iterator();",
+        "        if (!it.hasNext()) {",
+        "            throw new NoSuchElementException(\"空のコレクション\");",
+        "        }",
+        "        T best = it.next();",
+        "        while (it.hasNext()) {",
+        "            T x = it.next();",
+        "            if (x.compareTo(best) > 0) {",
+        "                best = x;",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "",
+        "    static <T> void copy(List<? super T> dst, List<? extends T> src) {",
+        "        for (T x : src) {",
+        "            dst.add(x);",
+        "        }",
+        "    }",
+        "",
+        "    static double sum(Collection<? extends Number> nums) {",
+        "        double total = 0;",
+        "        for (Number n : nums) {",
+        "            total += n.doubleValue();",
+        "        }",
+        "        return total;",
+        "    }",
+        "",
+        "    static <K, V> Map<V, K> invert(Map<K, V> map) {",
+        "        Map<V, K> result = new HashMap<>();",
+        "        for (Map.Entry<K, V> e : map.entrySet()) {",
+        "            if (result.put(e.getValue(), e.getKey()) != null) {",
+        "                throw new IllegalArgumentException(\"値が重複しています: \" + e.getValue());",
+        "            }",
+        "        }",
+        "        return result;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "境界を T extends Comparable<T> にした（LocalDate が渡せない）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class G {",
+            "    static <T extends Comparable<T>> T max(Collection<? extends T> c) {",
+            "        if (c.isEmpty()) throw new NoSuchElementException();",
+            "        T best = null;",
+            "        for (T x : c) if (best == null || x.compareTo(best) > 0) best = x;",
+            "        return best;",
+            "    }",
+            "    static <T> void copy(List<? super T> dst, List<? extends T> src) { for (T x : src) dst.add(x); }",
+            "    static double sum(Collection<? extends Number> nums) { double t = 0; for (Number n : nums) t += n.doubleValue(); return t; }",
+            "    static <K, V> Map<V, K> invert(Map<K, V> m) {",
+            "        Map<V, K> r = new HashMap<>();",
+            "        for (var e : m.entrySet()) if (r.put(e.getValue(), e.getKey()) != null) throw new IllegalArgumentException();",
+            "        return r;",
+            "    }",
+            "}"
+          ],
+          "expect": "compile-error"
+        },
+        {
+          "note": "ワイルドカードなし（List<Number> にコピーできない）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class G {",
+            "    static <T extends Comparable<? super T>> T max(Collection<? extends T> c) {",
+            "        if (c.isEmpty()) throw new NoSuchElementException();",
+            "        T best = null;",
+            "        for (T x : c) if (best == null || x.compareTo(best) > 0) best = x;",
+            "        return best;",
+            "    }",
+            "    static <T> void copy(List<T> dst, List<T> src) { dst.addAll(src); }",
+            "    static double sum(Collection<Number> nums) { double t = 0; for (Number n : nums) t += n.doubleValue(); return t; }",
+            "    static <K, V> Map<V, K> invert(Map<K, V> m) {",
+            "        Map<V, K> r = new HashMap<>();",
+            "        for (var e : m.entrySet()) if (r.put(e.getValue(), e.getKey()) != null) throw new IllegalArgumentException();",
+            "        return r;",
+            "    }",
+            "}"
+          ],
+          "expect": "compile-error"
+        }
+      ]
+    },
+    {
+      "id": "n6-04",
+      "level": 6,
+      "type": "compile",
+      "title": "ジェネリクスと検査例外はコンパイルできる？",
+      "statement": [
+        "それぞれのコードが**コンパイルできるか**を答えてください。できない場合は、その理由も選んでください。",
+        "",
+        "ジェネリクスの型の関係と、検査例外のルールは、どちらも**コンパイラが検査する**ものです。実行してみる前に、どこで止められるかを見抜けるようになりましょう。"
+      ],
+      "questions": [
+        {
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Main {",
+            "    void run() {",
+            "        List<Integer> ints = new ArrayList<>();",
+            "        List<Number> nums = ints;",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 0,
+          "errorIncludes": [
+            "不適合な型",
+            "incompatible types"
+          ],
+          "note": [
+            "もし代入できたら、`nums.add(1.5)` で `ints` に小数が入ってしまいます。だから `List<Integer>` は `List<Number>` の一種として扱われません（配列 `Integer[]` → `Number[]` は代入できてしまい、実行時に `ArrayStoreException` になる）。"
+          ]
+        },
+        {
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Main {",
+            "    void run() {",
+            "        List<? extends Number> nums = new ArrayList<Integer>();",
+            "        nums.add(1);",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 1,
+          "errorIncludes": [
+            "キャプチャ",
+            "capture"
+          ],
+          "note": [
+            "`? extends Number` は「Number の何かのリスト」。中身が `List<Double>` かもしれないので、`Integer` を入れることは許されません（取り出して `Number` として読むのはできる）。"
+          ]
+        },
+        {
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Main {",
+            "    void run() {",
+            "        List<? super Integer> xs = new ArrayList<Number>();",
+            "        xs.add(1);",
+            "        Object first = xs.get(0);",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "`? super Integer` は「Integer を入れられる何かのリスト」なので `add(1)` できます。取り出すと型は `Object` としか分かりません。"
+          ]
+        },
+        {
+          "code": [
+            "class Main {",
+            "    void read() {",
+            "        throw new java.io.IOException(\"読めません\");",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 2,
+          "errorIncludes": [
+            "報告されません",
+            "unreported exception"
+          ],
+          "note": [
+            "`IOException` は検査例外です。`void read() throws java.io.IOException` と宣言するか、中で `catch` する必要があります。"
+          ]
+        },
+        {
+          "code": [
+            "class Main {",
+            "    void check(int n) {",
+            "        if (n < 0) {",
+            "            throw new IllegalArgumentException(\"負の数: \" + n);",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "`IllegalArgumentException` は `RuntimeException` の子（非検査例外）なので、`throws` の宣言は不要です。"
+          ]
+        },
+        {
+          "code": [
+            "class Main {",
+            "    void run() {",
+            "        try {",
+            "            System.out.println(\"こんにちは\");",
+            "        } catch (java.io.IOException e) {",
+            "            System.out.println(\"失敗\");",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 3,
+          "errorIncludes": [
+            "スローされません",
+            "never thrown"
+          ],
+          "note": [
+            "try の中で `IOException` を投げ得る処理がないので、その catch には決して届きません。検査例外は「どこで投げ得るか」をコンパイラが知っているので、こうした間違いも見つけます。"
+          ]
+        },
+        {
+          "code": [
+            "class Main {",
+            "    void run() {",
+            "        try {",
+            "            int x = 1 / 1;",
+            "        } catch (Exception e) {",
+            "            System.out.println(\"失敗\");",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "`Exception` には非検査例外（`RuntimeException`）も含まれるので、何でも起こり得るとみなされ、catch できます。前の問との違いに注意。"
+          ]
+        },
+        {
+          "code": [
+            "class Box<T extends Number> {",
+            "    T value;",
+            "}",
+            "",
+            "class Main {",
+            "    Box<String> box;",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 4,
+          "errorIncludes": [
+            "境界内",
+            "within bounds"
+          ],
+          "note": [
+            "`Box` の型引数は `Number` かその子に限られています。`String` は `Number` の子ではありません。"
+          ]
+        }
+      ],
+      "reasons": [
+        "ジェネリクスは共変ではない（List<Integer> は List<Number> の一種ではない）",
+        "? extends のリストには値を追加できない（どの型のリストか分からない）",
+        "検査例外を catch も throws もしていない",
+        "try の本体で起こり得ない検査例外を catch している",
+        "型引数が、宣言された境界（extends）を満たしていない"
+      ],
+      "hints": [
+        "ジェネリクスの問は「代入したり入れたりしたら、型が壊れる可能性があるか」を考えます。例外の問は「その例外は検査例外か」「本当に投げ得るか」を見ます。",
+        "PECS: `? extends` は取り出し専用、`? super` は入れる専用。検査例外は `Exception` の子のうち `RuntimeException` の子でないもの。",
+        "`catch (Exception e)` と `catch (IOException e)` は扱いが違います。`Exception` には非検査例外も含まれます。"
+      ],
+      "explanation": [
+        "- `List<Integer>` は `List<Number>` に代入できない（不変）。受け口を広げたいときは `List<? extends Number>`",
+        "- `? extends T` のリストには（`null` 以外）入れられない。`? super T` のリストには `T` を入れられるが、取り出すと `Object`",
+        "- 検査例外は「catch するか throws で宣言する」がコンパイル時に強制される。非検査例外は不要",
+        "- 投げ得ない検査例外の catch はエラー。ただし `Exception` / `Throwable` は非検査例外を含むので catch できる",
+        "- 型引数の境界 `<T extends Number>` を満たさない型は指定できない"
+      ]
+    },
+    {
+      "id": "n6-05",
+      "level": 6,
+      "type": "predict",
+      "title": "finally と try-with-resources の順番",
+      "statement": [
+        "次のコードの出力を答えてください（1行に1つ）。",
+        "",
+        "try-with-resources でリソースが閉じられる順番、`catch` と `close()` のどちらが先か、抑制された例外（suppressed）、そして `return` と `finally` の関係がポイントです。"
+      ],
+      "starter": [
+        "class Res implements AutoCloseable {",
+        "    private final String name;",
+        "    private final boolean failOnClose;",
+        "",
+        "    Res(String name, boolean failOnClose) {",
+        "        this.name = name;",
+        "        this.failOnClose = failOnClose;",
+        "        System.out.println(\"open \" + name);",
+        "    }",
+        "",
+        "    @Override",
+        "    public void close() {",
+        "        System.out.println(\"close \" + name);",
+        "        if (failOnClose) {",
+        "            throw new IllegalStateException(\"close \" + name + \" 失敗\");",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "public class Main {",
+        "",
+        "    static int first() {",
+        "        try {",
+        "            return 1;",
+        "        } finally {",
+        "            System.out.println(\"first の finally\");",
+        "        }",
+        "    }",
+        "",
+        "    static int second() {",
+        "        int x = 1;",
+        "        try {",
+        "            return x;",
+        "        } finally {",
+        "            x = 2;",
+        "        }",
+        "    }",
+        "",
+        "    public static void main(String[] args) {",
+        "        try (Res a = new Res(\"A\", false); Res b = new Res(\"B\", false)) {",
+        "            System.out.println(\"本体 1\");",
+        "        }",
+        "",
+        "        try (Res c = new Res(\"C\", false)) {",
+        "            throw new RuntimeException(\"本体 2 で失敗\");",
+        "        } catch (RuntimeException e) {",
+        "            System.out.println(\"catch \" + e.getMessage());",
+        "        } finally {",
+        "            System.out.println(\"finally 2\");",
+        "        }",
+        "",
+        "        try (Res d = new Res(\"D\", true)) {",
+        "            throw new IllegalArgumentException(\"本体 3 で失敗\");",
+        "        } catch (Exception e) {",
+        "            System.out.println(\"catch \" + e.getMessage());",
+        "            System.out.println(\"suppressed \" + e.getSuppressed()[0].getMessage());",
+        "        }",
+        "",
+        "        System.out.println(first());",
+        "        System.out.println(second());",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "open A",
+        "open B",
+        "本体 1",
+        "close B",
+        "close A",
+        "open C",
+        "close C",
+        "catch 本体 2 で失敗",
+        "finally 2",
+        "open D",
+        "close D",
+        "catch 本体 3 で失敗",
+        "suppressed close D 失敗",
+        "first の finally",
+        "1",
+        "1"
+      ],
+      "hints": [
+        "try-with-resources は「開いた順の逆に閉じる」「`close()` は `catch` や `finally` より先」です。本体と `close()` の両方で例外が起きたら、どちらが主役になるかを考えます。",
+        "`Throwable#getSuppressed`、`return` の値は `finally` より前に決まる。",
+        "`second()` の `return x;` は、その時点の `x` の値（1）を戻り値として確定させてから `finally` に進みます。"
+      ],
+      "explanation": [
+        "- try-with-resources は、開いた順の**逆順**に閉じます（B → A）。後から開いたものが先に開いたものに依存していることが多いためです",
+        "- `close()` は `catch` / `finally` より**先**に呼ばれます。catch に来た時点で、リソースはもう閉じています",
+        "- 本体で例外が起き、`close()` でも例外が起きたら、本体の例外が投げられ、`close()` の例外は **suppressed** として添付されます（finally で閉じる昔の書き方では、本体の例外が失われがち）",
+        "- `return` の値は `finally` の前に確定します。`finally` で変数を変えても戻り値は変わりません（`finally` の中で `return` するのは厳禁）"
+      ]
+    },
+    {
+      "id": "n6-06",
+      "level": 6,
+      "type": "refactor",
+      "title": "型ごとのコピペをジェネリックメソッドにまとめる",
+      "statement": [
+        "`Stats` には、型だけが違う同じ処理が3つ並んでいます。**テストを通したまま**、処理の本体を**ジェネリックメソッド1つ**にまとめてください。",
+        "",
+        "- `maxInt` / `maxString` / `maxDouble` は残す（中身はジェネリックメソッドを呼ぶだけにする）",
+        "- ジェネリックメソッドの型引数は `T extends Comparable<? super T>` の形にする",
+        "- 大小の比較（`compareTo`）は1か所だけにする"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class Stats {",
+        "",
+        "    static Integer maxInt(List<Integer> list) {",
+        "        if (list.isEmpty()) {",
+        "            throw new NoSuchElementException(\"空のリスト\");",
+        "        }",
+        "        Integer best = list.get(0);",
+        "        for (Integer x : list) {",
+        "            if (x.compareTo(best) > 0) {",
+        "                best = x;",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "",
+        "    static String maxString(List<String> list) {",
+        "        if (list.isEmpty()) {",
+        "            throw new NoSuchElementException(\"空のリスト\");",
+        "        }",
+        "        String best = list.get(0);",
+        "        for (String x : list) {",
+        "            if (x.compareTo(best) > 0) {",
+        "                best = x;",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "",
+        "    static Double maxDouble(List<Double> list) {",
+        "        if (list.isEmpty()) {",
+        "            throw new NoSuchElementException(\"空のリスト\");",
+        "        }",
+        "        Double best = list.get(0);",
+        "        for (Double x : list) {",
+        "            if (x.compareTo(best) > 0) {",
+        "                best = x;",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "maxInt",
+          "expr": "Stats.maxInt(List.of(4, 11, 7))",
+          "expected": "11"
+        },
+        {
+          "name": "maxString",
+          "expr": "Stats.maxString(List.of(\"kiwi\", \"apple\", \"lemon\"))",
+          "expected": "\"lemon\""
+        },
+        {
+          "name": "maxDouble",
+          "expr": "Stats.maxDouble(List.of(1.5, -2.0, 0.25))",
+          "expected": "1.5"
+        },
+        {
+          "name": "空なら例外",
+          "expr": "Stats.maxInt(List.of())",
+          "expected": "throws NoSuchElementException"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "<\\s*T\\s+extends\\s+Comparable\\s*<\\s*\\?\\s+super\\s+T\\s*>\\s*>",
+          "min": 1,
+          "message": "<T extends Comparable<? super T>> のジェネリックメソッドを作る"
+        },
+        {
+          "pattern": "\\bcompareTo\\s*\\(",
+          "max": 1,
+          "message": "compareTo は1か所だけ"
+        }
+      ],
+      "hints": [
+        "違うのは型だけなので、型を引数（型パラメータ `T`）にします。`compareTo` を呼べるように、`T` に「比べられる」という境界を付けます。",
+        "`static <T extends Comparable<? super T>> T max(List<? extends T> list)`、`return max(list);`。",
+        "`maxInt` などの中身は `return max(list);` の1行になります。"
+      ],
+      "explanation": [
+        "- 型だけが違うコピペは、ジェネリックメソッドの出番です。直すところが1か所になります",
+        "- `T` の上で `compareTo` を呼ぶには境界が必要。`<T extends Comparable<? super T>>` が定番の形です",
+        "- 引数を `List<? extends T>` にしておくと、より広い呼び方ができます（PECS の Producer）",
+        "- 標準 API では `Collections.max` がまさにこの形です。実務ではそれを使えば十分です"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class Stats {",
+        "",
+        "    static <T extends Comparable<? super T>> T max(List<? extends T> list) {",
+        "        if (list.isEmpty()) {",
+        "            throw new NoSuchElementException(\"空のリスト\");",
+        "        }",
+        "        T best = list.get(0);",
+        "        for (T x : list) {",
+        "            if (x.compareTo(best) > 0) {",
+        "                best = x;",
+        "            }",
+        "        }",
+        "        return best;",
+        "    }",
+        "",
+        "    static Integer maxInt(List<Integer> list) {",
+        "        return max(list);",
+        "    }",
+        "",
+        "    static String maxString(List<String> list) {",
+        "        return max(list);",
+        "    }",
+        "",
+        "    static Double maxDouble(List<Double> list) {",
+        "        return max(list);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "まとめたが最小値を返している",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Stats {",
+            "    static <T extends Comparable<? super T>> T max(List<? extends T> list) {",
+            "        if (list.isEmpty()) throw new NoSuchElementException();",
+            "        T best = list.get(0);",
+            "        for (T x : list) if (x.compareTo(best) < 0) best = x;",
+            "        return best;",
+            "    }",
+            "    static Integer maxInt(List<Integer> l) { return max(l); }",
+            "    static String maxString(List<String> l) { return max(l); }",
+            "    static Double maxDouble(List<Double> l) { return max(l); }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

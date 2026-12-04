@@ -7,7 +7,7 @@ import { store } from './store.js';
 import { createEditor } from './editor.js';
 import {
   TYPES, text, buildJob, bundle, checkRules, checkPrediction, verdict, forbidden, fileNameFor,
-  mainClassOf, testIndexOfHarnessLine, HARNESS_CLASS,
+  mainClassOf, testIndexOfHarnessLine, HARNESS_CLASS, hintLabel, timeLimits, checkCompileAnswers,
 } from './judge-core.js';
 
 const app = document.getElementById('app');
@@ -171,11 +171,16 @@ async function renderCourse(courseId) {
     engineBanner(),
     ...course.levels.map((lv) => {
       const done = lv.problems.filter((p) => store.progress(p.id).cleared).length;
+      const aiDone = lv.problems.filter((p) => store.progress(p.id).clearedAiFree).length;
       const planned = !lv.file;
-      return h('section', { class: 'level' + (planned ? ' planned' : '') },
+      const total = lv.problems.length;
+      return h('section', { class: 'level' + (planned ? ' planned' : '') + (total && done === total ? ' complete' : '') },
         h('div', { class: 'level-head' },
           h('h2', {}, `Lv${lv.level} ${lv.title}`),
-          planned ? h('span', { class: 'badge soon' }, '準備中') : h('span', { class: 'level-count' }, `${done} / ${lv.problems.length}`)),
+          planned ? h('span', { class: 'badge soon' }, '準備中') : h('div', { class: 'level-progress', title: `クリア ${done} 問 / 全 ${total} 問（うち AI断ちでクリア ${aiDone} 問）` },
+            h('div', { class: 'bar' }, h('span', { style: `width:${total ? (done / total) * 100 : 0}%` })),
+            h('span', { class: 'level-count' }, `${done} / ${total}`, done === total && total ? ' ✓' : ''),
+            aiDone ? h('span', { class: 'level-ai' }, `⚡${aiDone}`) : null)),
         h('p', { class: 'level-summary' }, lv.summary),
         planned ? null : h('ol', { class: 'problems' }, lv.problems.map((p) => h('li', {},
           h('a', { href: `#/${courseId}/${p.id}` },
@@ -243,21 +248,26 @@ async function renderProblem(courseId, problemId) {
   const hints = problem.hints ?? [];
   const showHint = () => {
     if (state.hintsShown >= hints.length) return;
-    hintList.append(h('li', { html: md(hints[state.hintsShown]) }));
+    const i = state.hintsShown;
+    hintList.append(h('li', {}, h('span', { class: 'hint-step' }, `${i + 1}. ${hintLabel(i)}`), h('div', { class: 'md', html: md(hints[i]) })));
     state.hintsShown++;
     updateHintBtn();
   };
   const updateHintBtn = () => {
-    hintBtn.textContent = state.hintsShown >= hints.length ? 'ヒントはここまで' : `ヒントを見る（${state.hintsShown + 1} / ${hints.length}）`;
-    hintBtn.disabled = state.hintsShown >= hints.length;
+    const i = state.hintsShown;
+    hintBtn.textContent = i >= hints.length ? 'ヒントはここまで' : `ヒント ${i + 1}（${hintLabel(i)}）を見る`;
+    hintBtn.disabled = i >= hints.length;
   };
   updateHintBtn();
 
   const answerBox = h('div', { class: 'after-clear' });
   const drawAnswer = () => {
     answerBox.replaceChildren();
-    if (!state.cleared && !state.revealed) return;
-    if (problem.explanation) answerBox.append(h('h3', {}, '解説'), h('div', { class: 'md', html: md(problem.explanation) }));
+    if (!state.cleared && !state.revealed) {
+      if (problem.explanation) answerBox.append(h('p', { class: 'muted small' }, '解説と模範解答は、クリアすると表示されます。'));
+      return;
+    }
+    if (problem.explanation) answerBox.append(h('h3', {}, '解説（要点）'), h('div', { class: 'md explanation', html: md(problem.explanation) }));
     if (problem.solution) {
       answerBox.append(h('details', {}, h('summary', {}, '模範解答を見る'), h('pre', { class: 'block code' }, text(problem.solution))));
     }
@@ -294,12 +304,13 @@ async function renderProblem(courseId, problemId) {
   const resultTabs = makeTabs();
   const judgeBtn = h('button', { class: 'primary', onclick: () => (runnable ? judge() : checkAnswer()) });
   const mainBtn = h('button', { class: 'ghost', onclick: () => runMain(), hidden: true }, 'main を実行');
-  const resetBtn = h('button', { class: 'ghost', onclick: () => resetCode() }, problem.type === 'predict' ? '答えを消す' : '初期コードに戻す');
+  const resetBtn = h('button', { class: 'ghost', onclick: () => resetCode() }, runnable ? '初期コードに戻す' : '答えを消す');
 
+  const isCompile = problem.type === 'compile';
   const starter = text(problem.starter);
   const draft = runnable ? store.draft(problem.id) : null;
   let saveTimer;
-  const editor = createEditor(editorHost, {
+  const editor = isCompile ? null : createEditor(editorHost, {
     doc: draft ?? starter,
     readOnly: !runnable,
     aiFree: store.aiFree,
@@ -311,11 +322,14 @@ async function renderProblem(courseId, problemId) {
       mainBtn.hidden = !mainClassOf(code);
     },
   });
-  mainBtn.hidden = !runnable || !mainClassOf(editor.code);
+  mainBtn.hidden = !runnable || !mainClassOf(editor?.code ?? '');
+
+  // コンパイル可否予測の設問
+  const compile = isCompile ? makeCompileQuestions(problem) : null;
 
   // 出力予測の回答欄
   let answerInput = null;
-  if (!runnable) {
+  if (problem.type === 'predict') {
     answerInput = h('textarea', {
       class: 'answer', rows: Math.max(4, text(problem.answer).split('\n').length + 1),
       placeholder: '出力を1行ずつ入力（Ctrl+Enter で答え合わせ）', spellcheck: 'false', autocomplete: 'off',
@@ -329,8 +343,8 @@ async function renderProblem(courseId, problemId) {
   const right = h('section', { class: 'pane work' },
     runnable ? engineBanner() : null,
     h('div', { class: 'toolbar' }, judgeBtn, mainBtn, resetBtn, h('span', { class: 'spacer' }), timerBox),
-    h('div', { class: 'file-name' }, runnable ? fileNameFor(editor.code) : fileNameFor(starter, 'Main') + '（読むだけ）'),
-    editorHost,
+    isCompile ? null : h('div', { class: 'file-name' }, runnable ? fileNameFor(editor.code) : fileNameFor(starter, 'Main') + '（読むだけ）'),
+    isCompile ? compile.el : editorHost,
     answerInput ? h('label', { class: 'answer-label' }, '実行結果の予想', answerInput) : null,
     resultTabs.el,
   );
@@ -359,7 +373,7 @@ async function renderProblem(courseId, problemId) {
   }, 250);
   timerEl.textContent = '00:00';
   const onAi = (on) => {
-    editor.setAiFree(on);
+    editor?.setAiFree(on);
     // 途中で切り替えたら計り直す（AI断ちのタイムは最初から最後まで AI断ちのときだけ）
     state.timerStart = performance.now();
     state.timerStopped = null;
@@ -373,7 +387,8 @@ async function renderProblem(courseId, problemId) {
     if (runnable) store.setDraft(problem.id, editor.code);
     aiListeners.delete(onAi);
     offJava();
-    editor.destroy();
+    editor?.destroy();
+    compile?.destroy();
   };
 
   // --- 判定
@@ -392,7 +407,7 @@ async function renderProblem(courseId, problemId) {
     const rules = checkRules(problem, code);
     const job = buildJob(problem, code, 'judge');
     try {
-      const r = await java.run(bundle(job.files), job.mainClass);
+      const r = await java.run(bundle(job.files), job.mainClass, timeLimits(problem));
       showResult(r, rules, code);
     } catch (e) {
       resultTabs.show('result', h('div', { class: 'summary ng' }, 'Java を動かせませんでした: ' + (e?.message ?? e)));
@@ -411,7 +426,7 @@ async function renderProblem(courseId, problemId) {
     drawJudgeBtn();
     const job = buildJob(problem, code, 'main');
     try {
-      const r = await java.run(bundle(job.files), job.mainClass, { totalMs: 5000 });
+      const r = await java.run(bundle(job.files), job.mainClass, { ...timeLimits(problem), totalMs: Math.max(5000, timeLimits(problem).totalMs) });
       if (r.phase === 'compile' && !r.ok) showCompileErrors(r, code);
       else if (r.phase === 'internal') resultTabs.show('result', h('div', { class: 'summary ng' }, '内部エラー'), h('pre', { class: 'block' }, r.error));
       else {
@@ -444,7 +459,7 @@ async function renderProblem(courseId, problemId) {
           h('div', { class: 'diag-head' }, `テスト「${t?.name ?? '?'}」がコンパイルできません`),
           h('div', { class: 'diag-msg' }, 'テストが呼び出すメソッドの名前・引数・戻り値の型が、問題文のとおりになっているか確かめてください。'),
           h('pre', { class: 'diag-src' }, d.message),
-          t ? h('div', { class: 'muted' }, 'テストの式: ', h('code', {}, text(t.expr ?? t.run))) : null));
+          t ? h('div', { class: 'muted' }, 'テストの式: ', h('code', {}, text(t.expr ?? t.body ?? t.run))) : null));
         continue;
       }
       if (d.kind === 'ERROR') marks.push(d.line);
@@ -552,6 +567,7 @@ async function renderProblem(courseId, problemId) {
 
   // --- 出力予測の答え合わせ
   function checkAnswer() {
+    if (isCompile) return checkCompile();
     const input = answerInput.value;
     if (!input.trim()) { toast('予想した出力を入力してください'); answerInput.focus(); return; }
     store.countAttempt(problem.id);
@@ -576,7 +592,32 @@ async function renderProblem(courseId, problemId) {
     resultTabs.show('result', ...parts);
   }
 
+  function checkCompile() {
+    const answers = compile.answers();
+    if (answers.some((a) => a.compiles == null || (a.compiles === false && a.reason == null))) {
+      toast('すべての問に答えてください（「通らない」なら理由も）');
+      return;
+    }
+    store.countAttempt(problem.id);
+    const res = checkCompileAnswers(problem, answers);
+    compile.mark(res.rows, state.revealed || res.pass);
+    const right = res.rows.filter((r) => r.pass).length;
+    const parts = [];
+    if (res.pass) parts.push(onClear());
+    else {
+      parts.push(h('div', { class: 'summary ng' }, `${res.rows.length} 問中 ${right} 問正解。✗ のついた問を見直してください。`));
+      if (!state.revealed) {
+        parts.push(h('button', { class: 'ghost', onclick: () => { state.revealed = true; drawAnswer(); compile.mark(res.rows, true); resultTabs.show('result', h('p', { class: 'muted' }, '各問に正解と解説を表示しました。')); } }, 'あきらめて答えと解説を見る'));
+      }
+    }
+    resultTabs.show('result', ...parts);
+  }
+
   function resetCode() {
+    if (isCompile) {
+      compile.reset();
+      return;
+    }
     if (!runnable) {
       answerInput.value = '';
       return;
@@ -592,7 +633,62 @@ async function renderProblem(courseId, problemId) {
     resultTabs.hideTab('errors');
   }
   resultTabs.setContent('result', h('p', { class: 'muted' },
-    runnable ? '「実行して判定」（Ctrl+Enter）で、隠しテストを実行します。' : 'コードを読んで出力を予想し、「答え合わせ」を押してください。実行ボタンはありません。'));
+    runnable ? '「実行して判定」（Ctrl+Enter）で、隠しテストを実行します。'
+      : isCompile ? '各問について「コンパイルが通るか」を選び、通らないなら理由も選んで「答え合わせ」を押してください。'
+        : 'コードを読んで出力を予想し、「答え合わせ」を押してください。実行ボタンはありません。'));
+}
+
+// コンパイル可否予測の設問（コードごとに「通る / 通らない」と理由を選ぶ）
+function makeCompileQuestions(problem) {
+  const editors = [];
+  const cards = problem.questions.map((q, i) => {
+    const codeHost = h('div', { class: 'editor small' });
+    editors.push(createEditor(codeHost, { doc: text(q.code), readOnly: true }));
+    const name = `cq-${problem.id}-${i}`;
+    const reasons = h('fieldset', { class: 'reasons', hidden: true },
+      h('legend', {}, '通らない理由'),
+      problem.reasons.map((r, k) => h('label', {}, h('input', { type: 'radio', name: name + '-r', value: String(k) }), ' ', r)));
+    const yesNo = h('div', { class: 'yesno', role: 'radiogroup', 'aria-label': `問${i + 1} はコンパイルが通るか` },
+      h('label', {}, h('input', { type: 'radio', name, value: 'yes', onchange: () => { reasons.hidden = true; } }), ' 通る'),
+      h('label', {}, h('input', { type: 'radio', name, value: 'no', onchange: () => { reasons.hidden = false; } }), ' 通らない'));
+    const mark = h('span', { class: 'cq-mark' });
+    const reveal = h('div', { class: 'cq-reveal', hidden: true });
+    const card = h('div', { class: 'cq' }, h('div', { class: 'cq-head' }, `問${i + 1}`, mark), codeHost, yesNo, reasons, reveal);
+    return { card, name, reasons, mark, reveal, q };
+  });
+  const el = h('div', { class: 'compile-questions' }, cards.map((c) => c.card));
+  return {
+    el,
+    answers: () => cards.map((c) => {
+      const yn = el.querySelector(`input[name="${c.name}"]:checked`)?.value;
+      const r = el.querySelector(`input[name="${c.name}-r"]:checked`)?.value;
+      return { compiles: yn === 'yes' ? true : yn === 'no' ? false : null, reason: r == null ? null : Number(r) };
+    }),
+    mark(rows, showAnswer) {
+      rows.forEach((row, i) => {
+        const c = cards[i];
+        c.card.classList.toggle('pass', row.pass);
+        c.card.classList.toggle('fail', !row.pass);
+        c.mark.textContent = row.pass ? '✓ 正解' : '✗ ちがう';
+        if (showAnswer) {
+          c.reveal.hidden = false;
+          c.reveal.replaceChildren(
+            h('div', { class: 'cq-answer' }, '正解: ', c.q.compiles ? 'コンパイルが通る' : `通らない（${problem.reasons[c.q.reason]}）`),
+            c.q.note ? h('div', { class: 'md', html: md(c.q.note) }) : null);
+        }
+      });
+    },
+    reset() {
+      for (const c of cards) {
+        for (const input of c.card.querySelectorAll('input')) input.checked = false;
+        c.reasons.hidden = true;
+        c.card.classList.remove('pass', 'fail');
+        c.mark.textContent = '';
+        c.reveal.hidden = true;
+      }
+    },
+    destroy() { for (const e of editors) e.destroy(); },
+  };
 }
 
 // 結果欄のタブ（判定 / 標準出力 / コンパイルエラー）

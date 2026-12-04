@@ -75,9 +75,14 @@
         }
       ],
       "hints": [
-        "`text.trim().split(\"\\\\s+\")` で、1つ以上の空白で区切れます。ただし空文字列を split すると `[\"\"]` になるので注意。",
-        "数えるには `map.merge(word, 1, Integer::sum)` か `map.put(word, map.getOrDefault(word, 0) + 1)` が定番です。",
-        "`TreeMap` に入れると、キーが辞書順に並びます。"
+        "まず文字列を単語に分け、小文字にそろえてから Map で数えます。いちばん多い単語は、数え終わった Map を1回なめて探します。",
+        "`text.trim().split(\"\\\\s+\")`、`toLowerCase()`、`Map#merge(word, 1, Integer::sum)`、`TreeMap`。",
+        "空文字列を `split` すると `[\"\"]`（空文字列が1つ）になるので、先に `trim().isEmpty()` を調べます。同数なら辞書順で先、は `TreeMap` を順に見て `>` で比べると自然にそうなります。"
+      ],
+      "explanation": [
+        "- 頻度カウントの定番は `map.merge(key, 1, Integer::sum)`（なければ 1、あれば足す）",
+        "- `split(\"\\\\s+\")` は「1つ以上の空白」で区切ります。前後の空白は `trim()` で落としておきます",
+        "- 「同数なら辞書順で先」は、キーが辞書順に並ぶ `TreeMap` を前から見て、`>`（`>=` ではなく）で更新すれば満たせます"
       ],
       "solution": [
         "import java.util.*;",
@@ -189,9 +194,14 @@
         }
       ],
       "hints": [
-        "`LinkedHashSet` は入れた順番を覚えている `Set` です。",
-        "`TreeSet` は小さい順に並ぶ `Set` です。`retainAll` で共通部分だけ残せます。",
-        "`Set.add` は、すでに入っていたら `false` を返します。"
+        "「重複を許さない」「順番を覚える」「小さい順に並ぶ」は、それぞれ得意な Set の実装があります。",
+        "`LinkedHashSet`（入れた順）、`TreeSet`（小さい順）、`HashSet`、`retainAll`、`Set#add` の戻り値。",
+        "`new ArrayList<>(new LinkedHashSet<>(list))` の1行で、順番を保った重複除去ができます。"
+      ],
+      "explanation": [
+        "- `HashSet` は順番なし、`LinkedHashSet` は入れた順、`TreeSet` は小さい順。目的で使い分けます",
+        "- 共通部分は `retainAll`。引数のリストを書き換えないよう、新しい Set を作ってから操作します",
+        "- `Set#add` は「すでにあった」ら `false` を返すので、重複の検出に使えます"
       ],
       "solution": [
         "import java.util.*;",
@@ -302,10 +312,14 @@
         }
       ],
       "hints": [
-        "`Deque<Character> stack = new ArrayDeque<>();` を作り、`push` / `pop` / `peek` / `isEmpty` を使います。",
-        "閉じ括弧が来たとき、スタックが空だったら、その時点で `false` です。",
-        "最後にスタックが空になっていなければ、閉じていない括弧が残っています。",
-        "引き算と割り算は順番が大事です。先に取り出したほうが「右側」の数です。"
+        "開き括弧は積み、閉じ括弧が来たら一番上と対応しているか確かめます。逆ポーランド記法は「数は積む、演算子は2つ降ろして計算して積む」。",
+        "`Deque<Character> stack = new ArrayDeque<>()`、`push` / `pop` / `peek` / `isEmpty`、`Integer.parseInt`。",
+        "引き算と割り算は順番に注意。先に `pop` したほうが右側の数です。最後にスタックが空でなければ、閉じていない括弧が残っています。"
+      ],
+      "explanation": [
+        "- スタック（後入れ先出し）は `ArrayDeque` の `push` / `pop` で。古い `Stack` クラスより推奨されています",
+        "- 閉じ括弧のときにスタックが空なら、その時点で不正。最後に空でなければ閉じ忘れ",
+        "- 逆ポーランド記法は括弧がいらない計算の書き方。2つ降ろすとき、先に出てくるのが右辺です"
       ],
       "solution": [
         "import java.util.*;",
@@ -411,8 +425,8 @@
         "2 false"
       ],
       "hints": [
-        "`remove(int)` と `remove(Object)` は別のメソッドです。`Integer.valueOf` を渡すとどちらが呼ばれるでしょう。",
-        "`ArrayDeque` の `push` は先頭に、`offer` は末尾に入れます。"
+        "メソッドの呼び出しごとに、コレクションの中身を書き出しながら追いかけます。",
+        "`List#remove(int)` と `List#remove(Object)`、`Set#add` の戻り値、`TreeMap` の並び、`ArrayDeque` の `push` / `pop` と `offer` / `poll`。"
       ],
       "explanation": [
         "- `list.remove(1)` は**添字 1**（20）を消し、`list.remove(Integer.valueOf(30))` は**値 30** を消します。残りは `[10, 40]`",
@@ -505,10 +519,14 @@
         }
       ],
       "hints": [
-        "`put` は上書きです。足し込むには `merge(category, amount, Integer::sum)` を使います。",
-        "`Integer.parseInt(\" 100 \")` は例外になります。`trim()` で空白を落としましょう。",
-        "最大値を探すときの初期値 `0` は、すべてマイナスのときに困ります。",
-        "リストを毎回 `new` していませんか？ `computeIfAbsent(key, k -> new ArrayList<>())` が便利です。"
+        "テストの期待値と実際の値を見比べ、どのメソッドのどの行が原因かを1つずつ特定します。3つのメソッドそれぞれにバグがあります。",
+        "`Map#merge`、`String#trim`、`Integer.MIN_VALUE`、`Map#computeIfAbsent`。",
+        "`put` は上書きです。足し込むなら `merge(category, amount, Integer::sum)`、リストに追加するなら `computeIfAbsent(key, k -> new ArrayList<>()).add(…)`。"
+      ],
+      "explanation": [
+        "- `put` は上書き。集計は `merge`、グループ分けは `computeIfAbsent(key, k -> new ArrayList<>()).add(…)` が定番です",
+        "- 外から来た文字列は空白が混ざりがち。`parseInt` の前に `trim()`",
+        "- 最大値探しの初期値は、値の範囲を考えて決めます（負の合計もありうるなら `Integer.MIN_VALUE`）"
       ],
       "solution": [
         "import java.util.*;",
@@ -640,9 +658,14 @@
         }
       ],
       "hints": [
-        "`LinkedHashMap` なら、最初に入れた順番を覚えています。「同数なら先に出てきた方」はこれで解決します。",
-        "数えるのは `counts.merge(w, 1, Integer::sum)` の1行で済みます。",
-        "最大を探すときは `entrySet()` を回して、`>`（`>=` ではなく）で比べます。"
+        "「単語 → 回数」の対応表を Map で持てば、二重ループも配列の管理もいりません。「同数なら先に出てきた方」を満たす Map の実装を選びます。",
+        "`LinkedHashMap`、`Map#merge(w, 1, Integer::sum)`、`entrySet()`、`Map.Entry#getKey` / `getValue`。",
+        "最大を探すときは `>` で比べると、同数のときに先に出てきた方が残ります。"
+      ],
+      "explanation": [
+        "- 「キーごとに値を持つ」なら配列を2本並べるより Map。探索も O(1) になり、二重ループが消えます",
+        "- `LinkedHashMap` は入れた順番を覚えているので、「同数なら先に出てきた方」を自然に満たせます",
+        "- 計算量は O(n²) から O(n) になりました。データが増えるほど差が開きます"
       ],
       "solution": [
         "import java.util.*;",

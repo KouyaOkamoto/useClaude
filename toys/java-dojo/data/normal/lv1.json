@@ -84,10 +84,14 @@
         }
       ],
       "hints": [
-        "拡張 for 文 `for (int n : nums)` を使うと添字を書かずに回せます。",
-        "最大値の初期値を `0` にすると、すべて負の配列で失敗します。`nums[0]` から始めましょう。",
-        "`int` どうしの割り算は小数点以下が切り捨てられます。どちらかを `double` にしてから割ります。",
-        "例外は `throw new IllegalArgumentException(\"空です\");` のように投げます。"
+        "1つずつ見ていく変数（合計・今までの最大値）を用意して、配列を先頭から順に回します。最大値は「最初の要素」を仮の答えにするのがコツです。",
+        "拡張 for 文 `for (int n : nums)`、`nums.length`、`throw new IllegalArgumentException(\"…\")`、`(double)` によるキャスト。",
+        "`average` は `sum` を呼び出せます。`int` どうしの割り算は切り捨てなので、どちらかを `double` にしてから割ります。"
+      ],
+      "explanation": [
+        "- 合計は `0` から足し込むだけ。最大値の初期値を `0` にすると、すべて負の配列で失敗します。`nums[0]` を仮の最大値にします",
+        "- 空の配列は `nums[0]` で `ArrayIndexOutOfBoundsException` になるので、先に `length == 0` を調べて例外を投げます",
+        "- `sum / nums.length` は `int` の割り算で切り捨て。`(double) sum / nums.length` のように片方を `double` にします"
       ],
       "solution": [
         "public class Solution {",
@@ -221,9 +225,14 @@
         }
       ],
       "hints": [
-        "条件を調べる順番が大事です。15 の倍数（3 と 5 の両方）を最初に調べます。",
-        "数字を文字列にするには `String.valueOf(n)` か `\"\" + n` を使います。",
-        "`printAll` は `fizzBuzz` を呼び出せば、判定を2回書かずに済みます。"
+        "条件を調べる順番が大事です。「3 と 5 の両方の倍数」を最初に調べないと、15 が `Fizz` になってしまいます。",
+        "剰余演算子 `%`、`if` / `else if`、`String.valueOf(n)`、`System.out.println`。",
+        "`printAll` は `for (int i = 1; i <= n; i++)` で `fizzBuzz(i)` を呼べば、判定を2回書かずに済みます。"
+      ],
+      "explanation": [
+        "- `n % 15 == 0`（3 と 5 の両方）を最初に調べるのがポイント。条件の順番で結果が変わります",
+        "- 数を文字列にするには `String.valueOf(n)`（`\"\" + n` でも可）",
+        "- 出力するメソッドは、値を返すメソッドを呼ぶだけにすると、ロジックが1か所にまとまります"
       ],
       "solution": [
         "public class Solution {",
@@ -335,10 +344,14 @@
         }
       ],
       "hints": [
-        "後ろから前へ回すループは `for (int i = s.length() - 1; i >= 0; i--)` です。",
-        "文字列を少しずつ組み立てるときは `StringBuilder` の `append` が速いです。",
-        "大文字小文字をそろえるには `toLowerCase()` を使います。",
-        "`char` どうしは `==` で比べられます（`String` は `equals`）。"
+        "反転は「後ろから1文字ずつ取り出して、新しい文字列に足していく」。回文は「両端から内側へ向かって比べる」と考えます。",
+        "`s.length()`、`s.charAt(i)`、`StringBuilder` の `append` と `toString()`、`toLowerCase()`。",
+        "回文判定は `left` と `right` の2つの添字を使い、`left < right` の間だけ比べます。`char` どうしは `==` で比べられます。"
+      ],
+      "explanation": [
+        "- `String` は変更できないので、組み立てには `StringBuilder` を使います（`+` で足していくと毎回新しい文字列ができて遅い）",
+        "- 回文は両端から比べ、1か所でも違えばその場で `false`。最後まで来たら `true`",
+        "- 大文字小文字を区別しないときは、先に `toLowerCase()` でそろえてから比べます"
       ],
       "solution": [
         "public class Solution {",
@@ -423,9 +436,9 @@
         "98"
       ],
       "hints": [
-        "1 が出てきたら何もせず次へ、5 が出てきたらループ自体が終わります。",
-        "`+` は左から順に評価されます。最初の2つが両方数値なら、まず足し算です。",
-        "`String` のメソッドは元の文字列を書き換えません。"
+        "1行ずつ、変数の値を紙に書きながら追いかけます。特に `continue` / `break` と、`+` の評価の順番に注意。",
+        "`7 / 2`（int の割り算）、`7 / 2.0`、`\"1\" + 2`（文字列の連結）、`i++` と `++i`、`String#toUpperCase` の戻り値。",
+        "`char` と `int` を足すと `int` になります。`'a'` の文字コードは 97 です。"
       ],
       "explanation": [
         "- `continue` は残りを飛ばして次の周へ、`break` はループを抜けます。3 と 4 だけが足されて `7`",
@@ -541,10 +554,15 @@
         }
       ],
       "hints": [
-        "配列の最後の添字は `length - 1` です。`<=` だと1つはみ出します。",
-        "最大値の初期値が `0` だと、すべて負の配列で困ります。",
-        "`-3 / 2` は Java では `-1`（0 の方向へ切り捨て）。平均は `double` で計算しましょう。",
-        "`String` の中身は `==` ではなく `equals` で比べます。`null` にも気をつけて（`java.util.Objects.equals` という便利なメソッドもあります）。"
+        "まず判定して、落ちたテストの「期待値」と「実際の値」を比べます。3つのメソッドに、それぞれ別のバグがあります。",
+        "配列の添字の範囲（`0` 〜 `length - 1`）、`double` での割り算、`String#equals`。",
+        "`same` は `null` のときに `a.equals(b)` を呼ぶと `NullPointerException` になります。`java.util.Objects.equals(a, b)` も便利です。"
+      ],
+      "explanation": [
+        "- `i <= nums.length` は1つはみ出します。添字は `0` 〜 `length - 1`",
+        "- 最大値の初期値 `0` は、すべて負の配列で間違えます。`nums[0]` から始めます",
+        "- `int avg = sum / nums.length` は切り捨て（負の数では 0 の方向へ）。平均は `double` で計算します",
+        "- `String` の中身は `==` ではなく `equals` で比べます。`null` を考えるなら `Objects.equals(a, b)`"
       ],
       "solution": [
         "public class Solution {",
@@ -659,9 +677,14 @@
         }
       ],
       "hints": [
-        "`\"aiueoAIUEO\".indexOf(c)` は、`c` が含まれていれば 0 以上、なければ -1 を返します。",
-        "大文字小文字は、先に `toLowerCase()` でそろえる手もあります。",
-        "`count = count + 1` は `count++` と書けます。"
+        "「この文字は母音か？」を1回の判定で済ませる方法を考えます。母音の一覧を1つの文字列として持っておくと…？",
+        "`\"aiueoAIUEO\".indexOf(c)`（含まれていなければ `-1`）、`count++`。",
+        "大文字小文字は `Character.toLowerCase(c)` で先にそろえる手もあります。"
+      ],
+      "explanation": [
+        "- 同じ形の `if` が並んだら「データ（母音の一覧）」と「処理（含まれるか）」に分けられないか考えます",
+        "- `\"aiueoAIUEO\".indexOf(ch) >= 0` で「含まれるか」を1回で判定できます",
+        "- 書き直す前にテストが通ることを確かめ、書き直した後も通ることを確かめる。これがリファクタの基本です"
       ],
       "solution": [
         "public class Solution {",

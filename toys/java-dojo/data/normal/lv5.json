@@ -1,0 +1,1075 @@
+{
+  "level": 5,
+  "title": "モダン Java",
+  "summary": "record、sealed、パターンマッチの switch、Optional",
+  "problems": [
+    {
+      "id": "n5-01",
+      "level": 5,
+      "type": "implement",
+      "title": "record で範囲を表す",
+      "statement": [
+        "整数の半開区間 `[start, end)` を表す **record** `Range(int start, int end)` を作ってください。",
+        "",
+        "- `start > end` なら、作る時点で `IllegalArgumentException`（**コンパクトコンストラクタ**で検査する）",
+        "- `length()` … `end - start`",
+        "- `contains(x)` … `start <= x < end` なら `true`（`end` 自身は含まない）",
+        "- `overlaps(other)` … 2つの範囲に共通部分があれば `true`（端が接しているだけなら `false`）",
+        "- `static Range of(int start, int length)` … 開始位置と長さから作る",
+        "",
+        "`equals` / `hashCode` / `toString` は record が自動で作るので、書く必要はありません。"
+      ],
+      "starter": [
+        "record Range(int start, int end) {",
+        "    // ここに書く",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "Range は record",
+          "expr": "Record.class.isAssignableFrom(Range.class)",
+          "expected": "true"
+        },
+        {
+          "name": "length",
+          "expr": "new Range(2, 7).length()",
+          "expected": "5"
+        },
+        {
+          "name": "contains: 中",
+          "expr": "new Range(2, 7).contains(2)",
+          "expected": "true"
+        },
+        {
+          "name": "contains: end は含まない",
+          "expr": "new Range(2, 7).contains(7)",
+          "expected": "false"
+        },
+        {
+          "name": "overlaps: 重なる",
+          "expr": "new Range(1, 5).overlaps(new Range(4, 8))",
+          "expected": "true"
+        },
+        {
+          "name": "overlaps: 接しているだけ",
+          "expr": "new Range(1, 5).overlaps(new Range(5, 8))",
+          "expected": "false"
+        },
+        {
+          "name": "overlaps: 含まれている",
+          "expr": "new Range(1, 10).overlaps(new Range(3, 4))",
+          "expected": "true"
+        },
+        {
+          "name": "start > end は例外",
+          "expr": "new Range(5, 1)",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "空の範囲は作れる",
+          "expr": "new Range(3, 3).length()",
+          "expected": "0"
+        },
+        {
+          "name": "of(3, 2) は Range[3, 5)",
+          "expr": "Range.of(3, 2).equals(new Range(3, 5))",
+          "expected": "true"
+        },
+        {
+          "name": "toString は自動",
+          "expr": "new Range(1, 2).toString()",
+          "expected": "\"Range[start=1, end=2]\""
+        }
+      ],
+      "hints": [
+        "record の本体には、検査用のコンストラクタと普通のメソッドが書けます。コンパクトコンストラクタは引数リストを書かずに、検査だけを書く形です。",
+        "`Range { if (start > end) throw new IllegalArgumentException(...); }`、`static Range of(...)`、`start < other.end && other.start < end`。",
+        "コンパクトコンストラクタの中では `this.start = start;` を書きません（最後に自動で代入されます）。"
+      ],
+      "explanation": [
+        "- `record` は「値をまとめるだけのクラス」を1行で書く仕組み。フィールドは `private final`、アクセサ・`equals`・`hashCode`・`toString` が自動で作られます",
+        "- 値の検査は**コンパクトコンストラクタ** `Range { ... }` に書きます。不正な値の record はそもそも作れなくなります",
+        "- 半開区間 `[start, end)` の重なり判定は `a.start < b.end && b.start < a.end` の1行で書けます",
+        "- record にも `static` メソッドや普通のメソッドを足せます（`of` のような作り方の工夫など）"
+      ],
+      "solution": [
+        "record Range(int start, int end) {",
+        "    Range {",
+        "        if (start > end) {",
+        "            throw new IllegalArgumentException(\"start > end: \" + start + \" > \" + end);",
+        "        }",
+        "    }",
+        "",
+        "    static Range of(int start, int length) {",
+        "        return new Range(start, start + length);",
+        "    }",
+        "",
+        "    int length() {",
+        "        return end - start;",
+        "    }",
+        "",
+        "    boolean contains(int x) {",
+        "        return start <= x && x < end;",
+        "    }",
+        "",
+        "    boolean overlaps(Range other) {",
+        "        return start < other.end && other.start < end;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "検査を忘れ、contains が end を含んでいる",
+          "code": [
+            "record Range(int start, int end) {",
+            "    static Range of(int start, int length) { return new Range(start, start + length); }",
+            "    int length() { return end - start; }",
+            "    boolean contains(int x) { return start <= x && x <= end; }",
+            "    boolean overlaps(Range o) { return start < o.end && o.start < end; }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n5-02",
+      "level": 5,
+      "type": "implement",
+      "title": "sealed な図形を switch で扱う",
+      "statement": [
+        "図形は **sealed interface** `Shape` で、`Circle` / `Rect` / `Tri` の3種類しかありません。`switch` のパターンマッチで、次の2つを書いてください。",
+        "",
+        "- `Shapes.area(s)` … 面積。円は `π r²`、長方形は `w × h`、三角形は `底辺 × 高さ ÷ 2`",
+        "- `Shapes.label(s)` … 名前。半径 0 の円は `\"点\"`、それ以外の円は `\"円\"`、幅と高さが同じ長方形は `\"正方形\"`、それ以外の長方形は `\"長方形\"`、三角形は `\"三角形\"`",
+        "",
+        "決まり: `switch` を使う。`default` と `instanceof` は使わない（sealed なので、全種類を書けば `default` はいらない）。"
+      ],
+      "starter": [
+        "sealed interface Shape permits Circle, Rect, Tri {",
+        "}",
+        "",
+        "record Circle(double r) implements Shape {",
+        "}",
+        "",
+        "record Rect(double w, double h) implements Shape {",
+        "}",
+        "",
+        "record Tri(double base, double height) implements Shape {",
+        "}",
+        "",
+        "class Shapes {",
+        "",
+        "    static double area(Shape s) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static String label(Shape s) {",
+        "        // ここに書く",
+        "        return \"\";",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "area: 円",
+          "expr": "String.format(\"%.2f\", Shapes.area(new Circle(2)))",
+          "expected": "\"12.57\""
+        },
+        {
+          "name": "area: 長方形",
+          "expr": "Shapes.area(new Rect(3, 4))",
+          "expected": "12.0"
+        },
+        {
+          "name": "area: 三角形",
+          "expr": "Shapes.area(new Tri(3, 4))",
+          "expected": "6.0"
+        },
+        {
+          "name": "label: 円",
+          "expr": "Shapes.label(new Circle(1))",
+          "expected": "\"円\""
+        },
+        {
+          "name": "label: 半径 0 は点",
+          "expr": "Shapes.label(new Circle(0))",
+          "expected": "\"点\""
+        },
+        {
+          "name": "label: 正方形",
+          "expr": "Shapes.label(new Rect(2, 2))",
+          "expected": "\"正方形\""
+        },
+        {
+          "name": "label: 長方形",
+          "expr": "Shapes.label(new Rect(2, 3))",
+          "expected": "\"長方形\""
+        },
+        {
+          "name": "label: 三角形",
+          "expr": "Shapes.label(new Tri(1, 1))",
+          "expected": "\"三角形\""
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bswitch\\b",
+          "min": 2,
+          "message": "area と label の両方で switch を使う"
+        },
+        {
+          "pattern": "\\bdefault\\b",
+          "max": 0,
+          "message": "default を使わない（全種類を書いて網羅する）"
+        },
+        {
+          "pattern": "\\binstanceof\\b",
+          "max": 0,
+          "message": "instanceof を使わない"
+        }
+      ],
+      "hints": [
+        "`switch (s) { case Circle c -> ...; }` のように、型で場合分けしながら変数に取り出せます。条件付きの場合は「ガード」を付け、**条件の厳しい case を先に**書きます。",
+        "`case Circle c when c.r() == 0 -> \"点\";`、`case Rect r when r.w() == r.h() -> ...`、record パターン `case Rect(double w, double h) -> w * h;`、`Math.PI`。",
+        "ガードなしの `case Circle c` を先に書くと、後ろの `case Circle c when ...` には決して届かないので、コンパイルエラーになります。"
+      ],
+      "explanation": [
+        "- `sealed interface Shape permits ...` で「Shape の種類はこれだけ」とコンパイラに伝えられます",
+        "- そのため `switch` で全種類を書けば `default` は不要。あとで種類を増やすと、書き忘れた `switch` がコンパイルエラーで見つかります（`default` があると見逃す）",
+        "- `case Circle c when 条件` はガード付きのパターン。広い case が先にあると後ろの case に届かず、コンパイラが「支配されている」と教えてくれます",
+        "- record パターン `case Rect(double w, double h)` なら、中身を直接取り出せます"
+      ],
+      "solution": [
+        "sealed interface Shape permits Circle, Rect, Tri {",
+        "}",
+        "",
+        "record Circle(double r) implements Shape {",
+        "}",
+        "",
+        "record Rect(double w, double h) implements Shape {",
+        "}",
+        "",
+        "record Tri(double base, double height) implements Shape {",
+        "}",
+        "",
+        "class Shapes {",
+        "",
+        "    static double area(Shape s) {",
+        "        return switch (s) {",
+        "            case Circle c -> Math.PI * c.r() * c.r();",
+        "            case Rect(double w, double h) -> w * h;",
+        "            case Tri(double base, double height) -> base * height / 2;",
+        "        };",
+        "    }",
+        "",
+        "    static String label(Shape s) {",
+        "        return switch (s) {",
+        "            case Circle c when c.r() == 0 -> \"点\";",
+        "            case Circle c -> \"円\";",
+        "            case Rect r when r.w() == r.h() -> \"正方形\";",
+        "            case Rect r -> \"長方形\";",
+        "            case Tri t -> \"三角形\";",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "ガードなしの case を先に書いた（コンパイルエラー）",
+          "code": [
+            "sealed interface Shape permits Circle, Rect, Tri {}",
+            "record Circle(double r) implements Shape {}",
+            "record Rect(double w, double h) implements Shape {}",
+            "record Tri(double base, double height) implements Shape {}",
+            "class Shapes {",
+            "    static double area(Shape s) {",
+            "        return switch (s) { case Circle c -> Math.PI * c.r() * c.r(); case Rect r -> r.w() * r.h(); case Tri t -> t.base() * t.height() / 2; };",
+            "    }",
+            "    static String label(Shape s) {",
+            "        return switch (s) {",
+            "            case Circle c -> \"円\";",
+            "            case Circle c when c.r() == 0 -> \"点\";",
+            "            case Rect r when r.w() == r.h() -> \"正方形\";",
+            "            case Rect r -> \"長方形\";",
+            "            case Tri t -> \"三角形\";",
+            "        };",
+            "    }",
+            "}"
+          ],
+          "expect": "compile-error"
+        },
+        {
+          "note": "三角形の面積を 2 で割っていない",
+          "code": [
+            "sealed interface Shape permits Circle, Rect, Tri {}",
+            "record Circle(double r) implements Shape {}",
+            "record Rect(double w, double h) implements Shape {}",
+            "record Tri(double base, double height) implements Shape {}",
+            "class Shapes {",
+            "    static double area(Shape s) {",
+            "        return switch (s) { case Circle c -> Math.PI * c.r() * c.r(); case Rect r -> r.w() * r.h(); case Tri t -> t.base() * t.height(); };",
+            "    }",
+            "    static String label(Shape s) {",
+            "        return switch (s) { case Circle c when c.r() == 0 -> \"点\"; case Circle c -> \"円\"; case Rect r when r.w() == r.h() -> \"正方形\"; case Rect r -> \"長方形\"; case Tri t -> \"三角形\"; };",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n5-03",
+      "level": 5,
+      "type": "implement",
+      "title": "式の木を計算・表示・簡約する",
+      "statement": [
+        "数式を木で表します。`Expr` は sealed で、`Num`（整数）、`Var`（変数）、`Add`（足し算）、`Mul`（掛け算）、`Neg`（符号反転）の5種類です。`Exprs` の3つのメソッドを書いてください。",
+        "",
+        "- `eval(e, env)` … 計算した値。変数の値は `env` から取る。`env` にない変数は `IllegalArgumentException`",
+        "- `show(e)` … 文字列にする。`Num` は `\"3\"`、`Var` は `\"x\"`、`Add` は `\"(a + b)\"`、`Mul` は `\"(a * b)\"`、`Neg` は `\"-a\"`",
+        "- `simplify(e)` … **子を先に簡約してから**、次の規則で簡単にする（規則に当てはまらなければそのまま）",
+        "  - 数どうしの `Add` / `Mul` は計算して `Num` にする",
+        "  - `x + 0`、`0 + x` → `x`",
+        "  - `x * 1`、`1 * x` → `x`",
+        "  - `x * 0`、`0 * x` → `Num(0)`",
+        "  - `-(数)` → 符号を反転した `Num`、`-(-x)` → `x`",
+        "",
+        "決まり: `switch` のパターンマッチで書く（`instanceof` は使わない）。"
+      ],
+      "starter": [
+        "sealed interface Expr permits Num, Var, Add, Mul, Neg {",
+        "}",
+        "",
+        "record Num(int value) implements Expr {",
+        "}",
+        "",
+        "record Var(String name) implements Expr {",
+        "}",
+        "",
+        "record Add(Expr left, Expr right) implements Expr {",
+        "}",
+        "",
+        "record Mul(Expr left, Expr right) implements Expr {",
+        "}",
+        "",
+        "record Neg(Expr operand) implements Expr {",
+        "}",
+        "",
+        "class Exprs {",
+        "",
+        "    static int eval(Expr e, java.util.Map<String, Integer> env) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static String show(Expr e) {",
+        "        // ここに書く",
+        "        return \"\";",
+        "    }",
+        "",
+        "    static Expr simplify(Expr e) {",
+        "        // ここに書く",
+        "        return e;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "eval: 2 + 3 * 4",
+          "expr": "Exprs.eval(new Add(new Num(2), new Mul(new Num(3), new Num(4))), Map.of())",
+          "expected": "14"
+        },
+        {
+          "name": "eval: x * -2（x = 5）",
+          "expr": "Exprs.eval(new Mul(new Var(\"x\"), new Neg(new Num(2))), Map.of(\"x\", 5))",
+          "expected": "-10"
+        },
+        {
+          "name": "eval: 未定義の変数は例外",
+          "expr": "Exprs.eval(new Var(\"y\"), Map.of())",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "show",
+          "expr": "Exprs.show(new Add(new Num(1), new Mul(new Var(\"x\"), new Num(2))))",
+          "expected": "\"(1 + (x * 2))\""
+        },
+        {
+          "name": "show: Neg",
+          "expr": "Exprs.show(new Neg(new Var(\"x\")))",
+          "expected": "\"-x\""
+        },
+        {
+          "name": "simplify: x + 0",
+          "expr": "Exprs.show(Exprs.simplify(new Add(new Var(\"x\"), new Num(0))))",
+          "expected": "\"x\""
+        },
+        {
+          "name": "simplify: 数どうしを計算",
+          "expr": "Exprs.show(Exprs.simplify(new Add(new Mul(new Num(2), new Num(3)), new Var(\"x\"))))",
+          "expected": "\"(6 + x)\""
+        },
+        {
+          "name": "simplify: 子を先に簡約する",
+          "expr": "Exprs.show(Exprs.simplify(new Mul(new Num(1), new Add(new Var(\"x\"), new Mul(new Var(\"y\"), new Num(0))))))",
+          "expected": "\"x\""
+        },
+        {
+          "name": "simplify: 0 * x",
+          "expr": "Exprs.show(Exprs.simplify(new Mul(new Num(0), new Var(\"z\"))))",
+          "expected": "\"0\""
+        },
+        {
+          "name": "simplify: -(-x)",
+          "expr": "Exprs.show(Exprs.simplify(new Neg(new Neg(new Var(\"x\")))))",
+          "expected": "\"x\""
+        },
+        {
+          "name": "simplify: -(2 + 3)",
+          "expr": "Exprs.show(Exprs.simplify(new Neg(new Add(new Num(2), new Num(3)))))",
+          "expected": "\"-5\""
+        },
+        {
+          "name": "simplify: 当てはまらなければそのまま",
+          "expr": "Exprs.show(Exprs.simplify(new Add(new Var(\"x\"), new Var(\"y\"))))",
+          "expected": "\"(x + y)\""
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bswitch\\b",
+          "min": 1,
+          "message": "switch のパターンマッチを使う"
+        },
+        {
+          "pattern": "\\binstanceof\\b",
+          "max": 0,
+          "message": "instanceof を使わない"
+        }
+      ],
+      "hints": [
+        "どのメソッドも「種類ごとに switch で分け、子には同じメソッドを再帰で呼ぶ」形です。`simplify` は、先に左右を `simplify` してから、その結果の形で場合分けします。",
+        "record パターン `case Add(Expr l, Expr r) ->`、入れ子のパターン `case Add(Num(int a), Num(int b)) ->`、ガード `when a == 0`、`env.containsKey`。",
+        "`simplify` の Add は、`switch (new Add(simplify(l), simplify(r)))` のように、簡約した子で作り直したものをもう一度 switch にかけると書きやすくなります。"
+      ],
+      "explanation": [
+        "- sealed と record の組み合わせは、式の木のような「種類が決まったデータ」にぴったり。`switch` で全種類を書けば `default` 不要で、種類を増やしたときの書き漏れもコンパイラが見つけます",
+        "- record パターンは入れ子にできます。`case Add(Num(int a), Num(int b))` なら「数どうしの足し算」を1行で表せます",
+        "- 簡約は「子を先に（ボトムアップ）」が基本。そうしないと `1 * (x + y*0)` の内側が残ります",
+        "- パターンは上から順に試されるので、具体的なもの（数どうし、0 や 1）を先に、一般的なものを後に書きます"
+      ],
+      "solution": [
+        "sealed interface Expr permits Num, Var, Add, Mul, Neg {",
+        "}",
+        "",
+        "record Num(int value) implements Expr {",
+        "}",
+        "",
+        "record Var(String name) implements Expr {",
+        "}",
+        "",
+        "record Add(Expr left, Expr right) implements Expr {",
+        "}",
+        "",
+        "record Mul(Expr left, Expr right) implements Expr {",
+        "}",
+        "",
+        "record Neg(Expr operand) implements Expr {",
+        "}",
+        "",
+        "class Exprs {",
+        "",
+        "    static int eval(Expr e, java.util.Map<String, Integer> env) {",
+        "        return switch (e) {",
+        "            case Num(int v) -> v;",
+        "            case Var(String name) -> {",
+        "                if (!env.containsKey(name)) {",
+        "                    throw new IllegalArgumentException(\"未定義の変数: \" + name);",
+        "                }",
+        "                yield env.get(name);",
+        "            }",
+        "            case Add(Expr l, Expr r) -> eval(l, env) + eval(r, env);",
+        "            case Mul(Expr l, Expr r) -> eval(l, env) * eval(r, env);",
+        "            case Neg(Expr x) -> -eval(x, env);",
+        "        };",
+        "    }",
+        "",
+        "    static String show(Expr e) {",
+        "        return switch (e) {",
+        "            case Num(int v) -> String.valueOf(v);",
+        "            case Var(String name) -> name;",
+        "            case Add(Expr l, Expr r) -> \"(\" + show(l) + \" + \" + show(r) + \")\";",
+        "            case Mul(Expr l, Expr r) -> \"(\" + show(l) + \" * \" + show(r) + \")\";",
+        "            case Neg(Expr x) -> \"-\" + show(x);",
+        "        };",
+        "    }",
+        "",
+        "    static Expr simplify(Expr e) {",
+        "        return switch (e) {",
+        "            case Num n -> n;",
+        "            case Var v -> v;",
+        "            case Add(Expr l, Expr r) -> switch (new Add(simplify(l), simplify(r))) {",
+        "                case Add(Num(int a), Num(int b)) -> new Num(a + b);",
+        "                case Add(Num(int a), Expr x) when a == 0 -> x;",
+        "                case Add(Expr x, Num(int b)) when b == 0 -> x;",
+        "                case Add a -> a;",
+        "            };",
+        "            case Mul(Expr l, Expr r) -> switch (new Mul(simplify(l), simplify(r))) {",
+        "                case Mul(Num(int a), Num(int b)) -> new Num(a * b);",
+        "                case Mul(Num(int a), Expr x) when a == 0 -> new Num(0);",
+        "                case Mul(Expr x, Num(int b)) when b == 0 -> new Num(0);",
+        "                case Mul(Num(int a), Expr x) when a == 1 -> x;",
+        "                case Mul(Expr x, Num(int b)) when b == 1 -> x;",
+        "                case Mul m -> m;",
+        "            };",
+        "            case Neg(Expr x) -> switch (simplify(x)) {",
+        "                case Num(int v) -> new Num(-v);",
+        "                case Neg(Expr inner) -> inner;",
+        "                case Expr other -> new Neg(other);",
+        "            };",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "子を簡約せずに規則だけ当てている",
+          "code": [
+            "sealed interface Expr permits Num, Var, Add, Mul, Neg {",
+            "}",
+            "",
+            "record Num(int value) implements Expr {",
+            "}",
+            "",
+            "record Var(String name) implements Expr {",
+            "}",
+            "",
+            "record Add(Expr left, Expr right) implements Expr {",
+            "}",
+            "",
+            "record Mul(Expr left, Expr right) implements Expr {",
+            "}",
+            "",
+            "record Neg(Expr operand) implements Expr {",
+            "}",
+            "",
+            "class Exprs {",
+            "    static int eval(Expr e, java.util.Map<String, Integer> env) {",
+            "        return switch (e) {",
+            "            case Num(int v) -> v;",
+            "            case Var(String n) -> { if (!env.containsKey(n)) throw new IllegalArgumentException(n); yield env.get(n); }",
+            "            case Add(Expr l, Expr r) -> eval(l, env) + eval(r, env);",
+            "            case Mul(Expr l, Expr r) -> eval(l, env) * eval(r, env);",
+            "            case Neg(Expr x) -> -eval(x, env);",
+            "        };",
+            "    }",
+            "    static String show(Expr e) {",
+            "        return switch (e) {",
+            "            case Num(int v) -> String.valueOf(v);",
+            "            case Var(String n) -> n;",
+            "            case Add(Expr l, Expr r) -> \"(\" + show(l) + \" + \" + show(r) + \")\";",
+            "            case Mul(Expr l, Expr r) -> \"(\" + show(l) + \" * \" + show(r) + \")\";",
+            "            case Neg(Expr x) -> \"-\" + show(x);",
+            "        };",
+            "    }",
+            "    static Expr simplify(Expr e) {",
+            "        return switch (e) {",
+            "            case Add(Num(int a), Num(int b)) -> new Num(a + b);",
+            "            case Add(Num(int a), Expr x) when a == 0 -> x;",
+            "            case Add(Expr x, Num(int b)) when b == 0 -> x;",
+            "            case Mul(Num(int a), Num(int b)) -> new Num(a * b);",
+            "            case Mul(Num(int a), Expr x) when a == 0 -> new Num(0);",
+            "            case Mul(Expr x, Num(int b)) when b == 0 -> new Num(0);",
+            "            case Mul(Num(int a), Expr x) when a == 1 -> x;",
+            "            case Mul(Expr x, Num(int b)) when b == 1 -> x;",
+            "            case Neg(Num(int v)) -> new Num(-v);",
+            "            case Neg(Neg(Expr x)) -> x;",
+            "            case Expr other -> other;",
+            "        };",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n5-04",
+      "level": 5,
+      "type": "bugfix",
+      "title": "Optional の使い方を直す",
+      "statement": [
+        "ユーザー名を ID で探す `UserDirectory` に、`Optional` の使い方の間違いが4つあります。テストが通るように直してください。",
+        "",
+        "- `find(id)` … 見つからなければ空の `Optional`（例外にしない）",
+        "- `greeting(id)` … `\"ようこそ、sato さん\"`。見つからなければ `\"ようこそ、ゲストさん\"`",
+        "- `nameOrDefault(id)` … 見つからなければ `loadDefaultName()` の結果。**見つかったときは `loadDefaultName()` を呼ばない**（重い処理のつもり）",
+        "- `nameLength(id)` … 名前の文字数。見つからなければ `0`"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class UserDirectory {",
+        "    private final Map<Integer, String> names = Map.of(1, \"sato\", 2, \"suzuki\");",
+        "    int defaultCalls = 0;",
+        "",
+        "    Optional<String> find(int id) {",
+        "        return Optional.of(names.get(id));",
+        "    }",
+        "",
+        "    String greeting(int id) {",
+        "        Optional<String> name = find(id);",
+        "        if (name != null) {",
+        "            return \"ようこそ、\" + name.get() + \" さん\";",
+        "        }",
+        "        return \"ようこそ、ゲストさん\";",
+        "    }",
+        "",
+        "    String nameOrDefault(int id) {",
+        "        return find(id).orElse(loadDefaultName());",
+        "    }",
+        "",
+        "    String loadDefaultName() {",
+        "        defaultCalls++;",
+        "        return \"unknown\";",
+        "    }",
+        "",
+        "    int nameLength(int id) {",
+        "        return find(id).map(String::length).get();",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "find: 見つかる",
+          "expr": "new UserDirectory().find(1).orElse(\"なし\")",
+          "expected": "\"sato\""
+        },
+        {
+          "name": "find: 見つからなければ空",
+          "expr": "new UserDirectory().find(9).isEmpty()",
+          "expected": "true"
+        },
+        {
+          "name": "greeting: 見つかる",
+          "expr": "new UserDirectory().greeting(2)",
+          "expected": "\"ようこそ、suzuki さん\""
+        },
+        {
+          "name": "greeting: 見つからない",
+          "expr": "new UserDirectory().greeting(9)",
+          "expected": "\"ようこそ、ゲストさん\""
+        },
+        {
+          "name": "nameOrDefault: 見つからない",
+          "expr": "new UserDirectory().nameOrDefault(9)",
+          "expected": "\"unknown\""
+        },
+        {
+          "name": "nameOrDefault: 見つかったら loadDefaultName を呼ばない",
+          "body": "UserDirectory d = new UserDirectory(); String n = d.nameOrDefault(1); return n + \" \" + d.defaultCalls;",
+          "expected": "\"sato 0\""
+        },
+        {
+          "name": "nameLength: 見つかる",
+          "expr": "new UserDirectory().nameLength(2)",
+          "expected": "6"
+        },
+        {
+          "name": "nameLength: 見つからない",
+          "expr": "new UserDirectory().nameLength(9)",
+          "expected": "0"
+        }
+      ],
+      "hints": [
+        "`Optional` は「無いかもしれない」を型で表す箱です。箱そのものは `null` になりません。中身を取り出すときは、空のときにどうするかを必ず決めます（`get()` はできるだけ使わない）。",
+        "`Optional.ofNullable`、`map`、`orElse`、`orElseGet(this::loadDefaultName)`。",
+        "`orElse(x)` の `x` は、箱が空でなくても**先に計算されます**。計算を空のときだけにしたいなら `orElseGet` にラムダを渡します。"
+      ],
+      "explanation": [
+        "- `Optional.of(null)` は `NullPointerException`。`null` かもしれない値は `Optional.ofNullable` で包みます",
+        "- `Optional` 型の変数を `null` と比べても意味がありません。空かどうかは `isPresent` / `isEmpty`、もっと良いのは `map(...).orElse(...)` でつなぐこと",
+        "- `orElse(式)` の式は常に評価されます。重い処理や副作用があるなら `orElseGet(() -> ...)`",
+        "- `get()` は空のとき例外。`orElse` / `orElseGet` / `orElseThrow` で「空のときどうするか」を明示します"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class UserDirectory {",
+        "    private final Map<Integer, String> names = Map.of(1, \"sato\", 2, \"suzuki\");",
+        "    int defaultCalls = 0;",
+        "",
+        "    Optional<String> find(int id) {",
+        "        return Optional.ofNullable(names.get(id));",
+        "    }",
+        "",
+        "    String greeting(int id) {",
+        "        return find(id)",
+        "                .map(name -> \"ようこそ、\" + name + \" さん\")",
+        "                .orElse(\"ようこそ、ゲストさん\");",
+        "    }",
+        "",
+        "    String nameOrDefault(int id) {",
+        "        return find(id).orElseGet(this::loadDefaultName);",
+        "    }",
+        "",
+        "    String loadDefaultName() {",
+        "        defaultCalls++;",
+        "        return \"unknown\";",
+        "    }",
+        "",
+        "    int nameLength(int id) {",
+        "        return find(id).map(String::length).orElse(0);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "orElse のままにしている",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class UserDirectory {",
+            "    private final Map<Integer, String> names = Map.of(1, \"sato\", 2, \"suzuki\");",
+            "    int defaultCalls = 0;",
+            "    Optional<String> find(int id) { return Optional.ofNullable(names.get(id)); }",
+            "    String greeting(int id) { return find(id).map(n -> \"ようこそ、\" + n + \" さん\").orElse(\"ようこそ、ゲストさん\"); }",
+            "    String nameOrDefault(int id) { return find(id).orElse(loadDefaultName()); }",
+            "    String loadDefaultName() { defaultCalls++; return \"unknown\"; }",
+            "    int nameLength(int id) { return find(id).map(String::length).orElse(0); }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n5-05",
+      "level": 5,
+      "type": "compile",
+      "title": "sealed と switch はコンパイルできる？",
+      "statement": [
+        "それぞれのコードが**コンパイルできるか**を答えてください。できない場合は、その理由も選んでください。",
+        "",
+        "sealed・record・パターンマッチの `switch` は、間違いの多くを**実行前に**コンパイラが見つけてくれる仕組みです。どこで止めてくれるのかを確かめましょう。"
+      ],
+      "questions": [
+        {
+          "code": [
+            "sealed interface Animal permits Dog, Cat {}",
+            "record Dog(String name) implements Animal {}",
+            "record Cat(String name) implements Animal {}",
+            "",
+            "class Main {",
+            "    static String voice(Animal a) {",
+            "        return switch (a) {",
+            "            case Dog d -> \"ワン\";",
+            "            case Cat c -> \"ニャー\";",
+            "        };",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "sealed で種類が Dog と Cat だけだと分かっているので、`default` がなくても網羅できています。record は暗黙に final なので、サブクラスの修飾子も不要です。"
+          ]
+        },
+        {
+          "code": [
+            "sealed interface Animal permits Dog, Cat {}",
+            "record Dog(String name) implements Animal {}",
+            "record Cat(String name) implements Animal {}",
+            "",
+            "class Main {",
+            "    static String voice(Animal a) {",
+            "        return switch (a) {",
+            "            case Dog d -> \"ワン\";",
+            "        };",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 0,
+          "errorIncludes": [
+            "カバーしていません",
+            "does not cover all possible input values"
+          ],
+          "note": [
+            "`Cat` の場合がありません。`default` を足すと通りますが、それだと後で種類を増やしたときに気づけなくなります。"
+          ]
+        },
+        {
+          "code": [
+            "sealed interface Animal permits Dog {}",
+            "final class Dog implements Animal {}",
+            "final class Fox implements Animal {}"
+          ],
+          "compiles": false,
+          "reason": 1,
+          "errorIncludes": [
+            "sealed",
+            "permits"
+          ],
+          "note": [
+            "`Fox` は permits にないので `Animal` を実装できません。sealed は「この型を継承できるのはここに書いたものだけ」という宣言です。"
+          ]
+        },
+        {
+          "code": [
+            "sealed class Vehicle permits Car {}",
+            "class Car extends Vehicle {}"
+          ],
+          "compiles": false,
+          "reason": 2,
+          "errorIncludes": [
+            "sealed",
+            "non-sealed",
+            "final"
+          ],
+          "note": [
+            "sealed 型の直接のサブクラスは、`final`（ここで終わり）/ `sealed`（さらに限定）/ `non-sealed`（ここから先は自由）のどれかを選ぶ必要があります。"
+          ]
+        },
+        {
+          "code": [
+            "sealed class Vehicle permits Car {}",
+            "non-sealed class Car extends Vehicle {}",
+            "class SportsCar extends Car {}"
+          ],
+          "compiles": true,
+          "note": [
+            "`Car` を `non-sealed` にしたので、その先の `SportsCar` は自由に継承できます。"
+          ]
+        },
+        {
+          "code": [
+            "record Point(int x, int y) {",
+            "    void moveRight() {",
+            "        x = x + 1;",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 3,
+          "errorIncludes": [
+            "final",
+            "cannot assign"
+          ],
+          "note": [
+            "record のフィールドは `private final`。動かしたいなら `return new Point(x + 1, y);` のように新しい record を返します。"
+          ]
+        },
+        {
+          "code": [
+            "class Main {",
+            "    static String kind(Object o) {",
+            "        return switch (o) {",
+            "            case CharSequence cs -> \"文字の並び\";",
+            "            case String s -> \"文字列\";",
+            "            default -> \"その他\";",
+            "        };",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 4,
+          "errorIncludes": [
+            "優位",
+            "dominated"
+          ],
+          "note": [
+            "`String` は `CharSequence` の一種なので、1つ目の case がすべて受け止めます。具体的な型（`String`）を先に書けば通ります。"
+          ]
+        },
+        {
+          "code": [
+            "class Main {",
+            "    static String kind(Object o) {",
+            "        return switch (o) {",
+            "            case Integer i when i > 0 -> \"正の整数\";",
+            "            case Integer i -> \"整数\";",
+            "            case null -> \"null\";",
+            "            default -> \"その他\";",
+            "        };",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "ガード付きの case（`when i > 0`）を先に、ガードなしを後に書いているので、どちらの case にも届きます。Java 21 では `case null` も書けます。"
+          ]
+        }
+      ],
+      "reasons": [
+        "switch がすべての場合を網羅していない",
+        "permits に書かれていないクラスが sealed 型を継承・実装している",
+        "sealed 型の直接のサブクラスに final / sealed / non-sealed のどれもない",
+        "record のフィールドに代入しようとしている（record のフィールドは final）",
+        "前の case がすでに同じ値をすべて受け止めていて、この case に届かない"
+      ],
+      "hints": [
+        "1つずつ「sealed の約束（permits と final / sealed / non-sealed）」「switch の網羅」「case の順番」「record の不変性」のどれかに引っかかっていないかを見ます。",
+        "キーワード: `permits`、`final` / `sealed` / `non-sealed`、`default`、`when`（ガード）、record のフィールドは `private final`。",
+        "パターンの case は上から順に試されます。前の case の型が後ろの case の型を含んでいて、しかもガードがなければ、後ろの case には届きません。"
+      ],
+      "explanation": [
+        "- `sealed` + `permits` で継承できる型を限定。直接のサブクラスは `final` / `sealed` / `non-sealed` のどれかを宣言する（record と enum は暗黙に final）",
+        "- sealed 型への `switch` は、全種類を書けば `default` なしで網羅になります。足りなければコンパイルエラー",
+        "- パターンは上から順。広い型やガードなしの case が先にあると、後ろの case は「支配されている」とエラー",
+        "- record は不変。フィールドへの代入はできず、変えたいときは新しい record を作ります"
+      ]
+    },
+    {
+      "id": "n5-06",
+      "level": 5,
+      "type": "refactor",
+      "title": "instanceof の連鎖を switch にする",
+      "statement": [
+        "`describe` は、`instanceof` とキャストの if 連鎖で書かれています。**テストを通したまま**、パターンマッチの `switch` 1つに書き直してください。",
+        "",
+        "決まり:",
+        "",
+        "- `instanceof` を使わない",
+        "- `(Integer)` や `(String)` のようなキャストを使わない",
+        "- `switch` を使う",
+        "- 条件付きの場合はガード（`when`）で書く"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class Describer {",
+        "",
+        "    static String describe(Object o) {",
+        "        if (o == null) {",
+        "            return \"null\";",
+        "        } else if (o instanceof Integer) {",
+        "            Integer i = (Integer) o;",
+        "            if (i < 0) {",
+        "                return \"負の整数 \" + i;",
+        "            }",
+        "            return \"整数 \" + i;",
+        "        } else if (o instanceof String) {",
+        "            String s = (String) o;",
+        "            if (s.isEmpty()) {",
+        "                return \"空文字\";",
+        "            }",
+        "            return \"文字列 \" + s.length() + \"文字\";",
+        "        } else if (o instanceof List) {",
+        "            List<?> list = (List<?>) o;",
+        "            return \"リスト \" + list.size() + \"件\";",
+        "        }",
+        "        return \"その他\";",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "整数",
+          "expr": "Describer.describe(42)",
+          "expected": "\"整数 42\""
+        },
+        {
+          "name": "負の整数",
+          "expr": "Describer.describe(-3)",
+          "expected": "\"負の整数 -3\""
+        },
+        {
+          "name": "文字列",
+          "expr": "Describer.describe(\"Java\")",
+          "expected": "\"文字列 4文字\""
+        },
+        {
+          "name": "空文字",
+          "expr": "Describer.describe(\"\")",
+          "expected": "\"空文字\""
+        },
+        {
+          "name": "リスト",
+          "expr": "Describer.describe(List.of(1, 2, 3))",
+          "expected": "\"リスト 3件\""
+        },
+        {
+          "name": "null",
+          "expr": "Describer.describe(null)",
+          "expected": "\"null\""
+        },
+        {
+          "name": "その他",
+          "expr": "Describer.describe(3.14)",
+          "expected": "\"その他\""
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\binstanceof\\b",
+          "max": 0,
+          "message": "instanceof を使わない"
+        },
+        {
+          "pattern": "\\(\\s*(Integer|String|List(<\\?>)?)\\s*\\)",
+          "max": 0,
+          "message": "キャストを使わない"
+        },
+        {
+          "pattern": "\\bswitch\\b",
+          "min": 1,
+          "message": "switch を使う"
+        },
+        {
+          "pattern": "\\bwhen\\b",
+          "min": 2,
+          "message": "負の整数・空文字はガード（when）で書く"
+        }
+      ],
+      "hints": [
+        "型ごとの分岐とキャストは、`switch` の型パターンにまとめられます。「負の整数」「空文字」のような条件付きの場合は、ガード付きの case を先に置きます。",
+        "`return switch (o) { case null -> ...; case Integer i when i < 0 -> ...; case List<?> list -> ...; default -> ...; };`",
+        "`switch` に `null` を渡すと、`case null` がない場合は `NullPointerException` になります。"
+      ],
+      "explanation": [
+        "- パターンマッチの `switch` は「型で分ける・変数に取り出す・条件を付ける」を1か所で書けます。キャストの書き間違いもなくなります",
+        "- ガード付きの case（`when`）は、同じ型のガードなし case より前に書きます",
+        "- 従来の `switch` は `null` で `NullPointerException`。Java 21 からは `case null ->` で受け止められます",
+        "- `Object` のように種類が決まっていない型では `default` が必要です（sealed 型なら不要）"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class Describer {",
+        "",
+        "    static String describe(Object o) {",
+        "        return switch (o) {",
+        "            case null -> \"null\";",
+        "            case Integer i when i < 0 -> \"負の整数 \" + i;",
+        "            case Integer i -> \"整数 \" + i;",
+        "            case String s when s.isEmpty() -> \"空文字\";",
+        "            case String s -> \"文字列 \" + s.length() + \"文字\";",
+        "            case List<?> list -> \"リスト \" + list.size() + \"件\";",
+        "            default -> \"その他\";",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "case null を忘れた",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Describer {",
+            "    static String describe(Object o) {",
+            "        return switch (o) {",
+            "            case Integer i when i < 0 -> \"負の整数 \" + i;",
+            "            case Integer i -> \"整数 \" + i;",
+            "            case String s when s.isEmpty() -> \"空文字\";",
+            "            case String s -> \"文字列 \" + s.length() + \"文字\";",
+            "            case List<?> list -> \"リスト \" + list.size() + \"件\";",
+            "            default -> \"その他\";",
+            "        };",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

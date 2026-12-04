@@ -1,0 +1,997 @@
+{
+  "level": 4,
+  "title": "OOP と設計",
+  "summary": "interface、継承と委譲、equals / hashCode、不変クラス",
+  "problems": [
+    {
+      "id": "n4-01",
+      "level": 4,
+      "type": "implement",
+      "title": "interface で図形をそろえる",
+      "statement": [
+        "図形の `interface Shape` があります。これを実装するクラスと、図形をまとめて扱うメソッドを書いてください。",
+        "",
+        "- `Circle(double r)` … 半径 `r` の円。`name()` は `\"円\"`",
+        "- `Rect(double w, double h)` … 幅 `w`・高さ `h` の長方形。`name()` は `\"長方形\"`",
+        "- `Square(double side)` … **`Rect` を継承**した正方形。`name()` は `\"正方形\"`（面積の計算は `Rect` のものをそのまま使う）",
+        "- `Shapes.totalArea(shapes)` … 面積の合計",
+        "- `Shapes.largestName(shapes)` … 面積がいちばん大きい図形の `name()`。空なら `\"なし\"`",
+        "",
+        "`describe()` は `Shape` に用意してある default メソッドで、書き換え不要です。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "interface Shape {",
+        "    double area();",
+        "",
+        "    String name();",
+        "",
+        "    default String describe() {",
+        "        return name() + \"(\" + String.format(\"%.1f\", area()) + \")\";",
+        "    }",
+        "}",
+        "",
+        "class Circle implements Shape {",
+        "    // ここに書く",
+        "    public double area() { return 0; }",
+        "    public String name() { return \"\"; }",
+        "}",
+        "",
+        "// Rect と Square を書く",
+        "",
+        "class Shapes {",
+        "",
+        "    static double totalArea(List<? extends Shape> shapes) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static String largestName(List<? extends Shape> shapes) {",
+        "        // ここに書く",
+        "        return \"\";",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "Circle(1) の面積",
+          "expr": "String.format(\"%.4f\", new Circle(1).area())",
+          "expected": "\"3.1416\""
+        },
+        {
+          "name": "Rect(2, 3) の面積",
+          "expr": "new Rect(2, 3).area()",
+          "expected": "6.0"
+        },
+        {
+          "name": "Square(3) の面積",
+          "expr": "new Square(3).area()",
+          "expected": "9.0"
+        },
+        {
+          "name": "Square は Rect を継承している",
+          "expr": "Rect.class.isAssignableFrom(Square.class) && Square.class.getSuperclass() == Rect.class",
+          "expected": "true"
+        },
+        {
+          "name": "どれも Shape として扱える",
+          "expr": "Shape.class.isAssignableFrom(Circle.class) && Shape.class.isAssignableFrom(Rect.class)",
+          "expected": "true"
+        },
+        {
+          "name": "describe（default メソッド）",
+          "expr": "new Square(2).describe()",
+          "expected": "\"正方形(4.0)\""
+        },
+        {
+          "name": "totalArea",
+          "expr": "Shapes.totalArea(List.of(new Rect(2, 3), new Square(2)))",
+          "expected": "10.0"
+        },
+        {
+          "name": "totalArea: List<Square> も渡せる",
+          "expr": "Shapes.totalArea(List.of(new Square(1), new Square(2)))",
+          "expected": "5.0"
+        },
+        {
+          "name": "largestName",
+          "expr": "Shapes.largestName(List.of(new Rect(1, 2), new Circle(1), new Square(1)))",
+          "expected": "\"円\""
+        },
+        {
+          "name": "largestName: 空",
+          "expr": "Shapes.largestName(List.of())",
+          "expected": "\"なし\""
+        }
+      ],
+      "hints": [
+        "共通の「できること」（面積・名前）は interface に、共通の「中身」（長方形の面積の計算）は親クラスに置きます。正方形は長方形の特別な場合として `super(side, side)` で作れます。",
+        "`class Rect implements Shape`、`class Square extends Rect`、`super(...)`、`@Override`、`Math.PI`、`Comparator.comparingDouble(Shape::area)`。",
+        "`Square` で書き換えるのは `name()` だけです。interface のメソッドを実装するときは `public` を付けます。"
+      ],
+      "explanation": [
+        "- interface は「何ができるか」の約束。`List<? extends Shape>` なら円も長方形も同じように扱えます（ポリモーフィズム）",
+        "- `Square extends Rect` で計算の中身を受け継ぎ、違うところ（`name()`）だけ `@Override` します",
+        "- interface の default メソッド（`describe`）は、実装クラスに書かなくても使えます",
+        "- interface のメソッドは暗黙に `public`。実装側で `public` を外すとコンパイルエラーです"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "interface Shape {",
+        "    double area();",
+        "",
+        "    String name();",
+        "",
+        "    default String describe() {",
+        "        return name() + \"(\" + String.format(\"%.1f\", area()) + \")\";",
+        "    }",
+        "}",
+        "",
+        "class Circle implements Shape {",
+        "    private final double r;",
+        "",
+        "    Circle(double r) {",
+        "        this.r = r;",
+        "    }",
+        "",
+        "    @Override",
+        "    public double area() {",
+        "        return Math.PI * r * r;",
+        "    }",
+        "",
+        "    @Override",
+        "    public String name() {",
+        "        return \"円\";",
+        "    }",
+        "}",
+        "",
+        "class Rect implements Shape {",
+        "    private final double w;",
+        "    private final double h;",
+        "",
+        "    Rect(double w, double h) {",
+        "        this.w = w;",
+        "        this.h = h;",
+        "    }",
+        "",
+        "    @Override",
+        "    public double area() {",
+        "        return w * h;",
+        "    }",
+        "",
+        "    @Override",
+        "    public String name() {",
+        "        return \"長方形\";",
+        "    }",
+        "}",
+        "",
+        "class Square extends Rect {",
+        "    Square(double side) {",
+        "        super(side, side);",
+        "    }",
+        "",
+        "    @Override",
+        "    public String name() {",
+        "        return \"正方形\";",
+        "    }",
+        "}",
+        "",
+        "class Shapes {",
+        "",
+        "    static double totalArea(List<? extends Shape> shapes) {",
+        "        double total = 0;",
+        "        for (Shape s : shapes) {",
+        "            total += s.area();",
+        "        }",
+        "        return total;",
+        "    }",
+        "",
+        "    static String largestName(List<? extends Shape> shapes) {",
+        "        return shapes.stream()",
+        "                .max(Comparator.comparingDouble(Shape::area))",
+        "                .map(Shape::name)",
+        "                .orElse(\"なし\");",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "Square を Rect と無関係に作った（継承していない）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "interface Shape {",
+            "    double area();",
+            "    String name();",
+            "    default String describe() { return name() + \"(\" + String.format(\"%.1f\", area()) + \")\"; }",
+            "}",
+            "class Circle implements Shape {",
+            "    private final double r;",
+            "    Circle(double r) { this.r = r; }",
+            "    public double area() { return Math.PI * r * r; }",
+            "    public String name() { return \"円\"; }",
+            "}",
+            "class Rect implements Shape {",
+            "    private final double w, h;",
+            "    Rect(double w, double h) { this.w = w; this.h = h; }",
+            "    public double area() { return w * h; }",
+            "    public String name() { return \"長方形\"; }",
+            "}",
+            "class Square implements Shape {",
+            "    private final double s;",
+            "    Square(double s) { this.s = s; }",
+            "    public double area() { return s * s; }",
+            "    public String name() { return \"正方形\"; }",
+            "}",
+            "class Shapes {",
+            "    static double totalArea(List<? extends Shape> shapes) { double t = 0; for (Shape s : shapes) t += s.area(); return t; }",
+            "    static String largestName(List<? extends Shape> shapes) { return shapes.stream().max(Comparator.comparingDouble(Shape::area)).map(Shape::name).orElse(\"なし\"); }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n4-02",
+      "level": 4,
+      "type": "implement",
+      "title": "equals と hashCode を自作する",
+      "statement": [
+        "座標を表す `Point` クラスに `equals` と `hashCode` を実装して、`HashSet` や `HashMap` で正しく動くようにしてください（record は使わずに）。",
+        "",
+        "- `x` と `y` が等しければ等しい",
+        "- `null` や `Point` 以外のオブジェクトとは等しくない",
+        "- 等しい `Point` どうしは、同じ `hashCode` を返す",
+        "",
+        "テストでは `HashSet` に入れたときの個数や、`HashMap` から別に作った `Point` で値を取り出せるかを確かめます。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class Point {",
+        "    private final int x;",
+        "    private final int y;",
+        "",
+        "    Point(int x, int y) {",
+        "        this.x = x;",
+        "        this.y = y;",
+        "    }",
+        "",
+        "    int x() {",
+        "        return x;",
+        "    }",
+        "",
+        "    int y() {",
+        "        return y;",
+        "    }",
+        "",
+        "    // ここに equals と hashCode を書く",
+        "",
+        "    @Override",
+        "    public String toString() {",
+        "        return \"(\" + x + \", \" + y + \")\";",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "同じ座標は等しい",
+          "expr": "new Point(1, 2).equals(new Point(1, 2))",
+          "expected": "true"
+        },
+        {
+          "name": "違う座標は等しくない",
+          "expr": "new Point(1, 2).equals(new Point(2, 1))",
+          "expected": "false"
+        },
+        {
+          "name": "null とは等しくない",
+          "expr": "new Point(1, 2).equals(null)",
+          "expected": "false"
+        },
+        {
+          "name": "別の型とは等しくない",
+          "expr": "new Point(1, 2).equals(\"(1, 2)\")",
+          "expected": "false"
+        },
+        {
+          "name": "Object 型の変数で比べても等しい",
+          "expr": "((Object) new Point(3, 4)).equals((Object) new Point(3, 4))",
+          "expected": "true"
+        },
+        {
+          "name": "等しければ hashCode も同じ",
+          "expr": "new Point(5, 6).hashCode() == new Point(5, 6).hashCode()",
+          "expected": "true"
+        },
+        {
+          "name": "HashSet: 重複は1つにまとまる",
+          "expr": "new HashSet<>(List.of(new Point(1, 2), new Point(1, 2), new Point(3, 4))).size()",
+          "expected": "2"
+        },
+        {
+          "name": "HashMap: 別に作ったキーで取り出せる",
+          "body": "Map<Point, String> m = new HashMap<>(); m.put(new Point(0, 0), \"原点\"); return m.get(new Point(0, 0));",
+          "expected": "\"原点\""
+        },
+        {
+          "name": "HashSet: contains",
+          "expr": "new HashSet<>(List.of(new Point(7, 8))).contains(new Point(7, 8))",
+          "expected": "true"
+        },
+        {
+          "name": "equals と hashCode の両方を定義している",
+          "expr": "dojo.Inspect.equalsHashCode(Point.class)",
+          "expected": "\"both\""
+        }
+      ],
+      "hints": [
+        "`equals` は「同じオブジェクトか → 型が同じか → 中身が同じか」の順で調べます。`hashCode` は「等しいなら同じ値」を守ればよく、比べに使うフィールドから計算します。",
+        "`@Override public boolean equals(Object o)`、`instanceof` のパターンマッチ（`o instanceof Point p`）、`Objects.hash(x, y)`。",
+        "引数の型を `Point` にした `equals(Point other)` は**オーバーロード**（別のメソッド）になり、`HashSet` からは呼ばれません。必ず `Object` で受けて `@Override` を付けます。"
+      ],
+      "explanation": [
+        "- `equals` の引数は必ず `Object`。`@Override` を付ければ、オーバーロードの間違いをコンパイラが教えてくれます",
+        "- `HashSet` / `HashMap` は、まず `hashCode` で入れ場所を決め、次に `equals` で比べます。`equals` だけ書いても、`hashCode` が違えば「別物」と扱われます",
+        "- 「等しいなら `hashCode` も同じ」が約束。`Objects.hash(x, y)` を使えば簡単に守れます",
+        "- 実務では、値をまとめるだけのクラスなら `record` にすれば両方とも自動で作られます"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class Point {",
+        "    private final int x;",
+        "    private final int y;",
+        "",
+        "    Point(int x, int y) {",
+        "        this.x = x;",
+        "        this.y = y;",
+        "    }",
+        "",
+        "    int x() {",
+        "        return x;",
+        "    }",
+        "",
+        "    int y() {",
+        "        return y;",
+        "    }",
+        "",
+        "    @Override",
+        "    public boolean equals(Object o) {",
+        "        if (this == o) {",
+        "            return true;",
+        "        }",
+        "        if (!(o instanceof Point other)) {",
+        "            return false;",
+        "        }",
+        "        return x == other.x && y == other.y;",
+        "    }",
+        "",
+        "    @Override",
+        "    public int hashCode() {",
+        "        return Objects.hash(x, y);",
+        "    }",
+        "",
+        "    @Override",
+        "    public String toString() {",
+        "        return \"(\" + x + \", \" + y + \")\";",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "equals だけ書いて hashCode を書いていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Point {",
+            "    private final int x, y;",
+            "    Point(int x, int y) { this.x = x; this.y = y; }",
+            "    @Override public boolean equals(Object o) { return o instanceof Point p && p.x == x && p.y == y; }",
+            "    @Override public String toString() { return \"(\" + x + \", \" + y + \")\"; }",
+            "}"
+          ]
+        },
+        {
+          "note": "equals(Point) のオーバーロードになっている",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Point {",
+            "    private final int x, y;",
+            "    Point(int x, int y) { this.x = x; this.y = y; }",
+            "    public boolean equals(Point p) { return p != null && p.x == x && p.y == y; }",
+            "    @Override public int hashCode() { return Objects.hash(x, y); }",
+            "    @Override public String toString() { return \"(\" + x + \", \" + y + \")\"; }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n4-03",
+      "level": 4,
+      "type": "implement",
+      "title": "不変クラスを作る",
+      "statement": [
+        "いまの `Money` と `Order` は、作った後で中身を書き換えられてしまいます。**不変（immutable）クラス**に作り直してください。",
+        "",
+        "`Money(amount, currency)`:",
+        "",
+        "- 作った後で中身が変わらない。クラスは `final`、フィールドは `private final`、setter はなし",
+        "- `plus(other)` … 足した結果の**新しい** `Money` を返す。通貨が違えば `IllegalArgumentException`",
+        "- 金額が負なら、コンストラクタで `IllegalArgumentException`",
+        "- `toString()` は `\"150 JPY\"` の形。金額と通貨が同じなら `equals` で等しい（`hashCode` も）",
+        "",
+        "`Order(items)`:",
+        "",
+        "- 受け取ったリストを後から外で書き換えても、`Order` の中身は変わらない（防御的コピー）",
+        "- `items()` が返すリストは変更できない（`add` すると `UnsupportedOperationException`）",
+        "",
+        "テストでは、クラスとフィールドの修飾子をリフレクションで検査します。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class Money {",
+        "    long amount;",
+        "    String currency;",
+        "",
+        "    Money(long amount, String currency) {",
+        "        this.amount = amount;",
+        "        this.currency = currency;",
+        "    }",
+        "",
+        "    void setAmount(long amount) {",
+        "        this.amount = amount;",
+        "    }",
+        "",
+        "    Money plus(Money other) {",
+        "        this.amount += other.amount;",
+        "        return this;",
+        "    }",
+        "}",
+        "",
+        "class Order {",
+        "    private List<String> items;",
+        "",
+        "    Order(List<String> items) {",
+        "        this.items = items;",
+        "    }",
+        "",
+        "    List<String> items() {",
+        "        return items;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "Money は不変（final・private final・setter なし）",
+          "expr": "dojo.Inspect.immutable(Money.class)",
+          "expected": "\"ok\""
+        },
+        {
+          "name": "Order も不変",
+          "expr": "dojo.Inspect.immutable(Order.class)",
+          "expected": "\"ok\""
+        },
+        {
+          "name": "plus は新しい Money を返す",
+          "expr": "new Money(100, \"JPY\").plus(new Money(50, \"JPY\")).toString()",
+          "expected": "\"150 JPY\""
+        },
+        {
+          "name": "plus しても元の Money は変わらない",
+          "body": "Money a = new Money(100, \"JPY\"); a.plus(new Money(1, \"JPY\")); return a.toString();",
+          "expected": "\"100 JPY\""
+        },
+        {
+          "name": "通貨が違えば例外",
+          "expr": "new Money(1, \"JPY\").plus(new Money(1, \"USD\"))",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "負の金額は例外",
+          "expr": "new Money(-1, \"JPY\")",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "値が同じなら equals",
+          "expr": "new Money(5, \"JPY\").equals(new Money(5, \"JPY\")) && new Money(5, \"JPY\").hashCode() == new Money(5, \"JPY\").hashCode()",
+          "expected": "true"
+        },
+        {
+          "name": "Order: 渡したリストを後で変えても影響しない",
+          "body": "List<String> src = new ArrayList<>(List.of(\"pen\")); Order o = new Order(src); src.add(\"ink\"); return o.items();",
+          "expected": "[\"pen\"]"
+        },
+        {
+          "name": "Order: items() は変更できない",
+          "expr": "new Order(List.of(\"a\")).items().add(\"b\")",
+          "expected": "throws UnsupportedOperationException"
+        }
+      ],
+      "hints": [
+        "「作った後に変えられる入り口」を全部ふさぎます。setter、`final` でないフィールド、外から渡されたリストの参照、外に返すリストの参照、そしてクラスを継承して書き換える道。",
+        "`final class`、`private final`、`List.copyOf(list)`（コピーかつ変更不可）、`Objects.equals` / `Objects.hash`、`throw new IllegalArgumentException(...)`。",
+        "`plus` は自分を書き換えずに `return new Money(amount + other.amount, currency);`。`List.copyOf` で作ったリストは、そのまま返しても変更できません。"
+      ],
+      "explanation": [
+        "- 不変クラスの基本: クラスを `final`（継承で書き換えさせない）、フィールドを `private final`、setter を作らない",
+        "- 変更する操作は「新しいオブジェクトを返す」形にします（`String` や `BigDecimal` と同じ）",
+        "- リストのような可変オブジェクトは、受け取るときと渡すときにコピーする（防御的コピー）。`List.copyOf` なら変更もできません",
+        "- 不変オブジェクトはスレッド間で共有しても安全で、`HashMap` のキーにも安心して使えます"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "final class Money {",
+        "    private final long amount;",
+        "    private final String currency;",
+        "",
+        "    Money(long amount, String currency) {",
+        "        if (amount < 0) {",
+        "            throw new IllegalArgumentException(\"金額が負です: \" + amount);",
+        "        }",
+        "        this.amount = amount;",
+        "        this.currency = Objects.requireNonNull(currency);",
+        "    }",
+        "",
+        "    long amount() {",
+        "        return amount;",
+        "    }",
+        "",
+        "    String currency() {",
+        "        return currency;",
+        "    }",
+        "",
+        "    Money plus(Money other) {",
+        "        if (!currency.equals(other.currency)) {",
+        "            throw new IllegalArgumentException(\"通貨が違います: \" + currency + \" と \" + other.currency);",
+        "        }",
+        "        return new Money(amount + other.amount, currency);",
+        "    }",
+        "",
+        "    @Override",
+        "    public boolean equals(Object o) {",
+        "        return o instanceof Money m && amount == m.amount && currency.equals(m.currency);",
+        "    }",
+        "",
+        "    @Override",
+        "    public int hashCode() {",
+        "        return Objects.hash(amount, currency);",
+        "    }",
+        "",
+        "    @Override",
+        "    public String toString() {",
+        "        return amount + \" \" + currency;",
+        "    }",
+        "}",
+        "",
+        "final class Order {",
+        "    private final List<String> items;",
+        "",
+        "    Order(List<String> items) {",
+        "        this.items = List.copyOf(items);",
+        "    }",
+        "",
+        "    List<String> items() {",
+        "        return items;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "final は付けたがリストをコピーしていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "final class Money {",
+            "    private final long amount;",
+            "    private final String currency;",
+            "    Money(long amount, String currency) { if (amount < 0) throw new IllegalArgumentException(); this.amount = amount; this.currency = currency; }",
+            "    Money plus(Money o) { if (!currency.equals(o.currency)) throw new IllegalArgumentException(); return new Money(amount + o.amount, currency); }",
+            "    @Override public boolean equals(Object o) { return o instanceof Money m && m.amount == amount && m.currency.equals(currency); }",
+            "    @Override public int hashCode() { return Objects.hash(amount, currency); }",
+            "    @Override public String toString() { return amount + \" \" + currency; }",
+            "}",
+            "final class Order {",
+            "    private final List<String> items;",
+            "    Order(List<String> items) { this.items = items; }",
+            "    List<String> items() { return items; }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n4-04",
+      "level": 4,
+      "type": "refactor",
+      "title": "継承をやめて委譲にする",
+      "statement": [
+        "直近 `limit` 件だけを覚える履歴クラス `History` が、`ArrayList` を**継承**して作られています。テストは通りますが、`ArrayList` のメソッド（`add` や `clear` など）がすべて外から呼べてしまい、「`limit` 件まで」という約束を簡単に破れます。",
+        "",
+        "**テストを通したまま**、継承をやめて、コレクションをフィールドに持つ**委譲（コンポジション）**に書き直してください。",
+        "",
+        "- `extends` を使わない",
+        "- コレクションを `private final` なフィールドとして持つ"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class History extends ArrayList<String> {",
+        "    private final int limit;",
+        "",
+        "    History(int limit) {",
+        "        this.limit = limit;",
+        "    }",
+        "",
+        "    void record(String entry) {",
+        "        add(entry);",
+        "        if (size() > limit) {",
+        "            remove(0);",
+        "        }",
+        "    }",
+        "",
+        "    List<String> latest() {",
+        "        return new ArrayList<>(this);",
+        "    }",
+        "",
+        "    int count() {",
+        "        return size();",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "record と latest",
+          "body": "History h = new History(3); h.record(\"a\"); h.record(\"b\"); return h.latest();",
+          "expected": "[\"a\", \"b\"]"
+        },
+        {
+          "name": "limit を超えたら古いものから消える",
+          "body": "History h = new History(2); for (String s : List.of(\"a\", \"b\", \"c\", \"d\")) h.record(s); return h.latest();",
+          "expected": "[\"c\", \"d\"]"
+        },
+        {
+          "name": "count",
+          "body": "History h = new History(5); h.record(\"x\"); h.record(\"y\"); return h.count();",
+          "expected": "2"
+        },
+        {
+          "name": "latest は中身のコピー",
+          "body": "History h = new History(2); h.record(\"a\"); h.latest().clear(); return h.count();",
+          "expected": "1"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bextends\\b",
+          "max": 0,
+          "message": "extends を使わない（継承しない）"
+        },
+        {
+          "pattern": "\\bprivate\\s+final\\s+(Deque|ArrayDeque|List|ArrayList|LinkedList|Queue)\\b",
+          "min": 1,
+          "message": "コレクションを private final なフィールドとして持つ"
+        }
+      ],
+      "hints": [
+        "「History は ArrayList である」ではなく「History は ArrayList（など）を持っている」と考え直します。外に見せたい操作だけを History のメソッドとして用意します。",
+        "`private final Deque<String> entries = new ArrayDeque<>();`、`addLast`、`removeFirst`、`new ArrayList<>(entries)`。",
+        "古いものから消すなら、先頭から取り出せる `ArrayDeque` が向いています（`ArrayList#remove(0)` は要素をずらすので遅い）。"
+      ],
+      "explanation": [
+        "- 継承は「親の公開メソッドを全部引き受ける」こと。`History extends ArrayList` だと `h.add(...)` や `h.clear()` で約束を破れてしまいます",
+        "- 委譲（フィールドに持つ）なら、外に見せる操作を自分で選べます。中身を `ArrayDeque` に変えても、使う側に影響しません",
+        "- 「is-a（〜である）」が本当に成り立つときだけ継承、それ以外は委譲（Effective Java の「継承よりコンポジション」）"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class History {",
+        "    private final int limit;",
+        "    private final Deque<String> entries = new ArrayDeque<>();",
+        "",
+        "    History(int limit) {",
+        "        this.limit = limit;",
+        "    }",
+        "",
+        "    void record(String entry) {",
+        "        entries.addLast(entry);",
+        "        if (entries.size() > limit) {",
+        "            entries.removeFirst();",
+        "        }",
+        "    }",
+        "",
+        "    List<String> latest() {",
+        "        return new ArrayList<>(entries);",
+        "    }",
+        "",
+        "    int count() {",
+        "        return entries.size();",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "委譲にしたが latest が中身をそのまま返している",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class History {",
+            "    private final int limit;",
+            "    private final List<String> entries = new ArrayList<>();",
+            "    History(int limit) { this.limit = limit; }",
+            "    void record(String e) { entries.add(e); if (entries.size() > limit) entries.remove(0); }",
+            "    List<String> latest() { return entries; }",
+            "    int count() { return entries.size(); }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n4-05",
+      "level": 4,
+      "type": "bugfix",
+      "title": "同じ本なのに見つからない",
+      "statement": [
+        "図書館の蔵書を `HashSet<Book>` で管理しています。「ISBN が同じなら同じ本」のはずなのに、同じ本を2回登録できたり、登録した本が見つからなかったりします。テストが通るように直してください。",
+        "",
+        "- `Book` は ISBN だけで等しさを決める（タイトルの表記が違っても同じ本）",
+        "- `Library.add` は同じ本を2回登録しない",
+        "- `Library.has` は ISBN が同じ本があれば `true`"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class Book {",
+        "    private final String isbn;",
+        "    private final String title;",
+        "",
+        "    Book(String isbn, String title) {",
+        "        this.isbn = isbn;",
+        "        this.title = title;",
+        "    }",
+        "",
+        "    String title() {",
+        "        return title;",
+        "    }",
+        "",
+        "    public boolean equals(Book other) {",
+        "        return other != null && isbn.equals(other.isbn);",
+        "    }",
+        "",
+        "    @Override",
+        "    public int hashCode() {",
+        "        return Objects.hash(isbn, title);",
+        "    }",
+        "}",
+        "",
+        "class Library {",
+        "    private final Set<Book> books = new HashSet<>();",
+        "",
+        "    void add(Book book) {",
+        "        books.add(book);",
+        "    }",
+        "",
+        "    boolean has(Book book) {",
+        "        return books.contains(book);",
+        "    }",
+        "",
+        "    int size() {",
+        "        return books.size();",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "同じ本は1冊として数える",
+          "body": "Library lib = new Library(); lib.add(new Book(\"978-1\", \"Java入門\")); lib.add(new Book(\"978-1\", \"Java入門\")); return lib.size();",
+          "expected": "1"
+        },
+        {
+          "name": "タイトルの表記が違っても同じ本",
+          "body": "Library lib = new Library(); lib.add(new Book(\"978-1\", \"Java入門\")); lib.add(new Book(\"978-1\", \"Java 入門 第2版\")); return lib.size();",
+          "expected": "1"
+        },
+        {
+          "name": "has: 別に作った同じ本",
+          "body": "Library lib = new Library(); lib.add(new Book(\"978-2\", \"設計\")); return lib.has(new Book(\"978-2\", \"設計\"));",
+          "expected": "true"
+        },
+        {
+          "name": "has: 違う本",
+          "body": "Library lib = new Library(); lib.add(new Book(\"978-2\", \"設計\")); return lib.has(new Book(\"978-3\", \"設計\"));",
+          "expected": "false"
+        },
+        {
+          "name": "Object として比べても等しい",
+          "expr": "((Object) new Book(\"1\", \"a\")).equals(new Book(\"1\", \"b\"))",
+          "expected": "true"
+        },
+        {
+          "name": "null とは等しくない",
+          "expr": "new Book(\"1\", \"a\").equals((Object) null)",
+          "expected": "false"
+        }
+      ],
+      "hints": [
+        "`HashSet` が呼ぶのは `equals(Object)` と `hashCode()` です。いまの `equals` は本当に呼ばれているでしょうか。`hashCode` は equals と同じ基準になっているでしょうか。",
+        "`@Override public boolean equals(Object o)`、`o instanceof Book b`、`Objects.hash(isbn)`（または `isbn.hashCode()`）。",
+        "`equals` に `@Override` を付けてみると、いまのメソッドがオーバーライドになっていないことをコンパイラが教えてくれます。"
+      ],
+      "explanation": [
+        "- `equals(Book other)` は `Object#equals(Object)` のオーバーライドではなくオーバーロード。`HashSet` は `equals(Object)` を呼ぶので、自作の比較は使われていませんでした",
+        "- `@Override` を付ける習慣があれば、この間違いはコンパイルエラーで気づけます",
+        "- `hashCode` に `title` を混ぜると、ISBN が同じでも違う値になり、`HashSet` の別の場所を探してしまいます。**equals で使うフィールドだけ**で計算します"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class Book {",
+        "    private final String isbn;",
+        "    private final String title;",
+        "",
+        "    Book(String isbn, String title) {",
+        "        this.isbn = isbn;",
+        "        this.title = title;",
+        "    }",
+        "",
+        "    String title() {",
+        "        return title;",
+        "    }",
+        "",
+        "    @Override",
+        "    public boolean equals(Object o) {",
+        "        return o instanceof Book other && isbn.equals(other.isbn);",
+        "    }",
+        "",
+        "    @Override",
+        "    public int hashCode() {",
+        "        return isbn.hashCode();",
+        "    }",
+        "}",
+        "",
+        "class Library {",
+        "    private final Set<Book> books = new HashSet<>();",
+        "",
+        "    void add(Book book) {",
+        "        books.add(book);",
+        "    }",
+        "",
+        "    boolean has(Book book) {",
+        "        return books.contains(book);",
+        "    }",
+        "",
+        "    int size() {",
+        "        return books.size();",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "equals は直したが hashCode にタイトルが残っている",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Book {",
+            "    private final String isbn, title;",
+            "    Book(String isbn, String title) { this.isbn = isbn; this.title = title; }",
+            "    @Override public boolean equals(Object o) { return o instanceof Book b && isbn.equals(b.isbn); }",
+            "    @Override public int hashCode() { return Objects.hash(isbn, title); }",
+            "}",
+            "class Library {",
+            "    private final Set<Book> books = new HashSet<>();",
+            "    void add(Book b) { books.add(b); }",
+            "    boolean has(Book b) { return books.contains(b); }",
+            "    int size() { return books.size(); }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n4-06",
+      "level": 4,
+      "type": "predict",
+      "title": "継承の初期化順とオーバーライド",
+      "statement": [
+        "次のコードの出力を答えてください（1行に1つ）。",
+        "",
+        "static 初期化子とコンストラクタの順番、**親のコンストラクタから呼ばれたオーバーライドメソッド**、フィールドの隠蔽、static メソッド、オーバーロードの選ばれ方がポイントです。"
+      ],
+      "starter": [
+        "class Animal {",
+        "    static {",
+        "        System.out.println(\"Animal の static\");",
+        "    }",
+        "",
+        "    String name = \"動物\";",
+        "",
+        "    Animal() {",
+        "        System.out.println(\"Animal() \" + describe());",
+        "    }",
+        "",
+        "    String describe() {",
+        "        return \"animal\";",
+        "    }",
+        "",
+        "    static String kind() {",
+        "        return \"Animal.kind\";",
+        "    }",
+        "",
+        "    void greet(Object o) {",
+        "        System.out.println(\"Animal.greet(Object)\");",
+        "    }",
+        "}",
+        "",
+        "class Dog extends Animal {",
+        "    static {",
+        "        System.out.println(\"Dog の static\");",
+        "    }",
+        "",
+        "    String name = \"犬\";",
+        "    private String sound = \"ワン\";",
+        "",
+        "    Dog() {",
+        "        super();",
+        "        System.out.println(\"Dog() \" + describe());",
+        "    }",
+        "",
+        "    @Override",
+        "    String describe() {",
+        "        return \"dog \" + sound;",
+        "    }",
+        "",
+        "    static String kind() {",
+        "        return \"Dog.kind\";",
+        "    }",
+        "",
+        "    void greet(String s) {",
+        "        System.out.println(\"Dog.greet(String)\");",
+        "    }",
+        "}",
+        "",
+        "public class Main {",
+        "    public static void main(String[] args) {",
+        "        Animal a = new Dog();",
+        "        System.out.println(a.name);",
+        "        System.out.println(((Dog) a).name);",
+        "        System.out.println(a.describe());",
+        "        System.out.println(Animal.kind() + \" \" + Dog.kind());",
+        "        a.greet(\"hi\");",
+        "        ((Dog) a).greet(\"hi\");",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "Animal の static",
+        "Dog の static",
+        "Animal() dog null",
+        "Dog() dog ワン",
+        "動物",
+        "犬",
+        "dog ワン",
+        "Animal.kind Dog.kind",
+        "Animal.greet(Object)",
+        "Dog.greet(String)"
+      ],
+      "hints": [
+        "まずクラスの読み込み（static 初期化子、親から）、次にインスタンスの生成（親のコンストラクタ → 子のフィールド初期化 → 子のコンストラクタの残り）の順に追います。",
+        "オーバーライドされたメソッドは実体（`Dog`）のものが呼ばれる。フィールドと static メソッドは変数の型で決まる。オーバーロードはコンパイル時に引数の型で選ばれる。",
+        "`Animal()` の中で `describe()` が呼ばれた時点では、`Dog` のフィールド `sound` はまだ初期化されていません。"
+      ],
+      "explanation": [
+        "- static 初期化子はクラスが初めて使われたときに、親 → 子の順で1回だけ動きます",
+        "- `new Dog()` は「親のコンストラクタ → 子のフィールドの初期化 → 子のコンストラクタの残り」。親のコンストラクタから呼んだ `describe()` は `Dog` のものですが、`sound` はまだ `null`（コンストラクタでオーバーライド可能なメソッドを呼ぶのは危険）",
+        "- フィールドはオーバーライドされず「隠蔽」されるだけ。`a.name` は変数の型 `Animal` のフィールド",
+        "- `a.greet(\"hi\")` は、変数の型 `Animal` にある `greet(Object)` がコンパイル時に選ばれます。`Dog.greet(String)` はオーバーライドではなく別のメソッド（オーバーロード）"
+      ]
+    }
+  ]
+}

@@ -1,88 +1,55 @@
 #!/usr/bin/env node
-// 問題データの検証。手元の JDK（21 以降）で、ブラウザと同じ dojo.jar の判定を通す。
+// 問題データの検証（手元の JDK 21 以降）。ブラウザと同じ dojo.jar の判定を通す。検証の中身は tools/verify.js。
 //   node tools/check-problems.mjs            すべての問題
-//   node tools/check-problems.mjs n1-05      id を指定
-// 確かめること:
-//   実装・バグ修正 … 模範解答はテストとルールをすべて通り、初期コードは通らない
-//   リファクタ     … 模範解答は通る。初期コードはテストは通るがルールを破っている
-//   出力予測       … コードを実行した出力が answer と一致する
+//   node tools/check-problems.mjs n1-05 n8   id か id の先頭で絞る
+//   VERBOSE=1 node tools/check-problems.mjs  通ったものの内訳も出す
+// 計算量の問題（時間切れで落とす誤答）は、実行速度が違うのでブラウザでも確かめる: tools/check-browser.mjs
 import { execFileSync } from 'node:child_process';
+
+// dojo.Runner は javac の作業場を使い回すために javac の内部 API を使う（ブラウザの CheerpJ では指定不要）
+const JAVAC_EXPORTS = ['api', 'code', 'util'].flatMap((p) => ['--add-exports', `jdk.compiler/com.sun.tools.javac.${p}=ALL-UNNAMED`]);
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { text, buildJob, bundle, checkRules, verdict, checkPrediction, forbidden, TYPES } from '../js/judge-core.js';
+import { buildJob, bundle, timeLimits, TYPES } from '../js/judge-core.js';
+import { verifyProblem } from './verify.js';
+import { loadAllProblems, structuralErrors } from './problems.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const jar = join(root, 'runner', 'dojo.jar');
-const only = process.argv[2];
+const filters = process.argv.slice(2);
 const work = mkdtempSync(join(tmpdir(), 'dojo-check-'));
-const REQUIRED = ['id', 'level', 'type', 'title', 'statement', 'starter', 'hints'];
 
-function judge(problem, code, mode) {
+async function judge(problem, code, mode) {
   const job = buildJob(problem, code, mode);
+  const { perTestMs, totalMs } = timeLimits(problem);
   const file = join(work, 'files.bin');
   writeFileSync(file, bundle(job.files));
-  const out = execFileSync('java', ['-Dfile.encoding=UTF-8', '-cp', jar, 'dojo.Runner', file, job.mainClass],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const out = execFileSync('java', ['-Dfile.encoding=UTF-8', ...JAVAC_EXPORTS, '-cp', jar, 'dojo.Runner', file, job.mainClass, String(perTestMs), String(totalMs)],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
   return JSON.parse(out.trim().split('\n').at(-1));
 }
 
-function describe(r) {
-  if (r.phase === 'compile') return 'コンパイルエラー: ' + r.diagnostics.map((d) => `${d.file}:${d.line} ${d.message}`).join(' / ');
-  if (r.phase !== 'run') return r.error;
-  const bad = (r.tests ?? []).filter((t) => !t.pass).map((t) => `${t.name}（期待 ${t.expected} / 実際 ${t.actual} ${t.detail}）`);
-  return [r.status !== 'ok' ? r.status + ' ' + r.error : '', ...bad].filter(Boolean).join('\n    ');
-}
-
+const all = await loadAllProblems(async (path) => JSON.parse(readFileSync(join(root, 'data', path), 'utf8')));
+const structural = structuralErrors(all);
 let failures = 0;
-const ids = new Set();
-const course = JSON.parse(readFileSync(join(root, 'data/normal/course.json'), 'utf8'));
-for (const lv of course.levels.filter((l) => l.file)) {
-  const data = JSON.parse(readFileSync(join(root, 'data/normal', lv.file), 'utf8'));
-  for (const p of data.problems) {
-    if (only && p.id !== only) continue;
-    const errs = [];
-    for (const k of REQUIRED) if (p[k] == null) errs.push(`${k} がない`);
-    if (!TYPES[p.type]) errs.push(`type が不明: ${p.type}`);
-    if (ids.has(p.id)) errs.push('id が重複');
-    ids.add(p.id);
-    if (p.level !== lv.level) errs.push(`level が ${lv.level} ではない`);
-    try {
-      if (p.type === 'predict') {
-        if (p.answer == null) errs.push('answer がない');
-        const r = judge(p, text(p.starter), 'main');
-        if (r.status !== 'ok') errs.push('実行に失敗: ' + describe(r));
-        else if (!checkPrediction(p, r.stdout).pass) errs.push(`answer が実際の出力と違う:\n${r.stdout}`);
-      } else {
-        if (!p.tests?.length) errs.push('tests がない');
-        if (p.solution == null) errs.push('solution がない');
-        for (const [label, code] of [['模範解答', text(p.solution)], ['初期コード', text(p.starter)]]) {
-          if (forbidden(code)) errs.push(`${label}: ${forbidden(code)}`);
-        }
-        const sol = judge(p, text(p.solution), 'judge');
-        if (!verdict(p, sol, checkRules(p, text(p.solution)))) {
-          errs.push('模範解答が通らない: ' + describe(sol) + ' ' + JSON.stringify(checkRules(p, text(p.solution)).filter((x) => !x.pass)));
-        }
-        const st = judge(p, text(p.starter), 'judge');
-        const stRules = checkRules(p, text(p.starter));
-        if (p.type === 'refactor') {
-          if (st.phase !== 'run' || !st.tests.every((t) => t.pass)) errs.push('リファクタの初期コードがテストを通らない: ' + describe(st));
-          if (stRules.every((x) => x.pass)) errs.push('リファクタの初期コードがルールを守ってしまっている');
-        } else if (verdict(p, st, stRules)) {
-          errs.push('初期コードのままで通ってしまう');
-        } else if (st.phase !== 'run') {
-          errs.push('初期コードがコンパイルできない: ' + describe(st));
-        }
-      }
-    } catch (e) {
-      errs.push(String(e));
-    }
-    console.log(`${errs.length ? 'NG' : 'OK'}  ${p.id}  [${TYPES[p.type]?.label}] ${p.title}`);
-    for (const e of errs) console.log('    ' + e);
-    failures += errs.length ? 1 : 0;
+let count = 0;
+for (const { problem: p } of all) {
+  if (filters.length && !filters.some((f) => p.id.startsWith(f))) continue;
+  count++;
+  let res;
+  try {
+    res = await verifyProblem(p, judge);
+  } catch (e) {
+    res = { errors: [String(e)], notes: [] };
   }
+  const errors = [...structural.get(p.id), ...res.errors];
+  console.log(`${errors.length ? 'NG' : 'OK'}  ${p.id}  [${TYPES[p.type]?.label}] ${p.title}`);
+  for (const e of errors) console.log('    ✗ ' + e);
+  if (process.env.VERBOSE) for (const n of res.notes) console.log('    - ' + n);
+  if (errors.length) failures++;
 }
 rmSync(work, { recursive: true, force: true });
-console.log(failures ? `\n${failures} 問に問題があります` : '\nすべて OK');
+console.log(failures ? `\n${count} 問中 ${failures} 問に問題があります` : `\n${count} 問すべて OK`);
 process.exit(failures ? 1 : 0);

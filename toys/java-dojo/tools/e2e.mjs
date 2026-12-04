@@ -11,7 +11,8 @@ import { text } from '../js/judge-core.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = process.argv[2] ?? 'http://localhost:8000/toys/java-dojo/';
 const SHOTS = process.env.SHOTS; // スクリーンショットの保存先（任意）
-const problems = Object.fromEntries(['lv1.json', 'lv2.json']
+const LEVEL_FILES = ['lv1.json', 'lv2.json', 'lv3.json', 'lv4.json', 'lv5.json', 'lv6.json', 'lv7.json', 'lv8.json'];
+const problems = Object.fromEntries(LEVEL_FILES
   .flatMap((f) => JSON.parse(readFileSync(join(root, 'data/normal', f), 'utf8')).problems).map((p) => [p.id, p]));
 
 let failed = 0;
@@ -60,18 +61,25 @@ await shot('1-home');
 // 2. コース画面
 await page.click('a.card[href="#/normal"]');
 await page.waitForSelector('.problems');
-check(await page.locator('.problems li').count() === 12, 'Lv1〜2 で 12 問');
-check(await page.locator('.level.planned').count() === 6, 'Lv3〜8 は準備中');
+check(await page.locator('.problems li').count() === Object.keys(problems).length, `Lv1〜8 で ${Object.keys(problems).length} 問`);
+check(await page.locator('.level.planned').count() === 0, '準備中のレベルはない');
+check((await page.locator('.level-count').allTextContents()).every((t) => /^0 \/ \d+$/.test(t.trim())), 'レベルごとの進捗が 0 / N で出る');
 
 // 3. 実装: 初期コードは不合格、模範解答でクリア
 await open('#/normal/n1-01');
 await page.waitForFunction(() => document.querySelector('.engine')?.dataset.state === 'ready', null, { timeout: 180000 });
 check(true, 'Java の読み込み完了: ' + await page.textContent('.engine'));
+// 段階ヒントと、クリア前の解説の扱い
+check((await page.textContent('.hint-box button')).includes('ヒント 1（方針）'), '段階ヒント: 最初のボタンは「方針」');
+await page.click('.hint-box button');
+check((await page.textContent('.hint-step')).includes('1. 方針') && (await page.textContent('.hint-box button')).includes('ヒント 2（使う API）'), '段階ヒント: 1段目を見ると次は「使う API」');
+check((await page.textContent('.after-clear')).includes('クリアすると表示') && await page.locator('.explanation').count() === 0, 'クリア前は解説を出さない');
 await judge();
 check((await summary()).includes('合格') && !(await summary()).includes('クリア'), '実装: 初期コードは不合格 → ' + await summary());
 await pasteCode(text(problems['n1-01'].solution));
 await judge();
 check((await summary()).includes('クリア'), '実装: 模範解答でクリア');
+check(await page.isVisible('.explanation') && (await page.textContent('.after-clear')).includes('解説（要点）'), 'クリア後に解説（要点）が出る');
 await shot('3-implement-clear');
 
 // 4. コンパイルエラー（行番号つき）
@@ -178,6 +186,43 @@ check((await page.textContent('a[href="#/normal/n2-01"]')).includes('⚡'), 'コ
 check((await page.textContent('a[href="#/normal/n1-01"]')).includes('クリア'), 'コース画面にクリアの印');
 await shot('12-course-progress');
 await page.click('.switch'); // 元に戻す
+
+// 12b. レベルごとの進捗
+const lv1 = page.locator('section.level').first();
+check(/^[1-9] \/ 6/.test((await lv1.locator('.level-count').textContent()).trim()), 'コース画面: Lv1 の進捗が増える: ' + (await lv1.locator('.level-count').textContent()));
+
+// 14. コンパイル可否予測
+await open('#/normal/n5-05');
+const cq = problems['n5-05'];
+check(await page.locator('.cq').count() === cq.questions.length, `コンパイル可否: ${cq.questions.length} 問のカード`);
+await page.click('.toolbar .primary');
+check(!(await summary()).includes('クリア'), 'コンパイル可否: 未回答ではクリアにならない');
+const answerCompile = async (wrongFirst) => {
+  for (const [i, q] of cq.questions.entries()) {
+    const card = page.locator('.cq').nth(i);
+    const yes = wrongFirst && i === 0 ? !q.compiles : q.compiles;
+    await card.locator(`input[value="${yes ? 'yes' : 'no'}"]`).check();
+    if (!yes) await card.locator(`fieldset.reasons input[value="${q.compiles ? 0 : q.reason}"]`).check();
+  }
+  await page.click('.toolbar .primary');
+};
+await answerCompile(true);
+check(!(await summary()).includes('クリア') && await page.locator('.cq.fail').count() === 1, 'コンパイル可否: 1問まちがえると、その問だけ印');
+await answerCompile(false);
+check((await summary()).includes('クリア') && await page.locator('.cq.pass').count() === cq.questions.length, 'コンパイル可否: 全問正解でクリア、解説: ' + await page.locator('.cq-reveal:not([hidden])').count());
+await shot('14-compile');
+
+// 15. 並行処理（仮想スレッド）とアルゴリズム（大きな入力）も画面から判定できる
+for (const id of ['n7-02', 'n8-01']) {
+  await open('#/normal/' + id);
+  await pasteCode(text(problems[id].solution));
+  await judge();
+  check((await summary()).includes('クリア'), `${id}: 模範解答でクリア`);
+}
+await open('#/normal/n7-06');
+await judge();
+check((await page.textContent('table.tests')).includes('止まらない'), 'デッドロックする初期コードは「止まらない」と出て、画面は固まらない');
+await shot('15-deadlock');
 
 // 13. localStorage が使えなくても動く
 const ctx2 = await browser.newContext();
