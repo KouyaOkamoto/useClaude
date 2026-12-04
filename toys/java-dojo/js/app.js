@@ -8,6 +8,8 @@ import { createEditor } from './editor.js';
 import {
   TYPES, text, buildJob, bundle, checkRules, checkPrediction, verdict, forbidden, fileNameFor,
   mainClassOf, testIndexOfHarnessLine, HARNESS_CLASS, hintLabel, timeLimits, checkCompileAnswers,
+  loadLib, attachLib, visibleLibFiles, buildPanelJob, sampleRequests, parseHeaderLines, checkHttpAnswers,
+  requestLine,
 } from './judge-core.js';
 
 const app = document.getElementById('app');
@@ -43,9 +45,20 @@ function md(src) {
     para = [];
     list = [];
   };
+  const cells = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (l.startsWith('```')) {
+    if (/^\s*\|/.test(l) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] ?? '')) {
+      // 表（| 見出し | … | の次の行が |---|---|）
+      flush();
+      const head = cells(l);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(cells(lines[i++]));
+      i--;
+      html += '<table class="md-table"><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>'
+        + rows.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+    } else if (l.startsWith('```')) {
       flush();
       const code = [];
       while (++i < lines.length && !lines[i].startsWith('```')) code.push(lines[i]);
@@ -89,18 +102,34 @@ async function getJson(path) {
   return cache.get(path);
 }
 
+const textCache = new Map();
+async function getText(path) {
+  if (!textCache.has(path)) {
+    textCache.set(path, fetch(dataUrl(path)).then((r) => {
+      if (!r.ok) throw new Error(`${path} を読み込めませんでした（${r.status}）`);
+      return r.text();
+    }).catch((e) => { textCache.delete(path); throw e; }));
+  }
+  return textCache.get(path);
+}
+
 async function loadCourse(id) {
   const { courses } = await getJson('courses.json');
   const course = courses.find((c) => c.id === id);
   if (!course || course.status !== 'open') return null;
   const index = await getJson(course.index);
   const dir = course.index.replace(/[^/]*$/, '');
+  // Web コースなどは、学習用ライブラリ（ユーザーのコードと一緒にコンパイルするファイル）を問題に付ける
+  const lib = index.lib ? await loadLib(getJson, getText, dir + index.lib) : null;
   const levels = await Promise.all(index.levels.map(async (lv) => ({
     ...lv,
-    problems: lv.file ? (await getJson(dir + lv.file)).problems : [],
+    problems: lv.file ? (await getJson(dir + lv.file)).problems.map((p) => attachLib(p, lib)) : [],
   })));
   return { ...course, ...index, levels };
 }
+
+/** 単元の呼び名（ノーマルは Lv1、Web は W1） */
+const levelLabel = (course, lv) => `${course.levelPrefix ?? 'Lv'}${lv.level}`;
 
 function typeBadge(type) {
   return h('span', { class: `badge type-${type}`, title: TYPES[type]?.desc }, TYPES[type]?.label ?? type);
@@ -132,9 +161,11 @@ aiToggle.addEventListener('change', () => {
 async function renderHome() {
   document.title = 'Java 道場';
   const { courses } = await getJson('courses.json');
-  const normal = await loadCourse('normal').catch(() => null);
-  const all = normal ? normal.levels.flatMap((l) => l.problems) : [];
-  const cleared = all.filter((p) => store.progress(p.id).cleared).length;
+  const loaded = await Promise.all(courses.map((c) => (c.status === 'open' ? loadCourse(c.id).catch(() => null) : null)));
+  const stats = loaded.map((c) => {
+    const all = c ? c.levels.flatMap((l) => l.problems) : [];
+    return { total: all.length, cleared: all.filter((p) => store.progress(p.id).cleared).length };
+  });
 
   app.replaceChildren(
     h('section', { class: 'intro' },
@@ -142,15 +173,16 @@ async function renderHome() {
       h('p', { class: 'lead' }, '補完も AI もない場所で、Java を手で書くリハビリ。ブラウザの中で本物の javac がコンパイルし、隠しテストで自動判定します。'),
       h('p', { class: 'lead small' }, '右上の「AI断ち」を ON にすると、補完が消え、貼り付けができなくなり、タイムを計ります。'),
     ),
-    h('ul', { class: 'cards' }, courses.map((c) => {
+    h('ul', { class: 'cards' }, courses.map((c, i) => {
       const open = c.status === 'open';
+      const { total, cleared } = stats[i];
       const inner = [
         h('div', { class: 'card-head' }, h('span', { class: 'card-title' }, c.title), open ? null : h('span', { class: 'badge soon' }, '準備中')),
         h('div', { class: 'card-sub' }, c.subtitle),
         h('p', { class: 'card-desc' }, c.description),
-        open && c.id === 'normal' && all.length ? h('div', { class: 'progress' },
-          h('div', { class: 'bar' }, h('span', { style: `width:${(cleared / all.length) * 100}%` })),
-          h('span', {}, `${cleared} / ${all.length} 問クリア`)) : null,
+        open && total ? h('div', { class: 'progress' },
+          h('div', { class: 'bar' }, h('span', { style: `width:${(cleared / total) * 100}%` })),
+          h('span', {}, `${cleared} / ${total} 問クリア`)) : null,
       ];
       return h('li', {}, open ? h('a', { class: 'card', href: `#/${c.id}` }, inner) : h('div', { class: 'card disabled', 'aria-disabled': 'true' }, inner));
     })),
@@ -176,7 +208,7 @@ async function renderCourse(courseId) {
       const total = lv.problems.length;
       return h('section', { class: 'level' + (planned ? ' planned' : '') + (total && done === total ? ' complete' : '') },
         h('div', { class: 'level-head' },
-          h('h2', {}, `Lv${lv.level} ${lv.title}`),
+          h('h2', {}, `${levelLabel(course, lv)} ${lv.title}`),
           planned ? h('span', { class: 'badge soon' }, '準備中') : h('div', { class: 'level-progress', title: `クリア ${done} 問 / 全 ${total} 問（うち AI断ちでクリア ${aiDone} 問）` },
             h('div', { class: 'bar' }, h('span', { style: `width:${total ? (done / total) * 100 : 0}%` })),
             h('span', { class: 'level-count' }, `${done} / ${total}`, done === total && total ? ' ✓' : ''),
@@ -276,12 +308,19 @@ async function renderProblem(courseId, problemId) {
   const rulesBox = problem.rules?.length ? h('div', { class: 'rules' }, h('h3', {}, '書き方の決まり'),
     h('ul', {}, problem.rules.map((r) => h('li', {}, r.message)))) : null;
 
+  const libFiles = visibleLibFiles(problem);
+  const libBox = libFiles.length ? h('details', { class: 'lib-viewer' },
+    h('summary', {}, `学習用ライブラリ（${libFiles.length} ファイル）`),
+    h('p', { class: 'muted small' }, 'あなたのコードと一緒にコンパイルされます。クラス名をそのまま使えます（import は不要）。'),
+    libFiles.map(([name, src]) => h('details', { class: 'lib-file' }, h('summary', {}, name), h('pre', { class: 'block code' }, src)))) : null;
+
   const left = h('section', { class: 'pane statement' },
-    h('nav', { class: 'crumbs' }, h('a', { href: '#/' }, 'コース選択'), ' / ', h('a', { href: `#/${courseId}` }, course.title), ' / ', `Lv${level.level}`),
+    h('nav', { class: 'crumbs' }, h('a', { href: '#/' }, 'コース選択'), ' / ', h('a', { href: `#/${courseId}` }, course.title), ' / ', levelLabel(course, level)),
     h('div', { class: 'title-row' }, h('span', { class: 'pid' }, problem.id), typeBadge(problem.type)),
     h('h1', {}, problem.title),
     h('div', { class: 'md', html: md(problem.statement) }),
     rulesBox,
+    libBox,
     hints.length ? h('div', { class: 'hint-box' }, h('h3', {}, 'ヒント'), hintList, hintBtn) : null,
     answerBox,
     h('div', { class: 'nav-row' },
@@ -301,7 +340,8 @@ async function renderProblem(courseId, problemId) {
   const timerBox = h('div', { class: 'timer-box' }, '⏱ ', timerEl, bestEl);
 
   const editorHost = h('div', { class: 'editor' });
-  const resultTabs = makeTabs();
+  const hasPanel = runnable && problem.app != null;
+  const resultTabs = makeTabs(hasPanel);
   const judgeBtn = h('button', { class: 'primary', onclick: () => (runnable ? judge() : checkAnswer()) });
   const mainBtn = h('button', { class: 'ghost', onclick: () => runMain(), hidden: true }, 'main を実行');
   const resetBtn = h('button', { class: 'ghost', onclick: () => resetCode() }, runnable ? '初期コードに戻す' : '答えを消す');
@@ -326,6 +366,9 @@ async function renderProblem(courseId, problemId) {
 
   // コンパイル可否予測の設問
   const compile = isCompile ? makeCompileQuestions(problem) : null;
+  // HTTP予測の設問
+  const isHttpPredict = problem.type === 'httpPredict';
+  const httpQ = isHttpPredict ? makeHttpQuestions(problem) : null;
 
   // 出力予測の回答欄
   let answerInput = null;
@@ -345,6 +388,7 @@ async function renderProblem(courseId, problemId) {
     h('div', { class: 'toolbar' }, judgeBtn, mainBtn, resetBtn, h('span', { class: 'spacer' }), timerBox),
     isCompile ? null : h('div', { class: 'file-name' }, runnable ? fileNameFor(editor.code) : fileNameFor(starter, 'Main') + '（読むだけ）'),
     isCompile ? compile.el : editorHost,
+    httpQ ? httpQ.el : null,
     answerInput ? h('label', { class: 'answer-label' }, '実行結果の予想', answerInput) : null,
     resultTabs.el,
   );
@@ -459,7 +503,7 @@ async function renderProblem(courseId, problemId) {
           h('div', { class: 'diag-head' }, `テスト「${t?.name ?? '?'}」がコンパイルできません`),
           h('div', { class: 'diag-msg' }, 'テストが呼び出すメソッドの名前・引数・戻り値の型が、問題文のとおりになっているか確かめてください。'),
           h('pre', { class: 'diag-src' }, d.message),
-          t ? h('div', { class: 'muted' }, 'テストの式: ', h('code', {}, text(t.expr ?? t.body ?? t.run))) : null));
+          t ? h('div', { class: 'muted' }, 'テストの式: ', h('code', {}, t.request ? `${problem.app} に ${requestLine(t.request)}` : text(t.expr ?? t.body ?? t.run))) : null));
         continue;
       }
       if (d.kind === 'ERROR') marks.push(d.line);
@@ -568,6 +612,7 @@ async function renderProblem(courseId, problemId) {
   // --- 出力予測の答え合わせ
   function checkAnswer() {
     if (isCompile) return checkCompile();
+    if (isHttpPredict) return checkHttp();
     const input = answerInput.value;
     if (!input.trim()) { toast('予想した出力を入力してください'); answerInput.focus(); return; }
     store.countAttempt(problem.id);
@@ -613,9 +658,115 @@ async function renderProblem(courseId, problemId) {
     resultTabs.show('result', ...parts);
   }
 
+  function checkHttp() {
+    const answers = httpQ.answers();
+    if (answers.some((a) => !String(a.status).trim())) {
+      toast('すべての問にステータスコードを入れてください');
+      return;
+    }
+    store.countAttempt(problem.id);
+    const res = checkHttpAnswers(problem, answers);
+    httpQ.mark(res.rows, state.revealed || res.pass);
+    const right = res.rows.filter((r) => r.pass).length;
+    const parts = [];
+    if (res.pass) parts.push(onClear());
+    else {
+      parts.push(h('div', { class: 'summary ng' }, `${res.rows.length} 問中 ${right} 問正解。✗ のついた欄を見直してください。`));
+      if (!state.revealed) {
+        parts.push(h('button', { class: 'ghost', onclick: () => { state.revealed = true; drawAnswer(); httpQ.mark(res.rows, true); resultTabs.show('result', h('p', { class: 'muted' }, '各問に正解と解説を表示しました。')); } }, 'あきらめて答えと解説を見る'));
+      }
+    }
+    resultTabs.show('result', ...parts);
+  }
+
+  // --- HTTP クライアントパネル: 自分のコードにリクエストを送る（判定とは別）
+  function makeHttpPanel() {
+    const history = [];
+    const noPaste = (e) => { if (store.aiFree) { e.preventDefault(); toast('AI断ちモード中は貼り付けできません'); } };
+    const field = (tag, attrs) => h(tag, { spellcheck: 'false', autocomplete: 'off', onpaste: noPaste, ondrop: noPaste, ...attrs });
+    const method = h('select', { class: 'http-method', 'aria-label': 'メソッド' },
+      ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map((m) => h('option', { value: m }, m)));
+    const path = field('input', { class: 'http-path', 'aria-label': 'パス', placeholder: '/users/1?x=1' });
+    const headers = field('textarea', { class: 'http-headers', rows: 2, 'aria-label': 'ヘッダー', placeholder: 'ヘッダー（1行に1つ。例: Content-Type: application/json）' });
+    const body = field('textarea', { class: 'http-body', rows: 3, 'aria-label': '本文', placeholder: '本文（JSON など）' });
+    const sendBtn = h('button', { class: 'primary', onclick: () => send() }, '送信');
+    const historyEl = h('ol', { class: 'http-history' });
+    const out = h('pre', { class: 'block http-response', 'aria-label': 'レスポンス' }, '（まだ送っていません）');
+    const resetBtn = h('button', { class: 'ghost small', onclick: () => { history.length = 0; drawHistory(); toast('状態をリセットしました（次の送信は新しいアプリに送ります）'); } }, '状態をリセット');
+    const fill = (r) => {
+      method.value = r.method ?? 'GET';
+      path.value = r.path ?? '/';
+      headers.value = Object.entries(r.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+      body.value = r.body ?? '';
+    };
+    const drawHistory = () => {
+      historyEl.replaceChildren(...history.map((r) => h('li', {}, h('code', {}, requestLine(r)))));
+      resetBtn.disabled = !history.length;
+    };
+    fill(sampleRequests(problem)[0]);
+    drawHistory();
+    for (const el of [path, headers, body]) {
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || el === path)) { e.preventDefault(); send(); } });
+    }
+
+    async function send() {
+      if (state.busy) return;
+      const code = editor.code;
+      const bad = forbidden(code);
+      if (bad) { out.textContent = bad; return; }
+      const req = { method: method.value, path: path.value.trim() || '/', headers: parseHeaderLines(headers.value), body: body.value };
+      state.busy = true;
+      sendBtn.disabled = true;
+      drawJudgeBtn();
+      out.textContent = '送信中…';
+      try {
+        const job = buildPanelJob(problem, code, [...history, req]);
+        const r = await java.run(bundle(job.files), job.mainClass, timeLimits(problem));
+        if (r.phase === 'compile' && !r.ok) {
+          out.textContent = 'コンパイルエラーがあるので送れません。「コンパイルエラー」タブを見てください。';
+          showCompileErrors(r, code);
+        } else if (r.phase === 'internal') {
+          out.textContent = '判定ツールの内部エラー: ' + r.error;
+        } else if (r.status !== 'ok') {
+          out.textContent = (r.status === 'timeout' ? '⏱ ' : '') + r.error;
+        } else {
+          const [first, ...rest] = r.stdout.split('\n');
+          const status = Number(first.split(' ')[1]);
+          out.replaceChildren(h('strong', { class: status >= 400 ? 'http-ng' : 'http-ok' }, first), '\n' + rest.join('\n'));
+          history.push(req);
+          drawHistory();
+        }
+      } catch (e) {
+        out.textContent = 'Java を動かせませんでした: ' + (e?.message ?? e);
+      } finally {
+        state.busy = false;
+        sendBtn.disabled = false;
+        drawJudgeBtn();
+      }
+    }
+
+    const el = h('div', { class: 'http-panel' },
+      h('p', { class: 'muted small' }, `自分のコード（${problem.app}）に、自由にリクエストを送れます。判定には関係しません。`),
+      h('div', { class: 'http-samples' }, '例: ', sampleRequests(problem).map((r) => h('button', { class: 'chip', onclick: () => fill(r) }, requestLine(r)))),
+      h('div', { class: 'http-line' }, method, path, sendBtn),
+      headers,
+      body,
+      h('div', { class: 'http-out-head' }, 'レスポンス'),
+      out,
+      h('div', { class: 'http-history-box' },
+        h('div', { class: 'http-out-head' }, 'これまでに送ったリクエスト ', resetBtn),
+        h('p', { class: 'muted small' }, '送るたびに、新しいアプリにこれまでのリクエストを順に流し直してから送ります（メモリ上のデータが積み重なります）。'),
+        historyEl));
+    return { el, send };
+  }
+
   function resetCode() {
     if (isCompile) {
       compile.reset();
+      return;
+    }
+    if (isHttpPredict) {
+      httpQ.reset();
       return;
     }
     if (!runnable) {
@@ -632,9 +783,12 @@ async function renderProblem(courseId, problemId) {
     resultTabs.hideTab('stdout');
     resultTabs.hideTab('errors');
   }
+  const panel = hasPanel ? makeHttpPanel() : null;
+  if (panel) resultTabs.setContent('http', panel.el);
   resultTabs.setContent('result', h('p', { class: 'muted' },
-    runnable ? '「実行して判定」（Ctrl+Enter）で、隠しテストを実行します。'
+    runnable ? '「実行して判定」（Ctrl+Enter）で、隠しテストを実行します。' + (hasPanel ? '「HTTP」タブから、自分のコードに自由にリクエストを送って試せます。' : '')
       : isCompile ? '各問について「コンパイルが通るか」を選び、通らないなら理由も選んで「答え合わせ」を押してください。'
+        : isHttpPredict ? 'コードを読んで、各リクエストへのレスポンス（ステータス・ヘッダー・本文）を答え、「答え合わせ」を押してください。'
         : 'コードを読んで出力を予想し、「答え合わせ」を押してください。実行ボタンはありません。'));
 }
 
@@ -691,9 +845,73 @@ function makeCompileQuestions(problem) {
   };
 }
 
-// 結果欄のタブ（判定 / 標準出力 / コンパイルエラー）
-function makeTabs() {
+// HTTP予測の設問（リクエストごとにステータス・ヘッダー・本文を答える）
+function makeHttpQuestions(problem) {
+  const noPaste = (e) => { if (store.aiFree) { e.preventDefault(); toast('AI断ちモード中は貼り付けできません'); } };
+  const input = (tag, attrs) => h(tag, { spellcheck: 'false', autocomplete: 'off', onpaste: noPaste, ondrop: noPaste, ...attrs });
+  const reqText = (r) => [requestLine(r), ...Object.entries(r.headers ?? {}).map(([k, v]) => `${k}: ${v}`), ...(r.body != null ? ['', text(r.body)] : [])].join('\n');
+  const answerText = (a) => [`HTTP ${a.status}`, ...Object.entries(a.headers ?? {}).map(([k, v]) => `${k}: ${v ?? '（付かない）'}`),
+    ...('json' in a ? ['', JSON.stringify(a.json, null, 2)] : 'body' in a ? ['', text(a.body) || '（本文なし）'] : [])].join('\n');
+  const cards = problem.questions.map((q, i) => {
+    const status = input('input', { class: 'hq-status', inputmode: 'numeric', placeholder: '200', 'aria-label': `問${i + 1} のステータスコード` });
+    const headerInputs = Object.keys(q.answer.headers ?? {}).map((name) => [name, input('input', { class: 'hq-header', placeholder: '付かないなら空欄', 'aria-label': `問${i + 1} の ${name}` })]);
+    const hasBody = 'json' in q.answer || 'body' in q.answer;
+    const body = hasBody ? input('textarea', { class: 'hq-body', rows: 3, placeholder: 'json' in q.answer ? '本文（JSON。キーの順番と空白は問いません）' : '本文（空なら空欄）', 'aria-label': `問${i + 1} の本文` }) : null;
+    const mark = h('span', { class: 'cq-mark' });
+    const partMarks = h('div', { class: 'hq-parts' });
+    const reveal = h('div', { class: 'cq-reveal', hidden: true });
+    const card = h('div', { class: 'cq hq' },
+      h('div', { class: 'cq-head' }, `問${i + 1}`, mark),
+      q.before?.length ? h('div', { class: 'hq-before' }, h('span', { class: 'muted small' }, '先に送ったリクエスト（準備）'),
+        h('ol', {}, q.before.map((r) => h('li', {}, h('pre', {}, reqText(r)))))) : null,
+      h('div', { class: 'muted small' }, 'リクエスト'),
+      h('pre', { class: 'block hq-request' }, reqText(q.request)),
+      h('div', { class: 'hq-form' },
+        h('label', {}, 'ステータス ', status),
+        headerInputs.map(([name, el]) => h('label', {}, h('code', {}, name), ' ', el)),
+        body ? h('label', { class: 'hq-body-label' }, '本文', body) : null),
+      partMarks, reveal);
+    return { card, status, headerInputs, body, mark, partMarks, reveal, q };
+  });
+  return {
+    el: h('div', { class: 'compile-questions http-questions' }, cards.map((c) => c.card)),
+    answers: () => cards.map((c) => ({
+      status: c.status.value,
+      headers: Object.fromEntries(c.headerInputs.map(([n, el]) => [n, el.value])),
+      body: c.body?.value ?? '',
+    })),
+    mark(rows, showAnswer) {
+      rows.forEach((row, i) => {
+        const c = cards[i];
+        c.card.classList.toggle('pass', row.pass);
+        c.card.classList.toggle('fail', !row.pass);
+        c.mark.textContent = row.pass ? '✓ 正解' : '✗ ちがう';
+        c.partMarks.replaceChildren(...row.parts.map((x) => h('span', { class: 'hq-part ' + (x.pass ? 'pass' : 'fail') }, `${x.pass ? '✓' : '✗'} ${x.what}`)));
+        if (showAnswer) {
+          c.reveal.hidden = false;
+          c.reveal.replaceChildren(h('div', { class: 'cq-answer' }, '正解'), h('pre', { class: 'block' }, answerText(c.q.answer)),
+            c.q.note ? h('div', { class: 'md', html: md(c.q.note) }) : null);
+        }
+      });
+    },
+    reset() {
+      for (const c of cards) {
+        c.status.value = '';
+        for (const [, el] of c.headerInputs) el.value = '';
+        if (c.body) c.body.value = '';
+        c.card.classList.remove('pass', 'fail');
+        c.mark.textContent = '';
+        c.partMarks.replaceChildren();
+        c.reveal.hidden = true;
+      }
+    },
+  };
+}
+
+// 結果欄のタブ（判定 / 標準出力 / コンパイルエラー / HTTP）
+function makeTabs(withHttp = false) {
   const defs = [['result', '判定結果'], ['stdout', '標準出力'], ['errors', 'コンパイルエラー']];
+  if (withHttp) defs.push(['http', 'HTTP']);
   const buttons = {};
   const panels = {};
   const counts = {};

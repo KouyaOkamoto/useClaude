@@ -8,6 +8,7 @@ export const TYPES = {
   bugfix: { label: 'バグ修正', runnable: true, desc: '壊れたコードを直してテストを通す' },
   refactor: { label: 'リファクタ', runnable: true, desc: 'テストを通したまま、決まりに沿って書き直す' },
   compile: { label: 'コンパイル可否', runnable: false, desc: 'コンパイルが通るかを当て、通らないなら理由を選ぶ' },
+  httpPredict: { label: 'HTTP予測', runnable: false, desc: 'リクエストとコードから、返るレスポンス（ステータス・ヘッダー・本文）を当てる' },
 };
 
 /** ヒントの段階の名前（1段目は方針、2段目は使う API、3段目以降はもう一歩） */
@@ -124,11 +125,13 @@ export function forbidden(code) {
 }
 
 /** 隠しテストの Main を作る。テスト i 件目は (HARNESS_HEADER の行数 + i + 1) 行目に1行で置く */
-export function buildHarness(tests) {
+export function buildHarness(tests, problem = {}) {
   const lines = [...HARNESS_HEADER];
   for (const t of tests) {
     const name = javaString(t.name);
-    if (t.body != null) {
+    if (t.request != null) {
+      lines.push(`    dojo.T.http(${name}, () -> ${httpCheckCall(t, t.app ?? problem.app)}, ${javaString(expectedHttp(t.expect ?? {}))});`);
+    } else if (t.body != null) {
       const body = text(t.body).replace(/\s*\n\s*/g, ' ');
       lines.push(`    dojo.T.eq(${name}, () -> { ${body} }, ${javaString(text(t.expected))});`);
     } else if (t.run != null) {
@@ -151,14 +154,18 @@ export function testIndexOfHarnessLine(line) {
 /**
  * 判定のためにコンパイルするファイルの組。
  * mode: 'judge'（隠しテストを一緒にコンパイルして実行）| 'main'（ユーザーの main を実行）| 'compile'（コンパイルだけ）
+ * Web コースの問題は、学習用ライブラリ（problem.libFiles。attachLib が付ける）も一緒にコンパイルする。
  */
 export function buildJob(problem, code, mode) {
-  const files = [[fileNameFor(code), code]];
+  const lib = problem.libFiles ?? [];
+  const files = [[fileNameFor(code), code], ...lib];
   if (mode === 'judge') {
-    files.push([HARNESS_CLASS + '.java', buildHarness(problem.tests ?? [])]);
+    const tests = problem.type === 'httpPredict' ? httpPredictTests(problem) : problem.tests ?? [];
+    files.push([HARNESS_CLASS + '.java', buildHarness(tests, problem)]);
     return { files, mainClass: HARNESS_CLASS };
   }
-  if (mode === 'compile') return { files: [[fileNameFor(code, 'Main'), code]], mainClass: '' };
+  if (mode === 'compile') return { files: [[fileNameFor(code, 'Main'), code], ...lib], mainClass: '' };
+  if (mode === 'panel') return buildPanelJob(problem, code, [sampleRequests(problem)[0]]);
   return { files, mainClass: mainClassOf(code) ?? '' };
 }
 
@@ -225,4 +232,196 @@ export function compileMatches(question, result) {
     return [question.errorIncludes].flat().some((k) => msgs.includes(k));
   }
   return true;
+}
+
+// ------------------------------------------------------------------ Web コース
+
+/**
+ * 学習用ライブラリ（data/web/lib）を読み込む。index.json の modules は「モジュール名 → ファイル名の配列」、
+ * helper は判定・HTTP クライアントパネル用の隠しファイル（__Web.java）。
+ */
+export async function loadLib(readJson, readText, indexPath) {
+  const dir = indexPath.replace(/[^/]*$/, '');
+  const index = await readJson(indexPath);
+  const names = [...new Set([...Object.values(index.modules).flat(), index.helper])];
+  const sources = new Map(await Promise.all(names.map(async (n) => [n, await readText(dir + n)])));
+  return { modules: index.modules, helper: index.helper, sources };
+}
+
+/** HTTP のリクエストを扱う問題か（判定の補助 __Web.java が要るか） */
+export function usesHttp(problem) {
+  return problem.app != null || problem.type === 'httpPredict' || (problem.tests ?? []).some((t) => t.request != null);
+}
+
+/** 問題の "lib": ["http", …] に合わせて、一緒にコンパイルするファイルを problem.libFiles に付ける */
+export function attachLib(problem, lib) {
+  if (!lib || (!problem.lib?.length && !usesHttp(problem))) return problem;
+  const names = [];
+  for (const m of problem.lib ?? []) {
+    if (!lib.modules[m]) throw new Error(`${problem.id}: 学習用ライブラリに ${m} がない`);
+    names.push(...lib.modules[m]);
+  }
+  if (usesHttp(problem)) names.push(lib.helper);
+  problem.libFiles = [...new Set(names)].map((n) => [n, lib.sources.get(n)]);
+  return problem;
+}
+
+/** 画面に見せるライブラリのファイル（判定用の隠しファイルは除く） */
+export function visibleLibFiles(problem) {
+  return (problem.libFiles ?? []).filter(([n]) => !n.startsWith('__'));
+}
+
+/** リクエスト {method, path, headers, body} を Java の String[]{メソッド, パス, 本文, 名前, 値, …} にする */
+function javaRequest(r) {
+  const parts = [javaString(r.method ?? 'GET'), javaString(r.path ?? '/'), r.body == null ? 'null' : javaString(text(r.body))];
+  for (const [k, v] of Object.entries(r.headers ?? {})) parts.push(javaString(k), javaString(v));
+  return `new String[]{${parts.join(', ')}}`;
+}
+
+const javaStrings = (xs) => `new String[]{${(xs ?? []).map(javaString).join(', ')}}`;
+
+/** 本文の比べ方: 0 = 見ない, 1 = 文字列そのまま, 2 = JSON の構造 */
+function bodyMode(expect) {
+  return 'json' in expect ? 2 : 'body' in expect ? 1 : 0;
+}
+
+function httpCheckCall(t, app) {
+  if (!app) throw new Error(`${t.name}: app（Handler を返す式）がない`);
+  const e = t.expect ?? {};
+  const before = `new String[][]{${(t.before ?? []).map(javaRequest).join(', ')}}`;
+  return `__Web.check(${app}, ${before}, ${javaRequest(t.request)}, ${javaStrings(Object.keys(e.headers ?? {}))}, ${bodyMode(e)}, `
+    + `${javaStrings(e.contains)}, ${javaStrings(e.notContains)})`;
+}
+
+/** 文字列を JSON の正規形の書き方にする（__Web.java と同じ規則） */
+function jsonString(s) {
+  let out = '"';
+  for (const ch of s) {
+    const c = ch.charCodeAt(0);
+    if (ch === '"') out += '\\"';
+    else if (ch === '\\') out += '\\\\';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (ch === '\b') out += '\\b';
+    else if (ch === '\f') out += '\\f';
+    else if (c < 0x20) out += '\\u' + c.toString(16).padStart(4, '0');
+    else out += ch;
+  }
+  return out + '"';
+}
+
+/** JSON の値を比べるための正規形: キーは並べ替え、空白なし（__Web.canonical と同じ結果になる） */
+export function canonicalJson(v) {
+  if (v === null) return 'null';
+  if (typeof v === 'boolean') return String(v);
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) throw new Error('JSON にできない数');
+    return String(v);
+  }
+  if (typeof v === 'string') return jsonString(v);
+  if (Array.isArray(v)) return '[' + v.map(canonicalJson).join(',') + ']';
+  const keys = Object.keys(v).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return '{' + keys.map((k) => jsonString(k) + ':' + canonicalJson(v[k])).join(',') + '}';
+}
+
+const quoteLine = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
+
+/**
+ * 期待するレスポンスを、__Web.check と同じ書式の要約にする。
+ * expect: { status, headers: { 名前: 値 | null（付いていないこと） }, json | body, contains: [], notContains: [] }
+ */
+export function expectedHttp(expect) {
+  const lines = [`HTTP ${expect.status}`];
+  for (const [k, v] of Object.entries(expect.headers ?? {})) lines.push(`${k}: ${v ?? '(なし)'}`);
+  if ('json' in expect) lines.push(canonicalJson(expect.json));
+  else if ('body' in expect) lines.push(text(expect.body) === '' ? '(本文なし)' : text(expect.body));
+  for (const c of expect.contains ?? []) lines.push('含む: ' + quoteLine(c));
+  for (const c of expect.notContains ?? []) lines.push('含まない: ' + quoteLine(c));
+  return lines.join('\n');
+}
+
+/** HTTP予測の問いを、判定用のテスト（模範の答えをそのまま期待値にしたもの）にする。問題の検証に使う */
+export function httpPredictTests(problem) {
+  return (problem.questions ?? []).map((q, i) => ({ name: `問${i + 1}`, before: q.before, request: q.request, expect: q.answer, app: q.app }));
+}
+
+/** リクエストを1行で見せる（例: POST /users?x=1） */
+export function requestLine(r) {
+  return `${r.method ?? 'GET'} ${r.path ?? '/'}`;
+}
+
+/**
+ * HTTP予測の答え合わせ。answers[i] = { status: "201", headers: { 名前: "値" }, body: "…" }。
+ * ヘッダーは空欄なら「付いていない」。本文は JSON なら構造で、それ以外は前後の空白を除いて比べる。
+ */
+export function checkHttpAnswers(problem, answers) {
+  const rows = problem.questions.map((q, i) => {
+    const a = answers[i] ?? {};
+    const want = q.answer;
+    const parts = [];
+    parts.push({ what: 'ステータス', pass: String(a.status ?? '').trim() === String(want.status) });
+    for (const [k, v] of Object.entries(want.headers ?? {})) {
+      const got = String(a.headers?.[k] ?? '').trim();
+      parts.push({ what: k, pass: v == null ? got === '' : got === v });
+    }
+    if ('json' in want) {
+      let pass = false;
+      try {
+        pass = canonicalJson(JSON.parse(String(a.body ?? ''))) === canonicalJson(want.json);
+      } catch {
+        pass = false;
+      }
+      parts.push({ what: '本文', pass });
+    } else if ('body' in want) {
+      parts.push({ what: '本文', pass: normalizeOutput(a.body ?? '').trim() === normalizeOutput(text(want.body)).trim() });
+    }
+    return { index: i, pass: parts.every((x) => x.pass), parts };
+  });
+  return { pass: rows.every((r) => r.pass), rows };
+}
+
+/** HTTP予測の模範の答えを、答えの入力欄の形にする（問題の検証用） */
+export function httpAnswerOf(q) {
+  const w = q.answer;
+  return {
+    status: String(w.status),
+    headers: Object.fromEntries(Object.entries(w.headers ?? {}).map(([k, v]) => [k, v ?? ''])),
+    body: 'json' in w ? JSON.stringify(w.json, null, 2) : text(w.body ?? ''),
+  };
+}
+
+export const PANEL_CLASS = '__DojoHttp';
+
+/** パネルに最初から入れておくリクエストの例（samples、なければテストのリクエスト） */
+export function sampleRequests(problem) {
+  const list = problem.samples ?? (problem.tests ?? []).filter((t) => t.request).map((t) => t.request);
+  return list.length ? list : [{ method: 'GET', path: '/' }];
+}
+
+/**
+ * HTTP クライアントパネル: 自分のコードにリクエストを送る。requests は今までに送ったものと今回のもの（最後）。
+ * 前のリクエストを順に流し直してから最後のリクエストの生のレスポンスを出すので、メモリ上の状態も再現される。
+ */
+export function buildPanelJob(problem, code, requests) {
+  const reqs = requests.map(javaRequest).join(',\n      ');
+  const main = [
+    `public class ${PANEL_CLASS} {`,
+    '  public static void main(String[] args) throws Exception {',
+    `    Handler app = ${problem.app};`,
+    `    System.out.print(__Web.raw(app, new String[][]{\n      ${reqs}}));`,
+    '  }',
+    '}',
+  ].join('\n');
+  return { files: [[fileNameFor(code), code], ...(problem.libFiles ?? []), [PANEL_CLASS + '.java', main]], mainClass: PANEL_CLASS };
+}
+
+/** パネルのヘッダー欄（"名前: 値" の行）を読む */
+export function parseHeaderLines(s) {
+  const out = {};
+  for (const line of String(s).split('\n')) {
+    const i = line.indexOf(':');
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
 }

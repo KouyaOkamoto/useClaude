@@ -6,9 +6,11 @@
 ## 画面
 
 ```
-#/                コース選択（ノーマル / Web / DB / Web + DB。ノーマル以外は準備中）
+#/                コース選択（ノーマル / Web / DB / Web + DB。DB と Web + DB は準備中）
 #/normal          単元（Lv1〜8）と問題の一覧。単元ごとの進み具合（クリア数 / 問題数）、クリア状況、AI断ちの自己ベストを表示
 #/normal/n1-01    問題（問題文・エディタ・判定結果・標準出力・コンパイルエラー）
+#/web             Web コースの単元（W1〜W8）と問題の一覧
+#/web/w4-01       Web の問題（上に加えて、学習用ライブラリの表示と HTTP クライアントパネル）
 ```
 
 右上の「AI断ち」を ON にすると:
@@ -21,6 +23,14 @@
 
 - ヒントは段階的に開く。1段目は「方針」、2段目は「使う API」、3段目以降は「もう一歩」
 - 解説（要点）と模範解答は、クリアした後に表示する
+
+Web コースの問題の画面では、さらに:
+
+- 左に「学習用ライブラリ」（一緒にコンパイルされるクラスのソース）を開いて読める
+- 結果欄の「HTTP」タブ（HTTP クライアントパネル）で、メソッド・パス・ヘッダー・本文を入れて自分のコードにリクエストを送り、
+  生のレスポンス（`HTTP/1.1 201 Created`・ヘッダー・本文）を見られる。判定とは別で、何度でも送れる。
+  送るたびに新しいアプリへ「これまでに送ったリクエスト」を順に流し直してから送るので、メモリ上のデータが積み重なる
+  （「状態をリセット」で空にする）。AI断ちでは、ここも貼り付けできない
 
 設定・進み具合・書きかけのコードは localStorage（キー `java-dojo:v1`）に保存する。読み書きはすべて try/catch で囲んでいて、使えない環境ではメモリの中だけで動く。
 
@@ -37,6 +47,10 @@ data/courses.json    コースの一覧
 data/normal/course.json  ノーマルコースの単元（file がない単元は「準備中」）
 data/normal/lv1.json … lv8.json  問題（Lv1 基本文法 / Lv2 コレクション / Lv3 Stream とラムダ / Lv4 OOP と設計 /
                      Lv5 モダン Java / Lv6 例外とジェネリクス / Lv7 並行処理 / Lv8 アルゴリズム）
+data/web/course.json Web コースの単元（levelPrefix "W"、lib で学習用ライブラリを指定）
+data/web/w1.json … w8.json  問題（W1 HTTP を素手で / W2 ルーティング / W3 JSON / W4 REST API 設計 / W5 レイヤードと DI /
+                     W6 Spring を自作 / W7 フィルタと認証 / W8 Web セキュリティ）
+data/web/lib/        学習用ライブラリ（下の「Web コース」）と、判定用の隠しファイル __Web.java
 runner/src/dojo/     判定用の Java（Runner: コンパイルと実行 / T: 小さいテストランナー / G: 時間切れの見張り /
                      Gen: 大きな入力の生成 / Inspect: リフレクションでの構造の検査）
 runner/dojo.jar      ↑のビルド結果（runner/build.sh で作ってコミットする）
@@ -107,9 +121,12 @@ javac の内部エラーになった（判定1回で2〜3回コンパイルす�
 | --- | --- |
 | `id` | 一意な ID（例 `n3-01`）。URL と保存データのキー |
 | `level` | Lv（ファイルの `level` と同じ） |
-| `type` | `implement`（実装）/ `predict`（出力予測）/ `bugfix`（バグ修正）/ `refactor`（リファクタ）/ `compile`（コンパイル可否予測） |
+| `type` | `implement`（実装）/ `predict`（出力予測）/ `bugfix`（バグ修正）/ `refactor`（リファクタ）/ `compile`（コンパイル可否予測）/ `httpPredict`（HTTP 予測。Web コース） |
+| `lib` | 一緒にコンパイルする学習用ライブラリのモジュール（Web コース。下を参照） |
+| `app` | HTTP のテストとパネルで使う、`Handler` を返す Java の式（Web コース） |
+| `samples` | HTTP クライアントパネルの例のリクエスト（任意） |
 | `title` | タイトル |
-| `statement` | 問題文。段落・`- ` の箇条書き・```` ``` ```` のコードブロック・`` `code` ``・`**強調**` が使える |
+| `statement` | 問題文。段落・`- ` の箇条書き・```` ``` ```` のコードブロック・`| 表 |`・`` `code` ``・`**強調**` が使える |
 | `starter` | 初期コード（出力予測では読ませるコード。`main` を持つクラス） |
 | `questions` | コンパイル可否予測の各コード。`{ "code", "compiles": true/false, "reason": 理由の番号, "errorIncludes": [javac のメッセージに含まれる語…], "note": 答え合わせ後に出す説明 }` |
 | `reasons` | コンパイル可否予測の「通らない理由」の選択肢 |
@@ -122,7 +139,7 @@ javac の内部エラーになった（判定1回で2〜3回コンパイルす�
 | `explanation` | 解説（必須。要点を数行の箇条書きで。クリア後に表示） |
 | `wrong` | 誤答例（任意。検証専用で画面には出ない）。`{ "note", "code", "expect": "timeout" / "compile-error" }`。必ず不合格になることを確かめる。`expect` があれば落ち方も確かめる |
 
-テストは3種類:
+テストは3種類（Web コースには HTTP のテストもある。下の「Web コース」）:
 
 ```json
 { "name": "sum: 1,2,3", "expr": "Solution.sum(new int[]{1, 2, 3})", "expected": "6" }
@@ -167,9 +184,96 @@ node toys/java-dojo/tools/check-browser.mjs [n7,n8]       # ブラウザの Chee
 
 計算量の問題の時間切れは、CheerpJ のほうが数倍遅いので、`check-browser.mjs` で確かめるのが確実。
 
-## コースの追加（Web / DB など）
+## Web コース
+
+コンセプトは「Spring Boot がやっていることを素手で作る」。フレームワークは使わず、HTTP の読み書き・ルーティング・JSON・DI・
+アノテーションでのルーティングを自分で作る。保存先はメモリ上の `Map`（DB は「Web + DB」コースで扱う）。
+本物のソケットや HTTP サーバーは使わない。テストは「リクエストのオブジェクト」をハンドラーに渡し、返ってきたレスポンスを確かめる。
+
+### 学習用ライブラリ（`data/web/lib/`）
+
+問題の `"lib": ["http", "json", …]` で選んだモジュールのファイルを、ユーザーのコードと一緒にコンパイルする（default パッケージ）。
+モジュールとファイルの対応は `lib/index.json`。W1・W2・W3 のように「ライブラリの一部を自分で作る」単元では、そのモジュールを外す
+（ユーザーが書くクラスの名前もライブラリと重ならないようにする: `SimpleRouter`・`JsonWriter` など）。
+
+```
+http    HttpRequest   リクエスト。method() / target() / path()（クエリを除く。デコードしない）/ query(name)（デコード済み、同じ名前は最初の値）/
+                      header(name)（大文字小文字を区別しない）/ body() / cookie(name) / pathParam・setPathParam / attribute・setAttribute
+                      new HttpRequest(method, target, headers, body)、HttpRequest.of(method, target[, body])
+        HttpResponse  レスポンス。status() / header(name) / headers()（入れた順、変更不可）/ body()。
+                      HttpResponse.status(n) / ok(text) / text(n, s) / json(n, s) / html(n, s) と、つなげて書ける header(name, value)（同じ名前は置き換え）・body(s)。
+                      理由フレーズの表は持たない（W1 で自分で書く）
+        Handler       HttpResponse handle(HttpRequest) throws Exception（関数型インターフェース。アプリもルーターもフィルターの先もこれ）
+router  Router        Handler の実装。get/post/put/patch/delete(パターン, Handler)。{name} のパスパラメータ、固定の区切りが多いルートを優先、
+                      パスがなければ 404、メソッドが違えば 405 と Allow（アルファベット順）
+json    Json          object(k, v, …)（書いた順の Map）/ stringify(値) / quote(s) / parse(text)（Map・List・String・Long・Double・Boolean・null）/ parseObject(text)
+filter  Filter        HttpResponse filter(HttpRequest, Handler next) throws Exception（next を呼ばなければ打ち切り）
+mvc     @GetMapping @PostMapping @PutMapping @DeleteMapping（メソッド、value = パス）/ @PathVariable（引数、value = 名前）/ @RequestBody（引数）/
+        @Component（クラス）/ @ExceptionHandler（メソッド、value = 例外クラス）。すべて @Retention(RUNTIME)。読む側（ルーター・DI コンテナ）は W6 で自作する
+```
+
+`__Web.java`（判定と HTTP クライアントパネル用。画面には出さない）は、HTTP を使う問題に自動で付く。
+
+- `__Web.check(app, 準備のリクエスト, リクエスト, 見るヘッダー, 本文の比べ方, 含む, 含まない)` … 準備のリクエストを順に送ってから
+  リクエストを送り、レスポンスを下の「要約」にする。ハンドラーの例外は `HTTP (例外 IllegalStateException: …)` になる
+- `__Web.raw(app, リクエストの列)` … パネル用。順に送り、最後のレスポンスを `HTTP/1.1 201 Created`・ヘッダー・空行・本文の形にする。
+  ハンドラーが例外を投げたら 500 とスタックトレースの先頭を見せる
+- `__Web.canonical(json)` … JSON の正規形（キーを並べ替え、空白なし、数は `BigDecimal.stripTrailingZeros`）。JS 側の `canonicalJson` と同じ結果になる
+
+### HTTP のテスト
+
+問題に `"app": "App.create()"`（`Handler` を返す Java の式）を書き、テストに `request` を書く。テストごとに `app` の式を評価し直すので、
+毎回まっさらなアプリになる（テストに `"app"` を書けば、そのテストだけ別の式にできる。時計を変えるときなど）。
+
+```json
+{ "name": "作ると 201 と Location",
+  "before": [{ "method": "POST", "path": "/todos", "body": "{\"title\":\"a\"}" }],
+  "request": { "method": "POST", "path": "/todos", "headers": { "Content-Type": "application/json" }, "body": "{\"title\":\"b\"}" },
+  "expect": { "status": 201, "headers": { "Location": "/todos/2", "Allow": null }, "json": { "id": 2, "title": "b", "done": false } } }
+```
+
+- `before` … 先に送るリクエスト（状態を作る）。`request` が確かめるリクエスト
+- `expect.status` … ステータスコード
+- `expect.headers` … 確かめるヘッダーだけを書く（名前の大文字小文字は問わない）。`null` は「付いていないこと」
+- `expect.json` … 本文を JSON の **構造** で比べる（キーの順番・空白・`1.0` と `1` の違いは問わない）。`expect.body` … 文字列そのままで比べる（`""` は本文なし）。どちらもなければ本文は見ない
+- `expect.contains` / `notContains` … 本文に含む・含まない文字列（XSS の確認など）
+
+判定では、期待と実際の両方を同じ書式の要約にして比べ、結果の表にもそれを出す:
+
+```
+HTTP 201
+Location: /todos/2
+Allow: (なし)
+{"done":false,"id":2,"title":"b"}
+```
+
+`expr` / `body` / `run` のテストと混ぜてよい（Service を HTTP なしで呼ぶテスト、リフレクションで構造を確かめるテストなど）。
+`samples` に書いたリクエスト（なければテストのリクエスト）は、HTTP クライアントパネルの「例」になる。
+
+### HTTP 予測（`httpPredict`）
+
+リクエストとコードを読み、レスポンスのステータス・主なヘッダー・本文を当てる形式。
+
+```json
+{ "type": "httpPredict", "app": "App.create()", "lib": ["http", "router", "json"], "starter": "読ませるコード",
+  "questions": [{ "before": [リクエスト…], "request": {…}, "answer": { "status": 200, "headers": { "Location": null }, "json": {…} }, "note": "答え合わせ後の説明" }] }
+```
+
+答えの欄は問ごとに、ステータス・`answer.headers` に書いたヘッダー（空欄は「付かない」）・本文（`json` か `body` があるときだけ）。
+本文は `json` なら JSON として構造で、`body` なら前後の空白を除いて比べる。
+
+出力予測（`predict`）を広げずに別の形式にしたのは、(1) 答えが「標準出力の行」ではなく、ステータス・ヘッダー・本文という形のあるものなので、
+欄を分けて「どこが違うか」を示したい、(2) 本文の JSON はキーの順番や空白を問わずに構造で比べたい、(3) 1問に複数のリクエストと
+「準備のリクエスト」（状態）を持たせたい、(4) 検証は標準出力ではなく、各問の答えを期待値にした HTTP のテストを実際のコードに流して確かめられる
+（HTTP のテストと同じ仕組みを使える）、から。
+
+検証（`tools/verify.js`）では、HTTP予測は「答えを期待値にしたテストをコードがすべて通る」「模範の答えで正解になる」
+「ステータスや本文を変えると不正解になる」を確かめる。`app` のある問題は、模範解答に HTTP クライアントパネルから送れることも確かめる。
+
+## コースの追加（DB など）
 
 `data/courses.json` の `status` を `"open"` にし、`index` にコースの単元ファイル（`course.json` と同じ形）を書く。
+単元ファイルには `levelPrefix`（単元の呼び名。既定 `Lv`）と `lib`（学習用ライブラリの `index.json` へのパス）も書ける。
 
 ## ローカル確認
 

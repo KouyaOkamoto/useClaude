@@ -1,13 +1,17 @@
-// 問題データの読み込み（Node とブラウザで共通）。readJson(パス) は data/ からの相対パスで JSON を返す関数。
-export async function loadAllProblems(readJson) {
+// 問題データの読み込み（Node とブラウザで共通）。readJson(パス) / readText(パス) は data/ からの相対パスで中身を返す関数。
+// コースの index に "lib"（学習用ライブラリの index.json）があれば、問題ごとに一緒にコンパイルするファイルを付ける。
+import { loadLib, attachLib } from '../js/judge-core.js';
+
+export async function loadAllProblems(readJson, readText) {
   const { courses } = await readJson('courses.json');
   const out = [];
   for (const c of courses.filter((x) => x.status === 'open')) {
     const index = await readJson(c.index);
     const dir = c.index.replace(/[^/]*$/, '');
+    const lib = index.lib ? await loadLib(readJson, readText, dir + index.lib) : null;
     for (const lv of index.levels.filter((l) => l.file)) {
       const data = await readJson(dir + lv.file);
-      for (const p of data.problems) out.push({ course: c.id, level: lv, problem: p, fileLevel: data.level });
+      for (const p of data.problems) out.push({ course: c.id, level: lv, problem: attachLib(p, lib), fileLevel: data.level });
     }
   }
   return out;

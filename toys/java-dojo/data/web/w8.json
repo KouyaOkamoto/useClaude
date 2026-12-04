@@ -1,0 +1,2144 @@
+{
+  "level": 8,
+  "title": "Web セキュリティ",
+  "summary": "XSS、パストラバーサル、CSRF トークン、CORS、入力チェック",
+  "problems": [
+    {
+      "id": "w8-01",
+      "level": 8,
+      "type": "implement",
+      "title": "HTML エスケープで XSS を防ぐ",
+      "statement": [
+        "名前やコメントを HTML に埋め込むページがあります。`?name=<script>alert(1)</script>` を送ると、そのスクリプトがブラウザで動いてしまいます（**XSS**、クロスサイトスクリプティング）。コメント欄に書き込まれると、ページを見た全員のブラウザで動きます。",
+        "",
+        "`Html.escape` を実装してください。HTML で特別な意味を持つ5文字を、文字参照に置き換えます。",
+        "",
+        "| 文字 | 置き換え |",
+        "|---|---|",
+        "| `&` | `&amp;` |",
+        "| `<` | `&lt;` |",
+        "| `>` | `&gt;` |",
+        "| `\"` | `&quot;` |",
+        "| `'` | `&#39;` |",
+        "",
+        "アプリ（`App`）はもう `Html.escape` を呼ぶように書いてあります。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json",
+        "filter"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/hello?name=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
+        },
+        {
+          "method": "POST",
+          "path": "/comments",
+          "body": "<script>alert(1)</script>"
+        },
+        {
+          "method": "GET",
+          "path": "/comments"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "/** HTML に埋め込む文字列をエスケープする */",
+        "class Html {",
+        "    static String escape(String s) {",
+        "        return s;",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        List<String> comments = new ArrayList<>();",
+        "        return new Router()",
+        "            .get(\"/hello\", req -> page(\"<p>こんにちは、\" + Html.escape(Objects.requireNonNullElse(req.query(\"name\"), \"ゲスト\")) + \"さん</p>\"))",
+        "            .post(\"/comments\", req -> {",
+        "                comments.add(req.body());",
+        "                return HttpResponse.status(303).header(\"Location\", \"/comments\");",
+        "            })",
+        "            .get(\"/comments\", req -> {",
+        "                StringBuilder sb = new StringBuilder(\"<ul>\");",
+        "                for (String c : comments) sb.append(\"<li>\").append(Html.escape(c)).append(\"</li>\");",
+        "                return page(sb.append(\"</ul>\").toString());",
+        "            });",
+        "    }",
+        "",
+        "    static HttpResponse page(String body) {",
+        "        return HttpResponse.html(200, \"<!doctype html><title>道場</title>\" + body)",
+        "            .header(\"X-Content-Type-Options\", \"nosniff\");",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "タグ",
+          "expr": "Html.escape(\"<b>太字</b>\")",
+          "expected": "\"&lt;b&gt;太字&lt;/b&gt;\""
+        },
+        {
+          "name": "引用符",
+          "expr": "Html.escape(\"say \\\"hi\\\" & 'bye'\")",
+          "expected": "\"say &quot;hi&quot; &amp; &#39;bye&#39;\""
+        },
+        {
+          "name": "& を二重にしない",
+          "expr": "Html.escape(\"&lt;\")",
+          "expected": "\"&amp;lt;\""
+        },
+        {
+          "name": "ふつうの文字はそのまま",
+          "expr": "Html.escape(\"日本語 abc 123\")",
+          "expected": "\"日本語 abc 123\""
+        },
+        {
+          "name": "名前の XSS",
+          "request": {
+            "method": "GET",
+            "path": "/hello?name=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/html; charset=utf-8"
+            },
+            "contains": [
+              "&lt;script&gt;alert(1)&lt;/script&gt;"
+            ],
+            "notContains": [
+              "<script>"
+            ]
+          }
+        },
+        {
+          "name": "属性を抜け出す攻撃",
+          "request": {
+            "method": "GET",
+            "path": "/hello?name=%22+onmouseover%3D%22alert(1)"
+          },
+          "expect": {
+            "status": 200,
+            "contains": [
+              "&quot; onmouseover=&quot;alert(1)"
+            ],
+            "notContains": [
+              "\" onmouseover"
+            ]
+          }
+        },
+        {
+          "name": "保存された XSS",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/comments",
+              "body": "<script>alert(1)</script>"
+            },
+            {
+              "method": "POST",
+              "path": "/comments",
+              "body": "A & B"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/comments"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "X-Content-Type-Options": "nosniff"
+            },
+            "body": "<!doctype html><title>道場</title><ul><li>&lt;script&gt;alert(1)&lt;/script&gt;</li><li>A &amp; B</li></ul>"
+          }
+        },
+        {
+          "name": "ふつうの名前",
+          "request": {
+            "method": "GET",
+            "path": "/hello?name=Ann"
+          },
+          "expect": {
+            "status": 200,
+            "contains": [
+              "<p>こんにちは、Annさん</p>"
+            ]
+          }
+        }
+      ],
+      "hints": [
+        "1文字ずつ見て、表の5文字だけを置き換えます。",
+        "`switch (c) { case '&' -> sb.append(\"&amp;\"); case '<' -> ...; default -> sb.append(c); }`",
+        "`replace` を重ねる場合は `&` を最初に置き換えないと、後から作った `&lt;` の `&` まで `&amp;lt;` になります。1文字ずつ見れば順番を気にしなくて済みます。"
+      ],
+      "explanation": [
+        "XSS は「データ（ユーザーの入力）が、コード（HTML・JavaScript）として解釈される」ことで起きます。防ぐ基本は **出力するときに、出力先に合わせてエスケープする** ことです。HTML の本文や属性値なら、この5文字のエスケープで、入力はただの文字として表示されます。",
+        "",
+        "- 入力時に `<` を消す、のような対策は不完全です（別の書き方で回避されたり、正当な入力を壊したりする）。出力時のエスケープが本筋です。",
+        "- Spring + Thymeleaf の `th:text` や、JSP の `<c:out>`、React の `{}` は、既定でエスケープしてくれます。`th:utext` や `dangerouslySetInnerHTML` のような「エスケープしない」書き方を使うときは要注意です。",
+        "- JavaScript の中や URL に埋め込むときは、別のエスケープが必要です。",
+        "- 守りを重ねる（多層防御）ために、`Content-Security-Policy` や `X-Content-Type-Options: nosniff`、Cookie の `HttpOnly`（W7-02）も使います。",
+        "",
+        "コメントの POST の後に 303 See Other で一覧へ移動させているのは、再読み込みで二重投稿しないための定番の形（PRG パターン）です。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "/** HTML に埋め込む文字列をエスケープする */",
+        "class Html {",
+        "    static String escape(String s) {",
+        "        StringBuilder sb = new StringBuilder(s.length());",
+        "        for (char c : s.toCharArray()) {",
+        "            switch (c) {",
+        "                case '&' -> sb.append(\"&amp;\");",
+        "                case '<' -> sb.append(\"&lt;\");",
+        "                case '>' -> sb.append(\"&gt;\");",
+        "                case '\"' -> sb.append(\"&quot;\");",
+        "                case '\\'' -> sb.append(\"&#39;\");",
+        "                default -> sb.append(c);",
+        "            }",
+        "        }",
+        "        return sb.toString();",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        List<String> comments = new ArrayList<>();",
+        "        return new Router()",
+        "            .get(\"/hello\", req -> page(\"<p>こんにちは、\" + Html.escape(Objects.requireNonNullElse(req.query(\"name\"), \"ゲスト\")) + \"さん</p>\"))",
+        "            .post(\"/comments\", req -> {",
+        "                comments.add(req.body());",
+        "                return HttpResponse.status(303).header(\"Location\", \"/comments\");",
+        "            })",
+        "            .get(\"/comments\", req -> {",
+        "                StringBuilder sb = new StringBuilder(\"<ul>\");",
+        "                for (String c : comments) sb.append(\"<li>\").append(Html.escape(c)).append(\"</li>\");",
+        "                return page(sb.append(\"</ul>\").toString());",
+        "            });",
+        "    }",
+        "",
+        "    static HttpResponse page(String body) {",
+        "        return HttpResponse.html(200, \"<!doctype html><title>道場</title>\" + body)",
+        "            .header(\"X-Content-Type-Options\", \"nosniff\");",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "< と > だけ",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "/** HTML に埋め込む文字列をエスケープする */",
+            "class Html {",
+            "    static String escape(String s) {",
+            "        StringBuilder sb = new StringBuilder(s.length());",
+            "        for (char c : s.toCharArray()) {",
+            "            switch (c) {",
+            "                case '<' -> sb.append(\"&lt;\");",
+            "                case '>' -> sb.append(\"&gt;\");",
+            "                default -> sb.append(c);",
+            "            }",
+            "        }",
+            "        return sb.toString();",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        List<String> comments = new ArrayList<>();",
+            "        return new Router()",
+            "            .get(\"/hello\", req -> page(\"<p>こんにちは、\" + Html.escape(Objects.requireNonNullElse(req.query(\"name\"), \"ゲスト\")) + \"さん</p>\"))",
+            "            .post(\"/comments\", req -> {",
+            "                comments.add(req.body());",
+            "                return HttpResponse.status(303).header(\"Location\", \"/comments\");",
+            "            })",
+            "            .get(\"/comments\", req -> {",
+            "                StringBuilder sb = new StringBuilder(\"<ul>\");",
+            "                for (String c : comments) sb.append(\"<li>\").append(Html.escape(c)).append(\"</li>\");",
+            "                return page(sb.append(\"</ul>\").toString());",
+            "            });",
+            "    }",
+            "",
+            "    static HttpResponse page(String body) {",
+            "        return HttpResponse.html(200, \"<!doctype html><title>道場</title>\" + body)",
+            "            .header(\"X-Content-Type-Options\", \"nosniff\");",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "replace の順番が逆",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "class Html {",
+            "    static String escape(String s) {",
+            "        return s.replace(\"<\", \"&lt;\").replace(\">\", \"&gt;\").replace(\"\\\"\", \"&quot;\").replace(\"'\", \"&#39;\").replace(\"&\", \"&amp;\");",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        List<String> comments = new ArrayList<>();",
+            "        return new Router()",
+            "            .get(\"/hello\", req -> page(\"<p>こんにちは、\" + Html.escape(Objects.requireNonNullElse(req.query(\"name\"), \"ゲスト\")) + \"さん</p>\"))",
+            "            .post(\"/comments\", req -> {",
+            "                comments.add(req.body());",
+            "                return HttpResponse.status(303).header(\"Location\", \"/comments\");",
+            "            })",
+            "            .get(\"/comments\", req -> {",
+            "                StringBuilder sb = new StringBuilder(\"<ul>\");",
+            "                for (String c : comments) sb.append(\"<li>\").append(Html.escape(c)).append(\"</li>\");",
+            "                return page(sb.append(\"</ul>\").toString());",
+            "            });",
+            "    }",
+            "",
+            "    static HttpResponse page(String body) {",
+            "        return HttpResponse.html(200, \"<!doctype html><title>道場</title>\" + body)",
+            "            .header(\"X-Content-Type-Options\", \"nosniff\");",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w8-02",
+      "level": 8,
+      "type": "implement",
+      "title": "静的ファイルとパストラバーサル",
+      "statement": [
+        "`/static/…` で `public` フォルダーの下のファイルを返す機能です（ディスクの代わりに `Map<パス, 中身>` を使います）。",
+        "今のコードは `../` を含むパスで **`public` の外のファイル（`secret/passwords.txt`）まで返してしまいます**（パストラバーサル）。",
+        "",
+        "`StaticFiles.serve(rel)` を次のように作り直してください。`rel` は `/static/` より後ろの、パーセントエンコードされたままの文字列です。",
+        "",
+        "1. `URLDecoder.decode(rel, UTF-8)` でデコードする。デコードできなければ `400`",
+        "2. デコードした結果に `\\0`（NUL 文字）か `\\`（バックスラッシュ）があれば `400`",
+        "3. `root.resolve(デコードしたもの).normalize()` で正規化し、**`root` の下になければ `403`**（`Path.startsWith` で確かめる）",
+        "4. 正規化したパス（`target.toString()`、例 `public/css/site.css`）が Map になければ `404`",
+        "5. あれば `200` で中身を返す。`Content-Type` は拡張子で決める: `html` → `text/html; charset=utf-8`、`css` → `text/css; charset=utf-8`、`js` → `text/javascript; charset=utf-8`、`png` → `image/png`、それ以外 → `application/octet-stream`",
+        "",
+        "400・403・404 の本文は `HttpResponse.text(ステータス, 理由フレーズ)`（`Bad Request`・`Forbidden`・`Not Found`）にします。"
+      ],
+      "lib": [
+        "http"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/static/index.html"
+        },
+        {
+          "method": "GET",
+          "path": "/static/../secret/passwords.txt"
+        },
+        {
+          "method": "GET",
+          "path": "/static/%2e%2e/secret/passwords.txt"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "import java.net.URLDecoder;",
+        "import java.nio.charset.StandardCharsets;",
+        "import java.nio.file.Path;",
+        "",
+        "/** ディスク（ここでは Map で代用）の root フォルダーの下のファイルだけを返す */",
+        "class StaticFiles {",
+        "    private final Map<String, String> disk;",
+        "    private final Path root;",
+        "",
+        "    StaticFiles(Map<String, String> disk, String root) {",
+        "        this.disk = disk;",
+        "        this.root = Path.of(root);",
+        "    }",
+        "",
+        "    /** rel はパーセントエンコードされたままの相対パス */",
+        "    HttpResponse serve(String rel) {",
+        "        String content = disk.get(root + \"/\" + rel);",
+        "        if (content == null) return HttpResponse.text(404, \"Not Found\");",
+        "        return HttpResponse.ok(content);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> disk = Map.of(",
+        "            \"public/index.html\", \"<h1>ようこそ</h1>\",",
+        "            \"public/css/site.css\", \"body { color: #333; }\",",
+        "            \"public/js/app.js\", \"console.log('hi');\",",
+        "            \"public/logo.png\", \"PNG...\",",
+        "            \"public/readme\", \"読んでね\",",
+        "            \"secret/passwords.txt\", \"admin:hunter2\");",
+        "        StaticFiles files = new StaticFiles(disk, \"public\");",
+        "        return req -> {",
+        "            if (!req.method().equals(\"GET\")) return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", \"GET\");",
+        "            if (!req.path().startsWith(\"/static/\")) return HttpResponse.text(404, \"Not Found\");",
+        "            return files.serve(req.path().substring(\"/static/\".length()));",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "HTML",
+          "request": {
+            "method": "GET",
+            "path": "/static/index.html"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/html; charset=utf-8"
+            },
+            "body": "<h1>ようこそ</h1>"
+          }
+        },
+        {
+          "name": "CSS",
+          "request": {
+            "method": "GET",
+            "path": "/static/css/site.css"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/css; charset=utf-8"
+            }
+          }
+        },
+        {
+          "name": "JS",
+          "request": {
+            "method": "GET",
+            "path": "/static/js/app.js"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/javascript; charset=utf-8"
+            }
+          }
+        },
+        {
+          "name": "PNG",
+          "request": {
+            "method": "GET",
+            "path": "/static/logo.png"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "image/png"
+            }
+          }
+        },
+        {
+          "name": "拡張子なし",
+          "request": {
+            "method": "GET",
+            "path": "/static/readme"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/octet-stream"
+            },
+            "body": "読んでね"
+          }
+        },
+        {
+          "name": "ない",
+          "request": {
+            "method": "GET",
+            "path": "/static/nothing.html"
+          },
+          "expect": {
+            "status": 404,
+            "body": "Not Found"
+          }
+        },
+        {
+          "name": "../ で外へ",
+          "request": {
+            "method": "GET",
+            "path": "/static/../secret/passwords.txt"
+          },
+          "expect": {
+            "status": 403,
+            "body": "Forbidden",
+            "notContains": [
+              "hunter2"
+            ]
+          }
+        },
+        {
+          "name": "エンコードした ../",
+          "request": {
+            "method": "GET",
+            "path": "/static/%2e%2e/secret/passwords.txt"
+          },
+          "expect": {
+            "status": 403,
+            "notContains": [
+              "hunter2"
+            ]
+          }
+        },
+        {
+          "name": "%2F も",
+          "request": {
+            "method": "GET",
+            "path": "/static/..%2Fsecret%2Fpasswords.txt"
+          },
+          "expect": {
+            "status": 403,
+            "notContains": [
+              "hunter2"
+            ]
+          }
+        },
+        {
+          "name": "中で戻るのはよい",
+          "request": {
+            "method": "GET",
+            "path": "/static/css/../index.html"
+          },
+          "expect": {
+            "status": 200,
+            "body": "<h1>ようこそ</h1>"
+          }
+        },
+        {
+          "name": "絶対パス",
+          "request": {
+            "method": "GET",
+            "path": "/static//secret/passwords.txt"
+          },
+          "expect": {
+            "status": 403,
+            "notContains": [
+              "hunter2"
+            ]
+          }
+        },
+        {
+          "name": "バックスラッシュ",
+          "request": {
+            "method": "GET",
+            "path": "/static/..%5Csecret%5Cpasswords.txt"
+          },
+          "expect": {
+            "status": 400,
+            "body": "Bad Request"
+          }
+        },
+        {
+          "name": "NUL 文字",
+          "request": {
+            "method": "GET",
+            "path": "/static/index.html%00.png"
+          },
+          "expect": {
+            "status": 400
+          }
+        },
+        {
+          "name": "デコードできない",
+          "request": {
+            "method": "GET",
+            "path": "/static/%zz"
+          },
+          "expect": {
+            "status": 400
+          }
+        },
+        {
+          "name": "public という名前で始まるだけの外のフォルダー",
+          "request": {
+            "method": "GET",
+            "path": "/static/../public2/x"
+          },
+          "expect": {
+            "status": 403
+          }
+        }
+      ],
+      "hints": [
+        "「デコード → 危ない文字のチェック → 正規化 → root の下かどうか → あるかどうか」の順に確かめます。チェックはデコードと正規化の **後** にします。",
+        "`URLDecoder.decode(rel, StandardCharsets.UTF_8)`（読めないと `IllegalArgumentException`）、`root.resolve(decoded).normalize()`、`target.startsWith(root)`、`target.getFileName().toString()`。",
+        "文字列の `contains(\"..\")` や `startsWith(\"public\")` で調べると、`%2e%2e`（エンコードした `..`）や `public2` フォルダーを見落とします。`Path.startsWith` は区切りの単位で比べます。"
+      ],
+      "explanation": [
+        "パストラバーサルは、`../` を使って「見せるつもりのフォルダー」の外のファイルを読ませる攻撃です。設定ファイルやパスワード、ソースコードが漏れます。",
+        "",
+        "防ぎ方の基本は **「最終的なパスを正規化してから、許可した場所の下にあるかを確かめる」** ことです。",
+        "",
+        "- 先にデコードする。`%2e%2e%2f` は `../` です。デコードの前に `..` を探しても見つかりません",
+        "- `normalize()` で `a/../b` を `b` にしてから確かめる",
+        "- 文字列の前方一致ではなく、`Path.startsWith` で区切りごとに比べる（`public2` は `public` の下ではない）",
+        "- `\\` や NUL 文字のような、OS によって意味が変わる・途中で切れる文字は拒否する",
+        "",
+        "Spring Boot の静的リソースの配信（`ResourceHttpRequestHandler`）も、同じようにデコード・正規化・場所の確認をしています。自分でファイルを返す API（ダウンロード機能など）を作るときは、この確認を忘れないようにしましょう。ユーザーの入力をそのままファイル名に使わず、ID からファイルを引く形にするのも安全な方法です。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "import java.net.URLDecoder;",
+        "import java.nio.charset.StandardCharsets;",
+        "import java.nio.file.Path;",
+        "",
+        "/** ディスク（ここでは Map で代用）の root フォルダーの下のファイルだけを返す */",
+        "class StaticFiles {",
+        "    private final Map<String, String> disk;",
+        "    private final Path root;",
+        "",
+        "    StaticFiles(Map<String, String> disk, String root) {",
+        "        this.disk = disk;",
+        "        this.root = Path.of(root);",
+        "    }",
+        "",
+        "    /** rel はパーセントエンコードされたままの相対パス */",
+        "    HttpResponse serve(String rel) {",
+        "        String decoded;",
+        "        try {",
+        "            decoded = URLDecoder.decode(rel, StandardCharsets.UTF_8);",
+        "        } catch (IllegalArgumentException e) {",
+        "            return HttpResponse.text(400, \"Bad Request\");",
+        "        }",
+        "        if (decoded.indexOf('\\0') >= 0 || decoded.indexOf('\\\\') >= 0) return HttpResponse.text(400, \"Bad Request\");",
+        "        Path target = root.resolve(decoded).normalize();",
+        "        if (!target.startsWith(root)) return HttpResponse.text(403, \"Forbidden\");",
+        "        String content = disk.get(target.toString());",
+        "        if (content == null) return HttpResponse.text(404, \"Not Found\");",
+        "        return new HttpResponse(200).header(\"Content-Type\", contentType(target.getFileName().toString())).body(content);",
+        "    }",
+        "",
+        "    static String contentType(String name) {",
+        "        int dot = name.lastIndexOf('.');",
+        "        String ext = dot < 0 ? \"\" : name.substring(dot + 1).toLowerCase();",
+        "        return switch (ext) {",
+        "            case \"html\" -> \"text/html; charset=utf-8\";",
+        "            case \"css\" -> \"text/css; charset=utf-8\";",
+        "            case \"js\" -> \"text/javascript; charset=utf-8\";",
+        "            case \"png\" -> \"image/png\";",
+        "            default -> \"application/octet-stream\";",
+        "        };",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> disk = Map.of(",
+        "            \"public/index.html\", \"<h1>ようこそ</h1>\",",
+        "            \"public/css/site.css\", \"body { color: #333; }\",",
+        "            \"public/js/app.js\", \"console.log('hi');\",",
+        "            \"public/logo.png\", \"PNG...\",",
+        "            \"public/readme\", \"読んでね\",",
+        "            \"secret/passwords.txt\", \"admin:hunter2\");",
+        "        StaticFiles files = new StaticFiles(disk, \"public\");",
+        "        return req -> {",
+        "            if (!req.method().equals(\"GET\")) return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", \"GET\");",
+        "            if (!req.path().startsWith(\"/static/\")) return HttpResponse.text(404, \"Not Found\");",
+        "            return files.serve(req.path().substring(\"/static/\".length()));",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "デコードの前に .. を確かめている",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "import java.net.URLDecoder;",
+            "import java.nio.charset.StandardCharsets;",
+            "import java.nio.file.Path;",
+            "",
+            "/** ディスク（ここでは Map で代用）の root フォルダーの下のファイルだけを返す */",
+            "class StaticFiles {",
+            "    private final Map<String, String> disk;",
+            "    private final Path root;",
+            "",
+            "    StaticFiles(Map<String, String> disk, String root) {",
+            "        this.disk = disk;",
+            "        this.root = Path.of(root);",
+            "    }",
+            "",
+            "    /** rel はパーセントエンコードされたままの相対パス */",
+            "    HttpResponse serve(String rel) {",
+            "        if (rel.contains(\"..\")) return HttpResponse.text(403, \"Forbidden\");",
+            "        String decoded;",
+            "        try {",
+            "            decoded = URLDecoder.decode(rel, StandardCharsets.UTF_8);",
+            "        } catch (IllegalArgumentException e) {",
+            "            return HttpResponse.text(400, \"Bad Request\");",
+            "        }",
+            "        if (decoded.indexOf('\\0') >= 0 || decoded.indexOf('\\\\') >= 0) return HttpResponse.text(400, \"Bad Request\");",
+            "        Path target = root.resolve(decoded).normalize();",
+            "        String content = disk.get(target.toString());",
+            "        if (content == null) return HttpResponse.text(404, \"Not Found\");",
+            "        return new HttpResponse(200).header(\"Content-Type\", contentType(target.getFileName().toString())).body(content);",
+            "    }",
+            "",
+            "    static String contentType(String name) {",
+            "        int dot = name.lastIndexOf('.');",
+            "        String ext = dot < 0 ? \"\" : name.substring(dot + 1).toLowerCase();",
+            "        return switch (ext) {",
+            "            case \"html\" -> \"text/html; charset=utf-8\";",
+            "            case \"css\" -> \"text/css; charset=utf-8\";",
+            "            case \"js\" -> \"text/javascript; charset=utf-8\";",
+            "            case \"png\" -> \"image/png\";",
+            "            default -> \"application/octet-stream\";",
+            "        };",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> disk = Map.of(",
+            "            \"public/index.html\", \"<h1>ようこそ</h1>\",",
+            "            \"public/css/site.css\", \"body { color: #333; }\",",
+            "            \"public/js/app.js\", \"console.log('hi');\",",
+            "            \"public/logo.png\", \"PNG...\",",
+            "            \"public/readme\", \"読んでね\",",
+            "            \"secret/passwords.txt\", \"admin:hunter2\");",
+            "        StaticFiles files = new StaticFiles(disk, \"public\");",
+            "        return req -> {",
+            "            if (!req.method().equals(\"GET\")) return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", \"GET\");",
+            "            if (!req.path().startsWith(\"/static/\")) return HttpResponse.text(404, \"Not Found\");",
+            "            return files.serve(req.path().substring(\"/static/\".length()));",
+            "        };",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "文字列の startsWith で確かめている",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "import java.net.URLDecoder;",
+            "import java.nio.charset.StandardCharsets;",
+            "import java.nio.file.Path;",
+            "",
+            "/** ディスク（ここでは Map で代用）の root フォルダーの下のファイルだけを返す */",
+            "class StaticFiles {",
+            "    private final Map<String, String> disk;",
+            "    private final Path root;",
+            "",
+            "    StaticFiles(Map<String, String> disk, String root) {",
+            "        this.disk = disk;",
+            "        this.root = Path.of(root);",
+            "    }",
+            "",
+            "    /** rel はパーセントエンコードされたままの相対パス */",
+            "    HttpResponse serve(String rel) {",
+            "        String decoded;",
+            "        try {",
+            "            decoded = URLDecoder.decode(rel, StandardCharsets.UTF_8);",
+            "        } catch (IllegalArgumentException e) {",
+            "            return HttpResponse.text(400, \"Bad Request\");",
+            "        }",
+            "        if (decoded.indexOf('\\0') >= 0 || decoded.indexOf('\\\\') >= 0) return HttpResponse.text(400, \"Bad Request\");",
+            "        Path target = root.resolve(decoded).normalize();",
+            "        if (!target.toString().startsWith(root.toString())) return HttpResponse.text(403, \"Forbidden\");",
+            "        String content = disk.get(target.toString());",
+            "        if (content == null) return HttpResponse.text(404, \"Not Found\");",
+            "        return new HttpResponse(200).header(\"Content-Type\", contentType(target.getFileName().toString())).body(content);",
+            "    }",
+            "",
+            "    static String contentType(String name) {",
+            "        int dot = name.lastIndexOf('.');",
+            "        String ext = dot < 0 ? \"\" : name.substring(dot + 1).toLowerCase();",
+            "        return switch (ext) {",
+            "            case \"html\" -> \"text/html; charset=utf-8\";",
+            "            case \"css\" -> \"text/css; charset=utf-8\";",
+            "            case \"js\" -> \"text/javascript; charset=utf-8\";",
+            "            case \"png\" -> \"image/png\";",
+            "            default -> \"application/octet-stream\";",
+            "        };",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> disk = Map.of(",
+            "            \"public/index.html\", \"<h1>ようこそ</h1>\",",
+            "            \"public/css/site.css\", \"body { color: #333; }\",",
+            "            \"public/js/app.js\", \"console.log('hi');\",",
+            "            \"public/logo.png\", \"PNG...\",",
+            "            \"public/readme\", \"読んでね\",",
+            "            \"secret/passwords.txt\", \"admin:hunter2\");",
+            "        StaticFiles files = new StaticFiles(disk, \"public\");",
+            "        return req -> {",
+            "            if (!req.method().equals(\"GET\")) return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", \"GET\");",
+            "            if (!req.path().startsWith(\"/static/\")) return HttpResponse.text(404, \"Not Found\");",
+            "            return files.serve(req.path().substring(\"/static/\".length()));",
+            "        };",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w8-03",
+      "level": 8,
+      "type": "implement",
+      "title": "CSRF トークン",
+      "statement": [
+        "送金フォームがあります。ログイン中の ann が悪意のあるサイトを開くと、そのサイトに仕込まれた",
+        "",
+        "```html",
+        "<form method=post action=\"https://dojo.example/transfer\"><input name=to value=eve><input name=amount value=10000></form>",
+        "<script>document.forms[0].submit()</script>",
+        "```",
+        "",
+        "によって、**ann の Cookie 付きで** 送金リクエストが送られてしまいます（**CSRF**、クロスサイトリクエストフォージェリ）。ブラウザは、どのサイトから送られたリクエストでも Cookie を付けるからです。",
+        "",
+        "対策として **CSRF トークン** を入れてください。",
+        "",
+        "1. `GET /transfer`: セッションごとにトークンを1つ作り（`newToken.get()`。同じセッションなら2回目以降も同じもの）、フォームに `<input type=hidden name=csrf value=\"トークン\">` として埋め込む",
+        "2. `POST /transfer`: フォームの `csrf`、または `X-CSRF-Token` ヘッダー（JavaScript から送る場合）のトークンが、**そのセッションのトークン** と一致しなければ `403`（本文は何でもよい）。一致すれば今までどおり送金",
+        "   - ログインしていなければ、今までどおり `401`",
+        "   - 比べるときは `MessageDigest.isEqual`（かかる時間が中身によらない比較）を使う",
+        "",
+        "悪意のあるサイトは、ann のページの中身（トークン）を読めないので、正しいトークンを送れません。"
+      ],
+      "lib": [
+        "http",
+        "router"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/transfer",
+          "headers": {
+            "Cookie": "SESSION=s1"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/transfer",
+          "headers": {
+            "Cookie": "SESSION=s1"
+          },
+          "body": "to=eve&amount=10000"
+        },
+        {
+          "method": "POST",
+          "path": "/transfer",
+          "headers": {
+            "Cookie": "SESSION=s1"
+          },
+          "body": "to=bob&amount=100&csrf=tok-1"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "import java.net.URLDecoder;",
+        "import java.nio.charset.StandardCharsets;",
+        "import java.nio.file.Path;",
+        "import java.security.MessageDigest;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> sessions = Map.of(\"s1\", \"ann\", \"s2\", \"bob\"); // ログイン済みのセッション",
+        "        Map<String, String> tokens = new HashMap<>();                      // セッション ID → CSRF トークン",
+        "        int[] counter = {0};",
+        "        Supplier<String> newToken = () -> \"tok-\" + (++counter[0]);       // 本物は SecureRandom で作る",
+        "        Router r = new Router();",
+        "        r.get(\"/transfer\", req -> {",
+        "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+        "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+        "",
+        "            return HttpResponse.html(200, \"<form method=post action=/transfer>\"",
+        "                + \"<input name=to><input name=amount><button>送金</button></form>\");",
+        "        });",
+        "        r.post(\"/transfer\", req -> {",
+        "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+        "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+        "            Map<String, String> f = form(req.body());",
+        "            return HttpResponse.text(200, user + \" から \" + f.get(\"to\") + \" へ \" + f.get(\"amount\") + \" 円送りました\");",
+        "        });",
+        "",
+        "        return r;",
+        "    }",
+        "",
+        "    /** application/x-www-form-urlencoded の本文を読む */",
+        "    static Map<String, String> form(String body) {",
+        "        Map<String, String> m = new HashMap<>();",
+        "        for (String pair : body.split(\"&\")) {",
+        "            int eq = pair.indexOf('=');",
+        "            if (eq > 0) m.put(URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8), URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));",
+        "        }",
+        "        return m;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "フォームにトークン",
+          "request": {
+            "method": "GET",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "contains": [
+              "<input type=hidden name=csrf value=\"tok-1\">"
+            ]
+          }
+        },
+        {
+          "name": "同じセッションなら同じトークン",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s1"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "contains": [
+              "value=\"tok-1\""
+            ]
+          }
+        },
+        {
+          "name": "別のセッションは別のトークン",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s1"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s2"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "contains": [
+              "value=\"tok-2\""
+            ]
+          }
+        },
+        {
+          "name": "正しいトークン",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s1"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1"
+            },
+            "body": "to=bob&amount=100&csrf=tok-1"
+          },
+          "expect": {
+            "status": 200,
+            "body": "ann から bob へ 100 円送りました"
+          }
+        },
+        {
+          "name": "ヘッダーのトークン",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s1"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1",
+              "X-CSRF-Token": "tok-1"
+            },
+            "body": "to=bob&amount=5"
+          },
+          "expect": {
+            "status": 200,
+            "body": "ann から bob へ 5 円送りました"
+          }
+        },
+        {
+          "name": "トークンなし（攻撃）",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s1"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1"
+            },
+            "body": "to=eve&amount=10000"
+          },
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "name": "違うトークン",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s1"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1"
+            },
+            "body": "to=eve&amount=10000&csrf=tok-9"
+          },
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "name": "ほかの人のトークン",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s1"
+              }
+            },
+            {
+              "method": "GET",
+              "path": "/transfer",
+              "headers": {
+                "Cookie": "SESSION=s2"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1"
+            },
+            "body": "to=eve&amount=10000&csrf=tok-2"
+          },
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "name": "フォームを開く前",
+          "request": {
+            "method": "POST",
+            "path": "/transfer",
+            "headers": {
+              "Cookie": "SESSION=s1"
+            },
+            "body": "to=eve&amount=1&csrf=tok-1"
+          },
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "name": "ログインしていない",
+          "request": {
+            "method": "POST",
+            "path": "/transfer",
+            "body": "to=bob&amount=1&csrf=tok-1"
+          },
+          "expect": {
+            "status": 401
+          }
+        }
+      ],
+      "hints": [
+        "`Map<セッション ID, トークン>`（用意してある `tokens`）に、フォームを出すときに入れ、POST のときに取り出して比べます。",
+        "`tokens.computeIfAbsent(sessionId, k -> newToken.get())` で「なければ作る」。POST では `req.header(\"X-CSRF-Token\")` か `form(req.body()).get(\"csrf\")`。`MessageDigest.isEqual(a.getBytes(UTF_8), b.getBytes(UTF_8))`。",
+        "トークンが「どれか1つのセッションのものと一致する」ではなく、「**このリクエストのセッションのもの** と一致する」かを確かめます。送られてきたトークンが null のときも 403 です。"
+      ],
+      "explanation": [
+        "CSRF は「ログイン中のユーザーのブラウザに、本人の意図しないリクエストを送らせる」攻撃です。Cookie は自動で付くので、サーバーから見ると本人のリクエストと区別できません。",
+        "",
+        "**CSRF トークン** は、「本物のページを読めた人だけが知っている値」をリクエストに含めさせる方法です。他のサイトは、ブラウザの同一オリジンポリシーのため、本物のページの中身（トークン）を読めません。",
+        "",
+        "- トークンは推測できないランダムな値にし、セッションに結びつけます",
+        "- 比較には `MessageDigest.isEqual` のような、一致した文字数で時間が変わらない方法を使うと、時間差からトークンを推測される（タイミング攻撃）のを防げます",
+        "- Cookie の `SameSite=Lax`（W7-02）も CSRF をかなり防ぎますが、トークンと組み合わせるのが確実です",
+        "- GET で状態を変えないことも大前提です（GET はリンクや画像で簡単に送らせられる）",
+        "",
+        "Spring Security は既定で CSRF 対策が有効で、Thymeleaf のフォームには自動で `_csrf` の hidden が入ります。JSON の API でトークンを使わない場合も、Cookie ではなく `Authorization` ヘッダーで認証するなど、別の形で CSRF を考える必要があります。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "import java.net.URLDecoder;",
+        "import java.nio.charset.StandardCharsets;",
+        "import java.nio.file.Path;",
+        "import java.security.MessageDigest;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> sessions = Map.of(\"s1\", \"ann\", \"s2\", \"bob\"); // ログイン済みのセッション",
+        "        Map<String, String> tokens = new HashMap<>();                      // セッション ID → CSRF トークン",
+        "        int[] counter = {0};",
+        "        Supplier<String> newToken = () -> \"tok-\" + (++counter[0]);       // 本物は SecureRandom で作る",
+        "        Router r = new Router();",
+        "        r.get(\"/transfer\", req -> {",
+        "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+        "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+        "",
+        "            String token = tokens.computeIfAbsent(req.cookie(\"SESSION\"), k -> newToken.get());",
+        "            return HttpResponse.html(200, \"<form method=post action=/transfer>\"",
+        "                + \"<input type=hidden name=csrf value=\\\"\" + token + \"\\\">\"",
+        "                + \"<input name=to><input name=amount><button>送金</button></form>\");",
+        "        });",
+        "        r.post(\"/transfer\", req -> {",
+        "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+        "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+        "            Map<String, String> f = form(req.body());",
+        "            String sent = req.header(\"X-CSRF-Token\") != null ? req.header(\"X-CSRF-Token\") : f.get(\"csrf\");",
+        "            String expected = tokens.get(req.cookie(\"SESSION\"));",
+        "            if (sent == null || expected == null",
+        "                || !MessageDigest.isEqual(sent.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8))) {",
+        "                return HttpResponse.text(403, \"CSRF トークンが正しくありません\");",
+        "            }",
+        "            return HttpResponse.text(200, user + \" から \" + f.get(\"to\") + \" へ \" + f.get(\"amount\") + \" 円送りました\");",
+        "        });",
+        "",
+        "        return r;",
+        "    }",
+        "",
+        "    /** application/x-www-form-urlencoded の本文を読む */",
+        "    static Map<String, String> form(String body) {",
+        "        Map<String, String> m = new HashMap<>();",
+        "        for (String pair : body.split(\"&\")) {",
+        "            int eq = pair.indexOf('=');",
+        "            if (eq > 0) m.put(URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8), URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));",
+        "        }",
+        "        return m;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "どのセッションのトークンでもよいことになっている",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "import java.net.URLDecoder;",
+            "import java.nio.charset.StandardCharsets;",
+            "import java.nio.file.Path;",
+            "import java.security.MessageDigest;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> sessions = Map.of(\"s1\", \"ann\", \"s2\", \"bob\"); // ログイン済みのセッション",
+            "        Map<String, String> tokens = new HashMap<>();                      // セッション ID → CSRF トークン",
+            "        int[] counter = {0};",
+            "        Supplier<String> newToken = () -> \"tok-\" + (++counter[0]);       // 本物は SecureRandom で作る",
+            "        Router r = new Router();",
+            "        r.get(\"/transfer\", req -> {",
+            "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+            "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+            "",
+            "            String token = tokens.computeIfAbsent(req.cookie(\"SESSION\"), k -> newToken.get());",
+            "            return HttpResponse.html(200, \"<form method=post action=/transfer>\"",
+            "                + \"<input type=hidden name=csrf value=\\\"\" + token + \"\\\">\"",
+            "                + \"<input name=to><input name=amount><button>送金</button></form>\");",
+            "        });",
+            "        r.post(\"/transfer\", req -> {",
+            "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+            "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+            "            Map<String, String> f = form(req.body());",
+            "            String sent = req.header(\"X-CSRF-Token\") != null ? req.header(\"X-CSRF-Token\") : f.get(\"csrf\");",
+            "            if (sent == null || !tokens.containsValue(sent)) {",
+            "                return HttpResponse.text(403, \"CSRF トークンが正しくありません\");",
+            "            }",
+            "            return HttpResponse.text(200, user + \" から \" + f.get(\"to\") + \" へ \" + f.get(\"amount\") + \" 円送りました\");",
+            "        });",
+            "",
+            "        return r;",
+            "    }",
+            "",
+            "    /** application/x-www-form-urlencoded の本文を読む */",
+            "    static Map<String, String> form(String body) {",
+            "        Map<String, String> m = new HashMap<>();",
+            "        for (String pair : body.split(\"&\")) {",
+            "            int eq = pair.indexOf('=');",
+            "            if (eq > 0) m.put(URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8), URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));",
+            "        }",
+            "        return m;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "トークンがないときは確かめない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "import java.net.URLDecoder;",
+            "import java.nio.charset.StandardCharsets;",
+            "import java.nio.file.Path;",
+            "import java.security.MessageDigest;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> sessions = Map.of(\"s1\", \"ann\", \"s2\", \"bob\"); // ログイン済みのセッション",
+            "        Map<String, String> tokens = new HashMap<>();                      // セッション ID → CSRF トークン",
+            "        int[] counter = {0};",
+            "        Supplier<String> newToken = () -> \"tok-\" + (++counter[0]);       // 本物は SecureRandom で作る",
+            "        Router r = new Router();",
+            "        r.get(\"/transfer\", req -> {",
+            "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+            "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+            "",
+            "            String token = tokens.computeIfAbsent(req.cookie(\"SESSION\"), k -> newToken.get());",
+            "            return HttpResponse.html(200, \"<form method=post action=/transfer>\"",
+            "                + \"<input type=hidden name=csrf value=\\\"\" + token + \"\\\">\"",
+            "                + \"<input name=to><input name=amount><button>送金</button></form>\");",
+            "        });",
+            "        r.post(\"/transfer\", req -> {",
+            "            String user = sessions.get(Objects.requireNonNullElse(req.cookie(\"SESSION\"), \"\"));",
+            "            if (user == null) return HttpResponse.text(401, \"ログインしてください\");",
+            "            Map<String, String> f = form(req.body());",
+            "            String sent = req.header(\"X-CSRF-Token\") != null ? req.header(\"X-CSRF-Token\") : f.get(\"csrf\");",
+            "            String expected = tokens.get(req.cookie(\"SESSION\"));",
+            "            if (sent != null && expected != null",
+            "                && !MessageDigest.isEqual(sent.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8))) {",
+            "                return HttpResponse.text(403, \"CSRF トークンが正しくありません\");",
+            "            }",
+            "            return HttpResponse.text(200, user + \" から \" + f.get(\"to\") + \" へ \" + f.get(\"amount\") + \" 円送りました\");",
+            "        });",
+            "",
+            "        return r;",
+            "    }",
+            "",
+            "    /** application/x-www-form-urlencoded の本文を読む */",
+            "    static Map<String, String> form(String body) {",
+            "        Map<String, String> m = new HashMap<>();",
+            "        for (String pair : body.split(\"&\")) {",
+            "            int eq = pair.indexOf('=');",
+            "            if (eq > 0) m.put(URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8), URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));",
+            "        }",
+            "        return m;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w8-04",
+      "level": 8,
+      "type": "implement",
+      "title": "CORS",
+      "statement": [
+        "ブラウザの JavaScript は、ほかのオリジン（スキーム・ホスト・ポートの組）の API のレスポンスを、そのサーバーが許可しない限り読めません（同一オリジンポリシー）。許可を伝える仕組みが **CORS** です。",
+        "",
+        "今の `CorsFilter` はすべてのレスポンスに `Access-Control-Allow-Origin: *` を付けていて、どのサイトからでも読めてしまいます。次のように作り直してください。許可するオリジンはコンストラクタで受け取った集合です。",
+        "",
+        "**プリフライト**（`OPTIONS` で、`Access-Control-Request-Method` ヘッダーがあるリクエスト）: ブラウザが本番のリクエストの前に「送ってよいか」を聞くもの。ハンドラーへは進まない",
+        "- オリジンが許可されていて、聞かれたメソッドが `GET, POST, DELETE` のどれか → `204` と次のヘッダー",
+        "  - `Access-Control-Allow-Origin: <そのオリジン>`（`*` にしない）",
+        "  - `Access-Control-Allow-Methods: GET, POST, DELETE`",
+        "  - `Access-Control-Allow-Headers: Content-Type, Authorization`",
+        "  - `Access-Control-Allow-Credentials: true`",
+        "  - `Access-Control-Max-Age: 600`",
+        "- そうでなければ `403`（CORS のヘッダーは付けない）",
+        "",
+        "**それ以外のリクエスト**: ハンドラーへ進み、",
+        "- オリジンが許可されていれば `Access-Control-Allow-Origin: <そのオリジン>` と `Access-Control-Allow-Credentials: true` を付ける",
+        "- 許可されていない・`Origin` がなければ、CORS のヘッダーは付けない（レスポンス自体は返す。読ませないのはブラウザの役目）",
+        "",
+        "どの場合も `Vary: Origin` を付けます（オリジンによって中身が変わることを、キャッシュに伝えるため）。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json",
+        "filter"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/api/data",
+          "headers": {
+            "Origin": "https://app.example.com"
+          }
+        },
+        {
+          "method": "OPTIONS",
+          "path": "/api/data/1",
+          "headers": {
+            "Origin": "https://app.example.com",
+            "Access-Control-Request-Method": "DELETE",
+            "Access-Control-Request-Headers": "content-type"
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/data",
+          "headers": {
+            "Origin": "https://evil.example"
+          }
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "class CorsFilter implements Filter {",
+        "    static final String METHODS = \"GET, POST, DELETE\";",
+        "    private final Set<String> allowedOrigins;",
+        "",
+        "    CorsFilter(Set<String> allowedOrigins) {",
+        "        this.allowedOrigins = allowedOrigins;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        return next.handle(req).header(\"Access-Control-Allow-Origin\", \"*\");",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Router api = new Router()",
+        "            .get(\"/api/data\", req -> HttpResponse.json(200, \"{\\\"value\\\":42}\"))",
+        "            .delete(\"/api/data/{id}\", req -> HttpResponse.status(204));",
+        "        CorsFilter cors = new CorsFilter(Set.of(\"https://app.example.com\", \"http://localhost:3000\"));",
+        "        return req -> cors.filter(req, api);",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "許可したオリジン",
+          "request": {
+            "method": "GET",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "https://app.example.com"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Access-Control-Allow-Origin": "https://app.example.com",
+              "Access-Control-Allow-Credentials": "true",
+              "Vary": "Origin"
+            },
+            "json": {
+              "value": 42
+            }
+          }
+        },
+        {
+          "name": "もう1つの許可したオリジン",
+          "request": {
+            "method": "GET",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "http://localhost:3000"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Access-Control-Allow-Origin": "http://localhost:3000"
+            }
+          }
+        },
+        {
+          "name": "許可していないオリジン",
+          "request": {
+            "method": "GET",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "https://evil.example"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Access-Control-Allow-Origin": null,
+              "Access-Control-Allow-Credentials": null,
+              "Vary": "Origin"
+            }
+          }
+        },
+        {
+          "name": "Origin なし（同じオリジンやサーバー同士）",
+          "request": {
+            "method": "GET",
+            "path": "/api/data"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Access-Control-Allow-Origin": null,
+              "Vary": "Origin"
+            }
+          }
+        },
+        {
+          "name": "ポートが違えば別のオリジン",
+          "request": {
+            "method": "GET",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "http://localhost:8080"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Access-Control-Allow-Origin": null
+            }
+          }
+        },
+        {
+          "name": "プリフライト",
+          "request": {
+            "method": "OPTIONS",
+            "path": "/api/data/1",
+            "headers": {
+              "Origin": "https://app.example.com",
+              "Access-Control-Request-Method": "DELETE",
+              "Access-Control-Request-Headers": "content-type"
+            }
+          },
+          "expect": {
+            "status": 204,
+            "headers": {
+              "Access-Control-Allow-Origin": "https://app.example.com",
+              "Access-Control-Allow-Methods": "GET, POST, DELETE",
+              "Access-Control-Allow-Headers": "Content-Type, Authorization",
+              "Access-Control-Allow-Credentials": "true",
+              "Access-Control-Max-Age": "600",
+              "Vary": "Origin"
+            },
+            "body": ""
+          }
+        },
+        {
+          "name": "プリフライトはハンドラーへ進まない（Router なら 405 になるパス）",
+          "request": {
+            "method": "OPTIONS",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "https://app.example.com",
+              "Access-Control-Request-Method": "GET",
+              "Access-Control-Request-Headers": "content-type"
+            }
+          },
+          "expect": {
+            "status": 204,
+            "headers": {
+              "Access-Control-Allow-Origin": "https://app.example.com"
+            }
+          }
+        },
+        {
+          "name": "許可していないオリジンのプリフライト",
+          "request": {
+            "method": "OPTIONS",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "https://evil.example",
+              "Access-Control-Request-Method": "GET",
+              "Access-Control-Request-Headers": "content-type"
+            }
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "Access-Control-Allow-Origin": null,
+              "Access-Control-Allow-Methods": null
+            }
+          }
+        },
+        {
+          "name": "許可していないメソッド",
+          "request": {
+            "method": "OPTIONS",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "https://app.example.com",
+              "Access-Control-Request-Method": "PUT",
+              "Access-Control-Request-Headers": "content-type"
+            }
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "Access-Control-Allow-Origin": null
+            }
+          }
+        },
+        {
+          "name": "ふつうの OPTIONS はハンドラーへ",
+          "request": {
+            "method": "OPTIONS",
+            "path": "/api/data",
+            "headers": {
+              "Origin": "https://app.example.com"
+            }
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Access-Control-Allow-Origin": "https://app.example.com"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "最初に「Origin が許可されているか」と「プリフライトか（OPTIONS ＋ Access-Control-Request-Method）」を決め、プリフライトなら自分で返し、そうでなければ `next.handle(req)` のレスポンスにヘッダーを足します。",
+        "`allowedOrigins.contains(origin)`、`HttpResponse.status(204).header(...).header(...)`、`List.of(METHODS.split(\", \")).contains(wanted)`。",
+        "`Access-Control-Allow-Credentials: true`（Cookie 付きのリクエストを許す）と `Access-Control-Allow-Origin: *` は一緒に使えません。許可したオリジンをそのまま返します。"
+      ],
+      "explanation": [
+        "CORS は「サーバーが、どのオリジンの JavaScript にレスポンスを読ませてよいか」をブラウザに伝える仕組みです。**守っているのはブラウザ** で、サーバーはヘッダーで許可を出すだけです（だから許可していないオリジンにも、レスポンスそのものは返しています）。",
+        "",
+        "- 単純でないリクエスト（DELETE、JSON の POST、独自ヘッダー付きなど）の前に、ブラウザは `OPTIONS` の **プリフライト** で許可を確かめます。`Max-Age` の間は結果を覚えておきます。",
+        "- `*` は「誰でも読んでよい」の意味です。Cookie 付き（credentials）のときは使えず、許可したオリジンを1つ返します。リクエストの `Origin` を確かめずにそのまま返すのは、`*` より危険な設定ミスです。",
+        "- 返すヘッダーがオリジンで変わるので、`Vary: Origin` でキャッシュ（CDN など）に伝えます。忘れると、別のオリジン向けのレスポンスがキャッシュから返ることがあります。",
+        "",
+        "Spring では `@CrossOrigin` や `CorsConfigurationSource`（`allowedOrigins`、`allowCredentials` など）で設定し、`CorsFilter` がこの処理をします。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "class CorsFilter implements Filter {",
+        "    static final String METHODS = \"GET, POST, DELETE\";",
+        "    private final Set<String> allowedOrigins;",
+        "",
+        "    CorsFilter(Set<String> allowedOrigins) {",
+        "        this.allowedOrigins = allowedOrigins;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        String origin = req.header(\"Origin\");",
+        "        boolean allowed = origin != null && allowedOrigins.contains(origin);",
+        "        boolean preflight = req.method().equals(\"OPTIONS\") && req.header(\"Access-Control-Request-Method\") != null;",
+        "        if (preflight) {",
+        "            String wanted = req.header(\"Access-Control-Request-Method\");",
+        "            if (!allowed || !List.of(METHODS.split(\", \")).contains(wanted)) {",
+        "                return HttpResponse.status(403).header(\"Vary\", \"Origin\");",
+        "            }",
+        "            return HttpResponse.status(204)",
+        "                .header(\"Access-Control-Allow-Origin\", origin)",
+        "                .header(\"Access-Control-Allow-Methods\", METHODS)",
+        "                .header(\"Access-Control-Allow-Headers\", \"Content-Type, Authorization\")",
+        "                .header(\"Access-Control-Allow-Credentials\", \"true\")",
+        "                .header(\"Access-Control-Max-Age\", \"600\")",
+        "                .header(\"Vary\", \"Origin\");",
+        "        }",
+        "        HttpResponse res = next.handle(req).header(\"Vary\", \"Origin\");",
+        "        if (allowed) {",
+        "            res.header(\"Access-Control-Allow-Origin\", origin).header(\"Access-Control-Allow-Credentials\", \"true\");",
+        "        }",
+        "        return res;",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Router api = new Router()",
+        "            .get(\"/api/data\", req -> HttpResponse.json(200, \"{\\\"value\\\":42}\"))",
+        "            .delete(\"/api/data/{id}\", req -> HttpResponse.status(204));",
+        "        CorsFilter cors = new CorsFilter(Set.of(\"https://app.example.com\", \"http://localhost:3000\"));",
+        "        return req -> cors.filter(req, api);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "Origin をそのまま返している",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "class CorsFilter implements Filter {",
+            "    static final String METHODS = \"GET, POST, DELETE\";",
+            "    private final Set<String> allowedOrigins;",
+            "",
+            "    CorsFilter(Set<String> allowedOrigins) {",
+            "        this.allowedOrigins = allowedOrigins;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        String origin = req.header(\"Origin\");",
+            "        boolean allowed = origin != null;",
+            "        boolean preflight = req.method().equals(\"OPTIONS\") && req.header(\"Access-Control-Request-Method\") != null;",
+            "        if (preflight) {",
+            "            String wanted = req.header(\"Access-Control-Request-Method\");",
+            "            if (!allowed || !List.of(METHODS.split(\", \")).contains(wanted)) {",
+            "                return HttpResponse.status(403).header(\"Vary\", \"Origin\");",
+            "            }",
+            "            return HttpResponse.status(204)",
+            "                .header(\"Access-Control-Allow-Origin\", origin)",
+            "                .header(\"Access-Control-Allow-Methods\", METHODS)",
+            "                .header(\"Access-Control-Allow-Headers\", \"Content-Type, Authorization\")",
+            "                .header(\"Access-Control-Allow-Credentials\", \"true\")",
+            "                .header(\"Access-Control-Max-Age\", \"600\")",
+            "                .header(\"Vary\", \"Origin\");",
+            "        }",
+            "        HttpResponse res = next.handle(req).header(\"Vary\", \"Origin\");",
+            "        if (allowed) {",
+            "            res.header(\"Access-Control-Allow-Origin\", origin).header(\"Access-Control-Allow-Credentials\", \"true\");",
+            "        }",
+            "        return res;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Router api = new Router()",
+            "            .get(\"/api/data\", req -> HttpResponse.json(200, \"{\\\"value\\\":42}\"))",
+            "            .delete(\"/api/data/{id}\", req -> HttpResponse.status(204));",
+            "        CorsFilter cors = new CorsFilter(Set.of(\"https://app.example.com\", \"http://localhost:3000\"));",
+            "        return req -> cors.filter(req, api);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "Vary を付けていない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "class CorsFilter implements Filter {",
+            "    static final String METHODS = \"GET, POST, DELETE\";",
+            "    private final Set<String> allowedOrigins;",
+            "",
+            "    CorsFilter(Set<String> allowedOrigins) {",
+            "        this.allowedOrigins = allowedOrigins;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        String origin = req.header(\"Origin\");",
+            "        boolean allowed = origin != null && allowedOrigins.contains(origin);",
+            "        boolean preflight = req.method().equals(\"OPTIONS\") && req.header(\"Access-Control-Request-Method\") != null;",
+            "        if (preflight) {",
+            "            String wanted = req.header(\"Access-Control-Request-Method\");",
+            "            if (!allowed || !List.of(METHODS.split(\", \")).contains(wanted)) {",
+            "                return HttpResponse.status(403);",
+            "            }",
+            "            return HttpResponse.status(204)",
+            "                .header(\"Access-Control-Allow-Origin\", origin)",
+            "                .header(\"Access-Control-Allow-Methods\", METHODS)",
+            "                .header(\"Access-Control-Allow-Headers\", \"Content-Type, Authorization\")",
+            "                .header(\"Access-Control-Allow-Credentials\", \"true\")",
+            "                .header(\"Access-Control-Max-Age\", \"600\")",
+            "                ;",
+            "        }",
+            "        HttpResponse res = next.handle(req);",
+            "        if (allowed) {",
+            "            res.header(\"Access-Control-Allow-Origin\", origin).header(\"Access-Control-Allow-Credentials\", \"true\");",
+            "        }",
+            "        return res;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Router api = new Router()",
+            "            .get(\"/api/data\", req -> HttpResponse.json(200, \"{\\\"value\\\":42}\"))",
+            "            .delete(\"/api/data/{id}\", req -> HttpResponse.status(204));",
+            "        CorsFilter cors = new CorsFilter(Set.of(\"https://app.example.com\", \"http://localhost:3000\"));",
+            "        return req -> cors.filter(req, api);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "プリフライトもハンドラーへ進める",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "class CorsFilter implements Filter {",
+            "    static final String METHODS = \"GET, POST, DELETE\";",
+            "    private final Set<String> allowedOrigins;",
+            "",
+            "    CorsFilter(Set<String> allowedOrigins) {",
+            "        this.allowedOrigins = allowedOrigins;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        String origin = req.header(\"Origin\");",
+            "        boolean allowed = origin != null && allowedOrigins.contains(origin);",
+            "        boolean preflight = req.method().equals(\"OPTIONS\") && req.header(\"Access-Control-Request-Method\") != null;",
+            "        if (preflight) {",
+            "            String wanted = req.header(\"Access-Control-Request-Method\");",
+            "            if (!allowed || !List.of(METHODS.split(\", \")).contains(wanted)) {",
+            "                return HttpResponse.status(403).header(\"Vary\", \"Origin\");",
+            "            }",
+            "            return next.handle(req)",
+            "                .header(\"Access-Control-Allow-Origin\", origin)",
+            "                .header(\"Access-Control-Allow-Methods\", METHODS)",
+            "                .header(\"Access-Control-Allow-Headers\", \"Content-Type, Authorization\")",
+            "                .header(\"Access-Control-Allow-Credentials\", \"true\")",
+            "                .header(\"Access-Control-Max-Age\", \"600\")",
+            "                .header(\"Vary\", \"Origin\");",
+            "        }",
+            "        HttpResponse res = next.handle(req).header(\"Vary\", \"Origin\");",
+            "        if (allowed) {",
+            "            res.header(\"Access-Control-Allow-Origin\", origin).header(\"Access-Control-Allow-Credentials\", \"true\");",
+            "        }",
+            "        return res;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Router api = new Router()",
+            "            .get(\"/api/data\", req -> HttpResponse.json(200, \"{\\\"value\\\":42}\"))",
+            "            .delete(\"/api/data/{id}\", req -> HttpResponse.status(204));",
+            "        CorsFilter cors = new CorsFilter(Set.of(\"https://app.example.com\", \"http://localhost:3000\"));",
+            "        return req -> cors.filter(req, api);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w8-05",
+      "level": 8,
+      "type": "bugfix",
+      "title": "検索ページの入力チェックと反射型 XSS",
+      "statement": [
+        "本の検索ページです。セキュリティ診断で次の指摘を受けました。",
+        "",
+        "1. **反射型 XSS**: `?q=<script>…` の検索語がそのまま HTML に出る。検索語は HTML エスケープする（`& < > \" '` の5文字。本のタイトルも同じくエスケープ）",
+        "2. **入力チェックがない**: 次のときは `400` と本文 `不正なパラメータ: <パラメータ名>`（テキスト）を返す。いまは 500（例外）になったり、おかしな動きをしたりする",
+        "   - `page` が整数でない、または 1〜100 の範囲外（省略時は 1）",
+        "   - `q` が 51 文字以上（省略時は空文字＝全件）",
+        "   - `sort` が `title`・`year` 以外（省略時は `title`）。許す値を決めておく **ホワイトリスト** にする",
+        "   - 複数だめなときは、`q` → `page` → `sort` の順に最初の1つを返す",
+        "",
+        "1ページは2件で、`page` が件数より後ろなら空の一覧になります（これは今のままで正しい）。"
+      ],
+      "lib": [
+        "http",
+        "router"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/search?q=Java"
+        },
+        {
+          "method": "GET",
+          "path": "/search?q=Java&page=2&sort=year"
+        },
+        {
+          "method": "GET",
+          "path": "/search?q=%3Cscript%3E"
+        },
+        {
+          "method": "GET",
+          "path": "/search?page=abc"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "public class App {",
+        "    static final List<String[]> BOOKS = List.of(",
+        "        new String[] {\"Java 入門\", \"2021\"},",
+        "        new String[] {\"Java と Web\", \"2023\"},",
+        "        new String[] {\"はじめての HTTP\", \"2019\"},",
+        "        new String[] {\"Java 実践\", \"2024\"},",
+        "        new String[] {\"Spring の中身\", \"2022\"});",
+        "",
+        "    public static Handler create() {",
+        "        return new Router().get(\"/search\", req -> {",
+        "",
+        "            String q = Objects.requireNonNullElse(req.query(\"q\"), \"\");",
+        "            int page = Integer.parseInt(Objects.requireNonNullElse(req.query(\"page\"), \"1\"));",
+        "            String sort = Objects.requireNonNullElse(req.query(\"sort\"), \"title\");",
+        "            Comparator<String[]> order = sort.equals(\"year\") ? Comparator.comparing((String[] b) -> b[1]) : Comparator.comparing((String[] b) -> b[0]);",
+        "            List<String[]> hits = BOOKS.stream().filter(b -> b[0].contains(q)).sorted(order).toList();",
+        "            StringBuilder sb = new StringBuilder(\"<h1>「\" + q + \"」の検索結果 \" + hits.size() + \" 件</h1><ul>\");",
+        "            for (String[] b : hits.subList(Math.min((page - 1) * 2, hits.size()), Math.min(page * 2, hits.size()))) {",
+        "                sb.append(\"<li>\").append(b[0]).append(\"（\").append(b[1]).append(\"）</li>\");",
+        "            }",
+        "            return HttpResponse.html(200, sb.append(\"</ul>\").toString());",
+        "        });",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "ふつうの検索",
+          "request": {
+            "method": "GET",
+            "path": "/search?q=Java"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/html; charset=utf-8"
+            },
+            "body": "<h1>「Java」の検索結果 3 件</h1><ul><li>Java と Web（2023）</li><li>Java 入門（2021）</li></ul>"
+          }
+        },
+        {
+          "name": "2ページ目・年の順",
+          "request": {
+            "method": "GET",
+            "path": "/search?q=Java&page=2&sort=year"
+          },
+          "expect": {
+            "status": 200,
+            "body": "<h1>「Java」の検索結果 3 件</h1><ul><li>Java 実践（2024）</li></ul>"
+          }
+        },
+        {
+          "name": "後ろのページは空",
+          "request": {
+            "method": "GET",
+            "path": "/search?page=5"
+          },
+          "expect": {
+            "status": 200,
+            "body": "<h1>「」の検索結果 5 件</h1><ul></ul>"
+          }
+        },
+        {
+          "name": "検索語の XSS",
+          "request": {
+            "method": "GET",
+            "path": "/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
+          },
+          "expect": {
+            "status": 200,
+            "contains": [
+              "&lt;script&gt;alert(1)&lt;/script&gt;"
+            ],
+            "notContains": [
+              "<script>"
+            ]
+          }
+        },
+        {
+          "name": "属性に使われても安全",
+          "request": {
+            "method": "GET",
+            "path": "/search?q=%22%27%3E"
+          },
+          "expect": {
+            "status": 200,
+            "contains": [
+              "&quot;&#39;&gt;"
+            ]
+          }
+        },
+        {
+          "name": "page が数でない",
+          "request": {
+            "method": "GET",
+            "path": "/search?page=abc"
+          },
+          "expect": {
+            "status": 400,
+            "body": "不正なパラメータ: page"
+          }
+        },
+        {
+          "name": "page が 0",
+          "request": {
+            "method": "GET",
+            "path": "/search?page=0"
+          },
+          "expect": {
+            "status": 400,
+            "body": "不正なパラメータ: page"
+          }
+        },
+        {
+          "name": "page が大きすぎる",
+          "request": {
+            "method": "GET",
+            "path": "/search?page=101"
+          },
+          "expect": {
+            "status": 400,
+            "body": "不正なパラメータ: page"
+          }
+        },
+        {
+          "name": "page が 100 は OK",
+          "request": {
+            "method": "GET",
+            "path": "/search?page=100"
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "name": "q が長すぎる",
+          "request": {
+            "method": "GET",
+            "path": "/search?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": {
+            "status": 400,
+            "body": "不正なパラメータ: q"
+          }
+        },
+        {
+          "name": "q が 50 文字は OK",
+          "request": {
+            "method": "GET",
+            "path": "/search?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "name": "sort のホワイトリスト",
+          "request": {
+            "method": "GET",
+            "path": "/search?sort=title;DROP"
+          },
+          "expect": {
+            "status": 400,
+            "body": "不正なパラメータ: sort"
+          }
+        },
+        {
+          "name": "チェックの順番",
+          "request": {
+            "method": "GET",
+            "path": "/search?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=x&sort=x"
+          },
+          "expect": {
+            "status": 400,
+            "body": "不正なパラメータ: q"
+          }
+        }
+      ],
+      "hints": [
+        "パラメータを読んだらすぐに確かめ、だめならその場で 400 を返します。最後に HTML を作るところで、埋め込む文字列をすべてエスケープします。",
+        "`try { Integer.parseInt(...) } catch (NumberFormatException e) { return bad(\"page\"); }`、`if (!sort.equals(\"title\") && !sort.equals(\"year\")) return bad(\"sort\");`。エスケープは `&` を最初に置き換える。",
+        "`page` が 0 や負の数だと `subList` の計算がおかしくなります。巨大な数は掛け算であふれることもあります。範囲を決めて、外は 400 にします。"
+      ],
+      "explanation": [
+        "**反射型 XSS** は、リクエストの値（検索語など）がそのままレスポンスの HTML に出ることで起きます。攻撃者は細工した URL を踏ませるだけで、相手のブラウザでスクリプトを動かせます。対策は W8-01 と同じ、出力時のエスケープです。",
+        "",
+        "**入力チェック** の考え方:",
+        "",
+        "- 型（数か）・範囲（1〜100）・長さ（50 文字まで）を、使う前に確かめる。例外のまま 500 にすると、内部の情報が漏れたり、ログが荒れたりします",
+        "- 決まった値しか取らないもの（並び順、列名など）は、**許す値の一覧（ホワイトリスト）** と比べる。「危ない文字を探して拒否する」（ブラックリスト）より確実です。特に SQL の `ORDER BY` に入れる列名は、プレースホルダーが使えないのでホワイトリストが必須です（DB コースで扱います）",
+        "- 上限を決めておくと、巨大な入力によるサービス妨害も防げます",
+        "",
+        "Spring では `@RequestParam @Min(1) @Max(100) int page` のように Bean Validation で書け、型の変換に失敗すると 400 になります。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "public class App {",
+        "    static final List<String[]> BOOKS = List.of(",
+        "        new String[] {\"Java 入門\", \"2021\"},",
+        "        new String[] {\"Java と Web\", \"2023\"},",
+        "        new String[] {\"はじめての HTTP\", \"2019\"},",
+        "        new String[] {\"Java 実践\", \"2024\"},",
+        "        new String[] {\"Spring の中身\", \"2022\"});",
+        "",
+        "    public static Handler create() {",
+        "        return new Router().get(\"/search\", req -> {",
+        "",
+        "            String q = Objects.requireNonNullElse(req.query(\"q\"), \"\");",
+        "            if (q.length() > 50) return bad(\"q\");",
+        "            int page;",
+        "            try {",
+        "                page = Integer.parseInt(Objects.requireNonNullElse(req.query(\"page\"), \"1\"));",
+        "            } catch (NumberFormatException e) {",
+        "                return bad(\"page\");",
+        "            }",
+        "            if (page < 1 || page > 100) return bad(\"page\");",
+        "            String sort = Objects.requireNonNullElse(req.query(\"sort\"), \"title\");",
+        "            if (!sort.equals(\"title\") && !sort.equals(\"year\")) return bad(\"sort\");",
+        "            Comparator<String[]> order = sort.equals(\"year\") ? Comparator.comparing((String[] b) -> b[1]) : Comparator.comparing((String[] b) -> b[0]);",
+        "            List<String[]> hits = BOOKS.stream().filter(b -> b[0].contains(q)).sorted(order).toList();",
+        "            StringBuilder sb = new StringBuilder(\"<h1>「\" + escape(q) + \"」の検索結果 \" + hits.size() + \" 件</h1><ul>\");",
+        "            for (String[] b : hits.subList(Math.min((page - 1) * 2, hits.size()), Math.min(page * 2, hits.size()))) {",
+        "                sb.append(\"<li>\").append(escape(b[0])).append(\"（\").append(b[1]).append(\"）</li>\");",
+        "            }",
+        "            return HttpResponse.html(200, sb.append(\"</ul>\").toString());",
+        "        });",
+        "    }",
+        "",
+        "    static HttpResponse bad(String param) {",
+        "        return HttpResponse.text(400, \"不正なパラメータ: \" + param);",
+        "    }",
+        "",
+        "    static String escape(String s) {",
+        "        return s.replace(\"&\", \"&amp;\").replace(\"<\", \"&lt;\").replace(\">\", \"&gt;\").replace(\"\\\"\", \"&quot;\").replace(\"'\", \"&#39;\");",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "エスケープだけ直した",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "public class App {",
+            "    static final List<String[]> BOOKS = List.of(",
+            "        new String[] {\"Java 入門\", \"2021\"},",
+            "        new String[] {\"Java と Web\", \"2023\"},",
+            "        new String[] {\"はじめての HTTP\", \"2019\"},",
+            "        new String[] {\"Java 実践\", \"2024\"},",
+            "        new String[] {\"Spring の中身\", \"2022\"});",
+            "",
+            "    public static Handler create() {",
+            "        return new Router().get(\"/search\", req -> {",
+            "",
+            "            String q = Objects.requireNonNullElse(req.query(\"q\"), \"\");",
+            "            int page = Integer.parseInt(Objects.requireNonNullElse(req.query(\"page\"), \"1\"));",
+            "            String sort = Objects.requireNonNullElse(req.query(\"sort\"), \"title\");",
+            "            Comparator<String[]> order = sort.equals(\"year\") ? Comparator.comparing((String[] b) -> b[1]) : Comparator.comparing((String[] b) -> b[0]);",
+            "            List<String[]> hits = BOOKS.stream().filter(b -> b[0].contains(q)).sorted(order).toList();",
+            "            StringBuilder sb = new StringBuilder(\"<h1>「\" + q.replace(\"<\", \"&lt;\").replace(\">\", \"&gt;\").replace(\"\\\"\", \"&quot;\").replace(\"'\", \"&#39;\").replace(\"&\", \"&amp;\") + \"」の検索結果 \" + hits.size() + \" 件</h1><ul>\");",
+            "            for (String[] b : hits.subList(Math.min((page - 1) * 2, hits.size()), Math.min(page * 2, hits.size()))) {",
+            "                sb.append(\"<li>\").append(b[0]).append(\"（\").append(b[1]).append(\"）</li>\");",
+            "            }",
+            "            return HttpResponse.html(200, sb.append(\"</ul>\").toString());",
+            "        });",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "page の範囲を確かめていない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "public class App {",
+            "    static final List<String[]> BOOKS = List.of(",
+            "        new String[] {\"Java 入門\", \"2021\"},",
+            "        new String[] {\"Java と Web\", \"2023\"},",
+            "        new String[] {\"はじめての HTTP\", \"2019\"},",
+            "        new String[] {\"Java 実践\", \"2024\"},",
+            "        new String[] {\"Spring の中身\", \"2022\"});",
+            "",
+            "    public static Handler create() {",
+            "        return new Router().get(\"/search\", req -> {",
+            "",
+            "            String q = Objects.requireNonNullElse(req.query(\"q\"), \"\");",
+            "            if (q.length() > 50) return bad(\"q\");",
+            "            int page;",
+            "            try {",
+            "                page = Integer.parseInt(Objects.requireNonNullElse(req.query(\"page\"), \"1\"));",
+            "            } catch (NumberFormatException e) {",
+            "                return bad(\"page\");",
+            "            }",
+            "            String sort = Objects.requireNonNullElse(req.query(\"sort\"), \"title\");",
+            "            if (!sort.equals(\"title\") && !sort.equals(\"year\")) return bad(\"sort\");",
+            "            Comparator<String[]> order = sort.equals(\"year\") ? Comparator.comparing((String[] b) -> b[1]) : Comparator.comparing((String[] b) -> b[0]);",
+            "            List<String[]> hits = BOOKS.stream().filter(b -> b[0].contains(q)).sorted(order).toList();",
+            "            StringBuilder sb = new StringBuilder(\"<h1>「\" + escape(q) + \"」の検索結果 \" + hits.size() + \" 件</h1><ul>\");",
+            "            for (String[] b : hits.subList(Math.min((page - 1) * 2, hits.size()), Math.min(page * 2, hits.size()))) {",
+            "                sb.append(\"<li>\").append(escape(b[0])).append(\"（\").append(b[1]).append(\"）</li>\");",
+            "            }",
+            "            return HttpResponse.html(200, sb.append(\"</ul>\").toString());",
+            "        });",
+            "    }",
+            "",
+            "    static HttpResponse bad(String param) {",
+            "        return HttpResponse.text(400, \"不正なパラメータ: \" + param);",
+            "    }",
+            "",
+            "    static String escape(String s) {",
+            "        return s.replace(\"&\", \"&amp;\").replace(\"<\", \"&lt;\").replace(\">\", \"&gt;\").replace(\"\\\"\", \"&quot;\").replace(\"'\", \"&#39;\");",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

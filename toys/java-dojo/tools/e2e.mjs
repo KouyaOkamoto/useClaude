@@ -14,6 +14,8 @@ const SHOTS = process.env.SHOTS; // スクリーンショットの保存先（�
 const LEVEL_FILES = ['lv1.json', 'lv2.json', 'lv3.json', 'lv4.json', 'lv5.json', 'lv6.json', 'lv7.json', 'lv8.json'];
 const problems = Object.fromEntries(LEVEL_FILES
   .flatMap((f) => JSON.parse(readFileSync(join(root, 'data/normal', f), 'utf8')).problems).map((p) => [p.id, p]));
+const webProblems = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8]
+  .flatMap((n) => JSON.parse(readFileSync(join(root, `data/web/w${n}.json`), 'utf8')).problems).map((p) => [p.id, p]));
 
 let failed = 0;
 const t0 = Date.now();
@@ -55,7 +57,8 @@ await open('');
 await page.evaluate(() => localStorage.clear());
 await open('#/');
 check(await page.locator('.card').count() === 4, 'コース選択に 4 コース');
-check(await page.locator('.card.disabled').count() === 3, 'Web / DB / Web+DB は準備中');
+check(await page.locator('.card.disabled').count() === 2, 'DB / Web+DB は準備中（Web は開いている）');
+check(await page.locator('a.card[href="#/web"]').count() === 1, 'Web コースに入れる');
 await shot('1-home');
 
 // 2. コース画面
@@ -238,6 +241,101 @@ await p2.waitForSelector('.problems');
 await p2.click('.switch');
 check(errs2.length === 0 && await p2.isChecked('#ai-free'), 'localStorage が例外を投げても画面は動く');
 await ctx2.close();
+
+// 16. Web コース
+await open('#/');
+check((await page.textContent('a.card[href="#/web"]')).includes(`0 / ${Object.keys(webProblems).length} 問クリア`), 'コース選択: Web コースの進捗');
+await page.click('a.card[href="#/web"]');
+await page.waitForSelector('.problems');
+check(await page.locator('.problems li').count() === Object.keys(webProblems).length, `Web: W1〜W8 で ${Object.keys(webProblems).length} 問`);
+const heads = await page.locator('.level-head h2').allTextContents();
+check(heads.length === 8 && heads[0].startsWith('W1 ') && heads[7].startsWith('W8 '), 'Web: 単元は W1〜W8: ' + heads.join(' / '));
+
+// 16a. 表のある問題文と、学習用ライブラリの表示
+await open('#/web/w1-03');
+check(await page.locator('.md-table').count() === 2, 'Web: 問題文の表を描く');
+await open('#/web/w4-01');
+check(await page.locator('.lib-viewer').count() === 1 && (await page.textContent('.lib-viewer')).includes('HttpRequest.java')
+  && !(await page.textContent('.lib-viewer')).includes('__Web'), 'Web: 学習用ライブラリを表示（判定用の隠しファイルは出さない）');
+
+// 16b. 判定（リクエストのテスト）: 初期コードは不合格 → 模範解答でクリア
+await page.waitForFunction(() => document.querySelector('.engine')?.dataset.state === 'ready', null, { timeout: 180000 });
+await judge();
+check(!(await summary()).includes('クリア') && (await page.textContent('table.tests')).includes('HTTP 501'), 'Web: 初期コードは不合格（実際のレスポンスを表示）');
+await pasteCode(text(webProblems['w4-01'].solution));
+await judge();
+check((await summary()).includes('クリア'), 'Web: 模範解答でクリア（ステータス・ヘッダー・JSON の構造で判定）');
+await shot('16-web-clear');
+
+// 16c. HTTP クライアントパネル: 自由にリクエストを送る。送るたびに状態が積み重なる
+await page.click('.tab:has-text("HTTP")');
+const send = async () => {
+  await page.click('.http-line .primary');
+  await page.waitForFunction(() => !document.querySelector('.http-line .primary').disabled && !document.querySelector('.http-response').textContent.startsWith('送信中'), null, { timeout: 60000 });
+  return page.textContent('.http-response');
+};
+await page.selectOption('.http-method', 'POST');
+await page.fill('.http-path', '/todos');
+await page.fill('.http-body', '{"title":"パネルから"}');
+let res = await send();
+check(res.startsWith('HTTP/1.1 201 Created') && res.includes('Location: /todos/1') && res.includes('"title":"パネルから"'), 'HTTP パネル: 自分のコードに POST → 201: ' + res.split('\n')[0]);
+res = await send();
+check(res.includes('Location: /todos/2'), 'HTTP パネル: 2回目は前のリクエストを流し直すので id 2');
+await page.selectOption('.http-method', 'GET');
+await page.fill('.http-body', '');
+res = await send();
+check(res.startsWith('HTTP/1.1 200 OK') && res.includes('"id":2'), 'HTTP パネル: GET で一覧（メモリ上の状態が見える）');
+check(await page.locator('.http-history li').count() === 3, 'HTTP パネル: 送った履歴');
+await page.click('.http-history-box button');
+await page.fill('.http-path', '/todos/1');
+res = await send();
+check(res.startsWith('HTTP/1.1 404'), 'HTTP パネル: 状態をリセットすると新しいアプリ（404）');
+await page.fill('.http-headers', 'X-Test: 1');
+await page.fill('.http-path', '/todos/1');
+await page.selectOption('.http-method', 'PATCH');
+res = await send();
+check(res.startsWith('HTTP/1.1 405') && res.includes('Allow: DELETE, GET, PUT'), 'HTTP パネル: 405 と Allow');
+await shot('16-http-panel');
+// AI断ちでは貼り付けできない
+await page.click('.switch');
+const blocked = await page.evaluate(() => {
+  const dt = new DataTransfer();
+  dt.setData('text/plain', 'x');
+  const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+  document.querySelector('.http-body').dispatchEvent(ev);
+  return ev.defaultPrevented;
+});
+check(blocked, 'HTTP パネル: AI断ちでは貼り付けできない');
+await page.click('.switch');
+
+// 16d. HTTP予測
+await open('#/web/w4-04');
+const hp = webProblems['w4-04'];
+check(await page.locator('.hq').count() === hp.questions.length && !(await page.isVisible('text=main を実行')), `HTTP予測: ${hp.questions.length} 問のカード、実行ボタンなし`);
+const fillHttp = async (wrongFirst) => {
+  for (const [i, q] of hp.questions.entries()) {
+    const card = page.locator('.hq').nth(i);
+    await card.locator('.hq-status').fill(String(wrongFirst && i === 0 ? 200 : q.answer.status));
+    for (const [k, v] of Object.entries(q.answer.headers ?? {})) await card.locator(`input[aria-label="問${i + 1} の ${k}"]`).fill(v ?? '');
+    // JSON は空白やキーの順番を変えて入れる（構造で比べる）
+    if ('json' in q.answer) await card.locator('.hq-body').fill(JSON.stringify(q.answer.json, null, 4));
+    else if ('body' in q.answer) await card.locator('.hq-body').fill(text(q.answer.body));
+  }
+  await page.click('.toolbar .primary');
+};
+await fillHttp(true);
+check(!(await summary()).includes('クリア') && await page.locator('.hq.fail').count() === 1 && (await page.textContent('.hq.fail .hq-parts')).includes('✗ ステータス'), 'HTTP予測: まちがえた問と欄に印');
+await fillHttp(false);
+check((await summary()).includes('クリア') && await page.locator('.hq.pass').count() === hp.questions.length, 'HTTP予測: 全問正解でクリア、正解と解説: ' + await page.locator('.cq-reveal:not([hidden])').count());
+await shot('16-http-predict');
+
+// 16e. 出力予測・コンパイル可否も Web コースで動く（ライブラリつき）
+await open('#/web/w3-05');
+await page.fill('textarea.answer', text(webProblems['w3-05'].answer));
+await page.click('.toolbar .primary');
+check((await summary()).includes('クリア'), 'Web: 出力予測（ライブラリの Json を使う）');
+await open('#/web');
+check((await page.textContent('a[href="#/web/w4-01"]')).includes('クリア'), 'Web: コース画面にクリアの印');
 
 check(errors.length === 0, 'ページのエラーなし ' + errors.join(' / '));
 await browser.close();

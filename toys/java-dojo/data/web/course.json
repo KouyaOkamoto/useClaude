@@ -1,0 +1,16 @@
+{
+  "id": "web",
+  "title": "Web（Spring Boot がやっていることを素手で作る）",
+  "levelPrefix": "W",
+  "lib": "lib/index.json",
+  "levels": [
+    { "level": 1, "title": "HTTP を素手で", "summary": "リクエストの文字列を読む、レスポンスの文字列を作る、ステータスコードの意味", "file": "w1.json" },
+    { "level": 2, "title": "ルーティング", "summary": "メソッド＋パスで振り分け、パスパラメータ、404 と 405", "file": "w2.json" },
+    { "level": 3, "title": "JSON", "summary": "JSON を書く（エスケープ）・読む、オブジェクトと JSON の変換", "file": "w3.json" },
+    { "level": 4, "title": "REST API 設計", "summary": "メモリ上のリソースの CRUD、201/204/400/404/409、入力チェック、エラーの形をそろえる", "file": "w4.json" },
+    { "level": 5, "title": "レイヤードと DI", "summary": "Controller / Service / Repository、コンストラクタ注入、手で組み立てる", "file": "w5.json" },
+    { "level": 6, "title": "Spring を自作", "summary": "アノテーションとリフレクションでルーティング・引数の受け渡し・DI コンテナ・例外ハンドラ", "file": "w6.json" },
+    { "level": 7, "title": "フィルタと認証", "summary": "ミドルウェアの連鎖、Cookie とセッション、Basic 認証、401 と 403", "file": "w7.json" },
+    { "level": 8, "title": "Web セキュリティ", "summary": "XSS、パストラバーサル、CSRF トークン、CORS、入力チェック", "file": "w8.json" }
+  ]
+}

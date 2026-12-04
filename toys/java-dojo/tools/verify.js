@@ -7,9 +7,12 @@
 //   リファクタ     … 模範解答は通る。初期コードはテストは通るが決まりを破っている。wrong は通らない
 //   出力予測       … コードを実行した出力が answer と一致する
 //   コンパイル可否 … 各コードのコンパイル結果が compiles と一致し、通らないものはエラー文に errorIncludes を含む
+//   HTTP予測       … 各問の答えを期待値にしたリクエストのテストを、コードがすべて通る。答えを少し変えると不正解になる
+//   Web コース     … app（Handler を返す式）があれば、模範解答に HTTP クライアントパネルからリクエストを送れる
 // wrong の expect が "timeout" なら、不合格の理由が時間切れであることも確かめる（計算量の悪い解）
 import {
   TYPES, text, checkRules, verdict, checkPrediction, forbidden, compileMatches,
+  checkHttpAnswers, httpAnswerOf, usesHttp,
 } from '../js/judge-core.js';
 
 const COMMON = ['id', 'level', 'type', 'title', 'statement', 'hints', 'explanation'];
@@ -45,6 +48,26 @@ export async function verifyProblem(p, judge) {
       if (r.status !== 'ok') errors.push('実行に失敗: ' + describeResult(r));
       else if (!checkPrediction(p, r.stdout).pass) errors.push(`answer が実際の出力と違う。実際の出力:\n${r.stdout}`);
       else if (checkPrediction(p, text(p.answer) + '\nおまけ').pass) errors.push('余分な行があっても正解になってしまう');
+    }
+    return { errors, notes };
+  }
+
+  if (p.type === 'httpPredict') {
+    if (p.starter == null || p.app == null) errors.push('starter か app がない');
+    if (!p.questions?.length) errors.push('questions がない');
+    if (errors.length) return { errors, notes };
+    const r = await judge(p, text(p.starter), 'judge');
+    if (!verdict(p, r, [])) errors.push('答えが実際のレスポンスと違う: ' + describeResult(r));
+    const right = p.questions.map(httpAnswerOf);
+    if (!checkHttpAnswers(p, right).pass) errors.push('模範の答えを入れても正解にならない');
+    for (const [i] of p.questions.entries()) {
+      const bad = right.map((a) => ({ ...a, headers: { ...a.headers } }));
+      bad[i].status = String(Number(bad[i].status) + 1);
+      if (checkHttpAnswers(p, bad).pass) errors.push(`問${i + 1}: ステータスを変えても正解になってしまう`);
+      const body = { ...right[i], body: right[i].body + 'x' };
+      if (('json' in p.questions[i].answer || 'body' in p.questions[i].answer) && checkHttpAnswers(p, right.map((a, k) => (k === i ? body : a))).pass) {
+        errors.push(`問${i + 1}: 本文を変えても正解になってしまう`);
+      }
     }
     return { errors, notes };
   }
@@ -99,5 +122,10 @@ export async function verifyProblem(p, judge) {
     else if (w.expect === 'compile-error' && !(r.phase === 'compile' && !r.ok)) errors.push(`${label} がコンパイルエラーになっていない`);
     else notes.push(`${label} は不合格 OK${timedOut(r) ? '（時間切れ）' : ''}`);
   }
+  if (p.app != null) {
+    const r = await judge(p, text(p.solution), 'panel');
+    if (r.status !== 'ok' || !/^HTTP\/1\.1 \d{3}/.test(r.stdout ?? '')) errors.push('模範解答に HTTP クライアントパネルから送れない: ' + describeResult(r) + ' ' + (r.stdout ?? ''));
+  }
+  if (usesHttp(p) && !p.libFiles?.length) errors.push('学習用ライブラリが付いていない');
   return { errors, notes };
 }

@@ -1,0 +1,2102 @@
+{
+  "level": 7,
+  "title": "フィルタと認証",
+  "summary": "ミドルウェアの連鎖、Cookie とセッション、Basic 認証、401 と 403",
+  "problems": [
+    {
+      "id": "w7-01",
+      "level": 7,
+      "type": "implement",
+      "title": "フィルターの連鎖",
+      "statement": [
+        "「すべてのリクエストでログを取る」「時間を測る」「メンテナンス中は止める」——こうした共通の処理は、ハンドラーごとに書かずに **フィルター**（Servlet の Filter、Spring の `HandlerInterceptor`・`OncePerRequestFilter`）にします。学習用ライブラリの `Filter` は次の形です。",
+        "",
+        "```java",
+        "HttpResponse filter(HttpRequest request, Handler next) throws Exception;",
+        "// next.handle(request) で次のフィルター（最後はハンドラー）へ進む。呼ばなければそこで打ち切り",
+        "```",
+        "",
+        "1. `Chain.of(filters, handler)`: フィルターを **リストの順** につないだ Handler を返す。`filters` が空ならハンドラーそのもの",
+        "2. `LoggingFilter`: 先へ進む前に `\"→ GET /hello\"`、レスポンスが返ってきた後に `\"← 200 GET /hello\"` を `log` に足す",
+        "3. `TimingFilter`: 先へ進む前と後で `clock.getAsLong()`（ミリ秒）を読み、差を `X-Response-Time: 5ms` のようにヘッダーに付ける（時計は外から渡すので、テストでは決まった値になります）",
+        "",
+        "`App` では `Logging → Timing → Maintenance → ルーター` の順につないでいます。`GET /log` で、それまでのログを見られます。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json",
+        "filter"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/hello"
+        },
+        {
+          "method": "GET",
+          "path": "/log"
+        },
+        {
+          "method": "GET",
+          "path": "/hello",
+          "headers": {
+            "X-Maintenance": "on"
+          }
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "/** フィルターを順につなぐ */",
+        "class Chain {",
+        "    static Handler of(List<Filter> filters, Handler handler) {",
+        "        // ここに書く",
+        "        return handler;",
+        "    }",
+        "}",
+        "",
+        "/** 前に \"→ メソッド パス\"、後に \"← ステータス メソッド パス\" を記録する */",
+        "class LoggingFilter implements Filter {",
+        "    private final List<String> log;",
+        "",
+        "    LoggingFilter(List<String> log) {",
+        "        this.log = log;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        // ここに書く",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "/** かかった時間を X-Response-Time ヘッダーにする（時計は外から受け取る） */",
+        "class TimingFilter implements Filter {",
+        "    private final LongSupplier clock;",
+        "",
+        "    TimingFilter(LongSupplier clock) {",
+        "        this.clock = clock;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        // ここに書く",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "/** X-Maintenance: on のときは、先へ進まずに 503 を返す */",
+        "class MaintenanceFilter implements Filter {",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        if (\"on\".equals(req.header(\"X-Maintenance\"))) return HttpResponse.text(503, \"メンテナンス中\");",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        List<String> log = new ArrayList<>();",
+        "        long[] now = {1000};",
+        "        LongSupplier fakeClock = () -> now[0] += 5; // 読むたびに 5ms 進む時計",
+        "        Router router = new Router()",
+        "            .get(\"/hello\", req -> HttpResponse.ok(\"hello\"))",
+        "            .get(\"/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+        "        return Chain.of(List.of(new LoggingFilter(log), new TimingFilter(fakeClock), new MaintenanceFilter()), router);",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "ハンドラーまで届く",
+          "request": {
+            "method": "GET",
+            "path": "/hello"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "X-Response-Time": "5ms"
+            },
+            "body": "hello"
+          }
+        },
+        {
+          "name": "ログ（自分自身の → も入る）",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/hello"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/log"
+          },
+          "expect": {
+            "status": 200,
+            "body": "→ GET /hello\n← 200 GET /hello\n→ GET /log"
+          }
+        },
+        {
+          "name": "途中で打ち切る",
+          "request": {
+            "method": "GET",
+            "path": "/hello",
+            "headers": {
+              "X-Maintenance": "on"
+            }
+          },
+          "expect": {
+            "status": 503,
+            "headers": {
+              "X-Response-Time": "5ms"
+            },
+            "body": "メンテナンス中"
+          }
+        },
+        {
+          "name": "打ち切りもログに残る",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/hello",
+              "headers": {
+                "X-Maintenance": "on"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/log"
+          },
+          "expect": {
+            "status": 200,
+            "body": "→ GET /hello\n← 503 GET /hello\n→ GET /log"
+          }
+        },
+        {
+          "name": "404 も通る",
+          "request": {
+            "method": "GET",
+            "path": "/nothing"
+          },
+          "expect": {
+            "status": 404,
+            "headers": {
+              "X-Response-Time": "5ms"
+            }
+          }
+        },
+        {
+          "name": "順番（行き）と逆順（帰り）",
+          "body": "List<String> seen = new ArrayList<>(); Handler h = Chain.of(List.<Filter>of((req, next) -> { seen.add(\"A前\"); HttpResponse r = next.handle(req); seen.add(\"A後\"); return r; }, (req, next) -> { seen.add(\"B前\"); HttpResponse r = next.handle(req); seen.add(\"B後\"); return r; }), req -> { seen.add(\"本体\"); return HttpResponse.ok(\"x\"); }); h.handle(HttpRequest.of(\"GET\", \"/\")); return seen;",
+          "expected": "[\"A前\", \"B前\", \"本体\", \"B後\", \"A後\"]"
+        },
+        {
+          "name": "空のリスト",
+          "body": "return Chain.of(List.of(), req -> HttpResponse.ok(\"only\")).handle(HttpRequest.of(\"GET\", \"/\")).body();",
+          "expected": "\"only\""
+        }
+      ],
+      "hints": [
+        "`Chain.of` は、リストの **後ろから** 「次の Handler」を包んでいくと書けます。最後のフィルターの next はハンドラー、その1つ前の next は「最後のフィルター＋ハンドラー」、…。",
+        "`Handler inner = next; next = req -> f.filter(req, inner);` をリストの後ろから前へくり返す。ラムダの中で使う変数は実質 final にするため、ループの中で新しい変数に入れます。",
+        "フィルターの中では `HttpResponse res = next.handle(req);` の前が「行き」、後が「帰り」です。時間の計測は前と後の2回 `clock.getAsLong()` を読みます。"
+      ],
+      "explanation": [
+        "フィルターの連鎖は「玉ねぎ」のような形です。リクエストは外側のフィルターから内側へ、レスポンスは内側から外側へ通ります。だから **行きはリストの順、帰りは逆順** になります。",
+        "",
+        "- 先へ進まずに `return` すれば打ち切り（認証の失敗、メンテナンス中、レート制限など）。外側のフィルター（ログや計測）には、打ち切った結果も届きます。",
+        "- Servlet の `FilterChain.doFilter(req, res)`、Spring の `OncePerRequestFilter`、Spring Security のフィルターチェーンもこの形です。Spring Security は十数個のフィルターを決まった順番で並べていて、順番が意味を持ちます（次の問題以降で扱います）。",
+        "",
+        "時計を外から渡しているのは W5-02 と同じ考え方です。`System.currentTimeMillis()` を直接読むと、テストで値を決められません。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "/** フィルターを順につなぐ */",
+        "class Chain {",
+        "    static Handler of(List<Filter> filters, Handler handler) {",
+        "        Handler next = handler;",
+        "        for (int i = filters.size() - 1; i >= 0; i--) {",
+        "            Filter f = filters.get(i);",
+        "            Handler inner = next;",
+        "            next = req -> f.filter(req, inner);",
+        "        }",
+        "        return next;",
+        "    }",
+        "}",
+        "",
+        "/** 前に \"→ メソッド パス\"、後に \"← ステータス メソッド パス\" を記録する */",
+        "class LoggingFilter implements Filter {",
+        "    private final List<String> log;",
+        "",
+        "    LoggingFilter(List<String> log) {",
+        "        this.log = log;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        log.add(\"→ \" + req.method() + \" \" + req.path());",
+        "        HttpResponse res = next.handle(req);",
+        "        log.add(\"← \" + res.status() + \" \" + req.method() + \" \" + req.path());",
+        "        return res;",
+        "    }",
+        "}",
+        "",
+        "/** かかった時間を X-Response-Time ヘッダーにする（時計は外から受け取る） */",
+        "class TimingFilter implements Filter {",
+        "    private final LongSupplier clock;",
+        "",
+        "    TimingFilter(LongSupplier clock) {",
+        "        this.clock = clock;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        long start = clock.getAsLong();",
+        "        HttpResponse res = next.handle(req);",
+        "        return res.header(\"X-Response-Time\", (clock.getAsLong() - start) + \"ms\");",
+        "    }",
+        "}",
+        "",
+        "/** X-Maintenance: on のときは、先へ進まずに 503 を返す */",
+        "class MaintenanceFilter implements Filter {",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        if (\"on\".equals(req.header(\"X-Maintenance\"))) return HttpResponse.text(503, \"メンテナンス中\");",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        List<String> log = new ArrayList<>();",
+        "        long[] now = {1000};",
+        "        LongSupplier fakeClock = () -> now[0] += 5; // 読むたびに 5ms 進む時計",
+        "        Router router = new Router()",
+        "            .get(\"/hello\", req -> HttpResponse.ok(\"hello\"))",
+        "            .get(\"/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+        "        return Chain.of(List.of(new LoggingFilter(log), new TimingFilter(fakeClock), new MaintenanceFilter()), router);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "逆順につないでいる",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "/** フィルターを順につなぐ */",
+            "class Chain {",
+            "    static Handler of(List<Filter> filters, Handler handler) {",
+            "        Handler next = handler;",
+            "        for (int i = 0; i < filters.size(); i++) {",
+            "            Filter f = filters.get(i);",
+            "            Handler inner = next;",
+            "            next = req -> f.filter(req, inner);",
+            "        }",
+            "        return next;",
+            "    }",
+            "}",
+            "",
+            "/** 前に \"→ メソッド パス\"、後に \"← ステータス メソッド パス\" を記録する */",
+            "class LoggingFilter implements Filter {",
+            "    private final List<String> log;",
+            "",
+            "    LoggingFilter(List<String> log) {",
+            "        this.log = log;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        log.add(\"→ \" + req.method() + \" \" + req.path());",
+            "        HttpResponse res = next.handle(req);",
+            "        log.add(\"← \" + res.status() + \" \" + req.method() + \" \" + req.path());",
+            "        return res;",
+            "    }",
+            "}",
+            "",
+            "/** かかった時間を X-Response-Time ヘッダーにする（時計は外から受け取る） */",
+            "class TimingFilter implements Filter {",
+            "    private final LongSupplier clock;",
+            "",
+            "    TimingFilter(LongSupplier clock) {",
+            "        this.clock = clock;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        long start = clock.getAsLong();",
+            "        HttpResponse res = next.handle(req);",
+            "        return res.header(\"X-Response-Time\", (clock.getAsLong() - start) + \"ms\");",
+            "    }",
+            "}",
+            "",
+            "/** X-Maintenance: on のときは、先へ進まずに 503 を返す */",
+            "class MaintenanceFilter implements Filter {",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        if (\"on\".equals(req.header(\"X-Maintenance\"))) return HttpResponse.text(503, \"メンテナンス中\");",
+            "        return next.handle(req);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        List<String> log = new ArrayList<>();",
+            "        long[] now = {1000};",
+            "        LongSupplier fakeClock = () -> now[0] += 5; // 読むたびに 5ms 進む時計",
+            "        Router router = new Router()",
+            "            .get(\"/hello\", req -> HttpResponse.ok(\"hello\"))",
+            "            .get(\"/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+            "        return Chain.of(List.of(new LoggingFilter(log), new TimingFilter(fakeClock), new MaintenanceFilter()), router);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "ログを前にまとめて書いている",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "/** フィルターを順につなぐ */",
+            "class Chain {",
+            "    static Handler of(List<Filter> filters, Handler handler) {",
+            "        Handler next = handler;",
+            "        for (int i = filters.size() - 1; i >= 0; i--) {",
+            "            Filter f = filters.get(i);",
+            "            Handler inner = next;",
+            "            next = req -> f.filter(req, inner);",
+            "        }",
+            "        return next;",
+            "    }",
+            "}",
+            "",
+            "/** 前に \"→ メソッド パス\"、後に \"← ステータス メソッド パス\" を記録する */",
+            "class LoggingFilter implements Filter {",
+            "    private final List<String> log;",
+            "",
+            "    LoggingFilter(List<String> log) {",
+            "        this.log = log;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        HttpResponse res = next.handle(req);",
+            "        log.add(\"→ \" + req.method() + \" \" + req.path());",
+            "        log.add(\"← \" + res.status() + \" \" + req.method() + \" \" + req.path());",
+            "        return res;",
+            "    }",
+            "}",
+            "",
+            "/** かかった時間を X-Response-Time ヘッダーにする（時計は外から受け取る） */",
+            "class TimingFilter implements Filter {",
+            "    private final LongSupplier clock;",
+            "",
+            "    TimingFilter(LongSupplier clock) {",
+            "        this.clock = clock;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        long start = clock.getAsLong();",
+            "        HttpResponse res = next.handle(req);",
+            "        return res.header(\"X-Response-Time\", (clock.getAsLong() - start) + \"ms\");",
+            "    }",
+            "}",
+            "",
+            "/** X-Maintenance: on のときは、先へ進まずに 503 を返す */",
+            "class MaintenanceFilter implements Filter {",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        if (\"on\".equals(req.header(\"X-Maintenance\"))) return HttpResponse.text(503, \"メンテナンス中\");",
+            "        return next.handle(req);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        List<String> log = new ArrayList<>();",
+            "        long[] now = {1000};",
+            "        LongSupplier fakeClock = () -> now[0] += 5; // 読むたびに 5ms 進む時計",
+            "        Router router = new Router()",
+            "            .get(\"/hello\", req -> HttpResponse.ok(\"hello\"))",
+            "            .get(\"/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+            "        return Chain.of(List.of(new LoggingFilter(log), new TimingFilter(fakeClock), new MaintenanceFilter()), router);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w7-02",
+      "level": 7,
+      "type": "implement",
+      "title": "Cookie とセッションでログイン",
+      "statement": [
+        "HTTP は1回ごとに独立していて、前のリクエストのことを覚えていません。「ログインしたまま」を実現するのが **Cookie とセッション** です。",
+        "",
+        "1. ログインに成功したら、サーバーはランダムな **セッション ID** を作って「ID → ユーザー」を覚え、`Set-Cookie` でブラウザに ID を渡す",
+        "2. ブラウザは以後のリクエストに `Cookie: SESSION=…` を自動で付ける",
+        "3. サーバーは Cookie の ID から、誰のリクエストかを知る",
+        "",
+        "次の3つを作ってください（セッションはメモリ上の Map に。ID は用意してある `newSessionId.get()` で作る）。",
+        "",
+        "| リクエスト | 返すもの |",
+        "|---|---|",
+        "| `POST /login` `{\"user\":\"ann\",\"password\":\"secret\"}` | 正しければ `200` `{\"user\":\"ann\"}` と `Set-Cookie: SESSION=<ID>; Path=/; HttpOnly; SameSite=Lax`。間違っていれば `401` `{\"error\":\"invalid_credentials\"}`（Cookie は付けない） |",
+        "| `GET /me` | Cookie の `SESSION` が有効なら `200` `{\"user\":\"ann\"}`、なければ・知らない ID なら `401` `{\"error\":\"not_logged_in\"}` |",
+        "| `POST /logout` | そのセッションを消して `204` と `Set-Cookie: SESSION=; Path=/; Max-Age=0`（ブラウザの Cookie を消す指示）。ログインしていなくても同じ |",
+        "",
+        "Cookie は `req.cookie(\"SESSION\")` で読めます（`Cookie: theme=dark; SESSION=sid-1` のように複数並んでいても取れます）。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json",
+        "filter"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/login",
+          "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/me",
+          "headers": {
+            "Cookie": "SESSION=sid-1"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/logout",
+          "headers": {
+            "Cookie": "SESSION=sid-1"
+          }
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "public class App {",
+        "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"secret\", \"bob\", \"hunter2\");",
+        "",
+        "    public static Handler create() {",
+        "        int[] counter = {0};",
+        "        Supplier<String> newSessionId = () -> \"sid-\" + (++counter[0]); // 本物は SecureRandom で推測できない値にする",
+        "",
+        "        Router r = new Router();",
+        "        r.post(\"/login\", req -> HttpResponse.status(501));",
+        "        r.get(\"/me\", req -> HttpResponse.status(501));",
+        "        r.post(\"/logout\", req -> HttpResponse.status(501));",
+        "        return r;",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "ログイン成功",
+          "request": {
+            "method": "POST",
+            "path": "/login",
+            "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Set-Cookie": "SESSION=sid-1; Path=/; HttpOnly; SameSite=Lax"
+            },
+            "json": {
+              "user": "ann"
+            }
+          }
+        },
+        {
+          "name": "パスワード違い",
+          "request": {
+            "method": "POST",
+            "path": "/login",
+            "body": "{\"user\":\"ann\",\"password\":\"SECRET\"}"
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "Set-Cookie": null
+            },
+            "json": {
+              "error": "invalid_credentials"
+            }
+          }
+        },
+        {
+          "name": "いないユーザー",
+          "request": {
+            "method": "POST",
+            "path": "/login",
+            "body": "{\"user\":\"eve\",\"password\":\"secret\"}"
+          },
+          "expect": {
+            "status": 401,
+            "json": {
+              "error": "invalid_credentials"
+            }
+          }
+        },
+        {
+          "name": "Cookie なし",
+          "request": {
+            "method": "GET",
+            "path": "/me"
+          },
+          "expect": {
+            "status": 401,
+            "json": {
+              "error": "not_logged_in"
+            }
+          }
+        },
+        {
+          "name": "ログイン後",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Cookie": "SESSION=sid-1"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "user": "ann"
+            }
+          }
+        },
+        {
+          "name": "ほかの Cookie と一緒",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Cookie": "theme=dark; SESSION=sid-1"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "user": "ann"
+            }
+          }
+        },
+        {
+          "name": "知らない ID",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Cookie": "SESSION=sid-9"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "json": {
+              "error": "not_logged_in"
+            }
+          }
+        },
+        {
+          "name": "2人目は別のセッション",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"bob\",\"password\":\"hunter2\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Cookie": "SESSION=sid-2"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "user": "bob"
+            }
+          }
+        },
+        {
+          "name": "ログアウト",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/logout",
+            "headers": {
+              "Cookie": "SESSION=sid-1"
+            }
+          },
+          "expect": {
+            "status": 204,
+            "headers": {
+              "Set-Cookie": "SESSION=; Path=/; Max-Age=0"
+            },
+            "body": ""
+          }
+        },
+        {
+          "name": "ログアウト後は使えない",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/logout",
+              "headers": {
+                "Cookie": "SESSION=sid-1"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Cookie": "SESSION=sid-1"
+            }
+          },
+          "expect": {
+            "status": 401
+          }
+        },
+        {
+          "name": "ほかの人のセッションは残る",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"ann\",\"password\":\"secret\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/login",
+              "body": "{\"user\":\"bob\",\"password\":\"hunter2\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/logout",
+              "headers": {
+                "Cookie": "SESSION=sid-1"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Cookie": "SESSION=sid-2"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "user": "bob"
+            }
+          }
+        },
+        {
+          "name": "ログインしていなくてもログアウトできる",
+          "request": {
+            "method": "POST",
+            "path": "/logout"
+          },
+          "expect": {
+            "status": 204
+          }
+        }
+      ],
+      "hints": [
+        "`Map<String, String> sessions`（ID → ユーザー名）を `create()` の中に作ります。ログインで `put`、`/me` で `get`、ログアウトで `remove` です。",
+        "`req.cookie(\"SESSION\")`、`HttpResponse.json(200, …).header(\"Set-Cookie\", \"SESSION=\" + id + \"; Path=/; HttpOnly; SameSite=Lax\")`。パスワードの比較は `Objects.equals(PASSWORDS.get(user), password)` だと、ユーザーがいない場合も安全に false になります。",
+        "ID は Cookie から来た「外の値」なので、知らない ID が来ることもあります。`sessions.get(id)` が null なら 401 です。"
+      ],
+      "explanation": [
+        "Cookie はブラウザが覚えて自動で送り返してくれる小さな値で、セッション ID はその典型的な使い道です。Spring では `HttpSession`（Servlet のセッション、Cookie 名は `JSESSIONID`）や Spring Session が、この「ID → データ」の表を管理します。",
+        "",
+        "Set-Cookie の属性はセキュリティ上とても大切です。",
+        "",
+        "- **HttpOnly**: JavaScript（`document.cookie`）から読めなくする。XSS があってもセッション ID を盗まれにくい",
+        "- **SameSite=Lax**: 他のサイトからのフォーム送信などでは Cookie を送らない。CSRF（W8）の対策になる",
+        "- **Secure**: HTTPS のときだけ送る（本番では必ず付けます。この道場では HTTP の例なので省略）",
+        "- `Max-Age=0` で、ブラウザにその Cookie を消させる",
+        "",
+        "セッション ID は **推測できない** ランダムな値でなければなりません（`SecureRandom` で 128 ビット以上など）。この問題の `sid-1` のような連番は、テストで値を決めるための仮のものです。また、ログイン成功時には必ず新しい ID を発行します（セッション固定攻撃の対策）。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "public class App {",
+        "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"secret\", \"bob\", \"hunter2\");",
+        "",
+        "    public static Handler create() {",
+        "        int[] counter = {0};",
+        "        Supplier<String> newSessionId = () -> \"sid-\" + (++counter[0]); // 本物は SecureRandom で推測できない値にする",
+        "",
+        "        Map<String, String> sessions = new HashMap<>(); // セッション ID → ユーザー名",
+        "        Router r = new Router();",
+        "        r.post(\"/login\", req -> {",
+        "            Map<String, Object> b = Json.parseObject(req.body());",
+        "            Object user = b.get(\"user\");",
+        "            Object password = b.get(\"password\");",
+        "            if (!(user instanceof String u) || !Objects.equals(PASSWORDS.get(u), password)) {",
+        "                return error(401, \"invalid_credentials\");",
+        "            }",
+        "            String id = newSessionId.get();",
+        "            sessions.put(id, u);",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"user\", u)))",
+        "                .header(\"Set-Cookie\", \"SESSION=\" + id + \"; Path=/; HttpOnly; SameSite=Lax\");",
+        "        });",
+        "        r.get(\"/me\", req -> {",
+        "            String id = req.cookie(\"SESSION\");",
+        "            String user = id == null ? null : sessions.get(id);",
+        "            if (user == null) return error(401, \"not_logged_in\");",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"user\", user)));",
+        "        });",
+        "        r.post(\"/logout\", req -> {",
+        "            String id = req.cookie(\"SESSION\");",
+        "            if (id != null) sessions.remove(id);",
+        "            return HttpResponse.status(204).header(\"Set-Cookie\", \"SESSION=; Path=/; Max-Age=0\");",
+        "        });",
+        "        return r;",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "ログアウトでセッションを消していない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "public class App {",
+            "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"secret\", \"bob\", \"hunter2\");",
+            "",
+            "    public static Handler create() {",
+            "        int[] counter = {0};",
+            "        Supplier<String> newSessionId = () -> \"sid-\" + (++counter[0]); // 本物は SecureRandom で推測できない値にする",
+            "",
+            "        Map<String, String> sessions = new HashMap<>(); // セッション ID → ユーザー名",
+            "        Router r = new Router();",
+            "        r.post(\"/login\", req -> {",
+            "            Map<String, Object> b = Json.parseObject(req.body());",
+            "            Object user = b.get(\"user\");",
+            "            Object password = b.get(\"password\");",
+            "            if (!(user instanceof String u) || !Objects.equals(PASSWORDS.get(u), password)) {",
+            "                return error(401, \"invalid_credentials\");",
+            "            }",
+            "            String id = newSessionId.get();",
+            "            sessions.put(id, u);",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"user\", u)))",
+            "                .header(\"Set-Cookie\", \"SESSION=\" + id + \"; Path=/; HttpOnly; SameSite=Lax\");",
+            "        });",
+            "        r.get(\"/me\", req -> {",
+            "            String id = req.cookie(\"SESSION\");",
+            "            String user = id == null ? null : sessions.get(id);",
+            "            if (user == null) return error(401, \"not_logged_in\");",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"user\", user)));",
+            "        });",
+            "        r.post(\"/logout\", req -> {",
+            "            String id = req.cookie(\"SESSION\");",
+            "            return HttpResponse.status(204).header(\"Set-Cookie\", \"SESSION=; Path=/; Max-Age=0\");",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "HttpOnly を付けていない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "public class App {",
+            "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"secret\", \"bob\", \"hunter2\");",
+            "",
+            "    public static Handler create() {",
+            "        int[] counter = {0};",
+            "        Supplier<String> newSessionId = () -> \"sid-\" + (++counter[0]); // 本物は SecureRandom で推測できない値にする",
+            "",
+            "        Map<String, String> sessions = new HashMap<>(); // セッション ID → ユーザー名",
+            "        Router r = new Router();",
+            "        r.post(\"/login\", req -> {",
+            "            Map<String, Object> b = Json.parseObject(req.body());",
+            "            Object user = b.get(\"user\");",
+            "            Object password = b.get(\"password\");",
+            "            if (!(user instanceof String u) || !Objects.equals(PASSWORDS.get(u), password)) {",
+            "                return error(401, \"invalid_credentials\");",
+            "            }",
+            "            String id = newSessionId.get();",
+            "            sessions.put(id, u);",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"user\", u)))",
+            "                .header(\"Set-Cookie\", \"SESSION=\" + id + \"; Path=/\");",
+            "        });",
+            "        r.get(\"/me\", req -> {",
+            "            String id = req.cookie(\"SESSION\");",
+            "            String user = id == null ? null : sessions.get(id);",
+            "            if (user == null) return error(401, \"not_logged_in\");",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"user\", user)));",
+            "        });",
+            "        r.post(\"/logout\", req -> {",
+            "            String id = req.cookie(\"SESSION\");",
+            "            if (id != null) sessions.remove(id);",
+            "            return HttpResponse.status(204).header(\"Set-Cookie\", \"SESSION=; Path=/; Max-Age=0\");",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w7-03",
+      "level": 7,
+      "type": "implement",
+      "title": "Basic 認証と 401・403",
+      "statement": [
+        "**Basic 認証** は、リクエストごとに `Authorization: Basic <base64(\"ユーザー:パスワード\")>` を送るいちばん簡単な認証です。これを確かめるフィルター `BasicAuthFilter` を作ってください。",
+        "",
+        "1. パスが `/public/` で始まるなら、何も確かめずに先へ進む",
+        "2. `Authorization` がない・`Basic ` で始まらない・base64 として読めない・`:` がない・ユーザーかパスワードが違う → **`401`** `{\"error\":\"unauthorized\"}` と `WWW-Authenticate: Basic realm=\"dojo\"`",
+        "   - デコードした文字列は **最初の `:`** で分ける（パスワードには `:` が入りうる）。文字コードは UTF-8",
+        "3. パスが `/admin/` で始まり、そのユーザーの役割に `admin` がない → **`403`** `{\"error\":\"forbidden\"}`",
+        "4. 通ったら `req.setAttribute(\"user\", ユーザー名)` してから先へ進む（ハンドラーが `req.attribute(\"user\")` で読む）",
+        "",
+        "ユーザーは `ann`（パスワード `secret`、役割 admin）と `bob`（パスワード `pa:ss`、役割なし）です。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json",
+        "filter"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/me"
+        },
+        {
+          "method": "GET",
+          "path": "/me",
+          "headers": {
+            "Authorization": "Basic YW5uOnNlY3JldA=="
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/admin/stats",
+          "headers": {
+            "Authorization": "Basic Ym9iOnBhOnNz"
+          }
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "import java.nio.charset.StandardCharsets;",
+        "",
+        "/**",
+        " * Basic 認証。/public で始まるパスは誰でも通す。",
+        " * それ以外は Authorization: Basic base64(ユーザー:パスワード) を確かめ、/admin で始まるパスは admin の役割が必要。",
+        " */",
+        "class BasicAuthFilter implements Filter {",
+        "    private final Map<String, String> passwords;",
+        "    private final Map<String, Set<String>> roles;",
+        "",
+        "    BasicAuthFilter(Map<String, String> passwords, Map<String, Set<String>> roles) {",
+        "        this.passwords = passwords;",
+        "        this.roles = roles;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        // ここに書く",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> passwords = Map.of(\"ann\", \"secret\", \"bob\", \"pa:ss\");",
+        "        Map<String, Set<String>> roles = Map.of(\"ann\", Set.of(\"admin\"), \"bob\", Set.of());",
+        "        Router router = new Router()",
+        "            .get(\"/public/hello\", req -> HttpResponse.ok(\"hello\"))",
+        "            .get(\"/me\", req -> HttpResponse.ok(\"you are \" + req.attribute(\"user\")))",
+        "            .get(\"/admin/stats\", req -> HttpResponse.json(200, \"{\\\"users\\\":2}\"));",
+        "        BasicAuthFilter auth = new BasicAuthFilter(passwords, roles);",
+        "        return req -> auth.filter(req, router);",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "/public は誰でも",
+          "request": {
+            "method": "GET",
+            "path": "/public/hello"
+          },
+          "expect": {
+            "status": 200,
+            "body": "hello"
+          }
+        },
+        {
+          "name": "Authorization なし",
+          "request": {
+            "method": "GET",
+            "path": "/me"
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            },
+            "json": {
+              "error": "unauthorized"
+            }
+          }
+        },
+        {
+          "name": "正しい",
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Authorization": "Basic YW5uOnNlY3JldA=="
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": "you are ann"
+          }
+        },
+        {
+          "name": "パスワードに : がある",
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Authorization": "Basic Ym9iOnBhOnNz"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": "you are bob"
+          }
+        },
+        {
+          "name": "パスワード違い",
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Authorization": "Basic YW5uOndyb25n"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            },
+            "json": {
+              "error": "unauthorized"
+            }
+          }
+        },
+        {
+          "name": "いないユーザー",
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Authorization": "Basic ZXZlOnNlY3JldA=="
+            }
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            }
+          }
+        },
+        {
+          "name": "Basic でない",
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Authorization": "Bearer abc"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            }
+          }
+        },
+        {
+          "name": "base64 でない",
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Authorization": "Basic !!!"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            }
+          }
+        },
+        {
+          "name": ": がない",
+          "request": {
+            "method": "GET",
+            "path": "/me",
+            "headers": {
+              "Authorization": "Basic YW5uc2VjcmV0"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            }
+          }
+        },
+        {
+          "name": "admin は /admin に入れる",
+          "request": {
+            "method": "GET",
+            "path": "/admin/stats",
+            "headers": {
+              "Authorization": "Basic YW5uOnNlY3JldA=="
+            }
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "users": 2
+            }
+          }
+        },
+        {
+          "name": "admin でないと 403",
+          "request": {
+            "method": "GET",
+            "path": "/admin/stats",
+            "headers": {
+              "Authorization": "Basic Ym9iOnBhOnNz"
+            }
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "WWW-Authenticate": null
+            },
+            "json": {
+              "error": "forbidden"
+            }
+          }
+        },
+        {
+          "name": "ログインしていなければ /admin も 401",
+          "request": {
+            "method": "GET",
+            "path": "/admin/stats"
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            },
+            "json": {
+              "error": "unauthorized"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "順番は「/public なら通す → 誰かを確かめる（だめなら 401）→ 権限を確かめる（だめなら 403）→ 先へ進む」です。誰かを確かめる部分は、ユーザー名か null を返す関数にすると読みやすくなります。",
+        "`Base64.getDecoder().decode(header.substring(6))` は読めないと `IllegalArgumentException`。`new String(bytes, StandardCharsets.UTF_8)`、`decoded.indexOf(':')`、`roles.getOrDefault(user, Set.of()).contains(\"admin\")`。",
+        "`split(\":\")` だと `pa:ss` が3つに割れます。401 には `WWW-Authenticate` を付け、403 には付けません。"
+      ],
+      "explanation": [
+        "**401 と 403 の違い** は認証（Authentication、あなたは誰？）と認可（Authorization、それをしてよい？）の違いです。",
+        "",
+        "- **401 Unauthorized**: 誰だか分からない。`WWW-Authenticate` ヘッダーで「この方式で名乗ってください」と伝える決まりです（ブラウザは Basic なら入力ダイアログを出します）",
+        "- **403 Forbidden**: 誰かは分かったが、権限がない。名乗り直しても結果は同じなので、WWW-Authenticate は付けません",
+        "",
+        "Basic 認証の base64 は **暗号ではありません**（誰でもデコードできます）。HTTPS でなければパスワードがそのまま流れるのと同じです。実際のサービスでは、パスワードはハッシュ（bcrypt など）で保存し、比較も時間が一定になる方法で行います。",
+        "",
+        "Spring Security では `httpBasic()` を有効にするとこのフィルター（`BasicAuthenticationFilter`）が入り、`authorizeHttpRequests` で「`/admin/**` は ADMIN だけ」のような規則を書きます。認証の結果は `SecurityContext` に入り、コントローラーからは `@AuthenticationPrincipal` で受け取れます（この問題の `setAttribute(\"user\", …)` にあたります）。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "import java.nio.charset.StandardCharsets;",
+        "",
+        "/**",
+        " * Basic 認証。/public で始まるパスは誰でも通す。",
+        " * それ以外は Authorization: Basic base64(ユーザー:パスワード) を確かめ、/admin で始まるパスは admin の役割が必要。",
+        " */",
+        "class BasicAuthFilter implements Filter {",
+        "    private final Map<String, String> passwords;",
+        "    private final Map<String, Set<String>> roles;",
+        "",
+        "    BasicAuthFilter(Map<String, String> passwords, Map<String, Set<String>> roles) {",
+        "        this.passwords = passwords;",
+        "        this.roles = roles;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+        "        String user = authenticate(req.header(\"Authorization\"));",
+        "        if (user == null) {",
+        "            return HttpResponse.json(401, Json.stringify(Json.object(\"error\", \"unauthorized\")))",
+        "                .header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+        "        }",
+        "        if (req.path().startsWith(\"/admin/\") && !roles.getOrDefault(user, Set.of()).contains(\"admin\")) {",
+        "            return HttpResponse.json(403, Json.stringify(Json.object(\"error\", \"forbidden\")));",
+        "        }",
+        "        req.setAttribute(\"user\", user);",
+        "        return next.handle(req);",
+        "    }",
+        "",
+        "    /** 正しければユーザー名、そうでなければ null */",
+        "    String authenticate(String header) {",
+        "        if (header == null || !header.startsWith(\"Basic \")) return null;",
+        "        String decoded;",
+        "        try {",
+        "            decoded = new String(Base64.getDecoder().decode(header.substring(6).trim()), StandardCharsets.UTF_8);",
+        "        } catch (IllegalArgumentException e) {",
+        "            return null;",
+        "        }",
+        "        int colon = decoded.indexOf(':');",
+        "        if (colon < 0) return null;",
+        "        String user = decoded.substring(0, colon);",
+        "        String password = decoded.substring(colon + 1);",
+        "        return password.equals(passwords.get(user)) ? user : null;",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> passwords = Map.of(\"ann\", \"secret\", \"bob\", \"pa:ss\");",
+        "        Map<String, Set<String>> roles = Map.of(\"ann\", Set.of(\"admin\"), \"bob\", Set.of());",
+        "        Router router = new Router()",
+        "            .get(\"/public/hello\", req -> HttpResponse.ok(\"hello\"))",
+        "            .get(\"/me\", req -> HttpResponse.ok(\"you are \" + req.attribute(\"user\")))",
+        "            .get(\"/admin/stats\", req -> HttpResponse.json(200, \"{\\\"users\\\":2}\"));",
+        "        BasicAuthFilter auth = new BasicAuthFilter(passwords, roles);",
+        "        return req -> auth.filter(req, router);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "split(\":\") で分けている",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "import java.nio.charset.StandardCharsets;",
+            "",
+            "/**",
+            " * Basic 認証。/public で始まるパスは誰でも通す。",
+            " * それ以外は Authorization: Basic base64(ユーザー:パスワード) を確かめ、/admin で始まるパスは admin の役割が必要。",
+            " */",
+            "class BasicAuthFilter implements Filter {",
+            "    private final Map<String, String> passwords;",
+            "    private final Map<String, Set<String>> roles;",
+            "",
+            "    BasicAuthFilter(Map<String, String> passwords, Map<String, Set<String>> roles) {",
+            "        this.passwords = passwords;",
+            "        this.roles = roles;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+            "        String user = authenticate(req.header(\"Authorization\"));",
+            "        if (user == null) {",
+            "            return HttpResponse.json(401, Json.stringify(Json.object(\"error\", \"unauthorized\")))",
+            "                .header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+            "        }",
+            "        if (req.path().startsWith(\"/admin/\") && !roles.getOrDefault(user, Set.of()).contains(\"admin\")) {",
+            "            return HttpResponse.json(403, Json.stringify(Json.object(\"error\", \"forbidden\")));",
+            "        }",
+            "        req.setAttribute(\"user\", user);",
+            "        return next.handle(req);",
+            "    }",
+            "",
+            "    /** 正しければユーザー名、そうでなければ null */",
+            "    String authenticate(String header) {",
+            "        if (header == null || !header.startsWith(\"Basic \")) return null;",
+            "        String decoded;",
+            "        try {",
+            "            decoded = new String(Base64.getDecoder().decode(header.substring(6).trim()), StandardCharsets.UTF_8);",
+            "        } catch (IllegalArgumentException e) {",
+            "            return null;",
+            "        }",
+            "        String[] parts = decoded.split(\":\");",
+            "        if (parts.length < 2) return null;",
+            "        String user = parts[0];",
+            "        String password = parts[1];",
+            "        return password.equals(passwords.get(user)) ? user : null;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> passwords = Map.of(\"ann\", \"secret\", \"bob\", \"pa:ss\");",
+            "        Map<String, Set<String>> roles = Map.of(\"ann\", Set.of(\"admin\"), \"bob\", Set.of());",
+            "        Router router = new Router()",
+            "            .get(\"/public/hello\", req -> HttpResponse.ok(\"hello\"))",
+            "            .get(\"/me\", req -> HttpResponse.ok(\"you are \" + req.attribute(\"user\")))",
+            "            .get(\"/admin/stats\", req -> HttpResponse.json(200, \"{\\\"users\\\":2}\"));",
+            "        BasicAuthFilter auth = new BasicAuthFilter(passwords, roles);",
+            "        return req -> auth.filter(req, router);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "権限がないときも 401",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "import java.nio.charset.StandardCharsets;",
+            "",
+            "/**",
+            " * Basic 認証。/public で始まるパスは誰でも通す。",
+            " * それ以外は Authorization: Basic base64(ユーザー:パスワード) を確かめ、/admin で始まるパスは admin の役割が必要。",
+            " */",
+            "class BasicAuthFilter implements Filter {",
+            "    private final Map<String, String> passwords;",
+            "    private final Map<String, Set<String>> roles;",
+            "",
+            "    BasicAuthFilter(Map<String, String> passwords, Map<String, Set<String>> roles) {",
+            "        this.passwords = passwords;",
+            "        this.roles = roles;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+            "        String user = authenticate(req.header(\"Authorization\"));",
+            "        if (user == null) {",
+            "            return HttpResponse.json(401, Json.stringify(Json.object(\"error\", \"unauthorized\")))",
+            "                .header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+            "        }",
+            "        if (req.path().startsWith(\"/admin/\") && !roles.getOrDefault(user, Set.of()).contains(\"admin\")) {",
+            "            return HttpResponse.json(401, Json.stringify(Json.object(\"error\", \"unauthorized\"))).header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+            "        }",
+            "        req.setAttribute(\"user\", user);",
+            "        return next.handle(req);",
+            "    }",
+            "",
+            "    /** 正しければユーザー名、そうでなければ null */",
+            "    String authenticate(String header) {",
+            "        if (header == null || !header.startsWith(\"Basic \")) return null;",
+            "        String decoded;",
+            "        try {",
+            "            decoded = new String(Base64.getDecoder().decode(header.substring(6).trim()), StandardCharsets.UTF_8);",
+            "        } catch (IllegalArgumentException e) {",
+            "            return null;",
+            "        }",
+            "        int colon = decoded.indexOf(':');",
+            "        if (colon < 0) return null;",
+            "        String user = decoded.substring(0, colon);",
+            "        String password = decoded.substring(colon + 1);",
+            "        return password.equals(passwords.get(user)) ? user : null;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> passwords = Map.of(\"ann\", \"secret\", \"bob\", \"pa:ss\");",
+            "        Map<String, Set<String>> roles = Map.of(\"ann\", Set.of(\"admin\"), \"bob\", Set.of());",
+            "        Router router = new Router()",
+            "            .get(\"/public/hello\", req -> HttpResponse.ok(\"hello\"))",
+            "            .get(\"/me\", req -> HttpResponse.ok(\"you are \" + req.attribute(\"user\")))",
+            "            .get(\"/admin/stats\", req -> HttpResponse.json(200, \"{\\\"users\\\":2}\"));",
+            "        BasicAuthFilter auth = new BasicAuthFilter(passwords, roles);",
+            "        return req -> auth.filter(req, router);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "WWW-Authenticate を付けていない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "import java.nio.charset.StandardCharsets;",
+            "",
+            "/**",
+            " * Basic 認証。/public で始まるパスは誰でも通す。",
+            " * それ以外は Authorization: Basic base64(ユーザー:パスワード) を確かめ、/admin で始まるパスは admin の役割が必要。",
+            " */",
+            "class BasicAuthFilter implements Filter {",
+            "    private final Map<String, String> passwords;",
+            "    private final Map<String, Set<String>> roles;",
+            "",
+            "    BasicAuthFilter(Map<String, String> passwords, Map<String, Set<String>> roles) {",
+            "        this.passwords = passwords;",
+            "        this.roles = roles;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+            "        String user = authenticate(req.header(\"Authorization\"));",
+            "        if (user == null) {",
+            "            return HttpResponse.json(401, Json.stringify(Json.object(\"error\", \"unauthorized\")));",
+            "        }",
+            "        if (req.path().startsWith(\"/admin/\") && !roles.getOrDefault(user, Set.of()).contains(\"admin\")) {",
+            "            return HttpResponse.json(403, Json.stringify(Json.object(\"error\", \"forbidden\")));",
+            "        }",
+            "        req.setAttribute(\"user\", user);",
+            "        return next.handle(req);",
+            "    }",
+            "",
+            "    /** 正しければユーザー名、そうでなければ null */",
+            "    String authenticate(String header) {",
+            "        if (header == null || !header.startsWith(\"Basic \")) return null;",
+            "        String decoded;",
+            "        try {",
+            "            decoded = new String(Base64.getDecoder().decode(header.substring(6).trim()), StandardCharsets.UTF_8);",
+            "        } catch (IllegalArgumentException e) {",
+            "            return null;",
+            "        }",
+            "        int colon = decoded.indexOf(':');",
+            "        if (colon < 0) return null;",
+            "        String user = decoded.substring(0, colon);",
+            "        String password = decoded.substring(colon + 1);",
+            "        return password.equals(passwords.get(user)) ? user : null;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> passwords = Map.of(\"ann\", \"secret\", \"bob\", \"pa:ss\");",
+            "        Map<String, Set<String>> roles = Map.of(\"ann\", Set.of(\"admin\"), \"bob\", Set.of());",
+            "        Router router = new Router()",
+            "            .get(\"/public/hello\", req -> HttpResponse.ok(\"hello\"))",
+            "            .get(\"/me\", req -> HttpResponse.ok(\"you are \" + req.attribute(\"user\")))",
+            "            .get(\"/admin/stats\", req -> HttpResponse.json(200, \"{\\\"users\\\":2}\"));",
+            "        BasicAuthFilter auth = new BasicAuthFilter(passwords, roles);",
+            "        return req -> auth.filter(req, router);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w7-04",
+      "level": 7,
+      "type": "bugfix",
+      "title": "フィルターのバグ（順番・401/403・二重実行）",
+      "statement": [
+        "メモの API に、アクセスログと Basic 認証のフィルターを付けました。ところが次の報告が来ています。",
+        "",
+        "1. メモを1回 POST したのに、2件できる",
+        "2. 認証に失敗したリクエストがアクセスログに残らない（不正アクセスを調べたいのに！）。**すべてのリクエスト** をログに残したい",
+        "3. パスワードが合っているのに ann（パスワード `a:1`）がログインできない",
+        "4. ログインしていないと 403、権限がないと 401 が返る。逆のはず（401 には `WWW-Authenticate: Basic realm=\"dojo\"` を付け、403 には付けない）",
+        "",
+        "`GET /public/log` は認証なしでログを見られます。ログの1行は `ステータス メソッド パス` です。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json",
+        "filter"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/notes",
+          "headers": {
+            "Authorization": "Basic YW5uOmE6MQ=="
+          },
+          "body": "メモ"
+        },
+        {
+          "method": "GET",
+          "path": "/notes",
+          "headers": {
+            "Authorization": "Basic YW5uOmE6MQ=="
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/public/log"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "import java.nio.charset.StandardCharsets;",
+        "",
+        "class Chain {",
+        "    static Handler of(List<Filter> filters, Handler handler) {",
+        "        Handler next = handler;",
+        "        for (int i = filters.size() - 1; i >= 0; i--) {",
+        "            Filter f = filters.get(i);",
+        "            Handler inner = next;",
+        "            next = req -> f.filter(req, inner);",
+        "        }",
+        "        return next;",
+        "    }",
+        "}",
+        "",
+        "/** レスポンスが返ってきた後に \"ステータス メソッド パス\" を記録する */",
+        "class AccessLogFilter implements Filter {",
+        "    private final List<String> log;",
+        "",
+        "    AccessLogFilter(List<String> log) {",
+        "        this.log = log;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        log.add(next.handle(req).status() + \" \" + req.method() + \" \" + req.path());",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "/** /public 以外は Basic 認証。POST は writer の役割が必要 */",
+        "class AuthFilter implements Filter {",
+        "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"a:1\", \"bob\", \"b:2\");",
+        "    static final Map<String, String> ROLES = Map.of(\"ann\", \"writer\", \"bob\", \"reader\");",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+        "        String user = null;",
+        "        String h = req.header(\"Authorization\");",
+        "        if (h != null && h.startsWith(\"Basic \")) {",
+        "            String[] parts = new String(Base64.getDecoder().decode(h.substring(6)), StandardCharsets.UTF_8).split(\":\");",
+        "            if (parts.length >= 2 && parts[1].equals(PASSWORDS.get(parts[0]))) user = parts[0];",
+        "        }",
+        "        if (user == null) {",
+        "            return HttpResponse.json(403, \"{\\\"error\\\":\\\"unauthorized\\\"}\");",
+        "        }",
+        "        if (req.method().equals(\"POST\") && !ROLES.get(user).equals(\"writer\")) {",
+        "            return HttpResponse.json(401, \"{\\\"error\\\":\\\"forbidden\\\"}\").header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+        "        }",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        List<String> log = new ArrayList<>();",
+        "        List<String> notes = new ArrayList<>();",
+        "        Router router = new Router()",
+        "            .get(\"/notes\", req -> HttpResponse.json(200, Json.stringify(notes)))",
+        "            .post(\"/notes\", req -> {",
+        "                notes.add(req.body());",
+        "                return HttpResponse.status(201);",
+        "            })",
+        "            .get(\"/public/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+        "        return Chain.of(List.of(new AuthFilter(), new AccessLogFilter(log)), router);",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "1回の POST で1件",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/notes",
+              "headers": {
+                "Authorization": "Basic YW5uOmE6MQ=="
+              },
+              "body": "メモ"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/notes",
+            "headers": {
+              "Authorization": "Basic YW5uOmE6MQ=="
+            }
+          },
+          "expect": {
+            "status": 200,
+            "json": [
+              "メモ"
+            ]
+          }
+        },
+        {
+          "name": "パスワードに : があっても通る",
+          "request": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Authorization": "Basic YW5uOmE6MQ=="
+            },
+            "body": "x"
+          },
+          "expect": {
+            "status": 201
+          }
+        },
+        {
+          "name": "ログインしていないと 401",
+          "request": {
+            "method": "GET",
+            "path": "/notes"
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "WWW-Authenticate": "Basic realm=\"dojo\""
+            },
+            "json": {
+              "error": "unauthorized"
+            }
+          }
+        },
+        {
+          "name": "権限がないと 403",
+          "request": {
+            "method": "POST",
+            "path": "/notes",
+            "headers": {
+              "Authorization": "Basic Ym9iOmI6Mg=="
+            },
+            "body": "x"
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "WWW-Authenticate": null
+            },
+            "json": {
+              "error": "forbidden"
+            }
+          }
+        },
+        {
+          "name": "読むだけなら reader でも",
+          "request": {
+            "method": "GET",
+            "path": "/notes",
+            "headers": {
+              "Authorization": "Basic Ym9iOmI6Mg=="
+            }
+          },
+          "expect": {
+            "status": 200,
+            "json": []
+          }
+        },
+        {
+          "name": "失敗もログに残る",
+          "before": [
+            {
+              "method": "GET",
+              "path": "/notes"
+            },
+            {
+              "method": "POST",
+              "path": "/notes",
+              "headers": {
+                "Authorization": "Basic Ym9iOmI6Mg=="
+              },
+              "body": "x"
+            },
+            {
+              "method": "POST",
+              "path": "/notes",
+              "headers": {
+                "Authorization": "Basic YW5uOmE6MQ=="
+              },
+              "body": "y"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/public/log"
+          },
+          "expect": {
+            "status": 200,
+            "body": "401 GET /notes\n403 POST /notes\n201 POST /notes"
+          }
+        }
+      ],
+      "hints": [
+        "1 はログのフィルター、2 はフィルターの並び順、3 は `:` の分け方、4 は認証フィルターの2つの return を見ます。",
+        "`HttpResponse res = next.handle(req);` を1回だけ呼んで、その res をログに使ってから返す。ログを外側（リストの先）に。`split(\":\", 2)`。",
+        "フィルターの連鎖では、リストの前にあるものほど外側です。外側のフィルターには、内側が打ち切った結果（401 など）も返ってきます。"
+      ],
+      "explanation": [
+        "フィルターでよくある4つのバグです。",
+        "",
+        "1. **`next.handle` を2回呼ぶ**: 先のフィルターやハンドラーが2回動きます。POST なら2件でき、課金なら二重請求です。`next` は「1回だけ呼ぶか、呼ばないか」です。",
+        "2. **順番**: 認証フィルターが打ち切ると、それより内側のフィルターは動きません。ログ・計測・例外処理のように「すべてのリクエストに効かせたいもの」は外側に置きます。Spring Security でも、フィルターの順番は細かく決められています。",
+        "3. **`split(\":\")`**: パスワードには `:` が入りえます（ユーザー名には入れられない決まり）。最初の `:` で分けます。",
+        "4. **401 と 403**: 401 は「誰か分からない（名乗ってください）」、403 は「分かったけれど権限がない」。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "import java.nio.charset.StandardCharsets;",
+        "",
+        "class Chain {",
+        "    static Handler of(List<Filter> filters, Handler handler) {",
+        "        Handler next = handler;",
+        "        for (int i = filters.size() - 1; i >= 0; i--) {",
+        "            Filter f = filters.get(i);",
+        "            Handler inner = next;",
+        "            next = req -> f.filter(req, inner);",
+        "        }",
+        "        return next;",
+        "    }",
+        "}",
+        "",
+        "/** レスポンスが返ってきた後に \"ステータス メソッド パス\" を記録する */",
+        "class AccessLogFilter implements Filter {",
+        "    private final List<String> log;",
+        "",
+        "    AccessLogFilter(List<String> log) {",
+        "        this.log = log;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        HttpResponse res = next.handle(req);",
+        "        log.add(res.status() + \" \" + req.method() + \" \" + req.path());",
+        "        return res;",
+        "    }",
+        "}",
+        "",
+        "/** /public 以外は Basic 認証。POST は writer の役割が必要 */",
+        "class AuthFilter implements Filter {",
+        "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"a:1\", \"bob\", \"b:2\");",
+        "    static final Map<String, String> ROLES = Map.of(\"ann\", \"writer\", \"bob\", \"reader\");",
+        "",
+        "    @Override",
+        "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+        "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+        "        String user = null;",
+        "        String h = req.header(\"Authorization\");",
+        "        if (h != null && h.startsWith(\"Basic \")) {",
+        "            String[] parts = new String(Base64.getDecoder().decode(h.substring(6)), StandardCharsets.UTF_8).split(\":\", 2);",
+        "            if (parts.length >= 2 && parts[1].equals(PASSWORDS.get(parts[0]))) user = parts[0];",
+        "        }",
+        "        if (user == null) {",
+        "            return HttpResponse.json(401, \"{\\\"error\\\":\\\"unauthorized\\\"}\").header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+        "        }",
+        "        if (req.method().equals(\"POST\") && !ROLES.get(user).equals(\"writer\")) {",
+        "            return HttpResponse.json(403, \"{\\\"error\\\":\\\"forbidden\\\"}\");",
+        "        }",
+        "        return next.handle(req);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        List<String> log = new ArrayList<>();",
+        "        List<String> notes = new ArrayList<>();",
+        "        Router router = new Router()",
+        "            .get(\"/notes\", req -> HttpResponse.json(200, Json.stringify(notes)))",
+        "            .post(\"/notes\", req -> {",
+        "                notes.add(req.body());",
+        "                return HttpResponse.status(201);",
+        "            })",
+        "            .get(\"/public/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+        "        return Chain.of(List.of(new AccessLogFilter(log), new AuthFilter()), router);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "順番だけ直していない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "import java.nio.charset.StandardCharsets;",
+            "",
+            "class Chain {",
+            "    static Handler of(List<Filter> filters, Handler handler) {",
+            "        Handler next = handler;",
+            "        for (int i = filters.size() - 1; i >= 0; i--) {",
+            "            Filter f = filters.get(i);",
+            "            Handler inner = next;",
+            "            next = req -> f.filter(req, inner);",
+            "        }",
+            "        return next;",
+            "    }",
+            "}",
+            "",
+            "/** レスポンスが返ってきた後に \"ステータス メソッド パス\" を記録する */",
+            "class AccessLogFilter implements Filter {",
+            "    private final List<String> log;",
+            "",
+            "    AccessLogFilter(List<String> log) {",
+            "        this.log = log;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        HttpResponse res = next.handle(req);",
+            "        log.add(res.status() + \" \" + req.method() + \" \" + req.path());",
+            "        return res;",
+            "    }",
+            "}",
+            "",
+            "/** /public 以外は Basic 認証。POST は writer の役割が必要 */",
+            "class AuthFilter implements Filter {",
+            "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"a:1\", \"bob\", \"b:2\");",
+            "    static final Map<String, String> ROLES = Map.of(\"ann\", \"writer\", \"bob\", \"reader\");",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+            "        String user = null;",
+            "        String h = req.header(\"Authorization\");",
+            "        if (h != null && h.startsWith(\"Basic \")) {",
+            "            String[] parts = new String(Base64.getDecoder().decode(h.substring(6)), StandardCharsets.UTF_8).split(\":\", 2);",
+            "            if (parts.length >= 2 && parts[1].equals(PASSWORDS.get(parts[0]))) user = parts[0];",
+            "        }",
+            "        if (user == null) {",
+            "            return HttpResponse.json(401, \"{\\\"error\\\":\\\"unauthorized\\\"}\").header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+            "        }",
+            "        if (req.method().equals(\"POST\") && !ROLES.get(user).equals(\"writer\")) {",
+            "            return HttpResponse.json(403, \"{\\\"error\\\":\\\"forbidden\\\"}\");",
+            "        }",
+            "        return next.handle(req);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        List<String> log = new ArrayList<>();",
+            "        List<String> notes = new ArrayList<>();",
+            "        Router router = new Router()",
+            "            .get(\"/notes\", req -> HttpResponse.json(200, Json.stringify(notes)))",
+            "            .post(\"/notes\", req -> {",
+            "                notes.add(req.body());",
+            "                return HttpResponse.status(201);",
+            "            })",
+            "            .get(\"/public/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+            "        return Chain.of(List.of(new AuthFilter(), new AccessLogFilter(log)), router);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "二重実行が残っている",
+          "code": [
+            "import java.util.*;",
+            "import java.util.function.*;",
+            "",
+            "import java.nio.charset.StandardCharsets;",
+            "",
+            "class Chain {",
+            "    static Handler of(List<Filter> filters, Handler handler) {",
+            "        Handler next = handler;",
+            "        for (int i = filters.size() - 1; i >= 0; i--) {",
+            "            Filter f = filters.get(i);",
+            "            Handler inner = next;",
+            "            next = req -> f.filter(req, inner);",
+            "        }",
+            "        return next;",
+            "    }",
+            "}",
+            "",
+            "/** レスポンスが返ってきた後に \"ステータス メソッド パス\" を記録する */",
+            "class AccessLogFilter implements Filter {",
+            "    private final List<String> log;",
+            "",
+            "    AccessLogFilter(List<String> log) {",
+            "        this.log = log;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        log.add(next.handle(req).status() + \" \" + req.method() + \" \" + req.path());",
+            "        return next.handle(req);",
+            "    }",
+            "}",
+            "",
+            "/** /public 以外は Basic 認証。POST は writer の役割が必要 */",
+            "class AuthFilter implements Filter {",
+            "    static final Map<String, String> PASSWORDS = Map.of(\"ann\", \"a:1\", \"bob\", \"b:2\");",
+            "    static final Map<String, String> ROLES = Map.of(\"ann\", \"writer\", \"bob\", \"reader\");",
+            "",
+            "    @Override",
+            "    public HttpResponse filter(HttpRequest req, Handler next) throws Exception {",
+            "        if (req.path().startsWith(\"/public/\")) return next.handle(req);",
+            "        String user = null;",
+            "        String h = req.header(\"Authorization\");",
+            "        if (h != null && h.startsWith(\"Basic \")) {",
+            "            String[] parts = new String(Base64.getDecoder().decode(h.substring(6)), StandardCharsets.UTF_8).split(\":\", 2);",
+            "            if (parts.length >= 2 && parts[1].equals(PASSWORDS.get(parts[0]))) user = parts[0];",
+            "        }",
+            "        if (user == null) {",
+            "            return HttpResponse.json(401, \"{\\\"error\\\":\\\"unauthorized\\\"}\").header(\"WWW-Authenticate\", \"Basic realm=\\\"dojo\\\"\");",
+            "        }",
+            "        if (req.method().equals(\"POST\") && !ROLES.get(user).equals(\"writer\")) {",
+            "            return HttpResponse.json(403, \"{\\\"error\\\":\\\"forbidden\\\"}\");",
+            "        }",
+            "        return next.handle(req);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        List<String> log = new ArrayList<>();",
+            "        List<String> notes = new ArrayList<>();",
+            "        Router router = new Router()",
+            "            .get(\"/notes\", req -> HttpResponse.json(200, Json.stringify(notes)))",
+            "            .post(\"/notes\", req -> {",
+            "                notes.add(req.body());",
+            "                return HttpResponse.status(201);",
+            "            })",
+            "            .get(\"/public/log\", req -> HttpResponse.ok(String.join(\"\\n\", log)));",
+            "        return Chain.of(List.of(new AccessLogFilter(log), new AuthFilter()), router);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w7-05",
+      "level": 7,
+      "type": "httpPredict",
+      "title": "フィルターの順番と打ち切り",
+      "statement": [
+        "5つのフィルターを `A → recover → B → block → C → ハンドラー` の順につないだアプリです。",
+        "各リクエストのステータス、`X-Trace` ヘッダー、本文を答えてください。",
+        "",
+        "- `trace(name)` は、行きに `req` の属性 `path` へ名前を足し、帰りにレスポンスの `X-Trace` へ `<名前` を足します",
+        "- `header(name, value)` は同じ名前のヘッダーを置き換えます"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json",
+        "filter"
+      ],
+      "app": "App.create()",
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "public class App {",
+        "    static Filter trace(String name) {",
+        "        return (req, next) -> {",
+        "            Object path = req.attribute(\"path\");",
+        "            req.setAttribute(\"path\", path == null ? name : path + \">\" + name);",
+        "            HttpResponse res = next.handle(req);",
+        "            String t = res.header(\"X-Trace\");",
+        "            return res.header(\"X-Trace\", t == null ? name : t + \"<\" + name);",
+        "        };",
+        "    }",
+        "",
+        "    public static Handler create() {",
+        "        Filter recover = (req, next) -> {",
+        "            try {",
+        "                return next.handle(req);",
+        "            } catch (IllegalStateException e) {",
+        "                return HttpResponse.text(500, \"recovered\");",
+        "            }",
+        "        };",
+        "        Filter block = (req, next) ->",
+        "            \"1\".equals(req.query(\"block\")) ? HttpResponse.text(403, \"blocked\") : next.handle(req);",
+        "        Handler handler = req -> {",
+        "            if (req.path().equals(\"/boom\")) throw new IllegalStateException(\"boom\");",
+        "            return HttpResponse.ok(\"in:\" + req.attribute(\"path\"));",
+        "        };",
+        "        List<Filter> filters = List.of(trace(\"A\"), recover, trace(\"B\"), block, trace(\"C\"));",
+        "        Handler h = handler;",
+        "        for (int i = filters.size() - 1; i >= 0; i--) {",
+        "            Filter f = filters.get(i);",
+        "            Handler inner = h;",
+        "            h = req -> f.filter(req, inner);",
+        "        }",
+        "        return h;",
+        "    }",
+        "}"
+      ],
+      "questions": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/"
+          },
+          "answer": {
+            "status": 200,
+            "headers": {
+              "X-Trace": "C<B<A"
+            },
+            "body": "in:A>B>C"
+          },
+          "note": [
+            "行きは A → B → C、帰りは C → B → A の順にヘッダーへ足されます。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/?block=1"
+          },
+          "answer": {
+            "status": 403,
+            "headers": {
+              "X-Trace": "B<A"
+            },
+            "body": "blocked"
+          },
+          "note": [
+            "block が打ち切るので C とハンドラーは動きません。帰りは B と A だけが通ります。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/boom"
+          },
+          "answer": {
+            "status": 500,
+            "headers": {
+              "X-Trace": "A"
+            },
+            "body": "recovered"
+          },
+          "note": [
+            "例外は C と B の「帰りの処理」を飛ばして recover まで戻ります（C・B はヘッダーを足せない）。recover が 500 に変え、その外側の A だけが帰りの処理をします。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/boom?block=1"
+          },
+          "answer": {
+            "status": 403,
+            "headers": {
+              "X-Trace": "B<A"
+            },
+            "body": "blocked"
+          },
+          "note": [
+            "ハンドラーに届く前に block で打ち切られるので、例外は起きません。"
+          ]
+        }
+      ],
+      "hints": [
+        "玉ねぎの図を描きます。外側から A, recover, B, block, C, ハンドラー。行きは外から内、帰りは内から外です。",
+        "打ち切り（next を呼ばずに return）や例外があると、それより内側には進みません。例外は `try` で受け止めた場所まで、間の「帰りの処理」を飛ばして戻ります。",
+        "`X-Trace` は最初に足したフィルター（いちばん内側に近いもの）の名前が先頭に来ます。"
+      ],
+      "explanation": [
+        "フィルターの連鎖を考えるときの要点:",
+        "",
+        "- 行きはリストの順、帰りは逆順",
+        "- 打ち切ると、内側のフィルターとハンドラーは動かない",
+        "- 例外は、`catch` するフィルターまで「帰りの処理」を飛ばして戻る（`try`/`finally` を使えば、例外のときも帰りの処理を必ず動かせる）",
+        "",
+        "だから「例外をレスポンスに変えるフィルター」は外側に置かないと、その外側のフィルターに 500 などのレスポンスが届きません。Spring でも、例外をエラーレスポンスにする仕組み（`@ExceptionHandler`、エラーページ）とフィルターの位置関係は、ログやセキュリティの動きに影響します。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2669 @@
+{
+  "level": 4,
+  "title": "REST API 設計",
+  "summary": "メモリ上のリソースの CRUD、201/204/400/404/409、入力チェック、エラーの形をそろえる",
+  "problems": [
+    {
+      "id": "w4-01",
+      "level": 4,
+      "type": "implement",
+      "title": "Todo の CRUD",
+      "statement": [
+        "いよいよ REST API です。保存先はメモリ上の `Map`（DB は「Web + DB」コースで扱います）。次の5つの操作（CRUD）を作ってください。",
+        "",
+        "| リクエスト | 成功したとき |",
+        "|---|---|",
+        "| `GET /todos` | `200`、全件の配列（id の小さい順）`[{\"id\":1,\"title\":\"…\",\"done\":false}, …]` |",
+        "| `POST /todos`（本文 `{\"title\":\"…\"}`） | `201`、作った Todo（`done` は false）。**`Location: /todos/{id}`** を付ける |",
+        "| `GET /todos/{id}` | `200`、その Todo |",
+        "| `PUT /todos/{id}`（本文 `{\"title\":\"…\",\"done\":true}`） | `200`、置き換えた後の Todo |",
+        "| `DELETE /todos/{id}` | **`204`**、本文なし |",
+        "",
+        "- id は 1 から順に振り、**消しても使い回さない**（消したあとに作ると、次の番号になる）",
+        "- その id の Todo がない（id が数でない場合も）ときは `404` と `{\"error\":\"not_found\"}`",
+        "- この問題では、本文の JSON は正しい形で来るものとします（入力チェックは次の問題）",
+        "- レスポンスの本文はすべて JSON（`HttpResponse.json`）にします。`Todo` の `toMap()`、`id(req)`、`notFound()` は用意してあります",
+        "",
+        "テストは1件ごとに新しい `App.create()` で、必要なら先に「準備のリクエスト」を送ってから確かめます。下の「HTTP」タブでも、送ったリクエストの順に状態が積み重なります。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/todos",
+          "body": "{\"title\":\"牛乳を買う\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/todos"
+        },
+        {
+          "method": "GET",
+          "path": "/todos/1"
+        },
+        {
+          "method": "PUT",
+          "path": "/todos/1",
+          "body": "{\"title\":\"牛乳を買う\",\"done\":true}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/todos/1"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "record Todo(long id, String title, boolean done) {",
+        "    Map<String, Object> toMap() {",
+        "        return Json.object(\"id\", id, \"title\", title, \"done\", done);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<Long, Todo> todos = new TreeMap<>();",
+        "        Router r = new Router();",
+        "        r.get(\"/todos\", req -> HttpResponse.status(501));",
+        "        r.post(\"/todos\", req -> HttpResponse.status(501));",
+        "        r.get(\"/todos/{id}\", req -> HttpResponse.status(501));",
+        "        r.put(\"/todos/{id}\", req -> HttpResponse.status(501));",
+        "        r.delete(\"/todos/{id}\", req -> HttpResponse.status(501));",
+        "        return r;",
+        "    }",
+        "",
+        "    /** パスの {id} を数にする。数でなければ -1（どの Todo にも合わない） */",
+        "    static long id(HttpRequest req) {",
+        "        try {",
+        "            return Long.parseLong(req.pathParam(\"id\"));",
+        "        } catch (NumberFormatException e) {",
+        "            return -1;",
+        "        }",
+        "    }",
+        "",
+        "    static HttpResponse notFound() {",
+        "        return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "最初は空",
+          "request": {
+            "method": "GET",
+            "path": "/todos"
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "json": []
+          }
+        },
+        {
+          "name": "作ると 201 と Location",
+          "request": {
+            "method": "POST",
+            "path": "/todos",
+            "body": "{\"title\":\"牛乳を買う\"}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/todos/1",
+              "Content-Type": "application/json"
+            },
+            "json": {
+              "id": 1,
+              "title": "牛乳を買う",
+              "done": false
+            }
+          }
+        },
+        {
+          "name": "2件目は id 2",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/todos",
+            "body": "{\"title\":\"本を返す\"}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/todos/2"
+            }
+          }
+        },
+        {
+          "name": "一覧",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"本を返す\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/todos"
+          },
+          "expect": {
+            "status": 200,
+            "json": [
+              {
+                "id": 1,
+                "title": "牛乳を買う",
+                "done": false
+              },
+              {
+                "id": 2,
+                "title": "本を返す",
+                "done": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "1件",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"本を返す\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/todos/2"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 2,
+              "title": "本を返す",
+              "done": false
+            }
+          }
+        },
+        {
+          "name": "ない id",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/todos/5"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "数でない id",
+          "request": {
+            "method": "GET",
+            "path": "/todos/abc"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "置き換える",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "path": "/todos/1",
+            "body": "{\"title\":\"豆乳を買う\",\"done\":true}"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 1,
+              "title": "豆乳を買う",
+              "done": true
+            }
+          }
+        },
+        {
+          "name": "置き換えた後に読む",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            },
+            {
+              "method": "PUT",
+              "path": "/todos/1",
+              "body": "{\"title\":\"豆乳を買う\",\"done\":true}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/todos/1"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 1,
+              "title": "豆乳を買う",
+              "done": true
+            }
+          }
+        },
+        {
+          "name": "ないものを置き換える",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "path": "/todos/3",
+            "body": "{\"title\":\"x\",\"done\":false}"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "消すと 204",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "path": "/todos/1"
+          },
+          "expect": {
+            "status": 204,
+            "body": ""
+          }
+        },
+        {
+          "name": "消した後に読む",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            },
+            {
+              "method": "DELETE",
+              "path": "/todos/1"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/todos/1"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "消した後の一覧",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"本を返す\"}"
+            },
+            {
+              "method": "DELETE",
+              "path": "/todos/1"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/todos"
+          },
+          "expect": {
+            "status": 200,
+            "json": [
+              {
+                "id": 2,
+                "title": "本を返す",
+                "done": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "id は使い回さない",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/todos",
+              "body": "{\"title\":\"牛乳を買う\"}"
+            },
+            {
+              "method": "DELETE",
+              "path": "/todos/1"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/todos",
+            "body": "{\"title\":\"本を返す\"}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/todos/2"
+            },
+            "json": {
+              "id": 2,
+              "title": "本を返す",
+              "done": false
+            }
+          }
+        },
+        {
+          "name": "ないものを消す",
+          "request": {
+            "method": "DELETE",
+            "path": "/todos/1"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "405（Router まかせ）",
+          "request": {
+            "method": "PATCH",
+            "path": "/todos/1"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "DELETE, GET, PUT"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "`Map<Long, Todo>`（`TreeMap` なら id 順）に入れ、次に振る番号を別の変数で持ちます。ラムダの中から書き換えるので、`long[] nextId = {1};` や `AtomicLong` にします。",
+        "`Json.parseObject(req.body())` で本文を Map に。`HttpResponse.json(201, Json.stringify(t.toMap())).header(\"Location\", \"/todos/\" + t.id())`。削除は `todos.remove(id) == null` なら 404、そうでなければ `HttpResponse.status(204)`。",
+        "`todos.size() + 1` で id を決めると、消したあとに作ったとき、残っている id とぶつかります。"
+      ],
+      "explanation": [
+        "REST では「リソース（ここでは Todo）を URL で表し、操作をメソッドで表す」のが基本です。ステータスコードもその操作の結果を表すように選びます。",
+        "",
+        "- **201 Created + Location**: POST で新しく作ったら 201 を返し、`Location` ヘッダーで新しいリソースの URL を教えます。Spring では `ResponseEntity.created(uri).body(todo)` と書きます。",
+        "- **204 No Content**: 消したあとに返すものはないので、本文なしの 204 にします（`ResponseEntity.noContent().build()`）。",
+        "- **404**: その id のリソースがない。id が数でない場合も「そんなリソースはない」として 404 にしています。",
+        "",
+        "id を「件数 + 1」で決めると、消したあとに id がぶつかります。DB の自動採番（AUTO_INCREMENT や シーケンス）も、消した番号は使い回しません。",
+        "",
+        "`PUT` は「丸ごと置き換え」、一部だけ変えたいときは `PATCH` を使う、という使い分けもよく出てきます。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "record Todo(long id, String title, boolean done) {",
+        "    Map<String, Object> toMap() {",
+        "        return Json.object(\"id\", id, \"title\", title, \"done\", done);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<Long, Todo> todos = new TreeMap<>();",
+        "        long[] nextId = {1};",
+        "        Router r = new Router();",
+        "        r.get(\"/todos\", req -> {",
+        "            List<Object> list = new ArrayList<>();",
+        "            for (Todo t : todos.values()) list.add(t.toMap());",
+        "            return HttpResponse.json(200, Json.stringify(list));",
+        "        });",
+        "        r.post(\"/todos\", req -> {",
+        "            Map<String, Object> body = Json.parseObject(req.body());",
+        "            Todo t = new Todo(nextId[0]++, (String) body.get(\"title\"), false);",
+        "            todos.put(t.id(), t);",
+        "            return HttpResponse.json(201, Json.stringify(t.toMap())).header(\"Location\", \"/todos/\" + t.id());",
+        "        });",
+        "        r.get(\"/todos/{id}\", req -> {",
+        "            Todo t = todos.get(id(req));",
+        "            return t == null ? notFound() : HttpResponse.json(200, Json.stringify(t.toMap()));",
+        "        });",
+        "        r.put(\"/todos/{id}\", req -> {",
+        "            long id = id(req);",
+        "            if (!todos.containsKey(id)) return notFound();",
+        "            Map<String, Object> body = Json.parseObject(req.body());",
+        "            Todo t = new Todo(id, (String) body.get(\"title\"), (Boolean) body.get(\"done\"));",
+        "            todos.put(id, t);",
+        "            return HttpResponse.json(200, Json.stringify(t.toMap()));",
+        "        });",
+        "        r.delete(\"/todos/{id}\", req -> {",
+        "            if (todos.remove(id(req)) == null) return notFound();",
+        "            return HttpResponse.status(204);",
+        "        });",
+        "        return r;",
+        "    }",
+        "",
+        "    /** パスの {id} を数にする。数でなければ -1（どの Todo にも合わない） */",
+        "    static long id(HttpRequest req) {",
+        "        try {",
+        "            return Long.parseLong(req.pathParam(\"id\"));",
+        "        } catch (NumberFormatException e) {",
+        "            return -1;",
+        "        }",
+        "    }",
+        "",
+        "    static HttpResponse notFound() {",
+        "        return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "POST が 200 で Location なし",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record Todo(long id, String title, boolean done) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"id\", id, \"title\", title, \"done\", done);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, Todo> todos = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.get(\"/todos\", req -> {",
+            "            List<Object> list = new ArrayList<>();",
+            "            for (Todo t : todos.values()) list.add(t.toMap());",
+            "            return HttpResponse.json(200, Json.stringify(list));",
+            "        });",
+            "        r.post(\"/todos\", req -> {",
+            "            Map<String, Object> body = Json.parseObject(req.body());",
+            "            Todo t = new Todo(nextId[0]++, (String) body.get(\"title\"), false);",
+            "            todos.put(t.id(), t);",
+            "            return HttpResponse.json(200, Json.stringify(t.toMap()));",
+            "        });",
+            "        r.get(\"/todos/{id}\", req -> {",
+            "            Todo t = todos.get(id(req));",
+            "            return t == null ? notFound() : HttpResponse.json(200, Json.stringify(t.toMap()));",
+            "        });",
+            "        r.put(\"/todos/{id}\", req -> {",
+            "            long id = id(req);",
+            "            if (!todos.containsKey(id)) return notFound();",
+            "            Map<String, Object> body = Json.parseObject(req.body());",
+            "            Todo t = new Todo(id, (String) body.get(\"title\"), (Boolean) body.get(\"done\"));",
+            "            todos.put(id, t);",
+            "            return HttpResponse.json(200, Json.stringify(t.toMap()));",
+            "        });",
+            "        r.delete(\"/todos/{id}\", req -> {",
+            "            if (todos.remove(id(req)) == null) return notFound();",
+            "            return HttpResponse.status(204);",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    /** パスの {id} を数にする。数でなければ -1（どの Todo にも合わない） */",
+            "    static long id(HttpRequest req) {",
+            "        try {",
+            "            return Long.parseLong(req.pathParam(\"id\"));",
+            "        } catch (NumberFormatException e) {",
+            "            return -1;",
+            "        }",
+            "    }",
+            "",
+            "    static HttpResponse notFound() {",
+            "        return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "id を件数 + 1 で決めた",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record Todo(long id, String title, boolean done) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"id\", id, \"title\", title, \"done\", done);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, Todo> todos = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.get(\"/todos\", req -> {",
+            "            List<Object> list = new ArrayList<>();",
+            "            for (Todo t : todos.values()) list.add(t.toMap());",
+            "            return HttpResponse.json(200, Json.stringify(list));",
+            "        });",
+            "        r.post(\"/todos\", req -> {",
+            "            Map<String, Object> body = Json.parseObject(req.body());",
+            "            Todo t = new Todo(todos.size() + 1, (String) body.get(\"title\"), false);",
+            "            todos.put(t.id(), t);",
+            "            return HttpResponse.json(201, Json.stringify(t.toMap())).header(\"Location\", \"/todos/\" + t.id());",
+            "        });",
+            "        r.get(\"/todos/{id}\", req -> {",
+            "            Todo t = todos.get(id(req));",
+            "            return t == null ? notFound() : HttpResponse.json(200, Json.stringify(t.toMap()));",
+            "        });",
+            "        r.put(\"/todos/{id}\", req -> {",
+            "            long id = id(req);",
+            "            if (!todos.containsKey(id)) return notFound();",
+            "            Map<String, Object> body = Json.parseObject(req.body());",
+            "            Todo t = new Todo(id, (String) body.get(\"title\"), (Boolean) body.get(\"done\"));",
+            "            todos.put(id, t);",
+            "            return HttpResponse.json(200, Json.stringify(t.toMap()));",
+            "        });",
+            "        r.delete(\"/todos/{id}\", req -> {",
+            "            if (todos.remove(id(req)) == null) return notFound();",
+            "            return HttpResponse.status(204);",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    /** パスの {id} を数にする。数でなければ -1（どの Todo にも合わない） */",
+            "    static long id(HttpRequest req) {",
+            "        try {",
+            "            return Long.parseLong(req.pathParam(\"id\"));",
+            "        } catch (NumberFormatException e) {",
+            "            return -1;",
+            "        }",
+            "    }",
+            "",
+            "    static HttpResponse notFound() {",
+            "        return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "DELETE が 200 と本文",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record Todo(long id, String title, boolean done) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"id\", id, \"title\", title, \"done\", done);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, Todo> todos = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.get(\"/todos\", req -> {",
+            "            List<Object> list = new ArrayList<>();",
+            "            for (Todo t : todos.values()) list.add(t.toMap());",
+            "            return HttpResponse.json(200, Json.stringify(list));",
+            "        });",
+            "        r.post(\"/todos\", req -> {",
+            "            Map<String, Object> body = Json.parseObject(req.body());",
+            "            Todo t = new Todo(nextId[0]++, (String) body.get(\"title\"), false);",
+            "            todos.put(t.id(), t);",
+            "            return HttpResponse.json(201, Json.stringify(t.toMap())).header(\"Location\", \"/todos/\" + t.id());",
+            "        });",
+            "        r.get(\"/todos/{id}\", req -> {",
+            "            Todo t = todos.get(id(req));",
+            "            return t == null ? notFound() : HttpResponse.json(200, Json.stringify(t.toMap()));",
+            "        });",
+            "        r.put(\"/todos/{id}\", req -> {",
+            "            long id = id(req);",
+            "            if (!todos.containsKey(id)) return notFound();",
+            "            Map<String, Object> body = Json.parseObject(req.body());",
+            "            Todo t = new Todo(id, (String) body.get(\"title\"), (Boolean) body.get(\"done\"));",
+            "            todos.put(id, t);",
+            "            return HttpResponse.json(200, Json.stringify(t.toMap()));",
+            "        });",
+            "        r.delete(\"/todos/{id}\", req -> {",
+            "            if (todos.remove(id(req)) == null) return notFound();",
+            "            return HttpResponse.json(200, \"{\\\"deleted\\\":true}\");",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    /** パスの {id} を数にする。数でなければ -1（どの Todo にも合わない） */",
+            "    static long id(HttpRequest req) {",
+            "        try {",
+            "            return Long.parseLong(req.pathParam(\"id\"));",
+            "        } catch (NumberFormatException e) {",
+            "            return -1;",
+            "        }",
+            "    }",
+            "",
+            "    static HttpResponse notFound() {",
+            "        return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w4-02",
+      "level": 4,
+      "type": "implement",
+      "title": "入力チェックとエラーの形",
+      "statement": [
+        "ユーザー登録の API `POST /users` は、今は送られてきたものを何でもそのまま保存してしまいます（壊れた JSON では例外で落ちます）。",
+        "入力チェックを足して、**エラーの形をそろえて** 返すようにしてください。",
+        "",
+        "本文は `{\"name\": 文字列, \"email\": 文字列, \"age\": 整数（省略可）}` です。上から順に確かめます。",
+        "",
+        "1. 本文が JSON のオブジェクトとして読めない → `400` `{\"error\":\"invalid_json\"}`",
+        "2. 項目の決まりに合わないものがある → `400` `{\"error\":\"validation_failed\",\"fields\":[…]}`。`fields` には **合わなかった項目名すべて** を名前の順に入れる",
+        "   - `name`: 文字列で、空白だけでなく、20文字以下",
+        "   - `email`: 文字列で、`何か@何か.何か` の形（正規表現 `[^@\\s]+@[^@\\s]+\\.[^@\\s]+` に全体が合う）",
+        "   - `age`: 省略または null でもよい。あるなら整数（`Long`）で 0〜150",
+        "3. 同じ email（大文字小文字は区別しない）のユーザーがもういる → `409` `{\"error\":\"email_taken\"}`",
+        "4. ここまで通れば保存して `201`（今と同じ）",
+        "",
+        "エラーのときは保存せず、id も進めません。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/users",
+          "body": "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"age\":20}"
+        },
+        {
+          "method": "POST",
+          "path": "/users",
+          "body": "{\"name\":\"\",\"email\":\"x\",\"age\":-1}"
+        },
+        {
+          "method": "POST",
+          "path": "/users",
+          "body": "{oops"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "record User(long id, String name, String email, Long age) {",
+        "    Map<String, Object> toMap() {",
+        "        return Json.object(\"id\", id, \"name\", name, \"email\", email, \"age\", age);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<Long, User> users = new TreeMap<>();",
+        "        long[] nextId = {1};",
+        "        Router r = new Router();",
+        "        r.post(\"/users\", req -> {",
+        "            Map<String, Object> body = Json.parseObject(req.body());",
+        "            User u = new User(nextId[0]++, (String) body.get(\"name\"), (String) body.get(\"email\"), (Long) body.get(\"age\"));",
+        "            users.put(u.id(), u);",
+        "            return HttpResponse.json(201, Json.stringify(u.toMap())).header(\"Location\", \"/users/\" + u.id());",
+        "        });",
+        "        r.get(\"/users/{id}\", req -> {",
+        "            User u = users.get(parseId(req.pathParam(\"id\")));",
+        "            return u == null ? error(404, \"not_found\") : HttpResponse.json(200, Json.stringify(u.toMap()));",
+        "        });",
+        "        return r;",
+        "    }",
+        "",
+        "    static long parseId(String s) {",
+        "        try {",
+        "            return Long.parseLong(s);",
+        "        } catch (NumberFormatException e) {",
+        "            return -1;",
+        "        }",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "正しい入力",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"age\":20}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/users/1"
+            },
+            "json": {
+              "id": 1,
+              "name": "Ann",
+              "email": "ann@example.com",
+              "age": 20
+            }
+          }
+        },
+        {
+          "name": "age は省略できる",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"Bob\",\"email\":\"bob@example.com\"}"
+          },
+          "expect": {
+            "status": 201,
+            "json": {
+              "id": 1,
+              "name": "Bob",
+              "email": "bob@example.com",
+              "age": null
+            }
+          }
+        },
+        {
+          "name": "壊れた JSON",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{oops"
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "json": {
+              "error": "invalid_json"
+            }
+          }
+        },
+        {
+          "name": "オブジェクトでない",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "[\"Ann\"]"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "invalid_json"
+            }
+          }
+        },
+        {
+          "name": "空の本文",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": ""
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "invalid_json"
+            }
+          }
+        },
+        {
+          "name": "name がない",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"email\":\"a@b.jp\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "name"
+              ]
+            }
+          }
+        },
+        {
+          "name": "すべてだめ（名前の順）",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"  \",\"email\":\"x@y\",\"age\":-1}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "age",
+                "email",
+                "name"
+              ]
+            }
+          }
+        },
+        {
+          "name": "name が21文字",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"あああああああああああああああああああああ\",\"email\":\"a@b.jp\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "name"
+              ]
+            }
+          }
+        },
+        {
+          "name": "name が20文字なら OK",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"ああああああああああああああああああああ\",\"email\":\"a@b.jp\"}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/users/1"
+            }
+          }
+        },
+        {
+          "name": "age が文字列",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"A\",\"email\":\"a@b.jp\",\"age\":\"20\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "age"
+              ]
+            }
+          }
+        },
+        {
+          "name": "age が小数",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"A\",\"email\":\"a@b.jp\",\"age\":20.5}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "age"
+              ]
+            }
+          }
+        },
+        {
+          "name": "age が null は省略と同じ",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"A\",\"email\":\"a@b.jp\",\"age\":null}"
+          },
+          "expect": {
+            "status": 201
+          }
+        },
+        {
+          "name": "age が 151",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"A\",\"email\":\"a@b.jp\",\"age\":151}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "age"
+              ]
+            }
+          }
+        },
+        {
+          "name": "email が数",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"A\",\"email\":123}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "email"
+              ]
+            }
+          }
+        },
+        {
+          "name": "email に空白",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"A\",\"email\":\"a b@c.jp\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed",
+              "fields": [
+                "email"
+              ]
+            }
+          }
+        },
+        {
+          "name": "email の重複（大文字小文字）",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"age\":20}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"Ann2\",\"email\":\"ANN@example.com\"}"
+          },
+          "expect": {
+            "status": 409,
+            "json": {
+              "error": "email_taken"
+            }
+          }
+        },
+        {
+          "name": "重複のときは保存しない",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"age\":20}"
+            },
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{\"name\":\"Ann2\",\"email\":\"ANN@example.com\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/users/2"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "エラーでは id を進めない",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{\"name\":\"\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{x"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"age\":20}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/users/1"
+            }
+          }
+        },
+        {
+          "name": "作ったものを読む",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{\"name\":\"Ann\",\"email\":\"ann@example.com\",\"age\":20}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/users/1"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 1,
+              "name": "Ann",
+              "email": "ann@example.com",
+              "age": 20
+            }
+          }
+        }
+      ],
+      "hints": [
+        "まず `try { body = Json.parseObject(...) } catch (IllegalArgumentException e)` で invalid_json。次に項目ごとに確かめて、合わない項目名を `TreeSet` に集め（名前の順になる）、空でなければ 400。最後に重複を調べてから保存します。",
+        "`if (!(name instanceof String s) || s.isBlank() || s.length() > 20) bad.add(\"name\");`、`s.matches(\"[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+\")`。`Json.object(\"error\", \"validation_failed\", \"fields\", new ArrayList<>(bad))`。",
+        "1つ目の間違いで return すると、`fields` に1つしか入りません。全部確かめてからまとめて返すと、使う人は一度に直せます。id を進める（`nextId[0]++`）のはすべてのチェックを通った後です。"
+      ],
+      "explanation": [
+        "外から来た入力は信用しない、が Web の基本です。チェックの順番にも意味があります。",
+        "",
+        "1. **形のチェック**（JSON として読めるか）→ 400",
+        "2. **項目ごとのチェック**（型・必須・長さ・範囲・形式）→ 400。合わない項目を **すべて** 返すと、フォームで全部の欄に一度にエラーを出せます",
+        "3. **今の状態とのチェック**（重複など）→ 409 Conflict。入力自体は正しいが、今のデータとぶつかる",
+        "",
+        "エラーの本文の形（`{\"error\": コード, ...}`）を API 全体でそろえておくと、使う側は1つの書き方でエラーを処理できます。Spring では Bean Validation（`@NotBlank`、`@Email`、`@Max` など）と `@Valid` で 2 を宣言的に書き、`MethodArgumentNotValidException` をまとめて 400 に変えるのが定番です。最近は RFC 9457（Problem Details、`application/problem+json`）という標準の形もあります。",
+        "",
+        "エラーのときに id を進めない、保存しない、というのは「失敗したら何も変わらない」ことを守るためです（DB ならトランザクションで守ります）。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "record User(long id, String name, String email, Long age) {",
+        "    Map<String, Object> toMap() {",
+        "        return Json.object(\"id\", id, \"name\", name, \"email\", email, \"age\", age);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<Long, User> users = new TreeMap<>();",
+        "        long[] nextId = {1};",
+        "        Router r = new Router();",
+        "        r.post(\"/users\", req -> {",
+        "            Map<String, Object> body;",
+        "            try {",
+        "                body = Json.parseObject(req.body());",
+        "            } catch (IllegalArgumentException e) {",
+        "                return error(400, \"invalid_json\");",
+        "            }",
+        "            Set<String> bad = new TreeSet<>();",
+        "            Object name = body.get(\"name\");",
+        "            if (!(name instanceof String s) || s.isBlank() || s.length() > 20) bad.add(\"name\");",
+        "            Object email = body.get(\"email\");",
+        "            if (!(email instanceof String s) || !s.matches(\"[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+\")) bad.add(\"email\");",
+        "            Object age = body.get(\"age\");",
+        "            if (age != null && !(age instanceof Long n && n >= 0 && n <= 150)) bad.add(\"age\");",
+        "            if (!bad.isEmpty()) {",
+        "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\", \"fields\", new ArrayList<>(bad))));",
+        "            }",
+        "            for (User other : users.values()) {",
+        "                if (other.email().equalsIgnoreCase((String) email)) return error(409, \"email_taken\");",
+        "            }",
+        "            User u = new User(nextId[0]++, (String) name, (String) email, (Long) age);",
+        "            users.put(u.id(), u);",
+        "            return HttpResponse.json(201, Json.stringify(u.toMap())).header(\"Location\", \"/users/\" + u.id());",
+        "        });",
+        "        r.get(\"/users/{id}\", req -> {",
+        "            User u = users.get(parseId(req.pathParam(\"id\")));",
+        "            return u == null ? error(404, \"not_found\") : HttpResponse.json(200, Json.stringify(u.toMap()));",
+        "        });",
+        "        return r;",
+        "    }",
+        "",
+        "    static long parseId(String s) {",
+        "        try {",
+        "            return Long.parseLong(s);",
+        "        } catch (NumberFormatException e) {",
+        "            return -1;",
+        "        }",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "最初の間違いで返している",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record User(long id, String name, String email, Long age) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"id\", id, \"name\", name, \"email\", email, \"age\", age);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, User> users = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.post(\"/users\", req -> {",
+            "            Map<String, Object> body;",
+            "            try {",
+            "                body = Json.parseObject(req.body());",
+            "            } catch (IllegalArgumentException e) {",
+            "                return error(400, \"invalid_json\");",
+            "            }",
+            "            Set<String> bad = new TreeSet<>();",
+            "            Object name = body.get(\"name\");",
+            "            if (!(name instanceof String s) || s.isBlank() || s.length() > 20) bad.add(\"name\");",
+            "            if (!bad.isEmpty()) return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\", \"fields\", new ArrayList<>(bad))));",
+            "            Object email = body.get(\"email\");",
+            "            if (!(email instanceof String s) || !s.matches(\"[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+\")) bad.add(\"email\");",
+            "            Object age = body.get(\"age\");",
+            "            if (age != null && !(age instanceof Long n && n >= 0 && n <= 150)) bad.add(\"age\");",
+            "            if (!bad.isEmpty()) {",
+            "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\", \"fields\", new ArrayList<>(bad))));",
+            "            }",
+            "            for (User other : users.values()) {",
+            "                if (other.email().equalsIgnoreCase((String) email)) return error(409, \"email_taken\");",
+            "            }",
+            "            User u = new User(nextId[0]++, (String) name, (String) email, (Long) age);",
+            "            users.put(u.id(), u);",
+            "            return HttpResponse.json(201, Json.stringify(u.toMap())).header(\"Location\", \"/users/\" + u.id());",
+            "        });",
+            "        r.get(\"/users/{id}\", req -> {",
+            "            User u = users.get(parseId(req.pathParam(\"id\")));",
+            "            return u == null ? error(404, \"not_found\") : HttpResponse.json(200, Json.stringify(u.toMap()));",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    static long parseId(String s) {",
+            "        try {",
+            "            return Long.parseLong(s);",
+            "        } catch (NumberFormatException e) {",
+            "            return -1;",
+            "        }",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "email の重複を大文字小文字で区別している",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record User(long id, String name, String email, Long age) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"id\", id, \"name\", name, \"email\", email, \"age\", age);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, User> users = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.post(\"/users\", req -> {",
+            "            Map<String, Object> body;",
+            "            try {",
+            "                body = Json.parseObject(req.body());",
+            "            } catch (IllegalArgumentException e) {",
+            "                return error(400, \"invalid_json\");",
+            "            }",
+            "            Set<String> bad = new TreeSet<>();",
+            "            Object name = body.get(\"name\");",
+            "            if (!(name instanceof String s) || s.isBlank() || s.length() > 20) bad.add(\"name\");",
+            "            Object email = body.get(\"email\");",
+            "            if (!(email instanceof String s) || !s.matches(\"[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+\")) bad.add(\"email\");",
+            "            Object age = body.get(\"age\");",
+            "            if (age != null && !(age instanceof Long n && n >= 0 && n <= 150)) bad.add(\"age\");",
+            "            if (!bad.isEmpty()) {",
+            "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\", \"fields\", new ArrayList<>(bad))));",
+            "            }",
+            "            for (User other : users.values()) {",
+            "                if (other.email().equals(email)) return error(409, \"email_taken\");",
+            "            }",
+            "            User u = new User(nextId[0]++, (String) name, (String) email, (Long) age);",
+            "            users.put(u.id(), u);",
+            "            return HttpResponse.json(201, Json.stringify(u.toMap())).header(\"Location\", \"/users/\" + u.id());",
+            "        });",
+            "        r.get(\"/users/{id}\", req -> {",
+            "            User u = users.get(parseId(req.pathParam(\"id\")));",
+            "            return u == null ? error(404, \"not_found\") : HttpResponse.json(200, Json.stringify(u.toMap()));",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    static long parseId(String s) {",
+            "        try {",
+            "            return Long.parseLong(s);",
+            "        } catch (NumberFormatException e) {",
+            "            return -1;",
+            "        }",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "チェックの前に id を進めている",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record User(long id, String name, String email, Long age) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"id\", id, \"name\", name, \"email\", email, \"age\", age);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, User> users = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.post(\"/users\", req -> {",
+            "            Map<String, Object> body;",
+            "            try {",
+            "                body = Json.parseObject(req.body());",
+            "            } catch (IllegalArgumentException e) {",
+            "                return error(400, \"invalid_json\");",
+            "            }",
+            "            long reserved = nextId[0]++;",
+            "            Set<String> bad = new TreeSet<>();",
+            "            Object name = body.get(\"name\");",
+            "            if (!(name instanceof String s) || s.isBlank() || s.length() > 20) bad.add(\"name\");",
+            "            Object email = body.get(\"email\");",
+            "            if (!(email instanceof String s) || !s.matches(\"[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+\")) bad.add(\"email\");",
+            "            Object age = body.get(\"age\");",
+            "            if (age != null && !(age instanceof Long n && n >= 0 && n <= 150)) bad.add(\"age\");",
+            "            if (!bad.isEmpty()) {",
+            "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\", \"fields\", new ArrayList<>(bad))));",
+            "            }",
+            "            for (User other : users.values()) {",
+            "                if (other.email().equalsIgnoreCase((String) email)) return error(409, \"email_taken\");",
+            "            }",
+            "            User u = new User(reserved, (String) name, (String) email, (Long) age);",
+            "            users.put(u.id(), u);",
+            "            return HttpResponse.json(201, Json.stringify(u.toMap())).header(\"Location\", \"/users/\" + u.id());",
+            "        });",
+            "        r.get(\"/users/{id}\", req -> {",
+            "            User u = users.get(parseId(req.pathParam(\"id\")));",
+            "            return u == null ? error(404, \"not_found\") : HttpResponse.json(200, Json.stringify(u.toMap()));",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    static long parseId(String s) {",
+            "        try {",
+            "            return Long.parseLong(s);",
+            "        } catch (NumberFormatException e) {",
+            "            return -1;",
+            "        }",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w4-03",
+      "level": 4,
+      "type": "bugfix",
+      "title": "ステータスコードの間違い",
+      "statement": [
+        "本の API が「動いてはいる」のですが、ステータスコードがほとんど 200 で、フロントエンドの人から「成功か失敗か、本文を読まないと分からない」「ない本を読むと 500 になる」と言われています。",
+        "仕様どおりに直してください（エラーの本文は `{\"error\": コード}`、`error(status, code)` を使う）。",
+        "",
+        "| リクエスト | 状況 | 返すもの |",
+        "|---|---|---|",
+        "| `POST /books` | 作った | `201`、作った本、`Location: /books/{isbn}` |",
+        "|  | 本文が JSON として読めない | `400` `invalid_json` |",
+        "|  | その isbn の本がもうある | `409` `duplicate` |",
+        "| `GET /books/{isbn}` | ある | `200`、その本 |",
+        "|  | ない | `404` `not_found` |",
+        "| `DELETE /books/{isbn}` | 消した | `204`、本文なし |",
+        "|  | ない | `404` `not_found` |"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/books",
+          "body": "{\"isbn\":\"978-4\",\"title\":\"Java 入門\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/books/999"
+        },
+        {
+          "method": "DELETE",
+          "path": "/books/978-4"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "record Book(String isbn, String title) {",
+        "    Map<String, Object> toMap() {",
+        "        return Json.object(\"isbn\", isbn, \"title\", title);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, Book> books = new TreeMap<>();",
+        "        Router r = new Router();",
+        "",
+        "        r.post(\"/books\", req -> {",
+        "            Map<String, Object> b = Json.parseObject(req.body());",
+        "            Book book = new Book((String) b.get(\"isbn\"), (String) b.get(\"title\"));",
+        "            if (books.containsKey(book.isbn())) return error(400, \"duplicate\");",
+        "            books.put(book.isbn(), book);",
+        "            return HttpResponse.json(200, Json.stringify(book.toMap()));",
+        "        });",
+        "        r.get(\"/books/{isbn}\", req -> {",
+        "            Book book = books.get(req.pathParam(\"isbn\"));",
+        "            return HttpResponse.json(200, Json.stringify(book.toMap()));",
+        "        });",
+        "        r.delete(\"/books/{isbn}\", req -> {",
+        "            books.remove(req.pathParam(\"isbn\"));",
+        "            return HttpResponse.json(200, \"{\\\"deleted\\\":true}\");",
+        "        });",
+        "",
+        "        return r;",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "作ると 201 と Location",
+          "request": {
+            "method": "POST",
+            "path": "/books",
+            "body": "{\"isbn\":\"978-4\",\"title\":\"Java 入門\"}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/books/978-4"
+            },
+            "json": {
+              "isbn": "978-4",
+              "title": "Java 入門"
+            }
+          }
+        },
+        {
+          "name": "壊れた JSON は 400",
+          "request": {
+            "method": "POST",
+            "path": "/books",
+            "body": "isbn=1"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "invalid_json"
+            }
+          }
+        },
+        {
+          "name": "重複は 409",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/books",
+              "body": "{\"isbn\":\"978-4\",\"title\":\"Java 入門\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/books",
+            "body": "{\"isbn\":\"978-4\",\"title\":\"Java 入門\"}"
+          },
+          "expect": {
+            "status": 409,
+            "json": {
+              "error": "duplicate"
+            }
+          }
+        },
+        {
+          "name": "ある本",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/books",
+              "body": "{\"isbn\":\"978-4\",\"title\":\"Java 入門\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/books/978-4"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "isbn": "978-4",
+              "title": "Java 入門"
+            }
+          }
+        },
+        {
+          "name": "ない本は 404",
+          "request": {
+            "method": "GET",
+            "path": "/books/999"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "消すと 204",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/books",
+              "body": "{\"isbn\":\"978-4\",\"title\":\"Java 入門\"}"
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "path": "/books/978-4"
+          },
+          "expect": {
+            "status": 204,
+            "body": ""
+          }
+        },
+        {
+          "name": "ない本を消すと 404",
+          "request": {
+            "method": "DELETE",
+            "path": "/books/978-4"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "消した後は 404",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/books",
+              "body": "{\"isbn\":\"978-4\",\"title\":\"Java 入門\"}"
+            },
+            {
+              "method": "DELETE",
+              "path": "/books/978-4"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/books/978-4"
+          },
+          "expect": {
+            "status": 404
+          }
+        }
+      ],
+      "hints": [
+        "表の1行ずつ、今のコードが何を返しているかを「HTTP」タブで確かめながら直します。例外で落ちるところ（壊れた JSON、ない本）は 500 になっています。",
+        "`HttpResponse.json(201, ...).header(\"Location\", \"/books/\" + isbn)`、`HttpResponse.status(204)`、`books.remove(isbn) == null` なら 404。`Json.parseObject` は読めないと `IllegalArgumentException`。",
+        "400（リクエストが悪い）と 409（今あるデータとぶつかる）の違いに注意。重複は、リクエストの形は正しいので 409 です。"
+      ],
+      "explanation": [
+        "「何でも 200 で返して、本文に `success: false` を入れる」API は、HTTP の仕組み（キャッシュ、リトライ、監視、ブラウザの開発者ツールの表示など）を活かせません。ステータスコードで結果を表しましょう。",
+        "",
+        "- ハンドラーが例外を投げると、サーバーは 500 Internal Server Error を返します。「ない」「読めない」はクライアント側の問題なので、例外のままにせず 4xx に変えます。",
+        "- 400 Bad Request はリクエストそのものが悪い、409 Conflict は形は正しいが今の状態とぶつかる。",
+        "- 204 No Content は本文を持てません。`{\"deleted\": true}` のような本文を返したいなら 200 ですが、REST では 204 がふつうです。",
+        "",
+        "例外を 4xx に変える処理が各ハンドラーに散らばってきました。次の次の問題（W4-05）で1か所にまとめます。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "record Book(String isbn, String title) {",
+        "    Map<String, Object> toMap() {",
+        "        return Json.object(\"isbn\", isbn, \"title\", title);",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, Book> books = new TreeMap<>();",
+        "        Router r = new Router();",
+        "",
+        "        r.post(\"/books\", req -> {",
+        "            Map<String, Object> b;",
+        "            try {",
+        "                b = Json.parseObject(req.body());",
+        "            } catch (IllegalArgumentException e) {",
+        "                return error(400, \"invalid_json\");",
+        "            }",
+        "            Book book = new Book((String) b.get(\"isbn\"), (String) b.get(\"title\"));",
+        "            if (books.containsKey(book.isbn())) return error(409, \"duplicate\");",
+        "            books.put(book.isbn(), book);",
+        "            return HttpResponse.json(201, Json.stringify(book.toMap())).header(\"Location\", \"/books/\" + book.isbn());",
+        "        });",
+        "        r.get(\"/books/{isbn}\", req -> {",
+        "            Book book = books.get(req.pathParam(\"isbn\"));",
+        "            if (book == null) return error(404, \"not_found\");",
+        "            return HttpResponse.json(200, Json.stringify(book.toMap()));",
+        "        });",
+        "        r.delete(\"/books/{isbn}\", req -> {",
+        "            if (books.remove(req.pathParam(\"isbn\")) == null) return error(404, \"not_found\");",
+        "            return HttpResponse.status(204);",
+        "        });",
+        "",
+        "        return r;",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "重複を 400 のまま",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record Book(String isbn, String title) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"isbn\", isbn, \"title\", title);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, Book> books = new TreeMap<>();",
+            "        Router r = new Router();",
+            "",
+            "        r.post(\"/books\", req -> {",
+            "            Map<String, Object> b;",
+            "            try {",
+            "                b = Json.parseObject(req.body());",
+            "            } catch (IllegalArgumentException e) {",
+            "                return error(400, \"invalid_json\");",
+            "            }",
+            "            Book book = new Book((String) b.get(\"isbn\"), (String) b.get(\"title\"));",
+            "            if (books.containsKey(book.isbn())) return error(400, \"duplicate\");",
+            "            books.put(book.isbn(), book);",
+            "            return HttpResponse.json(201, Json.stringify(book.toMap())).header(\"Location\", \"/books/\" + book.isbn());",
+            "        });",
+            "        r.get(\"/books/{isbn}\", req -> {",
+            "            Book book = books.get(req.pathParam(\"isbn\"));",
+            "            if (book == null) return error(404, \"not_found\");",
+            "            return HttpResponse.json(200, Json.stringify(book.toMap()));",
+            "        });",
+            "        r.delete(\"/books/{isbn}\", req -> {",
+            "            if (books.remove(req.pathParam(\"isbn\")) == null) return error(404, \"not_found\");",
+            "            return HttpResponse.status(204);",
+            "        });",
+            "",
+            "        return r;",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "DELETE で存在を確かめていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record Book(String isbn, String title) {",
+            "    Map<String, Object> toMap() {",
+            "        return Json.object(\"isbn\", isbn, \"title\", title);",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, Book> books = new TreeMap<>();",
+            "        Router r = new Router();",
+            "",
+            "        r.post(\"/books\", req -> {",
+            "            Map<String, Object> b;",
+            "            try {",
+            "                b = Json.parseObject(req.body());",
+            "            } catch (IllegalArgumentException e) {",
+            "                return error(400, \"invalid_json\");",
+            "            }",
+            "            Book book = new Book((String) b.get(\"isbn\"), (String) b.get(\"title\"));",
+            "            if (books.containsKey(book.isbn())) return error(409, \"duplicate\");",
+            "            books.put(book.isbn(), book);",
+            "            return HttpResponse.json(201, Json.stringify(book.toMap())).header(\"Location\", \"/books/\" + book.isbn());",
+            "        });",
+            "        r.get(\"/books/{isbn}\", req -> {",
+            "            Book book = books.get(req.pathParam(\"isbn\"));",
+            "            if (book == null) return error(404, \"not_found\");",
+            "            return HttpResponse.json(200, Json.stringify(book.toMap()));",
+            "        });",
+            "        r.delete(\"/books/{isbn}\", req -> {",
+            "            books.remove(req.pathParam(\"isbn\"));",
+            "            return HttpResponse.status(204);",
+            "        });",
+            "",
+            "        return r;",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w4-04",
+      "level": 4,
+      "type": "httpPredict",
+      "title": "カートの API（状態のあるリクエスト）",
+      "statement": [
+        "メモリ上のカートの API です。各問は、**新しいアプリに「準備のリクエスト」を順に送った後** で、最後のリクエストを送ります。最後のリクエストに何が返るか答えてください。",
+        "",
+        "- `Json.parse` では整数は `Long`、小数は `Double` になります",
+        "- `TreeMap` はキーの順（文字列なら辞書順）に並びます"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create()",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, Integer> cart = new TreeMap<>();",
+        "        Router r = new Router();",
+        "        r.get(\"/cart\", req -> {",
+        "            List<Object> items = new ArrayList<>();",
+        "            int total = 0;",
+        "            for (Map.Entry<String, Integer> e : cart.entrySet()) {",
+        "                items.add(Json.object(\"sku\", e.getKey(), \"qty\", e.getValue()));",
+        "                total += e.getValue();",
+        "            }",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"items\", items, \"total\", total)));",
+        "        });",
+        "        r.post(\"/cart/items\", req -> {",
+        "            Map<String, Object> b;",
+        "            try {",
+        "                b = Json.parseObject(req.body());",
+        "            } catch (IllegalArgumentException e) {",
+        "                return error(400, \"invalid_json\");",
+        "            }",
+        "            if (!(b.get(\"sku\") instanceof String sku) || !(b.get(\"qty\") instanceof Long qty) || qty <= 0) {",
+        "                return error(400, \"validation_failed\");",
+        "            }",
+        "            boolean existed = cart.containsKey(sku);",
+        "            cart.merge(sku, qty.intValue(), Integer::sum);",
+        "            HttpResponse res = HttpResponse.json(existed ? 200 : 201, Json.stringify(Json.object(\"sku\", sku, \"qty\", cart.get(sku))));",
+        "            return existed ? res : res.header(\"Location\", \"/cart/items/\" + sku);",
+        "        });",
+        "        r.delete(\"/cart/items/{sku}\", req ->",
+        "            cart.remove(req.pathParam(\"sku\")) == null ? error(404, \"not_found\") : HttpResponse.status(204));",
+        "        return r;",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "questions": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/cart/items",
+            "body": "{\"sku\":\"apple\",\"qty\":2}"
+          },
+          "answer": {
+            "status": 201,
+            "headers": {
+              "Location": "/cart/items/apple"
+            },
+            "json": {
+              "sku": "apple",
+              "qty": 2
+            }
+          },
+          "note": [
+            "初めての商品なので 201 と Location。"
+          ]
+        },
+        {
+          "before": [
+            {
+              "method": "POST",
+              "path": "/cart/items",
+              "body": "{\"sku\":\"apple\",\"qty\":2}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/cart/items",
+            "body": "{\"sku\":\"apple\",\"qty\":3}"
+          },
+          "answer": {
+            "status": 200,
+            "headers": {
+              "Location": null
+            },
+            "json": {
+              "sku": "apple",
+              "qty": 5
+            }
+          },
+          "note": [
+            "同じ商品は `merge` で数量を足すだけなので、新しいリソースはできず 200。Location も付きません。"
+          ]
+        },
+        {
+          "before": [
+            {
+              "method": "POST",
+              "path": "/cart/items",
+              "body": "{\"sku\":\"pen\",\"qty\":1}"
+            },
+            {
+              "method": "POST",
+              "path": "/cart/items",
+              "body": "{\"sku\":\"apple\",\"qty\":2}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/cart"
+          },
+          "answer": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "sku": "apple",
+                  "qty": 2
+                },
+                {
+                  "sku": "pen",
+                  "qty": 1
+                }
+              ],
+              "total": 3
+            }
+          },
+          "note": [
+            "入れた順ではなく、TreeMap のキーの順（apple, pen）です。"
+          ]
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/cart/items",
+            "body": "{\"sku\":\"pen\",\"qty\":1.0}"
+          },
+          "answer": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed"
+            }
+          },
+          "note": [
+            "`1.0` は Double なので `instanceof Long` に合いません。"
+          ]
+        },
+        {
+          "before": [
+            {
+              "method": "POST",
+              "path": "/cart/items",
+              "body": "{\"sku\":\"apple\",\"qty\":2}"
+            },
+            {
+              "method": "DELETE",
+              "path": "/cart/items/apple"
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "path": "/cart/items/apple"
+          },
+          "answer": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          },
+          "note": [
+            "1回目の DELETE で消えているので、2回目は 404。"
+          ]
+        },
+        {
+          "before": [
+            {
+              "method": "POST",
+              "path": "/cart/items",
+              "body": "{\"sku\":\"x\",\"qty\":0}"
+            },
+            {
+              "method": "POST",
+              "path": "/cart/items",
+              "body": "sku=x"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/cart"
+          },
+          "answer": {
+            "status": 200,
+            "json": {
+              "items": [],
+              "total": 0
+            }
+          },
+          "note": [
+            "準備のリクエストはどちらも 400 で、何も保存されていません。"
+          ]
+        }
+      ],
+      "hints": [
+        "準備のリクエストを1つずつ処理して、そのときの `cart` の中身を書き出してから、最後のリクエストを考えます。",
+        "`merge(sku, qty, Integer::sum)` は「なければ入れる、あれば足す」。`existed` で 201 と 200 が分かれます。",
+        "バリデーションで失敗したリクエストは、カートを変えません。"
+      ],
+      "explanation": [
+        "状態を持つ API では、**同じリクエストでも、その前に何があったかで結果が変わります**。テストでも「準備のリクエスト」で状態を作ってから確かめる必要があります（この道場の判定もそうしています）。",
+        "",
+        "- 同じ商品の追加を「新しいリソースを作らない」と考えるなら 200、作るなら 201 と Location。どちらにするかは API の設計で決め、ドキュメントに書きます。",
+        "- `DELETE` を2回送ると、2回目は 404 になります。「何回送っても結果の状態が同じ」ことを冪等（べきとう）と言い、DELETE と PUT は冪等、POST は冪等でない、とされています（ステータスコードは違ってもよい）。",
+        "- 失敗したリクエストが状態を変えないことも大切です。"
+      ]
+    },
+    {
+      "id": "w4-05",
+      "level": 4,
+      "type": "refactor",
+      "title": "エラー処理を1か所にまとめる",
+      "statement": [
+        "商品の API は正しく動いていますが、`try`/`catch` と「エラーの JSON を作って返す」コードがあちこちにコピーされています。エラーの形を変えたくなったら、全部を直して回ることになります。",
+        "",
+        "Spring の `@ExceptionHandler` / `@RestControllerAdvice` と同じ考え方で書き直してください。",
+        "",
+        "- `ApiException`（ステータスとエラーコードを持つ **非検査例外**）を作る",
+        "- ハンドラーやその下の関数は、エラーのときに `throw new ApiException(404, \"not_found\")` のように **投げるだけ** にする",
+        "- `App.create()` が返す Handler の入り口で `ApiException` を1か所で受け止め、`{\"error\": コード}` のレスポンスに変える",
+        "- 「id を読んで、なければ 404」「本文を読んで name を取り出す」のような重複は関数にまとめる",
+        "",
+        "決まり（動きは今と同じに保つ）:",
+        "- エラーのレスポンス（ステータス 400・404・409 の `HttpResponse.json`）を直接作らない",
+        "- `throw new ApiException` を3か所以上で使う",
+        "- `catch (ApiException …)` は1か所だけ"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/items",
+          "body": "{\"name\":\"ペン\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/items/x"
+        },
+        {
+          "method": "PUT",
+          "path": "/items/1",
+          "body": "{\"name\":\"\"}"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<Long, String> items = new TreeMap<>();",
+        "        long[] nextId = {1};",
+        "        Router r = new Router();",
+        "        r.post(\"/items\", req -> {",
+        "            Map<String, Object> b;",
+        "            try {",
+        "                b = Json.parseObject(req.body());",
+        "            } catch (IllegalArgumentException e) {",
+        "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"invalid_json\")));",
+        "            }",
+        "            if (!(b.get(\"name\") instanceof String name) || name.isBlank()) {",
+        "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\")));",
+        "            }",
+        "            if (items.containsValue(name)) {",
+        "                return HttpResponse.json(409, Json.stringify(Json.object(\"error\", \"conflict\")));",
+        "            }",
+        "            long id = nextId[0]++;",
+        "            items.put(id, name);",
+        "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", id, \"name\", name))).header(\"Location\", \"/items/\" + id);",
+        "        });",
+        "        r.get(\"/items/{id}\", req -> {",
+        "            long id;",
+        "            try {",
+        "                id = Long.parseLong(req.pathParam(\"id\"));",
+        "            } catch (NumberFormatException e) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "            }",
+        "            String name = items.get(id);",
+        "            if (name == null) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "            }",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", name)));",
+        "        });",
+        "        r.put(\"/items/{id}\", req -> {",
+        "            long id;",
+        "            try {",
+        "                id = Long.parseLong(req.pathParam(\"id\"));",
+        "            } catch (NumberFormatException e) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "            }",
+        "            if (!items.containsKey(id)) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "            }",
+        "            Map<String, Object> b;",
+        "            try {",
+        "                b = Json.parseObject(req.body());",
+        "            } catch (IllegalArgumentException e) {",
+        "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"invalid_json\")));",
+        "            }",
+        "            if (!(b.get(\"name\") instanceof String name) || name.isBlank()) {",
+        "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\")));",
+        "            }",
+        "            for (Map.Entry<Long, String> e : items.entrySet()) {",
+        "                if (e.getKey() != id && e.getValue().equals(name)) {",
+        "                    return HttpResponse.json(409, Json.stringify(Json.object(\"error\", \"conflict\")));",
+        "                }",
+        "            }",
+        "            items.put(id, name);",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", name)));",
+        "        });",
+        "        r.delete(\"/items/{id}\", req -> {",
+        "            long id;",
+        "            try {",
+        "                id = Long.parseLong(req.pathParam(\"id\"));",
+        "            } catch (NumberFormatException e) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "            }",
+        "            if (items.remove(id) == null) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "            }",
+        "            return HttpResponse.status(204);",
+        "        });",
+        "        return r;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "作る",
+          "request": {
+            "method": "POST",
+            "path": "/items",
+            "body": "{\"name\":\"ペン\"}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/items/1"
+            },
+            "json": {
+              "id": 1,
+              "name": "ペン"
+            }
+          }
+        },
+        {
+          "name": "壊れた JSON",
+          "request": {
+            "method": "POST",
+            "path": "/items",
+            "body": "{"
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "json": {
+              "error": "invalid_json"
+            }
+          }
+        },
+        {
+          "name": "name が空",
+          "request": {
+            "method": "POST",
+            "path": "/items",
+            "body": "{\"name\":\" \"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed"
+            }
+          }
+        },
+        {
+          "name": "同じ名前",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/items",
+            "body": "{\"name\":\"ペン\"}"
+          },
+          "expect": {
+            "status": 409,
+            "json": {
+              "error": "conflict"
+            }
+          }
+        },
+        {
+          "name": "読む",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/items/1"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 1,
+              "name": "ペン"
+            }
+          }
+        },
+        {
+          "name": "ない",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/items/2"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "数でない id",
+          "request": {
+            "method": "GET",
+            "path": "/items/x"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "置き換える",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "path": "/items/1",
+            "body": "{\"name\":\"赤ペン\"}"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 1,
+              "name": "赤ペン"
+            }
+          }
+        },
+        {
+          "name": "同じ名前に置き換えるのはよい",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "path": "/items/1",
+            "body": "{\"name\":\"ペン\"}"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 1,
+              "name": "ペン"
+            }
+          }
+        },
+        {
+          "name": "他と同じ名前",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            },
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ノート\"}"
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "path": "/items/2",
+            "body": "{\"name\":\"ペン\"}"
+          },
+          "expect": {
+            "status": 409,
+            "json": {
+              "error": "conflict"
+            }
+          }
+        },
+        {
+          "name": "ないものを置き換える（本文より先に 404）",
+          "request": {
+            "method": "PUT",
+            "path": "/items/9",
+            "body": "{"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "置き換えの壊れた JSON",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "path": "/items/1",
+            "body": "{"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "invalid_json"
+            }
+          }
+        },
+        {
+          "name": "消す",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/items",
+              "body": "{\"name\":\"ペン\"}"
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "path": "/items/1"
+          },
+          "expect": {
+            "status": 204,
+            "body": ""
+          }
+        },
+        {
+          "name": "ないものを消す",
+          "request": {
+            "method": "DELETE",
+            "path": "/items/1"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "405 はそのまま",
+          "request": {
+            "method": "PATCH",
+            "path": "/items/1"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "DELETE, GET, PUT"
+            }
+          }
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "HttpResponse\\s*\\.\\s*json\\s*\\(\\s*(400|404|409)\\b",
+          "max": 0,
+          "message": "400・404・409 のレスポンスを直接作らない（ApiException を投げる）"
+        },
+        {
+          "pattern": "\\bthrow\\s+new\\s+ApiException\\s*\\(",
+          "min": 3,
+          "message": "throw new ApiException を3か所以上で使う"
+        },
+        {
+          "pattern": "\\bcatch\\s*\\(\\s*ApiException\\b",
+          "min": 1,
+          "max": 1,
+          "message": "ApiException を受け止めるのは1か所だけ"
+        }
+      ],
+      "hints": [
+        "`class ApiException extends RuntimeException { final int status; final String code; ... }` を作り、`return HttpResponse.json(404, ...)` を `throw new ApiException(404, \"not_found\")` に置き換えていきます。最後に `Router` を包む Handler で受け止めます。",
+        "`return req -> { try { return r.handle(req); } catch (ApiException e) { return HttpResponse.json(e.status, Json.stringify(Json.object(\"error\", e.code))); } };`。id と name の取り出しは `static long existingId(HttpRequest req, Map<Long, String> items)` と `static String nameOf(HttpRequest req)` に。",
+        "RuntimeException を継承すると、`Handler.handle` や関数に `throws` を書き足さなくても投げられます。PUT は「id が存在するか」を本文より先に確かめる（今の動きのまま）点に注意。"
+      ],
+      "explanation": [
+        "「エラーは例外として投げ、入り口の1か所でレスポンスに変える」形にすると、",
+        "",
+        "- ハンドラーは成功したときの流れだけを書けばよくなり、読みやすくなる",
+        "- エラーの形（`{\"error\": …}`）を変えるときは1か所直すだけで済む",
+        "- 関数の奥深く（サービスやリポジトリ）からでも、`throw` するだけで適切なステータスを返せる",
+        "",
+        "Spring では `@RestControllerAdvice` を付けたクラスの `@ExceptionHandler(ApiException.class)` メソッドが、この「入り口の1か所」の役をします（W6 で自作します）。`ResponseStatusException` を投げるやり方もあります。",
+        "",
+        "ApiException を **非検査例外（RuntimeException）** にしたのは、ラムダや途中の関数すべてに `throws` を書かずに済むようにするためです。Spring でも、業務のエラーには非検査例外を使うのがふつうです。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "/** API のエラー。投げると、App の入り口で {\"error\": code} のレスポンスに変わる */",
+        "class ApiException extends RuntimeException {",
+        "    final int status;",
+        "    final String code;",
+        "",
+        "    ApiException(int status, String code) {",
+        "        super(code);",
+        "        this.status = status;",
+        "        this.code = code;",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<Long, String> items = new TreeMap<>();",
+        "        long[] nextId = {1};",
+        "        Router r = new Router();",
+        "        r.post(\"/items\", req -> {",
+        "            String name = nameOf(req);",
+        "            if (items.containsValue(name)) throw new ApiException(409, \"conflict\");",
+        "            long id = nextId[0]++;",
+        "            items.put(id, name);",
+        "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", id, \"name\", name))).header(\"Location\", \"/items/\" + id);",
+        "        });",
+        "        r.get(\"/items/{id}\", req -> {",
+        "            long id = existingId(req, items);",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", items.get(id))));",
+        "        });",
+        "        r.put(\"/items/{id}\", req -> {",
+        "            long id = existingId(req, items);",
+        "            String name = nameOf(req);",
+        "            for (Map.Entry<Long, String> e : items.entrySet()) {",
+        "                if (e.getKey() != id && e.getValue().equals(name)) throw new ApiException(409, \"conflict\");",
+        "            }",
+        "            items.put(id, name);",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", name)));",
+        "        });",
+        "        r.delete(\"/items/{id}\", req -> {",
+        "            items.remove(existingId(req, items));",
+        "            return HttpResponse.status(204);",
+        "        });",
+        "        return req -> {",
+        "            try {",
+        "                return r.handle(req);",
+        "            } catch (ApiException e) {",
+        "                return HttpResponse.json(e.status, Json.stringify(Json.object(\"error\", e.code)));",
+        "            }",
+        "        };",
+        "    }",
+        "",
+        "    /** パスの id。数でない・ないなら 404 */",
+        "    static long existingId(HttpRequest req, Map<Long, String> items) {",
+        "        long id;",
+        "        try {",
+        "            id = Long.parseLong(req.pathParam(\"id\"));",
+        "        } catch (NumberFormatException e) {",
+        "            throw new ApiException(404, \"not_found\");",
+        "        }",
+        "        if (!items.containsKey(id)) throw new ApiException(404, \"not_found\");",
+        "        return id;",
+        "    }",
+        "",
+        "    /** 本文の name。読めなければ 400 invalid_json、空なら 400 validation_failed */",
+        "    static String nameOf(HttpRequest req) {",
+        "        Map<String, Object> b;",
+        "        try {",
+        "            b = Json.parseObject(req.body());",
+        "        } catch (IllegalArgumentException e) {",
+        "            throw new ApiException(400, \"invalid_json\");",
+        "        }",
+        "        if (!(b.get(\"name\") instanceof String name) || name.isBlank()) throw new ApiException(400, \"validation_failed\");",
+        "        return name;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "入り口で受け止めていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "/** API のエラー。投げると、App の入り口で {\"error\": code} のレスポンスに変わる */",
+            "class ApiException extends RuntimeException {",
+            "    static HttpResponse unused(Exception x) {",
+            "        try { throw x; } catch (ApiException e) { return null; } catch (Exception e) { return null; }",
+            "    }",
+            "    final int status;",
+            "    final String code;",
+            "",
+            "    ApiException(int status, String code) {",
+            "        super(code);",
+            "        this.status = status;",
+            "        this.code = code;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, String> items = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.post(\"/items\", req -> {",
+            "            String name = nameOf(req);",
+            "            if (items.containsValue(name)) throw new ApiException(409, \"conflict\");",
+            "            long id = nextId[0]++;",
+            "            items.put(id, name);",
+            "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", id, \"name\", name))).header(\"Location\", \"/items/\" + id);",
+            "        });",
+            "        r.get(\"/items/{id}\", req -> {",
+            "            long id = existingId(req, items);",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", items.get(id))));",
+            "        });",
+            "        r.put(\"/items/{id}\", req -> {",
+            "            long id = existingId(req, items);",
+            "            String name = nameOf(req);",
+            "            for (Map.Entry<Long, String> e : items.entrySet()) {",
+            "                if (e.getKey() != id && e.getValue().equals(name)) throw new ApiException(409, \"conflict\");",
+            "            }",
+            "            items.put(id, name);",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", name)));",
+            "        });",
+            "        r.delete(\"/items/{id}\", req -> {",
+            "            items.remove(existingId(req, items));",
+            "            return HttpResponse.status(204);",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    /** パスの id。数でない・ないなら 404 */",
+            "    static long existingId(HttpRequest req, Map<Long, String> items) {",
+            "        long id;",
+            "        try {",
+            "            id = Long.parseLong(req.pathParam(\"id\"));",
+            "        } catch (NumberFormatException e) {",
+            "            throw new ApiException(404, \"not_found\");",
+            "        }",
+            "        if (!items.containsKey(id)) throw new ApiException(404, \"not_found\");",
+            "        return id;",
+            "    }",
+            "",
+            "    /** 本文の name。読めなければ 400 invalid_json、空なら 400 validation_failed */",
+            "    static String nameOf(HttpRequest req) {",
+            "        Map<String, Object> b;",
+            "        try {",
+            "            b = Json.parseObject(req.body());",
+            "        } catch (IllegalArgumentException e) {",
+            "            throw new ApiException(400, \"invalid_json\");",
+            "        }",
+            "        if (!(b.get(\"name\") instanceof String name) || name.isBlank()) throw new ApiException(400, \"validation_failed\");",
+            "        return name;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "PUT で本文を先に読んでいる",
+          "code": [
+            "import java.util.*;",
+            "",
+            "/** API のエラー。投げると、App の入り口で {\"error\": code} のレスポンスに変わる */",
+            "class ApiException extends RuntimeException {",
+            "    final int status;",
+            "    final String code;",
+            "",
+            "    ApiException(int status, String code) {",
+            "        super(code);",
+            "        this.status = status;",
+            "        this.code = code;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<Long, String> items = new TreeMap<>();",
+            "        long[] nextId = {1};",
+            "        Router r = new Router();",
+            "        r.post(\"/items\", req -> {",
+            "            String name = nameOf(req);",
+            "            if (items.containsValue(name)) throw new ApiException(409, \"conflict\");",
+            "            long id = nextId[0]++;",
+            "            items.put(id, name);",
+            "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", id, \"name\", name))).header(\"Location\", \"/items/\" + id);",
+            "        });",
+            "        r.get(\"/items/{id}\", req -> {",
+            "            long id = existingId(req, items);",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", items.get(id))));",
+            "        });",
+            "        r.put(\"/items/{id}\", req -> {",
+            "            String name = nameOf(req);",
+            "            long id = existingId(req, items);",
+            "            for (Map.Entry<Long, String> e : items.entrySet()) {",
+            "                if (e.getKey() != id && e.getValue().equals(name)) throw new ApiException(409, \"conflict\");",
+            "            }",
+            "            items.put(id, name);",
+            "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", id, \"name\", name)));",
+            "        });",
+            "        r.delete(\"/items/{id}\", req -> {",
+            "            items.remove(existingId(req, items));",
+            "            return HttpResponse.status(204);",
+            "        });",
+            "        return req -> {",
+            "            try {",
+            "                return r.handle(req);",
+            "            } catch (ApiException e) {",
+            "                return HttpResponse.json(e.status, Json.stringify(Json.object(\"error\", e.code)));",
+            "            }",
+            "        };",
+            "    }",
+            "",
+            "    /** パスの id。数でない・ないなら 404 */",
+            "    static long existingId(HttpRequest req, Map<Long, String> items) {",
+            "        long id;",
+            "        try {",
+            "            id = Long.parseLong(req.pathParam(\"id\"));",
+            "        } catch (NumberFormatException e) {",
+            "            throw new ApiException(404, \"not_found\");",
+            "        }",
+            "        if (!items.containsKey(id)) throw new ApiException(404, \"not_found\");",
+            "        return id;",
+            "    }",
+            "",
+            "    /** 本文の name。読めなければ 400 invalid_json、空なら 400 validation_failed */",
+            "    static String nameOf(HttpRequest req) {",
+            "        Map<String, Object> b;",
+            "        try {",
+            "            b = Json.parseObject(req.body());",
+            "        } catch (IllegalArgumentException e) {",
+            "            throw new ApiException(400, \"invalid_json\");",
+            "        }",
+            "        if (!(b.get(\"name\") instanceof String name) || name.isBlank()) throw new ApiException(400, \"validation_failed\");",
+            "        return name;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}
