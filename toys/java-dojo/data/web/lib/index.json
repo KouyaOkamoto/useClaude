@@ -1,0 +1,10 @@
+{
+  "modules": {
+    "http": ["HttpRequest.java", "HttpResponse.java", "Handler.java"],
+    "router": ["Router.java"],
+    "json": ["Json.java"],
+    "filter": ["Filter.java"],
+    "mvc": ["GetMapping.java", "PostMapping.java", "PutMapping.java", "DeleteMapping.java", "PathVariable.java", "RequestBody.java", "Component.java", "ExceptionHandler.java"]
+  },
+  "helper": "__Web.java"
+}

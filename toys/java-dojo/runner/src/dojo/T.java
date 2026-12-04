@@ -48,6 +48,25 @@ public final class T {
         results.add(new String[] {name, String.valueOf(expected.equals(actual)), expected, actual, detail, "value"});
     }
 
+    /** HTTP の結果の要約（__Web.check の戻り値）を比べる（行末の空白と最後の改行は無視） */
+    public static void http(String name, Expr expr, String expected) {
+        Object[] r = call(() -> expr.get());
+        String actual;
+        String detail = "";
+        if (r[2] != null) {
+            actual = "(止まらない)";
+            detail = stuck();
+        } else if (r[1] != null) {
+            String[] d = describe((Throwable) r[1]);
+            actual = d[0];
+            detail = d[1];
+        } else {
+            actual = clip(String.valueOf(r[0]));
+        }
+        boolean pass = detail.isEmpty() && normalize(expected).equals(normalize(actual));
+        results.add(new String[] {name, String.valueOf(pass), expected, actual, detail, "out"});
+    }
+
     /** 標準出力を比べる（行末の空白と最後の改行は無視） */
     public static void out(String name, Block block, String expected) {
         PrintStream old = System.out;

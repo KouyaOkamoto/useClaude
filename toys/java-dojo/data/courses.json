@@ -11,9 +11,10 @@
     {
       "id": "web",
       "title": "Web",
-      "subtitle": "HTTP とサーブレット的な書き方",
-      "description": "リクエストを受けてレスポンスを返す。ルーティング・JSON・入力チェック。",
-      "status": "soon"
+      "subtitle": "Spring Boot がやっていることを素手で作る",
+      "description": "フレームワークなしで HTTP・ルーティング・JSON・DI・アノテーションのルーティングを自作する。保存先はメモリ上の Map。",
+      "status": "open",
+      "index": "web/course.json"
     },
     {
       "id": "db",

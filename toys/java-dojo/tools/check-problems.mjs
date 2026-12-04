@@ -31,7 +31,10 @@ async function judge(problem, code, mode) {
   return JSON.parse(out.trim().split('\n').at(-1));
 }
 
-const all = await loadAllProblems(async (path) => JSON.parse(readFileSync(join(root, 'data', path), 'utf8')));
+const all = await loadAllProblems(
+  async (path) => JSON.parse(readFileSync(join(root, 'data', path), 'utf8')),
+  async (path) => readFileSync(join(root, 'data', path), 'utf8'),
+);
 const structural = structuralErrors(all);
 let failures = 0;
 let count = 0;

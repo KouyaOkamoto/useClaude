@@ -1,0 +1,1804 @@
+{
+  "level": 5,
+  "title": "レイヤードと DI",
+  "summary": "Controller / Service / Repository、コンストラクタ注入、手で組み立てる",
+  "problems": [
+    {
+      "id": "w5-01",
+      "level": 5,
+      "type": "implement",
+      "title": "Controller / Service / Repository に分ける",
+      "statement": [
+        "メモの API が `App.create()` の中に全部書かれています。HTTP の読み書き、業務の決まり（空のメモは作れない、前後の空白を除く）、保存が混ざっているので、たとえば「保存先を DB に変える」「同じ決まりをバッチ処理からも使う」が難しい状態です。",
+        "",
+        "Spring アプリの定番の形、**3つの層** に分けてください。動き（HTTP のやりとり）は今と同じにします（`GET /memos/abc` のように id が数でないときも 404 にしてください）。",
+        "",
+        "| クラス | 役目 | 決まり |",
+        "|---|---|---|",
+        "| `interface MemoRepository` | 保存 | `Memo save(Memo memo)`（id が 0 なら新しい id を振って保存し、振った後のものを返す）、`Optional<Memo> findById(long id)`、`List<Memo> findAll()`（id 順） |",
+        "| `class InMemoryMemoRepository` | その実装 | `MemoRepository` を実装し、中身は Map |",
+        "| `class MemoService` | 業務の決まり | コンストラクタで **`MemoRepository` だけ** を受け取る。`Memo create(String text)`（null・空白だけなら `IllegalArgumentException`、前後の空白を除いて保存）、`Memo get(long id)`（なければ `NoSuchElementException`）、`List<Memo> list()` |",
+        "| `class MemoController` | HTTP | コンストラクタで **`MemoService` だけ** を受け取る。`Router routes()` でルートを作って返す |",
+        "| `App.create()` | 組み立て | 上の3つを `new` してつなぐ |",
+        "",
+        "Service は HTTP のこと（`HttpRequest`・`HttpResponse`・ステータスコード）を知らないようにします。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/memos",
+          "body": "{\"text\":\"  牛乳  \"}"
+        },
+        {
+          "method": "GET",
+          "path": "/memos"
+        },
+        {
+          "method": "GET",
+          "path": "/memos/9"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "record Memo(long id, String text) { }",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<Long, Memo> memos = new TreeMap<>();",
+        "        long[] nextId = {1};",
+        "        Router r = new Router();",
+        "        r.get(\"/memos\", req -> {",
+        "            List<Object> list = new ArrayList<>();",
+        "            for (Memo m : memos.values()) list.add(Json.object(\"id\", m.id(), \"text\", m.text()));",
+        "            return HttpResponse.json(200, Json.stringify(list));",
+        "        });",
+        "        r.post(\"/memos\", req -> {",
+        "            Object text = Json.parseObject(req.body()).get(\"text\");",
+        "            if (!(text instanceof String t) || t.isBlank()) {",
+        "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"validation_failed\")));",
+        "            }",
+        "            Memo m = new Memo(nextId[0]++, t.strip());",
+        "            memos.put(m.id(), m);",
+        "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", m.id(), \"text\", m.text())))",
+        "                .header(\"Location\", \"/memos/\" + m.id());",
+        "        });",
+        "        r.get(\"/memos/{id}\", req -> {",
+        "            Memo m = memos.get(Long.parseLong(req.pathParam(\"id\")));",
+        "            if (m == null) return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")));",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"id\", m.id(), \"text\", m.text())));",
+        "        });",
+        "        return r;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "作る",
+          "request": {
+            "method": "POST",
+            "path": "/memos",
+            "body": "{\"text\":\"  牛乳  \"}"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/memos/1"
+            },
+            "json": {
+              "id": 1,
+              "text": "牛乳"
+            }
+          }
+        },
+        {
+          "name": "空のメモは 400",
+          "request": {
+            "method": "POST",
+            "path": "/memos",
+            "body": "{\"text\":\"   \"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "validation_failed"
+            }
+          }
+        },
+        {
+          "name": "一覧",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/memos",
+              "body": "{\"text\":\"  牛乳  \"}"
+            },
+            {
+              "method": "POST",
+              "path": "/memos",
+              "body": "{\"text\":\"卵\"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/memos"
+          },
+          "expect": {
+            "status": 200,
+            "json": [
+              {
+                "id": 1,
+                "text": "牛乳"
+              },
+              {
+                "id": 2,
+                "text": "卵"
+              }
+            ]
+          }
+        },
+        {
+          "name": "1件",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/memos",
+              "body": "{\"text\":\"  牛乳  \"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/memos/1"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": 1,
+              "text": "牛乳"
+            }
+          }
+        },
+        {
+          "name": "ない",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/memos",
+              "body": "{\"text\":\"  牛乳  \"}"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/memos/2"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "数でない id",
+          "request": {
+            "method": "GET",
+            "path": "/memos/abc"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "not_found"
+            }
+          }
+        },
+        {
+          "name": "Repository はインターフェース",
+          "expr": "MemoRepository.class.isInterface()",
+          "expected": "true"
+        },
+        {
+          "name": "実装している",
+          "expr": "MemoRepository.class.isAssignableFrom(InMemoryMemoRepository.class)",
+          "expected": "true"
+        },
+        {
+          "name": "Service のコンストラクタ",
+          "expr": "Arrays.stream(MemoService.class.getDeclaredConstructors()).map(c -> Arrays.toString(c.getParameterTypes())).toList()",
+          "expected": "[\"[interface MemoRepository]\"]"
+        },
+        {
+          "name": "Service のフィールド",
+          "expr": "Arrays.stream(MemoService.class.getDeclaredFields()).map(f -> f.getType().getSimpleName()).sorted().toList()",
+          "expected": "[\"MemoRepository\"]"
+        },
+        {
+          "name": "Controller のコンストラクタ",
+          "expr": "Arrays.stream(MemoController.class.getDeclaredConstructors()).map(c -> Arrays.toString(c.getParameterTypes())).toList()",
+          "expected": "[\"[class MemoService]\"]"
+        },
+        {
+          "name": "Service は HTTP なしで使える",
+          "body": "MemoService s = new MemoService(new InMemoryMemoRepository()); s.create(\" a \"); s.create(\"b\"); return s.list();",
+          "expected": "[Memo[id=1, text=a], Memo[id=2, text=b]]"
+        },
+        {
+          "name": "Service の空チェック",
+          "body": "new MemoService(new InMemoryMemoRepository()).create(null); return null;",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "Service の get（ない）",
+          "body": "return new MemoService(new InMemoryMemoRepository()).get(1);",
+          "expected": "throws NoSuchElementException"
+        },
+        {
+          "name": "Repository は振った id を返す",
+          "body": "MemoRepository r = new InMemoryMemoRepository(); r.save(new Memo(0, \"x\")); return r.save(new Memo(0, \"y\"));",
+          "expected": "Memo[id=2, text=y]"
+        }
+      ],
+      "hints": [
+        "まず保存の部分（Map と nextId）を `InMemoryMemoRepository` に移し、次に「空チェックと strip」を `MemoService` に、最後に HTTP の読み書きを `MemoController` に移します。`App.create()` には `new` してつなぐ3行だけが残ります。",
+        "Service はエラーを例外（`IllegalArgumentException`・`NoSuchElementException`）で知らせ、Controller が `catch` して 400・404 に変えます。`repository.findById(id).orElseThrow(() -> new NoSuchElementException(...))`。",
+        "Service や Controller の中で `new InMemoryMemoRepository()` しないこと。使うものは外からコンストラクタで受け取ります（コンストラクタ注入）。"
+      ],
+      "explanation": [
+        "**レイヤードアーキテクチャ** は、関心ごとに層を分けて、上の層が下の層だけを使うようにする形です。",
+        "",
+        "- **Controller**: HTTP の世界（パス・JSON・ステータスコード）と、アプリの世界をつなぐ",
+        "- **Service**: 業務の決まり。HTTP を知らないので、テストやバッチからも呼べる",
+        "- **Repository**: 保存。インターフェースにしておくと、メモリ ⇔ DB を差し替えられる",
+        "",
+        "そして各クラスは、使うものを **自分で `new` せず、コンストラクタで受け取ります**（依存性の注入、DI）。組み立てる場所（ここでは `App.create()`）が1か所に決まるので、テストでは本物の代わりに偽物の Repository を渡す、といったことができます。",
+        "",
+        "Spring Boot では `@RestController`・`@Service`・`@Repository` を付けるだけで、この組み立てを DI コンテナが自動でやってくれます。W6 でその仕組みを自作します。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "record Memo(long id, String text) { }",
+        "",
+        "/** 保存の係（今はメモリ、あとで DB に差し替えられる） */",
+        "interface MemoRepository {",
+        "    Memo save(Memo memo);",
+        "",
+        "    Optional<Memo> findById(long id);",
+        "",
+        "    List<Memo> findAll();",
+        "}",
+        "",
+        "class InMemoryMemoRepository implements MemoRepository {",
+        "    private final Map<Long, Memo> memos = new TreeMap<>();",
+        "    private long nextId = 1;",
+        "",
+        "    @Override",
+        "    public Memo save(Memo memo) {",
+        "        Memo saved = memo.id() == 0 ? new Memo(nextId++, memo.text()) : memo;",
+        "        memos.put(saved.id(), saved);",
+        "        return saved;",
+        "    }",
+        "",
+        "    @Override",
+        "    public Optional<Memo> findById(long id) {",
+        "        return Optional.ofNullable(memos.get(id));",
+        "    }",
+        "",
+        "    @Override",
+        "    public List<Memo> findAll() {",
+        "        return new ArrayList<>(memos.values());",
+        "    }",
+        "}",
+        "",
+        "/** 業務の決まりの係（HTTP のことは知らない） */",
+        "class MemoService {",
+        "    private final MemoRepository repository;",
+        "",
+        "    MemoService(MemoRepository repository) {",
+        "        this.repository = repository;",
+        "    }",
+        "",
+        "    Memo create(String text) {",
+        "        if (text == null || text.isBlank()) throw new IllegalArgumentException(\"text が空です\");",
+        "        return repository.save(new Memo(0, text.strip()));",
+        "    }",
+        "",
+        "    Memo get(long id) {",
+        "        return repository.findById(id).orElseThrow(() -> new NoSuchElementException(\"memo \" + id));",
+        "    }",
+        "",
+        "    List<Memo> list() {",
+        "        return repository.findAll();",
+        "    }",
+        "}",
+        "",
+        "/** HTTP の係（リクエストを読んで Service を呼び、結果をレスポンスにする） */",
+        "class MemoController {",
+        "    private final MemoService service;",
+        "",
+        "    MemoController(MemoService service) {",
+        "        this.service = service;",
+        "    }",
+        "",
+        "    Router routes() {",
+        "        Router r = new Router();",
+        "        r.get(\"/memos\", req -> {",
+        "            List<Object> list = new ArrayList<>();",
+        "            for (Memo m : service.list()) list.add(toMap(m));",
+        "            return HttpResponse.json(200, Json.stringify(list));",
+        "        });",
+        "        r.post(\"/memos\", req -> {",
+        "            Object text = Json.parseObject(req.body()).get(\"text\");",
+        "            try {",
+        "                Memo m = service.create(text instanceof String s ? s : null);",
+        "                return HttpResponse.json(201, Json.stringify(toMap(m))).header(\"Location\", \"/memos/\" + m.id());",
+        "            } catch (IllegalArgumentException e) {",
+        "                return error(400, \"validation_failed\");",
+        "            }",
+        "        });",
+        "        r.get(\"/memos/{id}\", req -> {",
+        "            try {",
+        "                return HttpResponse.json(200, Json.stringify(toMap(service.get(Long.parseLong(req.pathParam(\"id\"))))));",
+        "            } catch (NoSuchElementException | NumberFormatException e) {",
+        "                return error(404, \"not_found\");",
+        "            }",
+        "        });",
+        "        return r;",
+        "    }",
+        "",
+        "    private static Map<String, Object> toMap(Memo m) {",
+        "        return Json.object(\"id\", m.id(), \"text\", m.text());",
+        "    }",
+        "",
+        "    private static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    /** 組み立て（Spring なら DI コンテナがやる部分） */",
+        "    public static Handler create() {",
+        "        MemoRepository repository = new InMemoryMemoRepository();",
+        "        MemoService service = new MemoService(repository);",
+        "        return new MemoController(service).routes();",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "Service が自分で Repository を new している",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record Memo(long id, String text) { }",
+            "",
+            "/** 保存の係（今はメモリ、あとで DB に差し替えられる） */",
+            "interface MemoRepository {",
+            "    Memo save(Memo memo);",
+            "",
+            "    Optional<Memo> findById(long id);",
+            "",
+            "    List<Memo> findAll();",
+            "}",
+            "",
+            "class InMemoryMemoRepository implements MemoRepository {",
+            "    private final Map<Long, Memo> memos = new TreeMap<>();",
+            "    private long nextId = 1;",
+            "",
+            "    @Override",
+            "    public Memo save(Memo memo) {",
+            "        Memo saved = memo.id() == 0 ? new Memo(nextId++, memo.text()) : memo;",
+            "        memos.put(saved.id(), saved);",
+            "        return saved;",
+            "    }",
+            "",
+            "    @Override",
+            "    public Optional<Memo> findById(long id) {",
+            "        return Optional.ofNullable(memos.get(id));",
+            "    }",
+            "",
+            "    @Override",
+            "    public List<Memo> findAll() {",
+            "        return new ArrayList<>(memos.values());",
+            "    }",
+            "}",
+            "",
+            "/** 業務の決まりの係（HTTP のことは知らない） */",
+            "class MemoService {",
+            "    private final MemoRepository repository = new InMemoryMemoRepository();",
+            "",
+            "    MemoService() {",
+            "    }",
+            "",
+            "    Memo create(String text) {",
+            "        if (text == null || text.isBlank()) throw new IllegalArgumentException(\"text が空です\");",
+            "        return repository.save(new Memo(0, text.strip()));",
+            "    }",
+            "",
+            "    Memo get(long id) {",
+            "        return repository.findById(id).orElseThrow(() -> new NoSuchElementException(\"memo \" + id));",
+            "    }",
+            "",
+            "    List<Memo> list() {",
+            "        return repository.findAll();",
+            "    }",
+            "}",
+            "",
+            "/** HTTP の係（リクエストを読んで Service を呼び、結果をレスポンスにする） */",
+            "class MemoController {",
+            "    private final MemoService service;",
+            "",
+            "    MemoController(MemoService service) {",
+            "        this.service = service;",
+            "    }",
+            "",
+            "    Router routes() {",
+            "        Router r = new Router();",
+            "        r.get(\"/memos\", req -> {",
+            "            List<Object> list = new ArrayList<>();",
+            "            for (Memo m : service.list()) list.add(toMap(m));",
+            "            return HttpResponse.json(200, Json.stringify(list));",
+            "        });",
+            "        r.post(\"/memos\", req -> {",
+            "            Object text = Json.parseObject(req.body()).get(\"text\");",
+            "            try {",
+            "                Memo m = service.create(text instanceof String s ? s : null);",
+            "                return HttpResponse.json(201, Json.stringify(toMap(m))).header(\"Location\", \"/memos/\" + m.id());",
+            "            } catch (IllegalArgumentException e) {",
+            "                return error(400, \"validation_failed\");",
+            "            }",
+            "        });",
+            "        r.get(\"/memos/{id}\", req -> {",
+            "            try {",
+            "                return HttpResponse.json(200, Json.stringify(toMap(service.get(Long.parseLong(req.pathParam(\"id\"))))));",
+            "            } catch (NoSuchElementException | NumberFormatException e) {",
+            "                return error(404, \"not_found\");",
+            "            }",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    private static Map<String, Object> toMap(Memo m) {",
+            "        return Json.object(\"id\", m.id(), \"text\", m.text());",
+            "    }",
+            "",
+            "    private static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    /** 組み立て（Spring なら DI コンテナがやる部分） */",
+            "    public static Handler create() {",
+            "        MemoRepository repository = new InMemoryMemoRepository();",
+            "        MemoService service = new MemoService();",
+            "        return new MemoController(service).routes();",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "Service が HTTP のレスポンスを返している",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record Memo(long id, String text) { }",
+            "",
+            "/** 保存の係（今はメモリ、あとで DB に差し替えられる） */",
+            "interface MemoRepository {",
+            "    Memo save(Memo memo);",
+            "",
+            "    Optional<Memo> findById(long id);",
+            "",
+            "    List<Memo> findAll();",
+            "}",
+            "",
+            "class InMemoryMemoRepository implements MemoRepository {",
+            "    private final Map<Long, Memo> memos = new TreeMap<>();",
+            "    private long nextId = 1;",
+            "",
+            "    @Override",
+            "    public Memo save(Memo memo) {",
+            "        Memo saved = memo.id() == 0 ? new Memo(nextId++, memo.text()) : memo;",
+            "        memos.put(saved.id(), saved);",
+            "        return saved;",
+            "    }",
+            "",
+            "    @Override",
+            "    public Optional<Memo> findById(long id) {",
+            "        return Optional.ofNullable(memos.get(id));",
+            "    }",
+            "",
+            "    @Override",
+            "    public List<Memo> findAll() {",
+            "        return new ArrayList<>(memos.values());",
+            "    }",
+            "}",
+            "",
+            "/** 業務の決まりの係（HTTP のことは知らない） */",
+            "class MemoService {",
+            "    private final MemoRepository repository;",
+            "",
+            "    MemoService(MemoRepository repository) {",
+            "        this.repository = repository;",
+            "    }",
+            "",
+            "    Memo create(String text) {",
+            "        if (text == null || text.isBlank()) throw new IllegalArgumentException(\"text が空です\");",
+            "        return repository.save(new Memo(0, text.strip()));",
+            "    }",
+            "",
+            "    Memo get(long id) {",
+            "        return repository.findById(id).orElseThrow(() -> new NoSuchElementException(\"memo \" + id));",
+            "    }",
+            "",
+            "    private HttpResponse lastError;",
+            "",
+            "    List<Memo> list() {",
+            "        return repository.findAll();",
+            "    }",
+            "}",
+            "",
+            "/** HTTP の係（リクエストを読んで Service を呼び、結果をレスポンスにする） */",
+            "class MemoController {",
+            "    private final MemoService service;",
+            "",
+            "    MemoController(MemoService service) {",
+            "        this.service = service;",
+            "    }",
+            "",
+            "    Router routes() {",
+            "        Router r = new Router();",
+            "        r.get(\"/memos\", req -> {",
+            "            List<Object> list = new ArrayList<>();",
+            "            for (Memo m : service.list()) list.add(toMap(m));",
+            "            return HttpResponse.json(200, Json.stringify(list));",
+            "        });",
+            "        r.post(\"/memos\", req -> {",
+            "            Object text = Json.parseObject(req.body()).get(\"text\");",
+            "            try {",
+            "                Memo m = service.create(text instanceof String s ? s : null);",
+            "                return HttpResponse.json(201, Json.stringify(toMap(m))).header(\"Location\", \"/memos/\" + m.id());",
+            "            } catch (IllegalArgumentException e) {",
+            "                return error(400, \"validation_failed\");",
+            "            }",
+            "        });",
+            "        r.get(\"/memos/{id}\", req -> {",
+            "            try {",
+            "                return HttpResponse.json(200, Json.stringify(toMap(service.get(Long.parseLong(req.pathParam(\"id\"))))));",
+            "            } catch (NoSuchElementException | NumberFormatException e) {",
+            "                return error(404, \"not_found\");",
+            "            }",
+            "        });",
+            "        return r;",
+            "    }",
+            "",
+            "    private static Map<String, Object> toMap(Memo m) {",
+            "        return Json.object(\"id\", m.id(), \"text\", m.text());",
+            "    }",
+            "",
+            "    private static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    /** 組み立て（Spring なら DI コンテナがやる部分） */",
+            "    public static Handler create() {",
+            "        MemoRepository repository = new InMemoryMemoRepository();",
+            "        MemoService service = new MemoService(repository);",
+            "        return new MemoController(service).routes();",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w5-02",
+      "level": 5,
+      "type": "implement",
+      "title": "時計を注入する",
+      "statement": [
+        "会議室の予約 API です。`ReservationService.reserve` は「今日より前の日付は予約できない」「同じ部屋・同じ日は1件まで」を守り、予約した時刻（`createdAt`）を記録します。",
+        "",
+        "ところが `LocalDate.now()` と `Instant.now()` を直接呼んでいるので、",
+        "",
+        "- テストの結果が **実行した日によって変わる**（今日が 4月2日になると、4月1日の予約のテストが失敗する）",
+        "- `createdAt` の値をテストで確かめられない",
+        "",
+        "という問題があります。コンストラクタで受け取っている `Clock` を使うように直してください（**「時計」も外から注入する依存の1つ** です）。",
+        "",
+        "- `LocalDate.now(clock)`・`Instant.now(clock)` を使う。引数なしの `now()` は使わない",
+        "- テストでは `Clock.fixed(…, ZoneId.of(\"Asia/Tokyo\"))`（時刻が止まった時計）を渡します。たとえば `2026-04-01T03:00:00Z` は日本時間で 4月1日 12時です",
+        "- 本物のアプリでは `Clock.systemDefaultZone()` を渡します"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create(java.time.Clock.fixed(java.time.Instant.parse(\"2026-04-01T03:00:00Z\"), java.time.ZoneId.of(\"Asia/Tokyo\")))",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/reservations",
+          "body": "{\"room\":\"A\",\"date\":\"2026-04-01\"}"
+        },
+        {
+          "method": "POST",
+          "path": "/reservations",
+          "body": "{\"room\":\"A\",\"date\":\"2026-03-31\"}"
+        }
+      ],
+      "starter": [
+        "import java.time.*;",
+        "import java.util.*;",
+        "",
+        "record Reservation(long id, String room, LocalDate date, Instant createdAt) { }",
+        "",
+        "class ReservationRepository {",
+        "    private final Map<Long, Reservation> byId = new TreeMap<>();",
+        "    private long nextId = 1;",
+        "",
+        "    Reservation add(String room, LocalDate date, Instant createdAt) {",
+        "        Reservation r = new Reservation(nextId++, room, date, createdAt);",
+        "        byId.put(r.id(), r);",
+        "        return r;",
+        "    }",
+        "",
+        "    boolean exists(String room, LocalDate date) {",
+        "        return byId.values().stream().anyMatch(r -> r.room().equals(room) && r.date().equals(date));",
+        "    }",
+        "}",
+        "",
+        "class PastDateException extends RuntimeException { }",
+        "",
+        "class AlreadyReservedException extends RuntimeException { }",
+        "",
+        "class ReservationService {",
+        "    private final ReservationRepository repository;",
+        "",
+        "    ReservationService(ReservationRepository repository, Clock clock) {",
+        "        this.repository = repository;",
+        "    }",
+        "",
+        "    /** 今日以降の日付だけ予約できる。同じ部屋・同じ日は1件まで */",
+        "    Reservation reserve(String room, LocalDate date) {",
+        "        if (date.isBefore(LocalDate.now())) throw new PastDateException();",
+        "        if (repository.exists(room, date)) throw new AlreadyReservedException();",
+        "        return repository.add(room, date, Instant.now());",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create(Clock clock) {",
+        "        ReservationService service = new ReservationService(new ReservationRepository(), clock);",
+        "        return new Router().post(\"/reservations\", req -> {",
+        "            Map<String, Object> b = Json.parseObject(req.body());",
+        "            LocalDate date;",
+        "            try {",
+        "                date = LocalDate.parse((String) b.get(\"date\"));",
+        "            } catch (RuntimeException e) {",
+        "                return error(400, \"invalid_date\");",
+        "            }",
+        "            try {",
+        "                Reservation r = service.reserve((String) b.get(\"room\"), date);",
+        "                return HttpResponse.json(201, Json.stringify(Json.object(",
+        "                    \"id\", r.id(), \"room\", r.room(), \"date\", r.date().toString(), \"createdAt\", r.createdAt().toString())));",
+        "            } catch (PastDateException e) {",
+        "                return error(400, \"past_date\");",
+        "            } catch (AlreadyReservedException e) {",
+        "                return error(409, \"already_reserved\");",
+        "            }",
+        "        });",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "今日は予約できる",
+          "request": {
+            "method": "POST",
+            "path": "/reservations",
+            "body": "{\"room\":\"A\",\"date\":\"2026-04-01\"}"
+          },
+          "expect": {
+            "status": 201,
+            "json": {
+              "id": 1,
+              "room": "A",
+              "date": "2026-04-01",
+              "createdAt": "2026-04-01T03:00:00Z"
+            }
+          }
+        },
+        {
+          "name": "昨日は予約できない",
+          "request": {
+            "method": "POST",
+            "path": "/reservations",
+            "body": "{\"room\":\"A\",\"date\":\"2026-03-31\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "past_date"
+            }
+          }
+        },
+        {
+          "name": "同じ部屋・同じ日",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/reservations",
+              "body": "{\"room\":\"A\",\"date\":\"2026-04-01\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/reservations",
+            "body": "{\"room\":\"A\",\"date\":\"2026-04-01\"}"
+          },
+          "expect": {
+            "status": 409,
+            "json": {
+              "error": "already_reserved"
+            }
+          }
+        },
+        {
+          "name": "別の部屋",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/reservations",
+              "body": "{\"room\":\"A\",\"date\":\"2026-04-01\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/reservations",
+            "body": "{\"room\":\"B\",\"date\":\"2026-04-01\"}"
+          },
+          "expect": {
+            "status": 201,
+            "json": {
+              "id": 2,
+              "room": "B",
+              "date": "2026-04-01",
+              "createdAt": "2026-04-01T03:00:00Z"
+            }
+          }
+        },
+        {
+          "name": "日付が読めない",
+          "request": {
+            "method": "POST",
+            "path": "/reservations",
+            "body": "{\"room\":\"A\",\"date\":\"4/1\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "invalid_date"
+            }
+          }
+        },
+        {
+          "name": "時計が進めば同じ日付も過去",
+          "request": {
+            "method": "POST",
+            "path": "/reservations",
+            "body": "{\"room\":\"A\",\"date\":\"2026-04-01\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "past_date"
+            }
+          },
+          "app": "App.create(java.time.Clock.fixed(java.time.Instant.parse(\"2026-04-02T00:00:00Z\"), java.time.ZoneId.of(\"Asia/Tokyo\")))"
+        },
+        {
+          "name": "タイムゾーン（UTC ではまだ 3/31 でも日本はもう 4/1）",
+          "request": {
+            "method": "POST",
+            "path": "/reservations",
+            "body": "{\"room\":\"A\",\"date\":\"2026-03-31\"}"
+          },
+          "expect": {
+            "status": 400,
+            "json": {
+              "error": "past_date"
+            }
+          },
+          "app": "App.create(java.time.Clock.fixed(java.time.Instant.parse(\"2026-03-31T16:00:00Z\"), java.time.ZoneId.of(\"Asia/Tokyo\")))"
+        },
+        {
+          "name": "Service だけでも確かめられる",
+          "body": "var c = java.time.Clock.fixed(java.time.Instant.parse(\"2030-01-01T00:00:00Z\"), java.time.ZoneOffset.UTC); return new ReservationService(new ReservationRepository(), c).reserve(\"X\", java.time.LocalDate.of(2030, 1, 1)).createdAt();",
+          "expected": "2030-01-01T00:00:00Z"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bnow\\s*\\(\\s*\\)",
+          "max": 0,
+          "message": "引数なしの now() を使わない（Clock を使う）"
+        }
+      ],
+      "hints": [
+        "コンストラクタで受け取った `clock` をフィールドにしまい、`now()` の呼び出しをすべて `now(clock)` に変えます。",
+        "`private final Clock clock;`、`this.clock = clock;`、`LocalDate.now(clock)`、`Instant.now(clock)`。",
+        "`LocalDate.now(clock)` は時計のタイムゾーン（ここでは日本時間）で「今日」を決めます。UTC の 3月31日 16時は、日本では 4月1日 1時なので、3月31日はもう過去です。"
+      ],
+      "explanation": [
+        "「今の時刻」「乱数」「ID の採番」なども、コードの外から来る **依存** です。メソッドの中で `now()` を直接呼ぶと、その依存をテストから差し替えられません。`java.time.Clock` を注入すれば、テストでは `Clock.fixed(...)` で時刻を止め、本番では `Clock.systemDefaultZone()` を渡せます。",
+        "",
+        "Spring Boot でも、`Clock` を Bean として登録し、サービスにコンストラクタ注入する書き方がよく使われます。",
+        "",
+        "「今日」はタイムゾーンで変わる点にも注意しましょう。同じ瞬間でも、UTC と日本時間では日付が違うことがあります。サーバーのタイムゾーンに頼らず、どのゾーンの日付で判断するかを Clock（または ZoneId）で明示しておくと安全です。"
+      ],
+      "solution": [
+        "import java.time.*;",
+        "import java.util.*;",
+        "",
+        "record Reservation(long id, String room, LocalDate date, Instant createdAt) { }",
+        "",
+        "class ReservationRepository {",
+        "    private final Map<Long, Reservation> byId = new TreeMap<>();",
+        "    private long nextId = 1;",
+        "",
+        "    Reservation add(String room, LocalDate date, Instant createdAt) {",
+        "        Reservation r = new Reservation(nextId++, room, date, createdAt);",
+        "        byId.put(r.id(), r);",
+        "        return r;",
+        "    }",
+        "",
+        "    boolean exists(String room, LocalDate date) {",
+        "        return byId.values().stream().anyMatch(r -> r.room().equals(room) && r.date().equals(date));",
+        "    }",
+        "}",
+        "",
+        "class PastDateException extends RuntimeException { }",
+        "",
+        "class AlreadyReservedException extends RuntimeException { }",
+        "",
+        "class ReservationService {",
+        "    private final ReservationRepository repository;",
+        "    private final Clock clock;",
+        "",
+        "    ReservationService(ReservationRepository repository, Clock clock) {",
+        "        this.repository = repository;",
+        "        this.clock = clock;",
+        "    }",
+        "",
+        "    /** 今日以降の日付だけ予約できる。同じ部屋・同じ日は1件まで */",
+        "    Reservation reserve(String room, LocalDate date) {",
+        "        if (date.isBefore(LocalDate.now(clock))) throw new PastDateException();",
+        "        if (repository.exists(room, date)) throw new AlreadyReservedException();",
+        "        return repository.add(room, date, Instant.now(clock));",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create(Clock clock) {",
+        "        ReservationService service = new ReservationService(new ReservationRepository(), clock);",
+        "        return new Router().post(\"/reservations\", req -> {",
+        "            Map<String, Object> b = Json.parseObject(req.body());",
+        "            LocalDate date;",
+        "            try {",
+        "                date = LocalDate.parse((String) b.get(\"date\"));",
+        "            } catch (RuntimeException e) {",
+        "                return error(400, \"invalid_date\");",
+        "            }",
+        "            try {",
+        "                Reservation r = service.reserve((String) b.get(\"room\"), date);",
+        "                return HttpResponse.json(201, Json.stringify(Json.object(",
+        "                    \"id\", r.id(), \"room\", r.room(), \"date\", r.date().toString(), \"createdAt\", r.createdAt().toString())));",
+        "            } catch (PastDateException e) {",
+        "                return error(400, \"past_date\");",
+        "            } catch (AlreadyReservedException e) {",
+        "                return error(409, \"already_reserved\");",
+        "            }",
+        "        });",
+        "    }",
+        "",
+        "    static HttpResponse error(int status, String code) {",
+        "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "日付だけ直して createdAt は Instant.now() のまま",
+          "code": [
+            "import java.time.*;",
+            "import java.util.*;",
+            "",
+            "record Reservation(long id, String room, LocalDate date, Instant createdAt) { }",
+            "",
+            "class ReservationRepository {",
+            "    private final Map<Long, Reservation> byId = new TreeMap<>();",
+            "    private long nextId = 1;",
+            "",
+            "    Reservation add(String room, LocalDate date, Instant createdAt) {",
+            "        Reservation r = new Reservation(nextId++, room, date, createdAt);",
+            "        byId.put(r.id(), r);",
+            "        return r;",
+            "    }",
+            "",
+            "    boolean exists(String room, LocalDate date) {",
+            "        return byId.values().stream().anyMatch(r -> r.room().equals(room) && r.date().equals(date));",
+            "    }",
+            "}",
+            "",
+            "class PastDateException extends RuntimeException { }",
+            "",
+            "class AlreadyReservedException extends RuntimeException { }",
+            "",
+            "class ReservationService {",
+            "    private final ReservationRepository repository;",
+            "    private final Clock clock;",
+            "",
+            "    ReservationService(ReservationRepository repository, Clock clock) {",
+            "        this.repository = repository;",
+            "        this.clock = clock;",
+            "    }",
+            "",
+            "    /** 今日以降の日付だけ予約できる。同じ部屋・同じ日は1件まで */",
+            "    Reservation reserve(String room, LocalDate date) {",
+            "        if (date.isBefore(LocalDate.now(clock))) throw new PastDateException();",
+            "        if (repository.exists(room, date)) throw new AlreadyReservedException();",
+            "        return repository.add(room, date, Instant.now());",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create(Clock clock) {",
+            "        ReservationService service = new ReservationService(new ReservationRepository(), clock);",
+            "        return new Router().post(\"/reservations\", req -> {",
+            "            Map<String, Object> b = Json.parseObject(req.body());",
+            "            LocalDate date;",
+            "            try {",
+            "                date = LocalDate.parse((String) b.get(\"date\"));",
+            "            } catch (RuntimeException e) {",
+            "                return error(400, \"invalid_date\");",
+            "            }",
+            "            try {",
+            "                Reservation r = service.reserve((String) b.get(\"room\"), date);",
+            "                return HttpResponse.json(201, Json.stringify(Json.object(",
+            "                    \"id\", r.id(), \"room\", r.room(), \"date\", r.date().toString(), \"createdAt\", r.createdAt().toString())));",
+            "            } catch (PastDateException e) {",
+            "                return error(400, \"past_date\");",
+            "            } catch (AlreadyReservedException e) {",
+            "                return error(409, \"already_reserved\");",
+            "            }",
+            "        });",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "UTC で今日を決めている",
+          "code": [
+            "import java.time.*;",
+            "import java.util.*;",
+            "",
+            "record Reservation(long id, String room, LocalDate date, Instant createdAt) { }",
+            "",
+            "class ReservationRepository {",
+            "    private final Map<Long, Reservation> byId = new TreeMap<>();",
+            "    private long nextId = 1;",
+            "",
+            "    Reservation add(String room, LocalDate date, Instant createdAt) {",
+            "        Reservation r = new Reservation(nextId++, room, date, createdAt);",
+            "        byId.put(r.id(), r);",
+            "        return r;",
+            "    }",
+            "",
+            "    boolean exists(String room, LocalDate date) {",
+            "        return byId.values().stream().anyMatch(r -> r.room().equals(room) && r.date().equals(date));",
+            "    }",
+            "}",
+            "",
+            "class PastDateException extends RuntimeException { }",
+            "",
+            "class AlreadyReservedException extends RuntimeException { }",
+            "",
+            "class ReservationService {",
+            "    private final ReservationRepository repository;",
+            "    private final Clock clock;",
+            "",
+            "    ReservationService(ReservationRepository repository, Clock clock) {",
+            "        this.repository = repository;",
+            "        this.clock = clock;",
+            "    }",
+            "",
+            "    /** 今日以降の日付だけ予約できる。同じ部屋・同じ日は1件まで */",
+            "    Reservation reserve(String room, LocalDate date) {",
+            "        if (date.isBefore(LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC))) throw new PastDateException();",
+            "        if (repository.exists(room, date)) throw new AlreadyReservedException();",
+            "        return repository.add(room, date, Instant.now(clock));",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create(Clock clock) {",
+            "        ReservationService service = new ReservationService(new ReservationRepository(), clock);",
+            "        return new Router().post(\"/reservations\", req -> {",
+            "            Map<String, Object> b = Json.parseObject(req.body());",
+            "            LocalDate date;",
+            "            try {",
+            "                date = LocalDate.parse((String) b.get(\"date\"));",
+            "            } catch (RuntimeException e) {",
+            "                return error(400, \"invalid_date\");",
+            "            }",
+            "            try {",
+            "                Reservation r = service.reserve((String) b.get(\"room\"), date);",
+            "                return HttpResponse.json(201, Json.stringify(Json.object(",
+            "                    \"id\", r.id(), \"room\", r.room(), \"date\", r.date().toString(), \"createdAt\", r.createdAt().toString())));",
+            "            } catch (PastDateException e) {",
+            "                return error(400, \"past_date\");",
+            "            } catch (AlreadyReservedException e) {",
+            "                return error(409, \"already_reserved\");",
+            "            }",
+            "        });",
+            "    }",
+            "",
+            "    static HttpResponse error(int status, String code) {",
+            "        return HttpResponse.json(status, Json.stringify(Json.object(\"error\", code)));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w5-03",
+      "level": 5,
+      "type": "bugfix",
+      "title": "別々の保存先を見ているサービス",
+      "statement": [
+        "ユーザー登録と注文の API です。次の2つの報告が来ています。",
+        "",
+        "1. ユーザーを登録した直後に、そのユーザーで注文すると `404 user_not_found` になる",
+        "2. テストを続けて動かすと、2つ目のテストで作ったユーザーの id が 1 にならない（前のテストのユーザーが残っている）。アプリを作り直しても（`App.create()` をもう一度呼んでも）データが消えない",
+        "",
+        "`App.create()` を呼ぶごとに、まっさらなアプリが1つでき、その中では全員が **同じ1つの** ユーザーの保存先を使う、という形に直してください。"
+      ],
+      "lib": [
+        "http",
+        "router",
+        "json"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "POST",
+          "path": "/users",
+          "body": "{\"name\":\"Ann\"}"
+        },
+        {
+          "method": "POST",
+          "path": "/orders",
+          "body": "{\"userId\":1,\"item\":\"pen\"}"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "record User(long id, String name) { }",
+        "",
+        "record Order(long id, long userId, String item) { }",
+        "",
+        "interface UserRepository {",
+        "    User add(String name);",
+        "",
+        "    Optional<User> find(long id);",
+        "}",
+        "",
+        "class InMemoryUserRepository implements UserRepository {",
+        "    private static final Map<Long, User> users = new TreeMap<>();",
+        "",
+        "    @Override",
+        "    public User add(String name) {",
+        "        User u = new User(users.size() + 1, name);",
+        "        users.put(u.id(), u);",
+        "        return u;",
+        "    }",
+        "",
+        "    @Override",
+        "    public Optional<User> find(long id) {",
+        "        return Optional.ofNullable(users.get(id));",
+        "    }",
+        "}",
+        "",
+        "class UserService {",
+        "    private final UserRepository users;",
+        "",
+        "    UserService(UserRepository users) {",
+        "        this.users = users;",
+        "    }",
+        "",
+        "    User register(String name) {",
+        "        return users.add(name);",
+        "    }",
+        "",
+        "    Optional<User> find(long id) {",
+        "        return users.find(id);",
+        "    }",
+        "}",
+        "",
+        "class OrderService {",
+        "    private final UserRepository users = new InMemoryUserRepository();",
+        "    private final List<Order> orders = new ArrayList<>();",
+        "",
+        "    /** ユーザーがいなければ NoSuchElementException */",
+        "    Order place(long userId, String item) {",
+        "        users.find(userId).orElseThrow();",
+        "        Order o = new Order(orders.size() + 1, userId, item);",
+        "        orders.add(o);",
+        "        return o;",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        UserService userService = new UserService(new InMemoryUserRepository());",
+        "        OrderService orderService = new OrderService();",
+        "        Router r = new Router();",
+        "        r.post(\"/users\", req -> {",
+        "            User u = userService.register((String) Json.parseObject(req.body()).get(\"name\"));",
+        "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name())));",
+        "        });",
+        "        r.get(\"/users/{id}\", req -> userService.find(Long.parseLong(req.pathParam(\"id\")))",
+        "            .map(u -> HttpResponse.json(200, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name()))))",
+        "            .orElse(HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")))));",
+        "        r.post(\"/orders\", req -> {",
+        "            Map<String, Object> b = Json.parseObject(req.body());",
+        "            try {",
+        "                Order o = orderService.place((Long) b.get(\"userId\"), (String) b.get(\"item\"));",
+        "                return HttpResponse.json(201, Json.stringify(Json.object(\"id\", o.id(), \"userId\", o.userId(), \"item\", o.item())));",
+        "            } catch (NoSuchElementException e) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"user_not_found\")));",
+        "            }",
+        "        });",
+        "        return r;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "登録",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"Ann\"}"
+          },
+          "expect": {
+            "status": 201,
+            "json": {
+              "id": 1,
+              "name": "Ann"
+            }
+          }
+        },
+        {
+          "name": "登録したユーザーで注文できる",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{\"name\":\"Ann\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/orders",
+            "body": "{\"userId\":1,\"item\":\"pen\"}"
+          },
+          "expect": {
+            "status": 201,
+            "json": {
+              "id": 1,
+              "userId": 1,
+              "item": "pen"
+            }
+          }
+        },
+        {
+          "name": "いないユーザー",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/users",
+              "body": "{\"name\":\"Ann\"}"
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "path": "/orders",
+            "body": "{\"userId\":2,\"item\":\"pen\"}"
+          },
+          "expect": {
+            "status": 404,
+            "json": {
+              "error": "user_not_found"
+            }
+          }
+        },
+        {
+          "name": "別のアプリでも id は 1 から",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{\"name\":\"Ann\"}"
+          },
+          "expect": {
+            "status": 201,
+            "json": {
+              "id": 1,
+              "name": "Ann"
+            }
+          }
+        },
+        {
+          "name": "アプリごとに別のデータ",
+          "body": "Handler a = App.create(); Handler b = App.create(); a.handle(HttpRequest.of(\"POST\", \"/users\", \"{\\\"name\\\":\\\"A\\\"}\")); return b.handle(HttpRequest.of(\"GET\", \"/users/1\")).status();",
+          "expected": "404"
+        },
+        {
+          "name": "OrderService は保存先を受け取る",
+          "expr": "Arrays.stream(OrderService.class.getDeclaredConstructors()).map(c -> Arrays.toString(c.getParameterTypes())).toList()",
+          "expected": "[\"[interface UserRepository]\"]"
+        }
+      ],
+      "hints": [
+        "1 は「OrderService が自分で `new InMemoryUserRepository()` している」、2 は「保存先の Map が `static`」が原因です。",
+        "OrderService にコンストラクタ `OrderService(UserRepository users)` を作り、`App.create()` で1つだけ作った `UserRepository` を、UserService と OrderService の両方に渡します。Map の `static` は外します。",
+        "`static` なフィールドはクラスに1つだけで、インスタンスを作り直しても残ります。Web アプリでは、たくさんのリクエストやテストが同じ JVM で動くので特に注意が必要です。"
+      ],
+      "explanation": [
+        "DI で大切なのは「**誰が、どのインスタンスを、いくつ作るか**」を組み立ての場所で決めることです。OrderService が自分で `new` すると、UserService とは別の保存先ができてしまい、片方で登録したユーザーがもう片方からは見えません。",
+        "",
+        "Spring の Bean は既定で **シングルトン**（コンテナの中に1つ）なので、`UserRepository` を必要とするクラスにはすべて同じインスタンスが注入されます。この問題の修正は、それを手で書いたものです。",
+        "",
+        "`static` で状態を持つのも、よくあるバグの元です。アプリ（Spring ならアプリケーションコンテキスト）を作り直しても状態が残るので、テスト同士が影響し合います。状態はインスタンスに持たせ、インスタンスの数は組み立て側で管理しましょう。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "record User(long id, String name) { }",
+        "",
+        "record Order(long id, long userId, String item) { }",
+        "",
+        "interface UserRepository {",
+        "    User add(String name);",
+        "",
+        "    Optional<User> find(long id);",
+        "}",
+        "",
+        "class InMemoryUserRepository implements UserRepository {",
+        "    private final Map<Long, User> users = new TreeMap<>();",
+        "",
+        "    @Override",
+        "    public User add(String name) {",
+        "        User u = new User(users.size() + 1, name);",
+        "        users.put(u.id(), u);",
+        "        return u;",
+        "    }",
+        "",
+        "    @Override",
+        "    public Optional<User> find(long id) {",
+        "        return Optional.ofNullable(users.get(id));",
+        "    }",
+        "}",
+        "",
+        "class UserService {",
+        "    private final UserRepository users;",
+        "",
+        "    UserService(UserRepository users) {",
+        "        this.users = users;",
+        "    }",
+        "",
+        "    User register(String name) {",
+        "        return users.add(name);",
+        "    }",
+        "",
+        "    Optional<User> find(long id) {",
+        "        return users.find(id);",
+        "    }",
+        "}",
+        "",
+        "class OrderService {",
+        "    private final UserRepository users;",
+        "    private final List<Order> orders = new ArrayList<>();",
+        "",
+        "    OrderService(UserRepository users) {",
+        "        this.users = users;",
+        "    }",
+        "",
+        "    /** ユーザーがいなければ NoSuchElementException */",
+        "    Order place(long userId, String item) {",
+        "        users.find(userId).orElseThrow();",
+        "        Order o = new Order(orders.size() + 1, userId, item);",
+        "        orders.add(o);",
+        "        return o;",
+        "    }",
+        "}",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        UserRepository userRepository = new InMemoryUserRepository();",
+        "        UserService userService = new UserService(userRepository);",
+        "        OrderService orderService = new OrderService(userRepository);",
+        "        Router r = new Router();",
+        "        r.post(\"/users\", req -> {",
+        "            User u = userService.register((String) Json.parseObject(req.body()).get(\"name\"));",
+        "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name())));",
+        "        });",
+        "        r.get(\"/users/{id}\", req -> userService.find(Long.parseLong(req.pathParam(\"id\")))",
+        "            .map(u -> HttpResponse.json(200, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name()))))",
+        "            .orElse(HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")))));",
+        "        r.post(\"/orders\", req -> {",
+        "            Map<String, Object> b = Json.parseObject(req.body());",
+        "            try {",
+        "                Order o = orderService.place((Long) b.get(\"userId\"), (String) b.get(\"item\"));",
+        "                return HttpResponse.json(201, Json.stringify(Json.object(\"id\", o.id(), \"userId\", o.userId(), \"item\", o.item())));",
+        "            } catch (NoSuchElementException e) {",
+        "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"user_not_found\")));",
+        "            }",
+        "        });",
+        "        return r;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "static を外しただけ",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record User(long id, String name) { }",
+            "",
+            "record Order(long id, long userId, String item) { }",
+            "",
+            "interface UserRepository {",
+            "    User add(String name);",
+            "",
+            "    Optional<User> find(long id);",
+            "}",
+            "",
+            "class InMemoryUserRepository implements UserRepository {",
+            "    private final Map<Long, User> users = new TreeMap<>();",
+            "",
+            "    @Override",
+            "    public User add(String name) {",
+            "        User u = new User(users.size() + 1, name);",
+            "        users.put(u.id(), u);",
+            "        return u;",
+            "    }",
+            "",
+            "    @Override",
+            "    public Optional<User> find(long id) {",
+            "        return Optional.ofNullable(users.get(id));",
+            "    }",
+            "}",
+            "",
+            "class UserService {",
+            "    private final UserRepository users;",
+            "",
+            "    UserService(UserRepository users) {",
+            "        this.users = users;",
+            "    }",
+            "",
+            "    User register(String name) {",
+            "        return users.add(name);",
+            "    }",
+            "",
+            "    Optional<User> find(long id) {",
+            "        return users.find(id);",
+            "    }",
+            "}",
+            "",
+            "class OrderService {",
+            "    private final UserRepository users = new InMemoryUserRepository();",
+            "    private final List<Order> orders = new ArrayList<>();",
+            "",
+            "    /** ユーザーがいなければ NoSuchElementException */",
+            "    Order place(long userId, String item) {",
+            "        users.find(userId).orElseThrow();",
+            "        Order o = new Order(orders.size() + 1, userId, item);",
+            "        orders.add(o);",
+            "        return o;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        UserService userService = new UserService(new InMemoryUserRepository());",
+            "        OrderService orderService = new OrderService();",
+            "        Router r = new Router();",
+            "        r.post(\"/users\", req -> {",
+            "            User u = userService.register((String) Json.parseObject(req.body()).get(\"name\"));",
+            "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name())));",
+            "        });",
+            "        r.get(\"/users/{id}\", req -> userService.find(Long.parseLong(req.pathParam(\"id\")))",
+            "            .map(u -> HttpResponse.json(200, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name()))))",
+            "            .orElse(HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")))));",
+            "        r.post(\"/orders\", req -> {",
+            "            Map<String, Object> b = Json.parseObject(req.body());",
+            "            try {",
+            "                Order o = orderService.place((Long) b.get(\"userId\"), (String) b.get(\"item\"));",
+            "                return HttpResponse.json(201, Json.stringify(Json.object(\"id\", o.id(), \"userId\", o.userId(), \"item\", o.item())));",
+            "            } catch (NoSuchElementException e) {",
+            "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"user_not_found\")));",
+            "            }",
+            "        });",
+            "        return r;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "注入したが別々のインスタンスを渡した",
+          "code": [
+            "import java.util.*;",
+            "",
+            "record User(long id, String name) { }",
+            "",
+            "record Order(long id, long userId, String item) { }",
+            "",
+            "interface UserRepository {",
+            "    User add(String name);",
+            "",
+            "    Optional<User> find(long id);",
+            "}",
+            "",
+            "class InMemoryUserRepository implements UserRepository {",
+            "    private final Map<Long, User> users = new TreeMap<>();",
+            "",
+            "    @Override",
+            "    public User add(String name) {",
+            "        User u = new User(users.size() + 1, name);",
+            "        users.put(u.id(), u);",
+            "        return u;",
+            "    }",
+            "",
+            "    @Override",
+            "    public Optional<User> find(long id) {",
+            "        return Optional.ofNullable(users.get(id));",
+            "    }",
+            "}",
+            "",
+            "class UserService {",
+            "    private final UserRepository users;",
+            "",
+            "    UserService(UserRepository users) {",
+            "        this.users = users;",
+            "    }",
+            "",
+            "    User register(String name) {",
+            "        return users.add(name);",
+            "    }",
+            "",
+            "    Optional<User> find(long id) {",
+            "        return users.find(id);",
+            "    }",
+            "}",
+            "",
+            "class OrderService {",
+            "    private final UserRepository users;",
+            "    private final List<Order> orders = new ArrayList<>();",
+            "",
+            "    OrderService(UserRepository users) {",
+            "        this.users = users;",
+            "    }",
+            "",
+            "    /** ユーザーがいなければ NoSuchElementException */",
+            "    Order place(long userId, String item) {",
+            "        users.find(userId).orElseThrow();",
+            "        Order o = new Order(orders.size() + 1, userId, item);",
+            "        orders.add(o);",
+            "        return o;",
+            "    }",
+            "}",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        UserRepository userRepository = new InMemoryUserRepository();",
+            "        UserService userService = new UserService(userRepository);",
+            "        OrderService orderService = new OrderService(new InMemoryUserRepository());",
+            "        Router r = new Router();",
+            "        r.post(\"/users\", req -> {",
+            "            User u = userService.register((String) Json.parseObject(req.body()).get(\"name\"));",
+            "            return HttpResponse.json(201, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name())));",
+            "        });",
+            "        r.get(\"/users/{id}\", req -> userService.find(Long.parseLong(req.pathParam(\"id\")))",
+            "            .map(u -> HttpResponse.json(200, Json.stringify(Json.object(\"id\", u.id(), \"name\", u.name()))))",
+            "            .orElse(HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"not_found\")))));",
+            "        r.post(\"/orders\", req -> {",
+            "            Map<String, Object> b = Json.parseObject(req.body());",
+            "            try {",
+            "                Order o = orderService.place((Long) b.get(\"userId\"), (String) b.get(\"item\"));",
+            "                return HttpResponse.json(201, Json.stringify(Json.object(\"id\", o.id(), \"userId\", o.userId(), \"item\", o.item())));",
+            "            } catch (NoSuchElementException e) {",
+            "                return HttpResponse.json(404, Json.stringify(Json.object(\"error\", \"user_not_found\")));",
+            "            }",
+            "        });",
+            "        return r;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w5-04",
+      "level": 5,
+      "type": "predict",
+      "title": "インスタンスはいくつある？",
+      "statement": [
+        "DI では「どのインスタンスを共有するか」で動きが変わります。何が出力されるか答えてください。"
+      ],
+      "lib": [],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.function.*;",
+        "",
+        "class Counter {",
+        "    private int n;",
+        "",
+        "    int inc() {",
+        "        return ++n;",
+        "    }",
+        "}",
+        "",
+        "class Injected {",
+        "    final Counter counter;",
+        "",
+        "    Injected(Counter counter) {",
+        "        this.counter = counter;",
+        "    }",
+        "",
+        "    int hit() {",
+        "        return counter.inc();",
+        "    }",
+        "}",
+        "",
+        "class SelfMade {",
+        "    final Counter counter = new Counter();",
+        "",
+        "    int hit() {",
+        "        return counter.inc();",
+        "    }",
+        "}",
+        "",
+        "public class Main {",
+        "    public static void main(String[] args) {",
+        "        Counter shared = new Counter();",
+        "        Injected a1 = new Injected(shared);",
+        "        Injected a2 = new Injected(shared);",
+        "        a1.hit();",
+        "        a2.hit();",
+        "        System.out.println(a1.hit());",
+        "",
+        "        SelfMade b1 = new SelfMade();",
+        "        SelfMade b2 = new SelfMade();",
+        "        b1.hit();",
+        "        b2.hit();",
+        "        System.out.println(b1.hit());",
+        "",
+        "        System.out.println(a1.counter == a2.counter);",
+        "        System.out.println(b1.counter == b2.counter);",
+        "",
+        "        Supplier<Injected> prototype = () -> new Injected(new Counter());",
+        "        System.out.println(prototype.get().hit() + prototype.get().hit());",
+        "",
+        "        Map<Class<?>, Object> beans = new HashMap<>();",
+        "        Counter x = (Counter) beans.computeIfAbsent(Counter.class, k -> new Counter());",
+        "        Counter y = (Counter) beans.computeIfAbsent(Counter.class, k -> new Counter());",
+        "        x.inc();",
+        "        System.out.println(y.inc());",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "3",
+        "2",
+        "true",
+        "false",
+        "2",
+        "2"
+      ],
+      "hints": [
+        "`new` が何回呼ばれ、どの変数がどの `Counter` を指しているかを図に書いてみます。",
+        "`Injected` は渡された Counter を使い、`SelfMade` は自分で1つずつ作ります。`computeIfAbsent` は、キーがすでにあれば新しく作りません。",
+        "`prototype.get()` は呼ぶたびに新しい Counter を作ります。"
+      ],
+      "explanation": [
+        "- `a1` と `a2` は同じ `shared` を共有しているので、3回目の `hit()` で 3。",
+        "- `SelfMade` はそれぞれが自分の Counter を作るので、`b1` は2回目で 2。",
+        "- `Supplier` で毎回作るのは Spring の **プロトタイプ** スコープ（取り出すたびに新しいインスタンス）にあたります。",
+        "- `Map` と `computeIfAbsent` で「まだなければ作る、あれば同じものを返す」のは、DI コンテナの **シングルトン** の考え方そのものです。W6 でこの形の DI コンテナを作ります。"
+      ]
+    },
+    {
+      "id": "w5-05",
+      "level": 5,
+      "type": "compile",
+      "title": "コンストラクタ注入とコンパイルエラー",
+      "statement": [
+        "コンストラクタ注入に関係するコードです。それぞれコンパイルが通るかを答え、通らないなら理由を選んでください。"
+      ],
+      "lib": [],
+      "questions": [
+        {
+          "code": [
+            "interface Repo { }",
+            "",
+            "class Service {",
+            "    private final Repo repo;",
+            "",
+            "    Service(Repo repo) {",
+            "        if (repo == null) throw new IllegalArgumentException();",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 0,
+          "errorIncludes": [
+            "initialized",
+            "初期化"
+          ]
+        },
+        {
+          "code": [
+            "interface Repo { }",
+            "",
+            "class Main {",
+            "    public static void main(String[] args) {",
+            "        Repo r = new Repo();",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 1,
+          "errorIncludes": [
+            "abstract",
+            "抽象"
+          ]
+        },
+        {
+          "code": [
+            "class Config {",
+            "    private Config() { }",
+            "",
+            "    static Config load() {",
+            "        return new Config();",
+            "    }",
+            "}",
+            "",
+            "class Main {",
+            "    public static void main(String[] args) {",
+            "        Config c = new Config();",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 2,
+          "errorIncludes": [
+            "private"
+          ]
+        },
+        {
+          "code": [
+            "class A {",
+            "    private final B b;",
+            "",
+            "    A(B b) {",
+            "        this.b = b;",
+            "    }",
+            "}",
+            "",
+            "class B {",
+            "    private final A a;",
+            "",
+            "    B(A a) {",
+            "        this.a = a;",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "お互いをコンストラクタで受け取る「循環依存」も、コンパイルは通ります。ただし `new A(new B(???))` のように組み立てられないので、実行時（Spring なら起動時）にエラーになります。"
+          ]
+        },
+        {
+          "code": [
+            "interface Repo { }",
+            "",
+            "class MemoryRepo implements Repo { }",
+            "",
+            "class Service {",
+            "    private final Repo repo;",
+            "",
+            "    Service(Repo repo) {",
+            "        this.repo = repo;",
+            "    }",
+            "}",
+            "",
+            "class Main {",
+            "    public static void main(String[] args) {",
+            "        Service s = new Service(new MemoryRepo());",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "引数の型はインターフェース、渡すのは実装クラス。コンストラクタ注入の基本形です。"
+          ]
+        },
+        {
+          "code": [
+            "interface Repo { }",
+            "",
+            "class Service {",
+            "    private final Repo repo;",
+            "",
+            "    Service(Repo repo) {",
+            "        this.repo = repo;",
+            "    }",
+            "",
+            "    void setRepo(Repo repo) {",
+            "        this.repo = repo;",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 3,
+          "errorIncludes": [
+            "final"
+          ]
+        }
+      ],
+      "reasons": [
+        "final フィールドがコンストラクタで初期化されていない",
+        "インターフェースは new できない",
+        "private なコンストラクタは、そのクラスの外から呼べない",
+        "final フィールドにコンストラクタの外で代入している"
+      ],
+      "hints": [
+        "`final` フィールドは「コンストラクタが終わるまでにちょうど1回」代入されなければなりません。",
+        "インターフェースは実装がないので `new` できません（匿名クラスなら別）。private なコンストラクタは同じクラスの中からだけ呼べます。",
+        "循環依存はコンパイラから見ると、ただ型を使っているだけです。"
+      ],
+      "explanation": [
+        "コンストラクタ注入では、受け取った依存を `final` フィールドにしまうのが定番です。`final` にすると",
+        "",
+        "- コンストラクタで必ず代入しないとコンパイルエラーになる（入れ忘れを防げる）",
+        "- 後から別のものに差し替えられない（setter 注入のように途中で変わらない）",
+        "",
+        "という安全が得られます。Spring も、依存が必須ならコンストラクタ注入を勧めています（コンストラクタが1つなら `@Autowired` も省略できます）。",
+        "",
+        "循環依存（A が B を、B が A を必要とする）はコンパイルでは見つかりません。Spring Boot は起動時に検出してエラーにします。W6 で作る DI コンテナでも検出します。設計として、どちらかの責務を見直すのが正解です。"
+      ]
+    }
+  ]
+}

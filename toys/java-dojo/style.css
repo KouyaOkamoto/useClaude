@@ -255,3 +255,44 @@ table.tests tr.fail { background: color-mix(in srgb, var(--ng-bg) 50%, transpare
 .cq-reveal { font-size: .9rem; border-top: 1px dashed var(--border); padding-top: 6px; }
 .cq-answer { font-weight: 600; margin-bottom: 4px; }
 .cq-reveal .md p { margin: 0 0 4px; }
+
+/* ---- Web コース: 学習用ライブラリ・Markdown の表 */
+.md-table { border-collapse: collapse; margin: 0 0 12px; font-size: .9rem; }
+.md-table th, .md-table td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; }
+.md-table th { background: var(--code-bg); }
+.lib-viewer { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; margin: 10px 0; background: var(--card); }
+.lib-viewer > summary { cursor: pointer; font-weight: 600; }
+.lib-file > summary { cursor: pointer; font-family: var(--mono); font-size: .85rem; margin: 4px 0; }
+.lib-file pre { max-height: 360px; overflow: auto; font-size: .8rem; }
+
+/* ---- HTTP クライアントパネル */
+.http-panel { display: grid; gap: 8px; }
+.http-line { display: flex; gap: 6px; }
+.http-path { flex: 1; font-family: var(--mono); }
+.http-panel input, .http-panel select, .http-panel textarea, .hq input, .hq textarea {
+  font-family: var(--mono); font-size: .9rem; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--fg);
+}
+.http-panel textarea, .hq textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.http-samples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: .85rem; color: var(--muted); }
+.chip { font-family: var(--mono); font-size: .8rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--fg); cursor: pointer; }
+.chip:hover { border-color: var(--accent); }
+.http-out-head { font-weight: 600; font-size: .9rem; display: flex; align-items: center; gap: 8px; }
+.http-response { white-space: pre-wrap; word-break: break-all; min-height: 3em; }
+.http-ok { color: var(--ok); }
+.http-ng { color: var(--ng); }
+.http-history { margin: 0; padding-left: 1.6em; font-size: .85rem; }
+button.small { font-size: .8rem; padding: 2px 8px; }
+
+/* ---- HTTP予測 */
+.hq-request, .hq-before pre { margin: 0; white-space: pre-wrap; }
+.hq-before ol { margin: 4px 0; padding-left: 1.4em; font-size: .85rem; }
+.hq-before pre { font-family: var(--mono); background: var(--code-bg); padding: 4px 6px; border-radius: 4px; }
+.hq-form { display: grid; gap: 6px; }
+.hq-form label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: .9rem; }
+.hq-form .hq-body-label { flex-direction: column; align-items: stretch; }
+.hq-status { width: 6em; }
+.hq-header { flex: 1; min-width: 12em; }
+.hq-parts { display: flex; gap: 10px; flex-wrap: wrap; font-size: .85rem; }
+.hq-part.pass { color: var(--ok); }
+.hq-part.fail { color: var(--ng); }

@@ -1,0 +1,1629 @@
+{
+  "level": 2,
+  "title": "ルーティング",
+  "summary": "メソッド＋パスで振り分け、パスパラメータ、404 と 405",
+  "problems": [
+    {
+      "id": "w2-01",
+      "level": 2,
+      "type": "implement",
+      "title": "メソッドとパスで振り分ける",
+      "statement": [
+        "Spring の `@GetMapping(\"/users\")` は、「GET で `/users` に来たらこのメソッドを呼ぶ」という対応表への登録です。",
+        "その対応表（ルーター）を自分で作ります。`SimpleRouter` を完成させてください。",
+        "",
+        "- `add(method, path, handler)` でルートを登録し、自分自身を返す（つなげて書けるように）",
+        "- `handle(req)` は `req.method()` と `req.path()`（クエリを除いたパス）が **完全に一致** するルートの handler を呼んで、その結果を返す",
+        "- パスが1つも合わない → `HttpResponse.text(404, \"Not Found\")`",
+        "- パスは合うがメソッドが違う → `HttpResponse.text(405, \"Method Not Allowed\")` に、そのパスで使えるメソッドを **アルファベット順に `\", \"` でつないだ** `Allow` ヘッダーを付ける",
+        "",
+        "`App` はルートを登録しているだけなので、変えなくてかまいません。下の「HTTP」タブから、自分のルーターにリクエストを送って試せます。"
+      ],
+      "lib": [
+        "http"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/hello"
+        },
+        {
+          "method": "DELETE",
+          "path": "/users"
+        },
+        {
+          "method": "GET",
+          "path": "/nothing"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        return new SimpleRouter()",
+        "            .add(\"GET\", \"/hello\", req -> HttpResponse.ok(\"hello\"))",
+        "            .add(\"POST\", \"/users\", req -> HttpResponse.json(201, \"{\\\"created\\\":true}\"))",
+        "            .add(\"GET\", \"/users\", req -> HttpResponse.json(200, \"[\\\"ann\\\",\\\"bob\\\"]\"))",
+        "            .add(\"GET\", \"/health\", req -> HttpResponse.ok(\"up\"));",
+        "    }",
+        "}",
+        "",
+        "/** メソッド＋パスで Handler に振り分けるルーター（パスは完全一致） */",
+        "class SimpleRouter implements Handler {",
+        "    // 登録したルートをしまう入れ物を用意する",
+        "",
+        "    SimpleRouter add(String method, String path, Handler handler) {",
+        "        // ここに書く",
+        "        return this;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse handle(HttpRequest req) throws Exception {",
+        "        // ここに書く",
+        "        return HttpResponse.text(404, \"Not Found\");",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "GET /hello",
+          "request": {
+            "method": "GET",
+            "path": "/hello"
+          },
+          "expect": {
+            "status": 200,
+            "body": "hello"
+          }
+        },
+        {
+          "name": "GET /users",
+          "request": {
+            "method": "GET",
+            "path": "/users"
+          },
+          "expect": {
+            "status": 200,
+            "json": [
+              "ann",
+              "bob"
+            ]
+          }
+        },
+        {
+          "name": "POST /users",
+          "request": {
+            "method": "POST",
+            "path": "/users",
+            "body": "{}"
+          },
+          "expect": {
+            "status": 201,
+            "json": {
+              "created": true
+            }
+          }
+        },
+        {
+          "name": "クエリは無視してパスで選ぶ",
+          "request": {
+            "method": "GET",
+            "path": "/health?verbose=1"
+          },
+          "expect": {
+            "status": 200,
+            "body": "up"
+          }
+        },
+        {
+          "name": "ないパスは 404",
+          "request": {
+            "method": "GET",
+            "path": "/nothing"
+          },
+          "expect": {
+            "status": 404,
+            "headers": {
+              "Allow": null
+            },
+            "body": "Not Found"
+          }
+        },
+        {
+          "name": "末尾の / も別のパス",
+          "request": {
+            "method": "GET",
+            "path": "/hello/"
+          },
+          "expect": {
+            "status": 404,
+            "body": "Not Found"
+          }
+        },
+        {
+          "name": "メソッド違いは 405 と Allow",
+          "request": {
+            "method": "DELETE",
+            "path": "/users"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "GET, POST",
+              "Content-Type": "text/plain; charset=utf-8"
+            },
+            "body": "Method Not Allowed"
+          }
+        },
+        {
+          "name": "405 の Allow（1つ）",
+          "request": {
+            "method": "PUT",
+            "path": "/hello"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "GET"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "「パス → (メソッド → Handler)」の2段の Map にすると、404（パスがない）と 405（パスはあるがメソッドがない）を区別しやすくなります。",
+        "`Map<String, Map<String, Handler>>`、`computeIfAbsent(path, k -> new TreeMap<>()).put(method, handler)`。`TreeMap` の `keySet()` はアルファベット順なので `String.join(\", \", keys)` で Allow になります。",
+        "`req.target()` はクエリを含みます。比べるのは `req.path()` です。"
+      ],
+      "explanation": [
+        "ルーターは「(メソッド, パス) → 処理」の表です。Spring MVC では `DispatcherServlet` がリクエストを受け、`RequestMappingHandlerMapping` がこの表を引いて `@GetMapping` のメソッドを見つけます。",
+        "",
+        "**404 と 405 の違い**: パスそのものがなければ 404 Not Found。パスはあるのにメソッドが違うなら 405 Method Not Allowed で、`Allow` ヘッダーに使えるメソッドを書くよう HTTP の仕様で決まっています。405 を返せると、クライアントは「URL は合っていて、メソッドを間違えた」と分かります。",
+        "",
+        "この問題では表を2段の Map にしました。パスでまず引き、なければ 404、あればメソッドで引き、なければ 405、という順に自然に書けます。次の問題ではパスに `{id}` のような変数が入るので、Map を引くだけでは済まなくなります。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        return new SimpleRouter()",
+        "            .add(\"GET\", \"/hello\", req -> HttpResponse.ok(\"hello\"))",
+        "            .add(\"POST\", \"/users\", req -> HttpResponse.json(201, \"{\\\"created\\\":true}\"))",
+        "            .add(\"GET\", \"/users\", req -> HttpResponse.json(200, \"[\\\"ann\\\",\\\"bob\\\"]\"))",
+        "            .add(\"GET\", \"/health\", req -> HttpResponse.ok(\"up\"));",
+        "    }",
+        "}",
+        "",
+        "/** メソッド＋パスで Handler に振り分けるルーター（パスは完全一致） */",
+        "class SimpleRouter implements Handler {",
+        "    /** パス → (メソッド → Handler) */",
+        "    private final Map<String, Map<String, Handler>> routes = new HashMap<>();",
+        "",
+        "    SimpleRouter add(String method, String path, Handler handler) {",
+        "        routes.computeIfAbsent(path, k -> new TreeMap<>()).put(method, handler);",
+        "        return this;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse handle(HttpRequest req) throws Exception {",
+        "        Map<String, Handler> byMethod = routes.get(req.path());",
+        "        if (byMethod == null) return HttpResponse.text(404, \"Not Found\");",
+        "        Handler h = byMethod.get(req.method());",
+        "        if (h == null) {",
+        "            return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", byMethod.keySet()));",
+        "        }",
+        "        return h.handle(req);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "メソッド違いも 404 にした",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        return new SimpleRouter()",
+            "            .add(\"GET\", \"/hello\", req -> HttpResponse.ok(\"hello\"))",
+            "            .add(\"POST\", \"/users\", req -> HttpResponse.json(201, \"{\\\"created\\\":true}\"))",
+            "            .add(\"GET\", \"/users\", req -> HttpResponse.json(200, \"[\\\"ann\\\",\\\"bob\\\"]\"))",
+            "            .add(\"GET\", \"/health\", req -> HttpResponse.ok(\"up\"));",
+            "    }",
+            "}",
+            "",
+            "class SimpleRouter implements Handler {",
+            "    private final Map<String, Handler> routes = new HashMap<>();",
+            "",
+            "    SimpleRouter add(String method, String path, Handler handler) {",
+            "        routes.put(method + \" \" + path, handler);",
+            "        return this;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse handle(HttpRequest req) throws Exception {",
+            "        Handler h = routes.get(req.method() + \" \" + req.path());",
+            "        if (h == null) return HttpResponse.text(404, \"Not Found\");",
+            "        return h.handle(req);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "Allow が登録順",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        return new SimpleRouter()",
+            "            .add(\"GET\", \"/hello\", req -> HttpResponse.ok(\"hello\"))",
+            "            .add(\"POST\", \"/users\", req -> HttpResponse.json(201, \"{\\\"created\\\":true}\"))",
+            "            .add(\"GET\", \"/users\", req -> HttpResponse.json(200, \"[\\\"ann\\\",\\\"bob\\\"]\"))",
+            "            .add(\"GET\", \"/health\", req -> HttpResponse.ok(\"up\"));",
+            "    }",
+            "}",
+            "",
+            "/** メソッド＋パスで Handler に振り分けるルーター（パスは完全一致） */",
+            "class SimpleRouter implements Handler {",
+            "    /** パス → (メソッド → Handler) */",
+            "    private final Map<String, Map<String, Handler>> routes = new HashMap<>();",
+            "",
+            "    SimpleRouter add(String method, String path, Handler handler) {",
+            "        routes.computeIfAbsent(path, k -> new LinkedHashMap<>()).put(method, handler);",
+            "        return this;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse handle(HttpRequest req) throws Exception {",
+            "        Map<String, Handler> byMethod = routes.get(req.path());",
+            "        if (byMethod == null) return HttpResponse.text(404, \"Not Found\");",
+            "        Handler h = byMethod.get(req.method());",
+            "        if (h == null) {",
+            "            return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", byMethod.keySet()));",
+            "        }",
+            "        return h.handle(req);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w2-02",
+      "level": 2,
+      "type": "implement",
+      "title": "パスパラメータ /users/{id}",
+      "statement": [
+        "`@GetMapping(\"/users/{id}\")` と `@PathVariable` のように、パスの一部を変数として受け取れるルーター `PathRouter` を作ります。",
+        "",
+        "- パターンとパスを `/` で区切った **区切りの数が同じ** で、各区切りが「同じ文字列」か「`{名前}`（空でない何にでも合う）」なら合う",
+        "- 合ったら `{名前}` の部分を `req.setPathParam(名前, 値)` で入れてから handler を呼ぶ（handler は `req.pathParam(\"id\")` で読む）",
+        "- 同じメソッドで合うルートが複数あれば、**固定の区切り（`{}` でない部分）が多いほう** を選ぶ（`/users/me` は `/users/{id}` より優先。登録順は関係ない）",
+        "- パスに合うルートが1つもなければ 404、合うルートはあるがメソッドが違えば 405 と `Allow`（前の問題と同じ。合うルート全部のメソッドをアルファベット順に）",
+        "",
+        "パスを区切る `split` は用意してあります。"
+      ],
+      "lib": [
+        "http"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/users/42"
+        },
+        {
+          "method": "GET",
+          "path": "/users/me"
+        },
+        {
+          "method": "PUT",
+          "path": "/users/42"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        return new PathRouter()",
+        "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.json(200, \"{\\\"id\\\":\\\"\" + req.pathParam(\"id\") + \"\\\"}\"))",
+        "            .add(\"GET\", \"/users/me\", req -> HttpResponse.json(200, \"{\\\"me\\\":true}\"))",
+        "            .add(\"DELETE\", \"/users/{id}\", req -> HttpResponse.status(204))",
+        "            .add(\"GET\", \"/users/{id}/posts/{postId}\", req -> HttpResponse.json(200,",
+        "                \"{\\\"user\\\":\\\"\" + req.pathParam(\"id\") + \"\\\",\\\"post\\\":\\\"\" + req.pathParam(\"postId\") + \"\\\"}\"))",
+        "            .add(\"GET\", \"/files/{name}/raw\", req -> HttpResponse.ok(\"raw \" + req.pathParam(\"name\")));",
+        "    }",
+        "}",
+        "",
+        "/** {name} のようなパスパラメータが使えるルーター */",
+        "class PathRouter implements Handler {",
+        "    private record Route(String method, String[] parts, Handler handler) { }",
+        "",
+        "    private final List<Route> routes = new ArrayList<>();",
+        "",
+        "    PathRouter add(String method, String pattern, Handler handler) {",
+        "        routes.add(new Route(method, split(pattern), handler));",
+        "        return this;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse handle(HttpRequest req) throws Exception {",
+        "        // ここに書く",
+        "        return HttpResponse.text(404, \"Not Found\");",
+        "    }",
+        "",
+        "    /** \"/users/1\" → [\"users\", \"1\"]。\"/\" → []。区切りの空文字も残す（\"/a/\" → [\"a\", \"\"]） */",
+        "    static String[] split(String path) {",
+        "        String p = path.startsWith(\"/\") ? path.substring(1) : path;",
+        "        return p.isEmpty() ? new String[0] : p.split(\"/\", -1);",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "{id} に合う",
+          "request": {
+            "method": "GET",
+            "path": "/users/42"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "id": "42"
+            }
+          }
+        },
+        {
+          "name": "固定のほうが優先（後から登録）",
+          "request": {
+            "method": "GET",
+            "path": "/users/me"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "me": true
+            }
+          }
+        },
+        {
+          "name": "パラメータ2つ",
+          "request": {
+            "method": "GET",
+            "path": "/users/7/posts/3"
+          },
+          "expect": {
+            "status": 200,
+            "json": {
+              "user": "7",
+              "post": "3"
+            }
+          }
+        },
+        {
+          "name": "パラメータが途中",
+          "request": {
+            "method": "GET",
+            "path": "/files/a.txt/raw"
+          },
+          "expect": {
+            "status": 200,
+            "body": "raw a.txt"
+          }
+        },
+        {
+          "name": "区切りの数が違う",
+          "request": {
+            "method": "GET",
+            "path": "/users/7/posts"
+          },
+          "expect": {
+            "status": 404,
+            "body": "Not Found"
+          }
+        },
+        {
+          "name": "空の区切りは {id} に合わない",
+          "request": {
+            "method": "GET",
+            "path": "/users/"
+          },
+          "expect": {
+            "status": 404
+          }
+        },
+        {
+          "name": "末尾の / も区切りの数が違う",
+          "request": {
+            "method": "GET",
+            "path": "/users/42/"
+          },
+          "expect": {
+            "status": 404
+          }
+        },
+        {
+          "name": "DELETE",
+          "request": {
+            "method": "DELETE",
+            "path": "/users/9"
+          },
+          "expect": {
+            "status": 204,
+            "body": ""
+          }
+        },
+        {
+          "name": "405 と Allow",
+          "request": {
+            "method": "PUT",
+            "path": "/users/42"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "DELETE, GET"
+            }
+          }
+        },
+        {
+          "name": "/users/me の Allow",
+          "request": {
+            "method": "POST",
+            "path": "/users/me"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "DELETE, GET"
+            }
+          }
+        },
+        {
+          "name": "ないパス",
+          "request": {
+            "method": "GET",
+            "path": "/posts/1"
+          },
+          "expect": {
+            "status": 404
+          }
+        }
+      ],
+      "hints": [
+        "ルートを1つずつ見て「合うかどうか」と「固定の区切りの数（点数）」を計算します。メソッドも合うものの中で点数が一番高いものを選び、パスだけ合うもののメソッドは Allow 用に集めておきます。",
+        "`static int score(String[] pattern, String[] path)` のような関数を作り、合わなければ -1 を返す。`part.startsWith(\"{\") && part.endsWith(\"}\")`、`part.substring(1, part.length() - 1)` で名前。Allow は `TreeSet<String>`。",
+        "最初に合ったルートで決めると、`/users/me` が `/users/{id}`（id = \"me\"）に取られます。`/users/me` に POST したときも、`/users/{id}` のメソッド（DELETE, GET）が Allow に入ります。"
+      ],
+      "explanation": [
+        "パスパラメータがあると、表を「引く」だけでは済まなくなり、**全ルートと照らし合わせて一番よいものを選ぶ** 処理になります。",
+        "",
+        "「より具体的なものを優先する」のは Spring も同じです。Spring MVC は `/users/me` と `/users/{id}` の両方に合うとき、変数の少ない（固定部分の多い）パターンを選びます。登録順（＝ソースに書いた順）で結果が変わると、メソッドの並べ替えでバグが出てしまうからです。",
+        "",
+        "ここでは「固定の区切りの数」を点数にしました。本物はさらに `/files/**` のようなワイルドカード、正規表現付きの変数 `{id:\\d+}` なども扱い、点数の付け方ももう少し細かくなっています。",
+        "",
+        "学習用ライブラリの `Router` は、この問題の模範解答とほぼ同じ作りです。W4 以降はそれを使います。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        return new PathRouter()",
+        "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.json(200, \"{\\\"id\\\":\\\"\" + req.pathParam(\"id\") + \"\\\"}\"))",
+        "            .add(\"GET\", \"/users/me\", req -> HttpResponse.json(200, \"{\\\"me\\\":true}\"))",
+        "            .add(\"DELETE\", \"/users/{id}\", req -> HttpResponse.status(204))",
+        "            .add(\"GET\", \"/users/{id}/posts/{postId}\", req -> HttpResponse.json(200,",
+        "                \"{\\\"user\\\":\\\"\" + req.pathParam(\"id\") + \"\\\",\\\"post\\\":\\\"\" + req.pathParam(\"postId\") + \"\\\"}\"))",
+        "            .add(\"GET\", \"/files/{name}/raw\", req -> HttpResponse.ok(\"raw \" + req.pathParam(\"name\")));",
+        "    }",
+        "}",
+        "",
+        "/** {name} のようなパスパラメータが使えるルーター */",
+        "class PathRouter implements Handler {",
+        "    private record Route(String method, String[] parts, Handler handler) { }",
+        "",
+        "    private final List<Route> routes = new ArrayList<>();",
+        "",
+        "    PathRouter add(String method, String pattern, Handler handler) {",
+        "        routes.add(new Route(method, split(pattern), handler));",
+        "        return this;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse handle(HttpRequest req) throws Exception {",
+        "        String[] path = split(req.path());",
+        "        Route best = null;",
+        "        int bestScore = -1;",
+        "        Set<String> allowed = new TreeSet<>();",
+        "        for (Route r : routes) {",
+        "            int score = score(r.parts(), path);",
+        "            if (score < 0) continue;",
+        "            allowed.add(r.method());",
+        "            if (r.method().equals(req.method()) && score > bestScore) {",
+        "                best = r;",
+        "                bestScore = score;",
+        "            }",
+        "        }",
+        "        if (best == null) {",
+        "            if (allowed.isEmpty()) return HttpResponse.text(404, \"Not Found\");",
+        "            return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", allowed));",
+        "        }",
+        "        for (int i = 0; i < path.length; i++) {",
+        "            String p = best.parts()[i];",
+        "            if (isParam(p)) req.setPathParam(p.substring(1, p.length() - 1), path[i]);",
+        "        }",
+        "        return best.handler().handle(req);",
+        "    }",
+        "",
+        "    /** 合わなければ -1、合えば固定の区切りの数 */",
+        "    static int score(String[] pattern, String[] path) {",
+        "        if (pattern.length != path.length) return -1;",
+        "        int fixed = 0;",
+        "        for (int i = 0; i < path.length; i++) {",
+        "            if (isParam(pattern[i])) {",
+        "                if (path[i].isEmpty()) return -1;",
+        "            } else if (pattern[i].equals(path[i])) {",
+        "                fixed++;",
+        "            } else {",
+        "                return -1;",
+        "            }",
+        "        }",
+        "        return fixed;",
+        "    }",
+        "",
+        "    static boolean isParam(String part) {",
+        "        return part.startsWith(\"{\") && part.endsWith(\"}\");",
+        "    }",
+        "",
+        "    /** \"/users/1\" → [\"users\", \"1\"]。\"/\" → []。区切りの空文字も残す（\"/a/\" → [\"a\", \"\"]） */",
+        "    static String[] split(String path) {",
+        "        String p = path.startsWith(\"/\") ? path.substring(1) : path;",
+        "        return p.isEmpty() ? new String[0] : p.split(\"/\", -1);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "最初に合ったルートを使う",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        return new PathRouter()",
+            "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.json(200, \"{\\\"id\\\":\\\"\" + req.pathParam(\"id\") + \"\\\"}\"))",
+            "            .add(\"GET\", \"/users/me\", req -> HttpResponse.json(200, \"{\\\"me\\\":true}\"))",
+            "            .add(\"DELETE\", \"/users/{id}\", req -> HttpResponse.status(204))",
+            "            .add(\"GET\", \"/users/{id}/posts/{postId}\", req -> HttpResponse.json(200,",
+            "                \"{\\\"user\\\":\\\"\" + req.pathParam(\"id\") + \"\\\",\\\"post\\\":\\\"\" + req.pathParam(\"postId\") + \"\\\"}\"))",
+            "            .add(\"GET\", \"/files/{name}/raw\", req -> HttpResponse.ok(\"raw \" + req.pathParam(\"name\")));",
+            "    }",
+            "}",
+            "",
+            "/** {name} のようなパスパラメータが使えるルーター */",
+            "class PathRouter implements Handler {",
+            "    private record Route(String method, String[] parts, Handler handler) { }",
+            "",
+            "    private final List<Route> routes = new ArrayList<>();",
+            "",
+            "    PathRouter add(String method, String pattern, Handler handler) {",
+            "        routes.add(new Route(method, split(pattern), handler));",
+            "        return this;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse handle(HttpRequest req) throws Exception {",
+            "        String[] path = split(req.path());",
+            "        Route best = null;",
+            "        int bestScore = -1;",
+            "        Set<String> allowed = new TreeSet<>();",
+            "        for (Route r : routes) {",
+            "            int score = score(r.parts(), path);",
+            "            if (score < 0) continue;",
+            "            allowed.add(r.method());",
+            "            if (r.method().equals(req.method()) && best == null) {",
+            "                best = r;",
+            "                bestScore = score;",
+            "            }",
+            "        }",
+            "        if (best == null) {",
+            "            if (allowed.isEmpty()) return HttpResponse.text(404, \"Not Found\");",
+            "            return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", allowed));",
+            "        }",
+            "        for (int i = 0; i < path.length; i++) {",
+            "            String p = best.parts()[i];",
+            "            if (isParam(p)) req.setPathParam(p.substring(1, p.length() - 1), path[i]);",
+            "        }",
+            "        return best.handler().handle(req);",
+            "    }",
+            "",
+            "    /** 合わなければ -1、合えば固定の区切りの数 */",
+            "    static int score(String[] pattern, String[] path) {",
+            "        if (pattern.length != path.length) return -1;",
+            "        int fixed = 0;",
+            "        for (int i = 0; i < path.length; i++) {",
+            "            if (isParam(pattern[i])) {",
+            "                if (path[i].isEmpty()) return -1;",
+            "            } else if (pattern[i].equals(path[i])) {",
+            "                fixed++;",
+            "            } else {",
+            "                return -1;",
+            "            }",
+            "        }",
+            "        return fixed;",
+            "    }",
+            "",
+            "    static boolean isParam(String part) {",
+            "        return part.startsWith(\"{\") && part.endsWith(\"}\");",
+            "    }",
+            "",
+            "    /** \"/users/1\" → [\"users\", \"1\"]。\"/\" → []。区切りの空文字も残す（\"/a/\" → [\"a\", \"\"]） */",
+            "    static String[] split(String path) {",
+            "        String p = path.startsWith(\"/\") ? path.substring(1) : path;",
+            "        return p.isEmpty() ? new String[0] : p.split(\"/\", -1);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "Allow にメソッドが合うルートしか入れていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        return new PathRouter()",
+            "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.json(200, \"{\\\"id\\\":\\\"\" + req.pathParam(\"id\") + \"\\\"}\"))",
+            "            .add(\"GET\", \"/users/me\", req -> HttpResponse.json(200, \"{\\\"me\\\":true}\"))",
+            "            .add(\"DELETE\", \"/users/{id}\", req -> HttpResponse.status(204))",
+            "            .add(\"GET\", \"/users/{id}/posts/{postId}\", req -> HttpResponse.json(200,",
+            "                \"{\\\"user\\\":\\\"\" + req.pathParam(\"id\") + \"\\\",\\\"post\\\":\\\"\" + req.pathParam(\"postId\") + \"\\\"}\"))",
+            "            .add(\"GET\", \"/files/{name}/raw\", req -> HttpResponse.ok(\"raw \" + req.pathParam(\"name\")));",
+            "    }",
+            "}",
+            "",
+            "/** {name} のようなパスパラメータが使えるルーター */",
+            "class PathRouter implements Handler {",
+            "    private record Route(String method, String[] parts, Handler handler) { }",
+            "",
+            "    private final List<Route> routes = new ArrayList<>();",
+            "",
+            "    PathRouter add(String method, String pattern, Handler handler) {",
+            "        routes.add(new Route(method, split(pattern), handler));",
+            "        return this;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse handle(HttpRequest req) throws Exception {",
+            "        String[] path = split(req.path());",
+            "        Route best = null;",
+            "        int bestScore = -1;",
+            "        Set<String> allowed = new TreeSet<>();",
+            "        for (Route r : routes) {",
+            "            int score = score(r.parts(), path);",
+            "            if (score < 0) continue;",
+            "            if (score == path.length) allowed.add(r.method());",
+            "            if (r.method().equals(req.method()) && score > bestScore) {",
+            "                best = r;",
+            "                bestScore = score;",
+            "            }",
+            "        }",
+            "        if (best == null) {",
+            "            if (allowed.isEmpty()) return HttpResponse.text(404, \"Not Found\");",
+            "            return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", allowed));",
+            "        }",
+            "        for (int i = 0; i < path.length; i++) {",
+            "            String p = best.parts()[i];",
+            "            if (isParam(p)) req.setPathParam(p.substring(1, p.length() - 1), path[i]);",
+            "        }",
+            "        return best.handler().handle(req);",
+            "    }",
+            "",
+            "    /** 合わなければ -1、合えば固定の区切りの数 */",
+            "    static int score(String[] pattern, String[] path) {",
+            "        if (pattern.length != path.length) return -1;",
+            "        int fixed = 0;",
+            "        for (int i = 0; i < path.length; i++) {",
+            "            if (isParam(pattern[i])) {",
+            "                if (path[i].isEmpty()) return -1;",
+            "            } else if (pattern[i].equals(path[i])) {",
+            "                fixed++;",
+            "            } else {",
+            "                return -1;",
+            "            }",
+            "        }",
+            "        return fixed;",
+            "    }",
+            "",
+            "    static boolean isParam(String part) {",
+            "        return part.startsWith(\"{\") && part.endsWith(\"}\");",
+            "    }",
+            "",
+            "    /** \"/users/1\" → [\"users\", \"1\"]。\"/\" → []。区切りの空文字も残す（\"/a/\" → [\"a\", \"\"]） */",
+            "    static String[] split(String path) {",
+            "        String p = path.startsWith(\"/\") ? path.substring(1) : path;",
+            "        return p.isEmpty() ? new String[0] : p.split(\"/\", -1);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w2-03",
+      "level": 2,
+      "type": "bugfix",
+      "title": "ルーターのバグ（405・前方一致・区切り）",
+      "statement": [
+        "文字列の操作だけで書かれたルーター `BuggyRouter` に、次の報告が来ています。",
+        "",
+        "1. `DELETE /users` が 404 になる。パスはあるので 405 と `Allow: GET, POST` を返してほしい",
+        "2. `GET /users2` や `GET /usersXYZ` が `/users` の処理に入ってしまう",
+        "3. `GET /users/1/friends` が `/users/{id}` に取られて、id が `1/friends` になる",
+        "",
+        "ルートは登録した順に見て、最初に合ったものを使う、という作りは変えずに直してください（登録の順番は `App` のままで、`/users/{id}` が `/users/{id}/friends` より先です）。",
+        "パスパラメータは `/` を含まない、空でない1区切りです。"
+      ],
+      "lib": [
+        "http"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/users2"
+        },
+        {
+          "method": "DELETE",
+          "path": "/users"
+        },
+        {
+          "method": "GET",
+          "path": "/users/1/friends"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        return new BuggyRouter()",
+        "            .add(\"GET\", \"/users\", req -> HttpResponse.ok(\"users\"))",
+        "            .add(\"POST\", \"/users\", req -> HttpResponse.status(201))",
+        "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.ok(\"user \" + req.pathParam(\"id\")))",
+        "            .add(\"GET\", \"/users/{id}/friends\", req -> HttpResponse.ok(\"friends of \" + req.pathParam(\"id\")));",
+        "    }",
+        "}",
+        "",
+        "class BuggyRouter implements Handler {",
+        "    private record Route(String method, String pattern, Handler handler) { }",
+        "",
+        "    private final List<Route> routes = new ArrayList<>();",
+        "",
+        "    BuggyRouter add(String method, String pattern, Handler handler) {",
+        "        routes.add(new Route(method, pattern, handler));",
+        "        return this;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse handle(HttpRequest req) throws Exception {",
+        "        for (Route r : routes) {",
+        "            if (!r.method().equals(req.method())) continue;",
+        "            Map<String, String> params = match(r.pattern(), req.path());",
+        "            if (params != null) {",
+        "                params.forEach(req::setPathParam);",
+        "                return r.handler().handle(req);",
+        "            }",
+        "        }",
+        "        return HttpResponse.text(404, \"Not Found\");",
+        "    }",
+        "",
+        "    /** 合えばパスパラメータの Map、合わなければ null */",
+        "    static Map<String, String> match(String pattern, String path) {",
+        "        Map<String, String> params = new HashMap<>();",
+        "        int brace = pattern.indexOf('{');",
+        "        if (brace < 0) {",
+        "            return path.startsWith(pattern) ? params : null;",
+        "        }",
+        "        String prefix = pattern.substring(0, brace);",
+        "        if (!path.startsWith(prefix)) return null;",
+        "        int close = pattern.indexOf('}');",
+        "        String name = pattern.substring(brace + 1, close);",
+        "        String suffix = pattern.substring(close + 1);",
+        "        String rest = path.substring(prefix.length());",
+        "        if (!rest.endsWith(suffix)) return null;",
+        "        String value = rest.substring(0, rest.length() - suffix.length());",
+        "        if (value.isEmpty()) return null;",
+        "        params.put(name, value);",
+        "        return params;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "GET /users",
+          "request": {
+            "method": "GET",
+            "path": "/users"
+          },
+          "expect": {
+            "status": 200,
+            "body": "users"
+          }
+        },
+        {
+          "name": "POST /users",
+          "request": {
+            "method": "POST",
+            "path": "/users"
+          },
+          "expect": {
+            "status": 201
+          }
+        },
+        {
+          "name": "GET /users/1",
+          "request": {
+            "method": "GET",
+            "path": "/users/1"
+          },
+          "expect": {
+            "status": 200,
+            "body": "user 1"
+          }
+        },
+        {
+          "name": "405 と Allow",
+          "request": {
+            "method": "DELETE",
+            "path": "/users"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "GET, POST"
+            }
+          }
+        },
+        {
+          "name": "/users/{id} の 405",
+          "request": {
+            "method": "PUT",
+            "path": "/users/1"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "GET"
+            }
+          }
+        },
+        {
+          "name": "/users2 は別のパス",
+          "request": {
+            "method": "GET",
+            "path": "/users2"
+          },
+          "expect": {
+            "status": 404,
+            "body": "Not Found"
+          }
+        },
+        {
+          "name": "/users/ は 404",
+          "request": {
+            "method": "GET",
+            "path": "/users/"
+          },
+          "expect": {
+            "status": 404
+          }
+        },
+        {
+          "name": "区切りをまたがない",
+          "request": {
+            "method": "GET",
+            "path": "/users/1/friends"
+          },
+          "expect": {
+            "status": 200,
+            "body": "friends of 1"
+          }
+        },
+        {
+          "name": "/users/1/x は 404",
+          "request": {
+            "method": "GET",
+            "path": "/users/1/x"
+          },
+          "expect": {
+            "status": 404
+          }
+        }
+      ],
+      "hints": [
+        "1 は「メソッドが違うルートも、パスが合うかどうかは見る」、2 と 3 は「文字列の前方一致・後方一致ではなく、`/` で区切ってから区切りごとに比べる」で直ります。",
+        "`pattern.split(\"/\", -1)` と `path.split(\"/\", -1)` の長さが違えば合わない。同じなら1つずつ `equals` か `{...}`。405 用には `TreeSet<String>` にメソッドを集める。",
+        "`split(\"/\")` だと末尾の空文字が消えて、`/users/` と `/users` が同じになります。`-1` を付けると残ります。"
+      ],
+      "explanation": [
+        "URL のパスを `startsWith` などの文字列操作で比べると、区切りの途中で合ってしまう（`/users` と `/users2`）、変数が区切りをまたぐ（`1/friends`）といったバグが出ます。**まず `/` で区切ってから、区切りごとに比べる** のが確実です。",
+        "",
+        "`split` の第2引数の `-1` にも注意しましょう。付けないと末尾の空文字列が消えるので、`/users/` と `/users` が同じに見えます。",
+        "",
+        "405 は「メソッドが違うルートも、パスが合うかは確かめる」ことで返せるようになります。パスで絞ってからメソッドで絞る、という順番がポイントです。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        return new BuggyRouter()",
+        "            .add(\"GET\", \"/users\", req -> HttpResponse.ok(\"users\"))",
+        "            .add(\"POST\", \"/users\", req -> HttpResponse.status(201))",
+        "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.ok(\"user \" + req.pathParam(\"id\")))",
+        "            .add(\"GET\", \"/users/{id}/friends\", req -> HttpResponse.ok(\"friends of \" + req.pathParam(\"id\")));",
+        "    }",
+        "}",
+        "",
+        "class BuggyRouter implements Handler {",
+        "    private record Route(String method, String pattern, Handler handler) { }",
+        "",
+        "    private final List<Route> routes = new ArrayList<>();",
+        "",
+        "    BuggyRouter add(String method, String pattern, Handler handler) {",
+        "        routes.add(new Route(method, pattern, handler));",
+        "        return this;",
+        "    }",
+        "",
+        "    @Override",
+        "    public HttpResponse handle(HttpRequest req) throws Exception {",
+        "        Set<String> allowed = new TreeSet<>();",
+        "        for (Route r : routes) {",
+        "            Map<String, String> params = match(r.pattern(), req.path());",
+        "            if (params == null) continue;",
+        "            allowed.add(r.method());",
+        "            if (!r.method().equals(req.method())) continue;",
+        "            params.forEach(req::setPathParam);",
+        "            return r.handler().handle(req);",
+        "        }",
+        "        if (!allowed.isEmpty()) {",
+        "            return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", allowed));",
+        "        }",
+        "        return HttpResponse.text(404, \"Not Found\");",
+        "    }",
+        "",
+        "    /** 合えばパスパラメータの Map、合わなければ null（区切りごとに比べる） */",
+        "    static Map<String, String> match(String pattern, String path) {",
+        "        String[] ps = pattern.split(\"/\", -1);",
+        "        String[] xs = path.split(\"/\", -1);",
+        "        if (ps.length != xs.length) return null;",
+        "        Map<String, String> params = new HashMap<>();",
+        "        for (int i = 0; i < ps.length; i++) {",
+        "            if (ps[i].startsWith(\"{\") && ps[i].endsWith(\"}\")) {",
+        "                if (xs[i].isEmpty()) return null;",
+        "                params.put(ps[i].substring(1, ps[i].length() - 1), xs[i]);",
+        "            } else if (!ps[i].equals(xs[i])) {",
+        "                return null;",
+        "            }",
+        "        }",
+        "        return params;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "405 だけ直した",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        return new BuggyRouter()",
+            "            .add(\"GET\", \"/users\", req -> HttpResponse.ok(\"users\"))",
+            "            .add(\"POST\", \"/users\", req -> HttpResponse.status(201))",
+            "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.ok(\"user \" + req.pathParam(\"id\")))",
+            "            .add(\"GET\", \"/users/{id}/friends\", req -> HttpResponse.ok(\"friends of \" + req.pathParam(\"id\")));",
+            "    }",
+            "}",
+            "",
+            "class BuggyRouter implements Handler {",
+            "    private record Route(String method, String pattern, Handler handler) { }",
+            "",
+            "    private final List<Route> routes = new ArrayList<>();",
+            "",
+            "    BuggyRouter add(String method, String pattern, Handler handler) {",
+            "        routes.add(new Route(method, pattern, handler));",
+            "        return this;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse handle(HttpRequest req) throws Exception {",
+            "        Set<String> allowed = new TreeSet<>();",
+            "        for (Route r : routes) {",
+            "            Map<String, String> params = match(r.pattern(), req.path());",
+            "            if (params == null) continue;",
+            "            allowed.add(r.method());",
+            "            if (!r.method().equals(req.method())) continue;",
+            "            params.forEach(req::setPathParam);",
+            "            return r.handler().handle(req);",
+            "        }",
+            "        if (!allowed.isEmpty()) return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", allowed));",
+            "        return HttpResponse.text(404, \"Not Found\");",
+            "    }",
+            "",
+            "    /** 合えばパスパラメータの Map、合わなければ null */",
+            "    static Map<String, String> match(String pattern, String path) {",
+            "        Map<String, String> params = new HashMap<>();",
+            "        int brace = pattern.indexOf('{');",
+            "        if (brace < 0) {",
+            "            return path.startsWith(pattern) ? params : null;",
+            "        }",
+            "        String prefix = pattern.substring(0, brace);",
+            "        if (!path.startsWith(prefix)) return null;",
+            "        int close = pattern.indexOf('}');",
+            "        String name = pattern.substring(brace + 1, close);",
+            "        String suffix = pattern.substring(close + 1);",
+            "        String rest = path.substring(prefix.length());",
+            "        if (!rest.endsWith(suffix)) return null;",
+            "        String value = rest.substring(0, rest.length() - suffix.length());",
+            "        if (value.isEmpty()) return null;",
+            "        params.put(name, value);",
+            "        return params;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "split(\"/\") で末尾の空文字が消える",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        return new BuggyRouter()",
+            "            .add(\"GET\", \"/users\", req -> HttpResponse.ok(\"users\"))",
+            "            .add(\"POST\", \"/users\", req -> HttpResponse.status(201))",
+            "            .add(\"GET\", \"/users/{id}\", req -> HttpResponse.ok(\"user \" + req.pathParam(\"id\")))",
+            "            .add(\"GET\", \"/users/{id}/friends\", req -> HttpResponse.ok(\"friends of \" + req.pathParam(\"id\")));",
+            "    }",
+            "}",
+            "",
+            "class BuggyRouter implements Handler {",
+            "    private record Route(String method, String pattern, Handler handler) { }",
+            "",
+            "    private final List<Route> routes = new ArrayList<>();",
+            "",
+            "    BuggyRouter add(String method, String pattern, Handler handler) {",
+            "        routes.add(new Route(method, pattern, handler));",
+            "        return this;",
+            "    }",
+            "",
+            "    @Override",
+            "    public HttpResponse handle(HttpRequest req) throws Exception {",
+            "        Set<String> allowed = new TreeSet<>();",
+            "        for (Route r : routes) {",
+            "            Map<String, String> params = match(r.pattern(), req.path());",
+            "            if (params == null) continue;",
+            "            allowed.add(r.method());",
+            "            if (!r.method().equals(req.method())) continue;",
+            "            params.forEach(req::setPathParam);",
+            "            return r.handler().handle(req);",
+            "        }",
+            "        if (!allowed.isEmpty()) {",
+            "            return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", String.join(\", \", allowed));",
+            "        }",
+            "        return HttpResponse.text(404, \"Not Found\");",
+            "    }",
+            "",
+            "    /** 合えばパスパラメータの Map、合わなければ null（区切りごとに比べる） */",
+            "    static Map<String, String> match(String pattern, String path) {",
+            "        String[] ps = pattern.split(\"/\");",
+            "        String[] xs = path.split(\"/\");",
+            "        if (ps.length != xs.length) return null;",
+            "        Map<String, String> params = new HashMap<>();",
+            "        for (int i = 0; i < ps.length; i++) {",
+            "            if (ps[i].startsWith(\"{\") && ps[i].endsWith(\"}\")) {",
+            "                if (xs[i].isEmpty()) return null;",
+            "                params.put(ps[i].substring(1, ps[i].length() - 1), xs[i]);",
+            "            } else if (!ps[i].equals(xs[i])) {",
+            "                return null;",
+            "            }",
+            "        }",
+            "        return params;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w2-04",
+      "level": 2,
+      "type": "httpPredict",
+      "title": "どのルートが選ばれる？",
+      "statement": [
+        "学習用ライブラリの `Router`（左の「学習用ライブラリ」で読めます）を使ったアプリです。それぞれのリクエストに何が返るか答えてください。",
+        "",
+        "`Router` の決まり:",
+        "- パスを `/` で区切り、区切りの数が同じで、各区切りが同じ文字列か `{名前}`（空でない）なら合う",
+        "- 同じメソッドで複数合えば、固定の区切りが多いほう。同点なら先に登録したほう",
+        "- パスに合うルートがなければ `404`（本文 `Not Found`）、メソッドだけ違えば `405`（本文 `Method Not Allowed`、`Allow` はアルファベット順）",
+        "- クエリ（`?` から後ろ）はルートの選択に使わない"
+      ],
+      "lib": [
+        "http",
+        "router"
+      ],
+      "app": "App.create()",
+      "starter": [
+        "public class App {",
+        "    public static Handler create() {",
+        "        Router r = new Router();",
+        "        r.get(\"/items\", req -> HttpResponse.ok(\"list page=\" + req.query(\"page\")));",
+        "        r.get(\"/items/{id}\", req -> HttpResponse.ok(\"item \" + req.pathParam(\"id\")));",
+        "        r.get(\"/items/new\", req -> HttpResponse.ok(\"form\"));",
+        "        r.post(\"/items\", req -> HttpResponse.status(201).header(\"Location\", \"/items/100\"));",
+        "        r.delete(\"/items/{id}\", req -> HttpResponse.status(204));",
+        "        r.get(\"/{kind}/{id}\", req -> HttpResponse.ok(req.pathParam(\"kind\") + \":\" + req.pathParam(\"id\")));",
+        "        return r;",
+        "    }",
+        "}"
+      ],
+      "questions": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/items?page=2"
+          },
+          "answer": {
+            "status": 200,
+            "body": "list page=2"
+          },
+          "note": [
+            "クエリはルートの選択には使われず、ハンドラーの中で `query` で読めます。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/items/new"
+          },
+          "answer": {
+            "status": 200,
+            "body": "form"
+          },
+          "note": [
+            "`/items/{id}`（固定1）、`/items/new`（固定2）、`/{kind}/{id}`（固定0）の3つが合い、固定の区切りが一番多い `/items/new` が選ばれます。登録順は関係ありません。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/users/5"
+          },
+          "answer": {
+            "status": 200,
+            "body": "users:5"
+          },
+          "note": [
+            "`/{kind}/{id}` だけが合います。"
+          ]
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/items/5"
+          },
+          "answer": {
+            "status": 405,
+            "headers": {
+              "Allow": "DELETE, GET"
+            },
+            "body": "Method Not Allowed"
+          },
+          "note": [
+            "パスに合うのは `/items/{id}`（GET・DELETE）と `/{kind}/{id}`（GET）。重なりを除いてアルファベット順に並べます。"
+          ]
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/items"
+          },
+          "answer": {
+            "status": 201,
+            "headers": {
+              "Location": "/items/100"
+            },
+            "body": ""
+          },
+          "note": [
+            "201 Created では、作ったものの場所を `Location` で返すのが決まりです（W4）。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/items/5/"
+          },
+          "answer": {
+            "status": 404,
+            "body": "Not Found"
+          },
+          "note": [
+            "末尾の `/` で区切りが3つになり、どのルートとも数が合いません。"
+          ]
+        },
+        {
+          "request": {
+            "method": "PATCH",
+            "path": "/a/b"
+          },
+          "answer": {
+            "status": 405,
+            "headers": {
+              "Allow": "GET"
+            }
+          },
+          "note": [
+            "`/{kind}/{id}` にパスが合うので、404 ではなく 405 です。"
+          ]
+        }
+      ],
+      "hints": [
+        "まず「パスが合うルート」をすべて書き出し、その中で「メソッドも合うもの」を探します。なければ 405（パスの合うルートが1つもなければ 404）。",
+        "メソッドも合うものが複数あれば、`{...}` でない区切りの数を数えます。",
+        "`/{kind}/{id}` のような何でも合うルートがあると、2区切りのパスはどれも 404 にならない点に注意。"
+      ],
+      "explanation": [
+        "ルートの選び方は「パスで絞る → メソッドで絞る → 一番具体的なものを選ぶ」の3段です。",
+        "",
+        "- **具体的なものを優先**: `/items/new` と `/items/{id}` が両方合うとき、Spring も固定部分の多い `/items/new` を選びます。",
+        "- **405 の Allow**: そのパスに合う **すべての** ルートのメソッドです。何でも合うルート（`/{kind}/{id}`）を作ると、そのメソッドも Allow に混ざります。",
+        "- 何にでも合うルートを作ると、本来 404 になるはずのリクエストが 405 や 200 になってしまいます。広すぎるパターンは避けるのが無難です。"
+      ]
+    },
+    {
+      "id": "w2-05",
+      "level": 2,
+      "type": "refactor",
+      "title": "if の連鎖をルーティング表にする",
+      "statement": [
+        "メモの API が、`if` の連鎖で書かれています。ルートが増えるたびに `if` が深くなり、405 の `Allow` も手で書いているので、ルートを足したときに直し忘れそうです。",
+        "",
+        "学習用ライブラリの `Router` を使って、**ルーティング表** の形に書き直してください。動き（ステータス・ヘッダー・本文）は今と同じにします。",
+        "",
+        "決まり:",
+        "- `req.method()` と `req.path()` を使わない（振り分けは Router に任せる）",
+        "- `header(...)` は `Location` を付ける1か所だけにする（`Allow` は Router が付ける）",
+        "- `new Router()` を使う"
+      ],
+      "lib": [
+        "http",
+        "router"
+      ],
+      "app": "App.create()",
+      "samples": [
+        {
+          "method": "GET",
+          "path": "/notes"
+        },
+        {
+          "method": "POST",
+          "path": "/notes",
+          "body": "卵を買う"
+        },
+        {
+          "method": "PUT",
+          "path": "/notes/1"
+        }
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> notes = new TreeMap<>();",
+        "        notes.put(\"1\", \"牛乳を買う\");",
+        "        return req -> {",
+        "            String path = req.path();",
+        "            if (path.equals(\"/notes\")) {",
+        "                if (req.method().equals(\"GET\")) {",
+        "                    return HttpResponse.ok(String.join(\",\", notes.values()));",
+        "                } else if (req.method().equals(\"POST\")) {",
+        "                    String id = String.valueOf(notes.size() + 1);",
+        "                    notes.put(id, req.body());",
+        "                    return HttpResponse.status(201).header(\"Location\", \"/notes/\" + id);",
+        "                }",
+        "                return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", \"GET, POST\");",
+        "            }",
+        "            if (path.startsWith(\"/notes/\") && path.indexOf('/', 7) < 0 && path.length() > 7) {",
+        "                String id = path.substring(7);",
+        "                if (req.method().equals(\"GET\")) {",
+        "                    String note = notes.get(id);",
+        "                    return note == null ? HttpResponse.text(404, \"Not Found\") : HttpResponse.ok(note);",
+        "                } else if (req.method().equals(\"DELETE\")) {",
+        "                    notes.remove(id);",
+        "                    return HttpResponse.status(204);",
+        "                }",
+        "                return HttpResponse.text(405, \"Method Not Allowed\").header(\"Allow\", \"DELETE, GET\");",
+        "            }",
+        "            return HttpResponse.text(404, \"Not Found\");",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "一覧",
+          "request": {
+            "method": "GET",
+            "path": "/notes"
+          },
+          "expect": {
+            "status": 200,
+            "body": "牛乳を買う"
+          }
+        },
+        {
+          "name": "作る",
+          "request": {
+            "method": "POST",
+            "path": "/notes",
+            "body": "卵を買う"
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "Location": "/notes/2"
+            }
+          }
+        },
+        {
+          "name": "作ってから一覧",
+          "before": [
+            {
+              "method": "POST",
+              "path": "/notes",
+              "body": "卵を買う"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/notes"
+          },
+          "expect": {
+            "status": 200,
+            "body": "牛乳を買う,卵を買う"
+          }
+        },
+        {
+          "name": "1件",
+          "request": {
+            "method": "GET",
+            "path": "/notes/1"
+          },
+          "expect": {
+            "status": 200,
+            "body": "牛乳を買う"
+          }
+        },
+        {
+          "name": "ない id",
+          "request": {
+            "method": "GET",
+            "path": "/notes/9"
+          },
+          "expect": {
+            "status": 404,
+            "body": "Not Found"
+          }
+        },
+        {
+          "name": "消す",
+          "before": [
+            {
+              "method": "DELETE",
+              "path": "/notes/1"
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "path": "/notes/1"
+          },
+          "expect": {
+            "status": 404
+          }
+        },
+        {
+          "name": "消すと 204",
+          "request": {
+            "method": "DELETE",
+            "path": "/notes/1"
+          },
+          "expect": {
+            "status": 204,
+            "body": ""
+          }
+        },
+        {
+          "name": "/notes の 405",
+          "request": {
+            "method": "PUT",
+            "path": "/notes"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "GET, POST"
+            }
+          }
+        },
+        {
+          "name": "/notes/{id} の 405",
+          "request": {
+            "method": "PUT",
+            "path": "/notes/1"
+          },
+          "expect": {
+            "status": 405,
+            "headers": {
+              "Allow": "DELETE, GET"
+            }
+          }
+        },
+        {
+          "name": "ないパス",
+          "request": {
+            "method": "GET",
+            "path": "/memo"
+          },
+          "expect": {
+            "status": 404,
+            "body": "Not Found"
+          }
+        },
+        {
+          "name": "/notes/ は 404",
+          "request": {
+            "method": "GET",
+            "path": "/notes/"
+          },
+          "expect": {
+            "status": 404
+          }
+        },
+        {
+          "name": "/notes/1/x は 404",
+          "request": {
+            "method": "GET",
+            "path": "/notes/1/x"
+          },
+          "expect": {
+            "status": 404
+          }
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\.method\\s*\\(\\s*\\)",
+          "max": 0,
+          "message": "req.method() で分岐しない"
+        },
+        {
+          "pattern": "\\.path\\s*\\(\\s*\\)",
+          "max": 0,
+          "message": "req.path() を使わない（パスパラメータは pathParam で）"
+        },
+        {
+          "pattern": "\\.header\\s*\\(",
+          "max": 1,
+          "message": "ヘッダーを付けるのは Location の1か所だけ（Allow は Router が付ける）"
+        },
+        {
+          "pattern": "\\bnew\\s+Router\\s*\\(",
+          "min": 1,
+          "message": "Router を使う"
+        }
+      ],
+      "hints": [
+        "`if (path ... && method ...)` の1つ1つの枝が、ルーティング表の1行（メソッド・パターン・処理）になります。",
+        "`new Router().get(\"/notes\", req -> ...).post(\"/notes\", req -> ...).get(\"/notes/{id}\", req -> ...)`。id は `req.pathParam(\"id\")`。`Router` 自身が `Handler` なので、そのまま返せます。",
+        "404 と 405（と Allow）は Router が返します。自分で書いていた `startsWith` や `indexOf` の条件はいらなくなります。"
+      ],
+      "explanation": [
+        "「どのリクエストをどの処理に渡すか」（ルーティング）と「処理そのもの」を分けると、処理は1つのルートのことだけ考えればよくなります。Spring の `@GetMapping` も、この表への登録をアノテーションで書けるようにしたものです（W6 で自作します）。",
+        "",
+        "表にすると、`Allow` ヘッダーや 404 / 405 の判断をルーター1か所にまとめられます。手で書いていた `Allow: GET, POST` は、ルートを足したときに直し忘れやすい部分でした。",
+        "",
+        "なお、POST の id を `notes.size() + 1` で決めているのは元のコードのままです。削除のあとに作ると id がぶつかるので、本当は連番のカウンタを別に持ちます（W4 で扱います）。"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class App {",
+        "    public static Handler create() {",
+        "        Map<String, String> notes = new TreeMap<>();",
+        "        notes.put(\"1\", \"牛乳を買う\");",
+        "        return new Router()",
+        "            .get(\"/notes\", req -> HttpResponse.ok(String.join(\",\", notes.values())))",
+        "            .post(\"/notes\", req -> {",
+        "                String id = String.valueOf(notes.size() + 1);",
+        "                notes.put(id, req.body());",
+        "                return HttpResponse.status(201).header(\"Location\", \"/notes/\" + id);",
+        "            })",
+        "            .get(\"/notes/{id}\", req -> {",
+        "                String note = notes.get(req.pathParam(\"id\"));",
+        "                return note == null ? HttpResponse.text(404, \"Not Found\") : HttpResponse.ok(note);",
+        "            })",
+        "            .delete(\"/notes/{id}\", req -> {",
+        "                notes.remove(req.pathParam(\"id\"));",
+        "                return HttpResponse.status(204);",
+        "            });",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "Router にしたが Allow を自分で付けたまま",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> notes = new TreeMap<>();",
+            "        notes.put(\"1\", \"牛乳を買う\");",
+            "        Handler unused = req -> HttpResponse.status(405).header(\"Allow\", \"GET\");",
+            "        return new Router()",
+            "            .get(\"/notes\", req -> HttpResponse.ok(String.join(\",\", notes.values())))",
+            "            .post(\"/notes\", req -> {",
+            "                String id = String.valueOf(notes.size() + 1);",
+            "                notes.put(id, req.body());",
+            "                return HttpResponse.status(201).header(\"Location\", \"/notes/\" + id);",
+            "            })",
+            "            .get(\"/notes/{id}\", req -> {",
+            "                String note = notes.get(req.pathParam(\"id\"));",
+            "                return note == null ? HttpResponse.text(404, \"Not Found\") : HttpResponse.ok(note);",
+            "            })",
+            "            .delete(\"/notes/{id}\", req -> {",
+            "                notes.remove(req.pathParam(\"id\"));",
+            "                return HttpResponse.status(204);",
+            "            });",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "/notes/{id} の GET を登録し忘れた",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class App {",
+            "    public static Handler create() {",
+            "        Map<String, String> notes = new TreeMap<>();",
+            "        notes.put(\"1\", \"牛乳を買う\");",
+            "        return new Router()",
+            "            .get(\"/notes\", req -> HttpResponse.ok(String.join(\",\", notes.values())))",
+            "            .post(\"/notes\", req -> {",
+            "                String id = String.valueOf(notes.size() + 1);",
+            "                notes.put(id, req.body());",
+            "                return HttpResponse.status(201).header(\"Location\", \"/notes/\" + id);",
+            "            })",
+            "            .delete(\"/notes/{id}\", req -> {",
+            "                notes.remove(req.pathParam(\"id\"));",
+            "                return HttpResponse.status(204);",
+            "            });",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

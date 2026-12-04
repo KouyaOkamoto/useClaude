@@ -1,0 +1,1244 @@
+{
+  "level": 1,
+  "title": "HTTP を素手で",
+  "summary": "リクエストの文字列を読む、レスポンスの文字列を作る、ステータスコードの意味",
+  "problems": [
+    {
+      "id": "w1-01",
+      "level": 1,
+      "type": "implement",
+      "title": "リクエストの文字列を読む",
+      "statement": [
+        "ブラウザがサーバーに送っているのは、ただの文字列です。たとえば次のような形をしています（改行は `\\r\\n`）。",
+        "",
+        "```",
+        "POST /users?debug=1 HTTP/1.1      ← リクエスト行（メソッド・ターゲット・バージョン）",
+        "Host: localhost:8080              ← ヘッダー（名前: 値）が続く",
+        "Content-Type: application/json",
+        "Content-Length: 13",
+        "                                  ← 空行（\\r\\n\\r\\n）でヘッダーが終わる",
+        "{\"name\":\"A\"}                      ← 本文（Content-Length バイトぶん）",
+        "```",
+        "",
+        "Spring Boot（の中の Tomcat）が最初にやっている「この文字列を読んでリクエストのオブジェクトにする」処理を書きます。",
+        "`RequestParser.parse(String raw)` を実装して、学習用ライブラリの `HttpRequest` を返してください。",
+        "",
+        "- 最初の `\\r\\n\\r\\n` までがヘッダー部分、そのあとが本文。`\\r\\n\\r\\n` がなければ `IllegalArgumentException`",
+        "- リクエスト行は空白で区切って **ちょうど3つ**、3つ目は `HTTP/` で始まる。そうでなければ `IllegalArgumentException`",
+        "- ヘッダーの行は **最初の** `:` で名前と値に分け、前後の空白を除く。`:` がない行は `IllegalArgumentException`",
+        "- 本文は `Content-Length`（名前の大文字小文字は問わない）の **バイト数**（UTF-8）だけ読む。`Content-Length` がなければ本文は `\"\"`",
+        "- できたら `new HttpRequest(メソッド, ターゲット, ヘッダーの Map, 本文)` を返す（クエリの読み取りは HttpRequest がやってくれます）",
+        "",
+        "左の「学習用ライブラリ」で `HttpRequest` のソースを読めます。"
+      ],
+      "lib": [
+        "http"
+      ],
+      "starter": [
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class RequestParser {",
+        "    /** 生の HTTP リクエスト（改行は \\r\\n）を読んで HttpRequest にする */",
+        "    public static HttpRequest parse(String raw) {",
+        "        // ここに書く",
+        "        return null;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "メソッド",
+          "expr": "RequestParser.parse(\"GET /search?q=java&page=2 HTTP/1.1\\r\\nHost: localhost:8080\\r\\nAccept: */*\\r\\n\\r\\n\").method()",
+          "expected": "\"GET\""
+        },
+        {
+          "name": "パス（クエリは除く）",
+          "expr": "RequestParser.parse(\"GET /search?q=java&page=2 HTTP/1.1\\r\\nHost: localhost:8080\\r\\nAccept: */*\\r\\n\\r\\n\").path()",
+          "expected": "\"/search\""
+        },
+        {
+          "name": "クエリ",
+          "expr": "RequestParser.parse(\"GET /search?q=java&page=2 HTTP/1.1\\r\\nHost: localhost:8080\\r\\nAccept: */*\\r\\n\\r\\n\").query(\"page\")",
+          "expected": "\"2\""
+        },
+        {
+          "name": "値に : を含むヘッダー",
+          "expr": "RequestParser.parse(\"GET /search?q=java&page=2 HTTP/1.1\\r\\nHost: localhost:8080\\r\\nAccept: */*\\r\\n\\r\\n\").header(\"host\")",
+          "expected": "\"localhost:8080\""
+        },
+        {
+          "name": "ヘッダーなしなら本文は空",
+          "expr": "RequestParser.parse(\"GET /search?q=java&page=2 HTTP/1.1\\r\\nHost: localhost:8080\\r\\nAccept: */*\\r\\n\\r\\n\").body()",
+          "expected": "\"\""
+        },
+        {
+          "name": "本文（小文字の content-length）",
+          "expr": "RequestParser.parse(\"POST /users HTTP/1.1\\r\\nContent-Type: application/json\\r\\ncontent-length: 13\\r\\n\\r\\n{\\\"name\\\":\\\"A\\\"}\").body()",
+          "expected": "\"{\\\"name\\\":\\\"A\\\"}\""
+        },
+        {
+          "name": "本文はバイト数で読む",
+          "expr": "RequestParser.parse(\"POST /memo HTTP/1.1\\r\\nContent-Length: 6\\r\\n\\r\\nあいうえおか\").body()",
+          "expected": "\"あい\""
+        },
+        {
+          "name": "空行がない",
+          "expr": "RequestParser.parse(\"GET / HTTP/1.1\\r\\nHost: a\\r\\n\")",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "リクエスト行が2つしかない",
+          "expr": "RequestParser.parse(\"GET /\\r\\n\\r\\n\")",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "バージョンが HTTP/ でない",
+          "expr": "RequestParser.parse(\"GET / FTP/1.0\\r\\n\\r\\n\")",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": ": のないヘッダー",
+          "expr": "RequestParser.parse(\"GET / HTTP/1.1\\r\\nbroken\\r\\n\\r\\n\")",
+          "expected": "throws IllegalArgumentException"
+        }
+      ],
+      "hints": [
+        "まず `indexOf(\"\\r\\n\\r\\n\")` でヘッダーと本文の境目を見つけます。ヘッダー部分を `\\r\\n` で行に分け、1行目がリクエスト行、残りがヘッダーです。",
+        "`line.indexOf(':')` で最初の `:` の位置を取り、`substring` で分けて `trim()`。本文は `rest.getBytes(StandardCharsets.UTF_8)` にしてから `new String(bytes, 0, n, StandardCharsets.UTF_8)`。",
+        "`split(\":\")` だと `Host: localhost:8080` が3つに割れます。`String.length()` は文字数で、`Content-Length` はバイト数です（「あ」は UTF-8 で3バイト）。"
+      ],
+      "explanation": [
+        "HTTP/1.1 のリクエストは「リクエスト行・ヘッダー・空行・本文」という決まった形の文字列です。Spring Boot を使うと `@RequestBody` や `@RequestHeader` で値がもらえますが、その手前で組み込みの Tomcat がこの読み取りをしています。",
+        "",
+        "つまずきやすい点:",
+        "- **最初の `:` で分ける**: ヘッダーの値には `:` が入ることがあります（`Host: localhost:8080`、`Date: ... 12:00:00 GMT`）。",
+        "- **Content-Length はバイト数**: Java の `String.length()` は UTF-16 の文字数なので、日本語が入るとずれます。ネットワークを流れるのはバイト列です。",
+        "- **ヘッダー名は大文字小文字を区別しない**: `content-length` も `Content-Length` と同じ意味です（HTTP/2 ではむしろ小文字が普通）。",
+        "- 本物のサーバーは本文がまだ届いていない場合に待つ、`Transfer-Encoding: chunked` を読む、など、もっと多くのことをしています。"
+      ],
+      "solution": [
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class RequestParser {",
+        "    /** 生の HTTP リクエスト（改行は \\r\\n）を読んで HttpRequest にする */",
+        "    public static HttpRequest parse(String raw) {",
+        "        int end = raw.indexOf(\"\\r\\n\\r\\n\");",
+        "        if (end < 0) throw new IllegalArgumentException(\"ヘッダーの終わり（空行）がありません\");",
+        "        String[] lines = raw.substring(0, end).split(\"\\r\\n\");",
+        "        String[] first = lines[0].split(\" \");",
+        "        if (first.length != 3 || !first[2].startsWith(\"HTTP/\")) {",
+        "            throw new IllegalArgumentException(\"リクエスト行が不正です: \" + lines[0]);",
+        "        }",
+        "        Map<String, String> headers = new LinkedHashMap<>();",
+        "        String length = null;",
+        "        for (int i = 1; i < lines.length; i++) {",
+        "            int colon = lines[i].indexOf(':');",
+        "            if (colon <= 0) throw new IllegalArgumentException(\"ヘッダーが不正です: \" + lines[i]);",
+        "            String name = lines[i].substring(0, colon).trim();",
+        "            String value = lines[i].substring(colon + 1).trim();",
+        "            headers.put(name, value);",
+        "            if (name.equalsIgnoreCase(\"Content-Length\")) length = value;",
+        "        }",
+        "        String body = \"\";",
+        "        if (length != null) {",
+        "            byte[] rest = raw.substring(end + 4).getBytes(StandardCharsets.UTF_8);",
+        "            int n = Math.min(Integer.parseInt(length), rest.length);",
+        "            body = new String(rest, 0, n, StandardCharsets.UTF_8);",
+        "        }",
+        "        return new HttpRequest(first[0], first[1], headers, body);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "split(\":\") で分けている",
+          "code": [
+            "import java.nio.charset.StandardCharsets;",
+            "import java.util.*;",
+            "",
+            "public class RequestParser {",
+            "    public static HttpRequest parse(String raw) {",
+            "        int end = raw.indexOf(\"\\r\\n\\r\\n\");",
+            "        if (end < 0) throw new IllegalArgumentException();",
+            "        String[] lines = raw.substring(0, end).split(\"\\r\\n\");",
+            "        String[] first = lines[0].split(\" \");",
+            "        if (first.length != 3 || !first[2].startsWith(\"HTTP/\")) throw new IllegalArgumentException();",
+            "        Map<String, String> headers = new LinkedHashMap<>();",
+            "        String length = null;",
+            "        for (int i = 1; i < lines.length; i++) {",
+            "            String[] kv = lines[i].split(\":\");",
+            "            if (kv.length < 2) throw new IllegalArgumentException();",
+            "            headers.put(kv[0].trim(), kv[1].trim());",
+            "            if (kv[0].trim().equalsIgnoreCase(\"Content-Length\")) length = kv[1].trim();",
+            "        }",
+            "        String body = \"\";",
+            "        if (length != null) {",
+            "            byte[] rest = raw.substring(end + 4).getBytes(StandardCharsets.UTF_8);",
+            "            body = new String(rest, 0, Math.min(Integer.parseInt(length), rest.length), StandardCharsets.UTF_8);",
+            "        }",
+            "        return new HttpRequest(first[0], first[1], headers, body);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "本文を文字数で読んでいる",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class RequestParser {",
+            "    public static HttpRequest parse(String raw) {",
+            "        int end = raw.indexOf(\"\\r\\n\\r\\n\");",
+            "        if (end < 0) throw new IllegalArgumentException();",
+            "        String[] lines = raw.substring(0, end).split(\"\\r\\n\");",
+            "        String[] first = lines[0].split(\" \");",
+            "        if (first.length != 3 || !first[2].startsWith(\"HTTP/\")) throw new IllegalArgumentException();",
+            "        Map<String, String> headers = new LinkedHashMap<>();",
+            "        String length = null;",
+            "        for (int i = 1; i < lines.length; i++) {",
+            "            int colon = lines[i].indexOf(':');",
+            "            if (colon <= 0) throw new IllegalArgumentException();",
+            "            headers.put(lines[i].substring(0, colon).trim(), lines[i].substring(colon + 1).trim());",
+            "            if (lines[i].substring(0, colon).trim().equalsIgnoreCase(\"Content-Length\")) length = lines[i].substring(colon + 1).trim();",
+            "        }",
+            "        String rest = raw.substring(end + 4);",
+            "        String body = length == null ? \"\" : rest.substring(0, Math.min(Integer.parseInt(length), rest.length()));",
+            "        return new HttpRequest(first[0], first[1], headers, body);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w1-02",
+      "level": 1,
+      "type": "implement",
+      "title": "クエリ文字列を URL デコードする",
+      "statement": [
+        "`/search?q=Java%20%E5%85%A5%E9%96%80&tag=a&tag=b` の `?` から後ろがクエリ文字列です。",
+        "URL には使えない文字（空白・日本語・`&` や `=` そのもの など）は、UTF-8 のバイトごとに `%XX`（16進数）で書かれています。",
+        "Spring の `@RequestParam` がやっている「クエリを読んで値を取り出す」処理を書きます。**`URLDecoder` は使わずに** 書いてください。",
+        "",
+        "1. `Query.decode(String s)`",
+        "   - `%XX` は1バイト（XX は16進数2桁）。続くバイトとまとめて **UTF-8 として** 文字に戻す（`%E3%81%82` → `あ`）",
+        "   - `+` は空白",
+        "   - `%` のあとに16進数が2桁ないときは `IllegalArgumentException`",
+        "2. `Query.parse(String query)` → `Map<String, List<String>>`（キーは最初に出てきた順）",
+        "   - `&` で区切って、各組を **最初の** `=` で名前と値に分ける。`=` がなければ値は `\"\"`",
+        "   - 名前と値は **分けたあとで** デコードする（`q=a%3Db` の値は `a=b`）",
+        "   - 同じ名前が何度も出てきたら、値をリストに順に足す。空の組（`a=1&&b=2` の真ん中）は無視"
+      ],
+      "lib": [],
+      "starter": [
+        "import java.io.ByteArrayOutputStream;",
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class Query {",
+        "    /** %XX と + を元に戻す */",
+        "    public static String decode(String s) {",
+        "        return s;",
+        "    }",
+        "",
+        "    /** \"a=1&b=2&a=3\" → {a=[1, 3], b=[2]} */",
+        "    public static Map<String, List<String>> parse(String query) {",
+        "        return new LinkedHashMap<>();",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "%20 は空白",
+          "expr": "Query.decode(\"x%20y\")",
+          "expected": "\"x y\""
+        },
+        {
+          "name": "+ も空白",
+          "expr": "Query.decode(\"a+b\")",
+          "expected": "\"a b\""
+        },
+        {
+          "name": "UTF-8 の3バイト",
+          "expr": "Query.decode(\"%E3%81%82%E3%81%84\")",
+          "expected": "\"あい\""
+        },
+        {
+          "name": "小文字の16進数",
+          "expr": "Query.decode(\"%e3%81%82\")",
+          "expected": "\"あ\""
+        },
+        {
+          "name": "%25 は % そのもの",
+          "expr": "Query.decode(\"100%25\")",
+          "expected": "\"100%\""
+        },
+        {
+          "name": "16進数でない",
+          "expr": "Query.decode(\"%zz\")",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "桁が足りない",
+          "expr": "Query.decode(\"abc%4\")",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "同じ名前は値をリストに",
+          "expr": "Query.parse(\"a=1&b=x%20y&a=2\")",
+          "expected": "{\"a\"=[\"1\", \"2\"], \"b\"=[\"x y\"]}"
+        },
+        {
+          "name": "空のクエリ",
+          "expr": "Query.parse(\"\")",
+          "expected": "{}"
+        },
+        {
+          "name": "= がない・値が空",
+          "expr": "Query.parse(\"flag&x=\")",
+          "expected": "{\"flag\"=[\"\"], \"x\"=[\"\"]}"
+        },
+        {
+          "name": "分けてからデコード",
+          "expr": "Query.parse(\"q=a%3Db%26c\")",
+          "expected": "{\"q\"=[\"a=b&c\"]}"
+        },
+        {
+          "name": "空の組は無視",
+          "expr": "Query.parse(\"a=1&&b=2&\")",
+          "expected": "{\"a\"=[\"1\"], \"b\"=[\"2\"]}"
+        },
+        {
+          "name": "名前もデコード",
+          "expr": "Query.parse(\"k%20ey=v\")",
+          "expected": "{\"k ey\"=[\"v\"]}"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bURLDecoder\\b",
+          "max": 0,
+          "message": "URLDecoder を使わない"
+        }
+      ],
+      "hints": [
+        "デコードは「バイトをためて、最後にまとめて UTF-8 の文字列にする」と考えます。`%XX` ならそのバイトを、ふつうの文字ならその文字の UTF-8 のバイトを足していきます。",
+        "`Integer.parseInt(s.substring(i + 1, i + 3), 16)` で16進数を数に。`ByteArrayOutputStream` に `write(b)` でためて、`out.toString(StandardCharsets.UTF_8)`。parse は `split(\"&\")`、`indexOf('=')`、`computeIfAbsent(name, k -> new ArrayList<>()).add(value)`。",
+        "`(char) Integer.parseInt(...)` で1バイトずつ文字にすると、日本語（3バイト）が文字化けします。先にデコードしてから `&` や `=` で分けると、`%26`（&）や `%3D`（=）が区切りになってしまいます。"
+      ],
+      "explanation": [
+        "URL エンコード（パーセントエンコード）は「文字 → UTF-8 のバイト列 → 各バイトを `%XX`」という変換です。戻すときは逆に、**バイトを全部集めてから** UTF-8 として読みます。1バイトずつ `char` にすると、マルチバイト文字が壊れます。",
+        "",
+        "**分けてからデコード** も大切です。`q=a%3Db` の `%3D` は「区切りではない `=`」という意味でエンコードされているので、先にデコードすると区切りと区別できなくなります。",
+        "",
+        "`+` を空白にするのは HTML のフォーム送信（`application/x-www-form-urlencoded`）の決まりで、Spring も Servlet もクエリではこれに従います。",
+        "",
+        "同じ名前が何度も来ることがある（`?tag=a&tag=b`）ので、値はリストで持つのが正確です。学習用ライブラリの `HttpRequest.query()` は簡単のため最初の値だけを返します。"
+      ],
+      "solution": [
+        "import java.io.ByteArrayOutputStream;",
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class Query {",
+        "    /** %XX と + を元に戻す */",
+        "    public static String decode(String s) {",
+        "        ByteArrayOutputStream out = new ByteArrayOutputStream();",
+        "        for (int i = 0; i < s.length(); i++) {",
+        "            char c = s.charAt(i);",
+        "            if (c == '%') {",
+        "                if (i + 2 >= s.length()) throw new IllegalArgumentException(\"% のあとに16進数2桁がありません\");",
+        "                int hi = Character.digit(s.charAt(i + 1), 16);",
+        "                int lo = Character.digit(s.charAt(i + 2), 16);",
+        "                if (hi < 0 || lo < 0) throw new IllegalArgumentException(\"16進数ではありません: \" + s.substring(i, i + 3));",
+        "                out.write(hi * 16 + lo);",
+        "                i += 2;",
+        "            } else if (c == '+') {",
+        "                out.write(' ');",
+        "            } else {",
+        "                byte[] b = String.valueOf(c).getBytes(StandardCharsets.UTF_8);",
+        "                out.write(b, 0, b.length);",
+        "            }",
+        "        }",
+        "        return out.toString(StandardCharsets.UTF_8);",
+        "    }",
+        "",
+        "    /** \"a=1&b=2&a=3\" → {a=[1, 3], b=[2]} */",
+        "    public static Map<String, List<String>> parse(String query) {",
+        "        Map<String, List<String>> result = new LinkedHashMap<>();",
+        "        for (String pair : query.split(\"&\")) {",
+        "            if (pair.isEmpty()) continue;",
+        "            int eq = pair.indexOf('=');",
+        "            String name = decode(eq < 0 ? pair : pair.substring(0, eq));",
+        "            String value = eq < 0 ? \"\" : decode(pair.substring(eq + 1));",
+        "            result.computeIfAbsent(name, k -> new ArrayList<>()).add(value);",
+        "        }",
+        "        return result;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "1バイトずつ char にしている",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Query {",
+            "    public static String decode(String s) {",
+            "        StringBuilder sb = new StringBuilder();",
+            "        for (int i = 0; i < s.length(); i++) {",
+            "            char c = s.charAt(i);",
+            "            if (c == '%') {",
+            "                if (i + 2 >= s.length()) throw new IllegalArgumentException();",
+            "                sb.append((char) Integer.parseInt(s.substring(i + 1, i + 3), 16));",
+            "                i += 2;",
+            "            } else {",
+            "                sb.append(c == '+' ? ' ' : c);",
+            "            }",
+            "        }",
+            "        return sb.toString();",
+            "    }",
+            "",
+            "    public static Map<String, List<String>> parse(String query) {",
+            "        Map<String, List<String>> result = new LinkedHashMap<>();",
+            "        for (String pair : query.split(\"&\")) {",
+            "            if (pair.isEmpty()) continue;",
+            "            int eq = pair.indexOf('=');",
+            "            String name = decode(eq < 0 ? pair : pair.substring(0, eq));",
+            "            String value = eq < 0 ? \"\" : decode(pair.substring(eq + 1));",
+            "            result.computeIfAbsent(name, k -> new ArrayList<>()).add(value);",
+            "        }",
+            "        return result;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "デコードしてから分けている",
+          "code": [
+            "import java.io.ByteArrayOutputStream;",
+            "import java.nio.charset.StandardCharsets;",
+            "import java.util.*;",
+            "",
+            "public class Query {",
+            "    public static String decode(String s) {",
+            "        ByteArrayOutputStream out = new ByteArrayOutputStream();",
+            "        for (int i = 0; i < s.length(); i++) {",
+            "            char c = s.charAt(i);",
+            "            if (c == '%') {",
+            "                if (i + 2 >= s.length()) throw new IllegalArgumentException();",
+            "                int hi = Character.digit(s.charAt(i + 1), 16);",
+            "                int lo = Character.digit(s.charAt(i + 2), 16);",
+            "                if (hi < 0 || lo < 0) throw new IllegalArgumentException();",
+            "                out.write(hi * 16 + lo);",
+            "                i += 2;",
+            "            } else if (c == '+') {",
+            "                out.write(' ');",
+            "            } else {",
+            "                byte[] b = String.valueOf(c).getBytes(StandardCharsets.UTF_8);",
+            "                out.write(b, 0, b.length);",
+            "            }",
+            "        }",
+            "        return out.toString(StandardCharsets.UTF_8);",
+            "    }",
+            "",
+            "    public static Map<String, List<String>> parse(String query) {",
+            "        Map<String, List<String>> result = new LinkedHashMap<>();",
+            "        for (String pair : decode(query).split(\"&\")) {",
+            "            if (pair.isEmpty()) continue;",
+            "            int eq = pair.indexOf('=');",
+            "            String name = eq < 0 ? pair : pair.substring(0, eq);",
+            "            String value = eq < 0 ? \"\" : pair.substring(eq + 1);",
+            "            result.computeIfAbsent(name, k -> new ArrayList<>()).add(value);",
+            "        }",
+            "        return result;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w1-03",
+      "level": 1,
+      "type": "implement",
+      "title": "ステータスコードの意味",
+      "statement": [
+        "レスポンスの1行目 `HTTP/1.1 404 Not Found` の `404` がステータスコード、`Not Found` が理由フレーズです。",
+        "API を作るときは「どの状況でどのコードを返すか」を正しく選ぶことが大切です。`Status` クラスの3つのメソッドを実装してください。",
+        "",
+        "1. `reason(int code)`: 理由フレーズ。次の表にないコードは `\"Unknown\"`",
+        "",
+        "| コード | 理由フレーズ | コード | 理由フレーズ |",
+        "|---|---|---|---|",
+        "| 200 | OK | 400 | Bad Request |",
+        "| 201 | Created | 401 | Unauthorized |",
+        "| 204 | No Content | 403 | Forbidden |",
+        "| 301 | Moved Permanently | 404 | Not Found |",
+        "| 302 | Found | 405 | Method Not Allowed |",
+        "| 304 | Not Modified | 409 | Conflict |",
+        "| 500 | Internal Server Error | 503 | Service Unavailable |",
+        "",
+        "2. `category(int code)`: 100〜199 は `\"情報\"`、200〜299 は `\"成功\"`、300〜399 は `\"リダイレクト\"`、400〜499 は `\"クライアントエラー\"`、500〜599 は `\"サーバーエラー\"`。それ以外は `IllegalArgumentException`",
+        "3. `forSituation(String situation)`: 状況に合うコードを返す。次のどれかが渡されます",
+        "",
+        "| situation | 状況 |",
+        "|---|---|",
+        "| `\"created\"` | POST で新しいリソースを作った |",
+        "| `\"deleted\"` | DELETE で消した。返す本文はない |",
+        "| `\"no-such-id\"` | `/users/99` の 99 番がない |",
+        "| `\"bad-json\"` | 本文の JSON が壊れている |",
+        "| `\"not-logged-in\"` | ログインしていない（誰だか分からない） |",
+        "| `\"not-allowed\"` | ログインはしているが、その操作の権限がない |",
+        "| `\"duplicate\"` | 同じメールアドレスのユーザーがもういる |",
+        "| `\"wrong-method\"` | `/users` に PATCH が来たが、そのパスは GET と POST しか受けない |",
+        "| `\"bug\"` | サーバーのコードが例外を投げた |",
+        "",
+        "知らない situation は `IllegalArgumentException`。"
+      ],
+      "lib": [],
+      "starter": [
+        "public class Status {",
+        "    public static String reason(int code) {",
+        "        return \"Unknown\";",
+        "    }",
+        "",
+        "    public static String category(int code) {",
+        "        return \"\";",
+        "    }",
+        "",
+        "    public static int forSituation(String situation) {",
+        "        return 200;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "200",
+          "expr": "Status.reason(200)",
+          "expected": "\"OK\""
+        },
+        {
+          "name": "201",
+          "expr": "Status.reason(201)",
+          "expected": "\"Created\""
+        },
+        {
+          "name": "204",
+          "expr": "Status.reason(204)",
+          "expected": "\"No Content\""
+        },
+        {
+          "name": "405",
+          "expr": "Status.reason(405)",
+          "expected": "\"Method Not Allowed\""
+        },
+        {
+          "name": "503",
+          "expr": "Status.reason(503)",
+          "expected": "\"Service Unavailable\""
+        },
+        {
+          "name": "表にない",
+          "expr": "Status.reason(418)",
+          "expected": "\"Unknown\""
+        },
+        {
+          "name": "分類 2xx",
+          "expr": "Status.category(204)",
+          "expected": "\"成功\""
+        },
+        {
+          "name": "分類 3xx",
+          "expr": "Status.category(304)",
+          "expected": "\"リダイレクト\""
+        },
+        {
+          "name": "分類 4xx（表にないものも）",
+          "expr": "Status.category(418)",
+          "expected": "\"クライアントエラー\""
+        },
+        {
+          "name": "分類 5xx",
+          "expr": "Status.category(599)",
+          "expected": "\"サーバーエラー\""
+        },
+        {
+          "name": "分類 1xx",
+          "expr": "Status.category(100)",
+          "expected": "\"情報\""
+        },
+        {
+          "name": "範囲外",
+          "expr": "Status.category(600)",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "作った",
+          "expr": "Status.forSituation(\"created\")",
+          "expected": "201"
+        },
+        {
+          "name": "消した",
+          "expr": "Status.forSituation(\"deleted\")",
+          "expected": "204"
+        },
+        {
+          "name": "その id がない",
+          "expr": "Status.forSituation(\"no-such-id\")",
+          "expected": "404"
+        },
+        {
+          "name": "JSON が壊れている",
+          "expr": "Status.forSituation(\"bad-json\")",
+          "expected": "400"
+        },
+        {
+          "name": "ログインしていない",
+          "expr": "Status.forSituation(\"not-logged-in\")",
+          "expected": "401"
+        },
+        {
+          "name": "権限がない",
+          "expr": "Status.forSituation(\"not-allowed\")",
+          "expected": "403"
+        },
+        {
+          "name": "重複",
+          "expr": "Status.forSituation(\"duplicate\")",
+          "expected": "409"
+        },
+        {
+          "name": "メソッド違い",
+          "expr": "Status.forSituation(\"wrong-method\")",
+          "expected": "405"
+        },
+        {
+          "name": "サーバーのバグ",
+          "expr": "Status.forSituation(\"bug\")",
+          "expected": "500"
+        },
+        {
+          "name": "知らない状況",
+          "expr": "Status.forSituation(\"sleepy\")",
+          "expected": "throws IllegalArgumentException"
+        }
+      ],
+      "hints": [
+        "表をそのまま `switch` 式にします。分類は「100 で割った商」で決まります。",
+        "`return switch (code) { case 200 -> \"OK\"; ... default -> \"Unknown\"; };`。`code / 100` が 1〜5 なら分類。",
+        "401 は「あなたが誰か分からない（認証が必要）」、403 は「誰かは分かったが許可しない」。405 は「パスはあるがメソッドが違う」で、パスそのものがない 404 とは区別します。"
+      ],
+      "explanation": [
+        "ステータスコードは先頭の桁で大きく分かれます。**2xx 成功、3xx リダイレクト、4xx クライアント（リクエストする側）の問題、5xx サーバーの問題**。クライアントはまず先頭の桁を見て動きを決めるので、たとえばエラーなのに 200 を返すと、リトライやエラー表示が正しく動きません。",
+        "",
+        "よく迷う組:",
+        "- **201 と 200**: 新しく作ったら 201 Created。本物の API では `Location` ヘッダーで新しいリソースの場所も返します（W4 で扱います）。",
+        "- **204**: 成功したが返す本文がない（DELETE など）。",
+        "- **400 と 404 と 409**: リクエストの形が悪い / 対象がない / 今の状態とぶつかる（重複など）。",
+        "- **401 と 403**: 名前は Unauthorized ですが、意味は「認証されていない」。403 は「認証はできたが権限がない」（W7 で扱います）。",
+        "- **404 と 405**: パスがない / パスはあるがメソッドが違う（W2 で扱います）。405 では `Allow` ヘッダーで使えるメソッドを伝えます。",
+        "",
+        "理由フレーズは人間向けのおまけで、HTTP/2 ではもう送られません。プログラムが見るのは数字のほうです。"
+      ],
+      "solution": [
+        "public class Status {",
+        "    public static String reason(int code) {",
+        "        return switch (code) {",
+        "            case 200 -> \"OK\";",
+        "            case 201 -> \"Created\";",
+        "            case 204 -> \"No Content\";",
+        "            case 301 -> \"Moved Permanently\";",
+        "            case 302 -> \"Found\";",
+        "            case 304 -> \"Not Modified\";",
+        "            case 400 -> \"Bad Request\";",
+        "            case 401 -> \"Unauthorized\";",
+        "            case 403 -> \"Forbidden\";",
+        "            case 404 -> \"Not Found\";",
+        "            case 405 -> \"Method Not Allowed\";",
+        "            case 409 -> \"Conflict\";",
+        "            case 500 -> \"Internal Server Error\";",
+        "            case 503 -> \"Service Unavailable\";",
+        "            default -> \"Unknown\";",
+        "        };",
+        "    }",
+        "",
+        "    public static String category(int code) {",
+        "        if (code < 100 || code > 599) throw new IllegalArgumentException(\"ステータスコードは 100〜599: \" + code);",
+        "        return switch (code / 100) {",
+        "            case 1 -> \"情報\";",
+        "            case 2 -> \"成功\";",
+        "            case 3 -> \"リダイレクト\";",
+        "            case 4 -> \"クライアントエラー\";",
+        "            default -> \"サーバーエラー\";",
+        "        };",
+        "    }",
+        "",
+        "    public static int forSituation(String situation) {",
+        "        return switch (situation) {",
+        "            case \"created\" -> 201;",
+        "            case \"deleted\" -> 204;",
+        "            case \"no-such-id\" -> 404;",
+        "            case \"bad-json\" -> 400;",
+        "            case \"not-logged-in\" -> 401;",
+        "            case \"not-allowed\" -> 403;",
+        "            case \"duplicate\" -> 409;",
+        "            case \"wrong-method\" -> 405;",
+        "            case \"bug\" -> 500;",
+        "            default -> throw new IllegalArgumentException(\"知らない状況: \" + situation);",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "401 と 403、404 と 405 を取り違えた",
+          "code": [
+            "public class Status {",
+            "    public static String reason(int code) {",
+            "        return switch (code) {",
+            "            case 200 -> \"OK\";",
+            "            case 201 -> \"Created\";",
+            "            case 204 -> \"No Content\";",
+            "            case 301 -> \"Moved Permanently\";",
+            "            case 302 -> \"Found\";",
+            "            case 304 -> \"Not Modified\";",
+            "            case 400 -> \"Bad Request\";",
+            "            case 401 -> \"Unauthorized\";",
+            "            case 403 -> \"Forbidden\";",
+            "            case 404 -> \"Not Found\";",
+            "            case 405 -> \"Method Not Allowed\";",
+            "            case 409 -> \"Conflict\";",
+            "            case 500 -> \"Internal Server Error\";",
+            "            case 503 -> \"Service Unavailable\";",
+            "            default -> \"Unknown\";",
+            "        };",
+            "    }",
+            "",
+            "    public static String category(int code) {",
+            "        if (code < 100 || code > 599) throw new IllegalArgumentException();",
+            "        return switch (code / 100) {",
+            "            case 1 -> \"情報\";",
+            "            case 2 -> \"成功\";",
+            "            case 3 -> \"リダイレクト\";",
+            "            case 4 -> \"クライアントエラー\";",
+            "            default -> \"サーバーエラー\";",
+            "        };",
+            "    }",
+            "",
+            "    public static int forSituation(String situation) {",
+            "        return switch (situation) {",
+            "            case \"created\" -> 201;",
+            "            case \"deleted\" -> 204;",
+            "            case \"no-such-id\" -> 404;",
+            "            case \"bad-json\" -> 400;",
+            "            case \"not-logged-in\" -> 403;",
+            "            case \"not-allowed\" -> 401;",
+            "            case \"duplicate\" -> 409;",
+            "            case \"wrong-method\" -> 404;",
+            "            case \"bug\" -> 500;",
+            "            default -> throw new IllegalArgumentException();",
+            "        };",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w1-04",
+      "level": 1,
+      "type": "implement",
+      "title": "レスポンスの文字列を作る",
+      "statement": [
+        "今度は逆向きです。ハンドラーが返した `HttpResponse` を、ネットワークに流す文字列にします（Spring Boot では Tomcat がやっている部分）。",
+        "`ResponseWriter.write(HttpResponse res)` を実装してください。改行はすべて `\\r\\n` です。",
+        "",
+        "```",
+        "HTTP/1.1 200 OK                         ← ステータス行（理由フレーズは用意してある reason を使う）",
+        "Content-Type: text/plain; charset=utf-8 ← res.headers() を入れた順に",
+        "Content-Length: 2                       ← 本文の UTF-8 のバイト数を自分で計算して最後に足す",
+        "                                        ← 空行",
+        "hi                                      ← 本文",
+        "```",
+        "",
+        "- `res.headers()` に `Content-Length` がすでに入っていても（大文字小文字を問わず）それは使わず、計算した値だけを1つ出す",
+        "- ステータスが **204 と 304** のときは本文を持てないので、`Content-Length` も本文も出さない（ヘッダーの後に空行だけ）",
+        "- それ以外は本文が空でも `Content-Length: 0` を出す"
+      ],
+      "lib": [
+        "http"
+      ],
+      "starter": [
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class ResponseWriter {",
+        "    public static String write(HttpResponse res) {",
+        "        StringBuilder sb = new StringBuilder();",
+        "        // ここに書く",
+        "        return sb.toString();",
+        "    }",
+        "",
+        "    static String reason(int status) {",
+        "        return switch (status) {",
+        "            case 200 -> \"OK\";",
+        "            case 201 -> \"Created\";",
+        "            case 204 -> \"No Content\";",
+        "            case 304 -> \"Not Modified\";",
+        "            case 400 -> \"Bad Request\";",
+        "            case 404 -> \"Not Found\";",
+        "            default -> \"Unknown\";",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "テキスト",
+          "expr": "ResponseWriter.write(HttpResponse.text(200, \"hi\"))",
+          "expected": "\"HTTP/1.1 200 OK\\r\\nContent-Type: text/plain; charset=utf-8\\r\\nContent-Length: 2\\r\\n\\r\\nhi\""
+        },
+        {
+          "name": "日本語はバイト数",
+          "expr": "ResponseWriter.write(HttpResponse.json(201, \"{\\\"a\\\":\\\"あ\\\"}\"))",
+          "expected": "\"HTTP/1.1 201 Created\\r\\nContent-Type: application/json\\r\\nContent-Length: 11\\r\\n\\r\\n{\\\"a\\\":\\\"あ\\\"}\""
+        },
+        {
+          "name": "ヘッダーは入れた順",
+          "expr": "ResponseWriter.write(HttpResponse.status(200).header(\"X-B\", \"2\").header(\"X-A\", \"1\").body(\"ok\"))",
+          "expected": "\"HTTP/1.1 200 OK\\r\\nX-B: 2\\r\\nX-A: 1\\r\\nContent-Length: 2\\r\\n\\r\\nok\""
+        },
+        {
+          "name": "本文が空でも Content-Length: 0",
+          "expr": "ResponseWriter.write(HttpResponse.status(404))",
+          "expected": "\"HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\n\\r\\n\""
+        },
+        {
+          "name": "204 は本文も長さもなし",
+          "expr": "ResponseWriter.write(HttpResponse.status(204).header(\"X-Id\", \"7\"))",
+          "expected": "\"HTTP/1.1 204 No Content\\r\\nX-Id: 7\\r\\n\\r\\n\""
+        },
+        {
+          "name": "304 も同じ",
+          "expr": "ResponseWriter.write(HttpResponse.status(304).body(\"x\"))",
+          "expected": "\"HTTP/1.1 304 Not Modified\\r\\n\\r\\n\""
+        },
+        {
+          "name": "自前の Content-Length は使わない",
+          "expr": "ResponseWriter.write(HttpResponse.text(400, \"bad\").header(\"content-length\", \"999\"))",
+          "expected": "\"HTTP/1.1 400 Bad Request\\r\\nContent-Type: text/plain; charset=utf-8\\r\\nContent-Length: 3\\r\\n\\r\\nbad\""
+        }
+      ],
+      "hints": [
+        "ステータス行 → ヘッダーを1行ずつ → Content-Length → 空行 → 本文、の順に `StringBuilder` に足していきます。204 と 304 は途中で分岐します。",
+        "`for (Map.Entry<String, String> e : res.headers().entrySet())`、`e.getKey().equalsIgnoreCase(\"Content-Length\")` なら飛ばす。バイト数は `res.body().getBytes(StandardCharsets.UTF_8).length`。",
+        "`body().length()` は文字数です。「あ」は1文字ですが UTF-8 では3バイトです。"
+      ],
+      "explanation": [
+        "受け取る側は `Content-Length` を見て「本文はあと何バイト読めばよいか」を知ります。値がずれていると、本文が途中で切れたり、次のレスポンスの頭まで読んでしまったりします。だからフレームワークは、アプリが書いた値を信じずに自分で計算して付けます（Tomcat も同様に、本文を書き出すときに決めます）。",
+        "",
+        "204 No Content と 304 Not Modified は「本文を持たない」と決まっているレスポンスです。",
+        "",
+        "`res.headers()` は変更できない Map（`Collections.unmodifiableMap`）なので、Content-Length を消すのではなく「出すときに飛ばす」形にします。"
+      ],
+      "solution": [
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class ResponseWriter {",
+        "    public static String write(HttpResponse res) {",
+        "        StringBuilder sb = new StringBuilder();",
+        "        sb.append(\"HTTP/1.1 \").append(res.status()).append(' ').append(reason(res.status())).append(\"\\r\\n\");",
+        "        for (Map.Entry<String, String> e : res.headers().entrySet()) {",
+        "            if (e.getKey().equalsIgnoreCase(\"Content-Length\")) continue;",
+        "            sb.append(e.getKey()).append(\": \").append(e.getValue()).append(\"\\r\\n\");",
+        "        }",
+        "        boolean noBody = res.status() == 204 || res.status() == 304;",
+        "        if (!noBody) {",
+        "            sb.append(\"Content-Length: \").append(res.body().getBytes(StandardCharsets.UTF_8).length).append(\"\\r\\n\");",
+        "        }",
+        "        sb.append(\"\\r\\n\");",
+        "        if (!noBody) sb.append(res.body());",
+        "        return sb.toString();",
+        "    }",
+        "",
+        "    static String reason(int status) {",
+        "        return switch (status) {",
+        "            case 200 -> \"OK\";",
+        "            case 201 -> \"Created\";",
+        "            case 204 -> \"No Content\";",
+        "            case 304 -> \"Not Modified\";",
+        "            case 400 -> \"Bad Request\";",
+        "            case 404 -> \"Not Found\";",
+        "            default -> \"Unknown\";",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "文字数を Content-Length にした",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class ResponseWriter {",
+            "    public static String write(HttpResponse res) {",
+            "        StringBuilder sb = new StringBuilder();",
+            "        sb.append(\"HTTP/1.1 \").append(res.status()).append(' ').append(reason(res.status())).append(\"\\r\\n\");",
+            "        for (Map.Entry<String, String> e : res.headers().entrySet()) {",
+            "            if (e.getKey().equalsIgnoreCase(\"Content-Length\")) continue;",
+            "            sb.append(e.getKey()).append(\": \").append(e.getValue()).append(\"\\r\\n\");",
+            "        }",
+            "        boolean noBody = res.status() == 204 || res.status() == 304;",
+            "        if (!noBody) sb.append(\"Content-Length: \").append(res.body().length()).append(\"\\r\\n\");",
+            "        sb.append(\"\\r\\n\");",
+            "        if (!noBody) sb.append(res.body());",
+            "        return sb.toString();",
+            "    }",
+            "",
+            "    static String reason(int status) {",
+            "        return switch (status) {",
+            "            case 200 -> \"OK\";",
+            "            case 201 -> \"Created\";",
+            "            case 204 -> \"No Content\";",
+            "            case 304 -> \"Not Modified\";",
+            "            case 400 -> \"Bad Request\";",
+            "            case 404 -> \"Not Found\";",
+            "            default -> \"Unknown\";",
+            "        };",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "改行が \\n だけ",
+          "code": [
+            "import java.nio.charset.StandardCharsets;",
+            "import java.util.*;",
+            "",
+            "public class ResponseWriter {",
+            "    public static String write(HttpResponse res) {",
+            "        StringBuilder sb = new StringBuilder();",
+            "        sb.append(\"HTTP/1.1 \").append(res.status()).append(' ').append(reason(res.status())).append(\"\\n\");",
+            "        for (Map.Entry<String, String> e : res.headers().entrySet()) {",
+            "            if (e.getKey().equalsIgnoreCase(\"Content-Length\")) continue;",
+            "            sb.append(e.getKey()).append(\": \").append(e.getValue()).append(\"\\n\");",
+            "        }",
+            "        boolean noBody = res.status() == 204 || res.status() == 304;",
+            "        if (!noBody) sb.append(\"Content-Length: \").append(res.body().getBytes(StandardCharsets.UTF_8).length).append(\"\\n\");",
+            "        sb.append(\"\\n\");",
+            "        if (!noBody) sb.append(res.body());",
+            "        return sb.toString();",
+            "    }",
+            "",
+            "    static String reason(int status) {",
+            "        return switch (status) {",
+            "            case 200 -> \"OK\";",
+            "            case 201 -> \"Created\";",
+            "            case 204 -> \"No Content\";",
+            "            case 304 -> \"Not Modified\";",
+            "            case 400 -> \"Bad Request\";",
+            "            case 404 -> \"Not Found\";",
+            "            default -> \"Unknown\";",
+            "        };",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w1-05",
+      "level": 1,
+      "type": "bugfix",
+      "title": "ヘッダーの読み取りのバグ",
+      "statement": [
+        "先輩が書いた、HTTP リクエストのヘッダーと本文を取り出す `MiniParser` があります。",
+        "簡単なリクエストでは動くのですが、本番で「値の末尾にゴミが付く」「ポート番号が消える」「日本語の本文が化ける・落ちる」という報告が来ています。",
+        "",
+        "- `headers(raw)`: ヘッダーを `名前（小文字）→ 値` の Map（並びは出てきた順）で返す。値の前後の空白は除く",
+        "- `body(raw)`: 空行（`\\r\\n\\r\\n`）の後ろから `Content-Length` **バイト** 分を返す。`Content-Length` がなければ `\"\"`",
+        "",
+        "改行は `\\r\\n` です。テストが通るように直してください。"
+      ],
+      "lib": [],
+      "starter": [
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class MiniParser {",
+        "    public static Map<String, String> headers(String raw) {",
+        "        Map<String, String> map = new LinkedHashMap<>();",
+        "        String head = raw.substring(0, raw.indexOf(\"\\r\\n\\r\\n\"));",
+        "        String[] lines = head.split(\"\\n\");",
+        "        for (int i = 1; i < lines.length; i++) {",
+        "            String[] kv = lines[i].split(\":\");",
+        "            map.put(kv[0].toLowerCase(), kv[1].trim());",
+        "        }",
+        "        return map;",
+        "    }",
+        "",
+        "    public static String body(String raw) {",
+        "        String len = headers(raw).get(\"content-length\");",
+        "        if (len == null) return \"\";",
+        "        String rest = raw.substring(raw.indexOf(\"\\r\\n\\r\\n\") + 4);",
+        "        return rest.substring(0, Integer.parseInt(len));",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "ふつうのヘッダー",
+          "expr": "MiniParser.headers(\"GET / HTTP/1.1\\r\\nAccept: */*\\r\\nX-Id: 7\\r\\n\\r\\n\")",
+          "expected": "{\"accept\"=\"*/*\", \"x-id\"=\"7\"}"
+        },
+        {
+          "name": "最後のヘッダーに \\r が残らない",
+          "expr": "MiniParser.headers(\"GET / HTTP/1.1\\r\\nA: 1\\r\\nB: 2\\r\\n\\r\\n\").get(\"a\")",
+          "expected": "\"1\""
+        },
+        {
+          "name": "値に : を含む",
+          "expr": "MiniParser.headers(\"GET / HTTP/1.1\\r\\nHost: localhost:8080\\r\\n\\r\\n\").get(\"host\")",
+          "expected": "\"localhost:8080\""
+        },
+        {
+          "name": "時刻の : も",
+          "expr": "MiniParser.headers(\"GET / HTTP/1.1\\r\\nDate: Tue, 01 Dec 2026 12:34:56 GMT\\r\\n\\r\\n\").get(\"date\")",
+          "expected": "\"Tue, 01 Dec 2026 12:34:56 GMT\""
+        },
+        {
+          "name": "本文なし",
+          "expr": "MiniParser.body(\"GET / HTTP/1.1\\r\\nA: 1\\r\\n\\r\\n\")",
+          "expected": "\"\""
+        },
+        {
+          "name": "英数字の本文",
+          "expr": "MiniParser.body(\"POST / HTTP/1.1\\r\\nContent-Length: 5\\r\\n\\r\\nhello world\")",
+          "expected": "\"hello\""
+        },
+        {
+          "name": "日本語の本文はバイト数で",
+          "expr": "MiniParser.body(\"POST / HTTP/1.1\\r\\nContent-Length: 9\\r\\n\\r\\n日本語です\")",
+          "expected": "\"日本語\""
+        }
+      ],
+      "hints": [
+        "3つの報告はそれぞれ別のバグです。「改行の分け方」「: の分け方」「長さの単位」を1つずつ確かめます。",
+        "`split(\"\\r\\n\")`、`indexOf(':')` と `substring`、`getBytes(StandardCharsets.UTF_8)` と `new String(bytes, 0, n, StandardCharsets.UTF_8)`。",
+        "`split(\"\\n\")` で分けると、行の終わりに `\\r` が残ります。`trim()` は値には効いていますが、名前のほうには効いていません（名前の前後の空白も除くと安全です）。"
+      ],
+      "explanation": [
+        "HTTP の改行は `\\r\\n`（CR LF）です。`\\n` だけで分けると各行の末尾に `\\r` が残り、画面ではほとんど見えないのに文字列の比較が失敗する、という分かりにくいバグになります。",
+        "",
+        "ヘッダーの値には `:` が入りうるので、**最初の `:` だけ** で分けます（`split(\":\", 2)` でも同じことができます）。",
+        "",
+        "`Content-Length` は **バイト数** です。日本語は UTF-8 で1文字3バイトなので、`substring` で文字数として扱うと、多く読みすぎたり `StringIndexOutOfBoundsException` になったりします。"
+      ],
+      "solution": [
+        "import java.nio.charset.StandardCharsets;",
+        "import java.util.*;",
+        "",
+        "public class MiniParser {",
+        "    public static Map<String, String> headers(String raw) {",
+        "        Map<String, String> map = new LinkedHashMap<>();",
+        "        String head = raw.substring(0, raw.indexOf(\"\\r\\n\\r\\n\"));",
+        "        String[] lines = head.split(\"\\r\\n\");",
+        "        for (int i = 1; i < lines.length; i++) {",
+        "            int colon = lines[i].indexOf(':');",
+        "            map.put(lines[i].substring(0, colon).trim().toLowerCase(), lines[i].substring(colon + 1).trim());",
+        "        }",
+        "        return map;",
+        "    }",
+        "",
+        "    public static String body(String raw) {",
+        "        String len = headers(raw).get(\"content-length\");",
+        "        if (len == null) return \"\";",
+        "        byte[] rest = raw.substring(raw.indexOf(\"\\r\\n\\r\\n\") + 4).getBytes(StandardCharsets.UTF_8);",
+        "        int n = Math.min(Integer.parseInt(len), rest.length);",
+        "        return new String(rest, 0, n, StandardCharsets.UTF_8);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "改行だけ直した",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class MiniParser {",
+            "    public static Map<String, String> headers(String raw) {",
+            "        Map<String, String> map = new LinkedHashMap<>();",
+            "        String head = raw.substring(0, raw.indexOf(\"\\r\\n\\r\\n\"));",
+            "        String[] lines = head.split(\"\\r\\n\");",
+            "        for (int i = 1; i < lines.length; i++) {",
+            "            String[] kv = lines[i].split(\":\");",
+            "            map.put(kv[0].toLowerCase(), kv[1].trim());",
+            "        }",
+            "        return map;",
+            "    }",
+            "",
+            "    public static String body(String raw) {",
+            "        String len = headers(raw).get(\"content-length\");",
+            "        if (len == null) return \"\";",
+            "        String rest = raw.substring(raw.indexOf(\"\\r\\n\\r\\n\") + 4);",
+            "        return rest.substring(0, Integer.parseInt(len));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w1-06",
+      "level": 1,
+      "type": "httpPredict",
+      "title": "このリクエストに何が返る？（クエリとヘッダー）",
+      "statement": [
+        "下のハンドラーに、それぞれのリクエストを送ると何が返るでしょうか。ステータスコード、指定されたヘッダーの値、本文を答えてください。",
+        "",
+        "- 学習用ライブラリの `HttpRequest` は、クエリをデコードしてから `query(name)` で返します（同じ名前が複数あれば **最初の値**）。`+` は空白になります",
+        "- `header(name)` は名前の大文字小文字を区別しません",
+        "- `HttpResponse.json(...)` は `Content-Type: application/json`、`text(...)` は `Content-Type: text/plain; charset=utf-8` を付けます",
+        "- 本文が JSON のときは、キーの順番や空白は問いません。ヘッダーが付かないと思う場合は空欄にします"
+      ],
+      "lib": [
+        "http",
+        "json"
+      ],
+      "app": "App.create()",
+      "starter": [
+        "public class App {",
+        "    public static Handler create() {",
+        "        return req -> {",
+        "            if (!req.method().equals(\"GET\")) {",
+        "                return HttpResponse.text(405, \"GET だけです\").header(\"Allow\", \"GET\");",
+        "            }",
+        "            String name = req.query(\"name\");",
+        "            if (name == null || name.isBlank()) {",
+        "                return HttpResponse.json(400, Json.stringify(Json.object(\"error\", \"name がありません\")));",
+        "            }",
+        "            String lang = req.header(\"accept-language\");",
+        "            String hello = lang != null && lang.startsWith(\"ja\") ? \"こんにちは\" : \"Hello\";",
+        "            return HttpResponse.json(200, Json.stringify(Json.object(\"message\", hello + \", \" + name, \"length\", name.length())));",
+        "        };",
+        "    }",
+        "}"
+      ],
+      "questions": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/hello?name=Ann%20Lee",
+            "headers": {
+              "Accept-Language": "ja-JP,ja;q=0.9"
+            }
+          },
+          "answer": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "json": {
+              "message": "こんにちは, Ann Lee",
+              "length": 7
+            }
+          },
+          "note": [
+            "`%20` は空白にデコードされ、7文字になります。ヘッダー名は `Accept-Language` でも `accept-language` で取れます。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/hello?name=Bob&name=Carl"
+          },
+          "answer": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "json": {
+              "message": "Hello, Bob",
+              "length": 3
+            }
+          },
+          "note": [
+            "同じ名前のクエリは最初の値だけが使われます。Accept-Language がないので英語です。"
+          ]
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/hello?name=Ann"
+          },
+          "answer": {
+            "status": 405,
+            "headers": {
+              "Allow": "GET",
+              "Content-Type": "text/plain; charset=utf-8"
+            },
+            "body": "GET だけです"
+          },
+          "note": [
+            "メソッドの確認が最初にあるので、クエリは見られません。405 には `Allow` を付けます。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/hello?name=+"
+          },
+          "answer": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "json": {
+              "error": "name がありません"
+            }
+          },
+          "note": [
+            "`+` は空白にデコードされ、`isBlank()` が true になります。"
+          ]
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/hello?nam=Ann",
+            "headers": {
+              "Accept-Language": "en-US"
+            }
+          },
+          "answer": {
+            "status": 400,
+            "headers": {
+              "Allow": null
+            },
+            "json": {
+              "error": "name がありません"
+            }
+          },
+          "note": [
+            "クエリの名前が違うので `query(\"name\")` は null。400 には Allow は付きません。"
+          ]
+        }
+      ],
+      "hints": [
+        "上から順に、どの `if` で `return` するかを追います。メソッド → クエリ → ヘッダーの順に見ています。",
+        "`query` はデコード済みの最初の値（`%20` と `+` は空白）、`header` は大文字小文字を問わない、`Json.object` は書いた順にキーを並べます。",
+        "`length` は Java の `String.length()`（文字数）です。"
+      ],
+      "explanation": [
+        "Spring の `@RequestParam` や `@RequestHeader` も、この問題と同じく「デコード済み」「ヘッダー名は大文字小文字を区別しない」値を渡してくれます。",
+        "",
+        "- クエリは URL デコードされてから渡ります。`%20` と `+` は空白です（`+` が空白になるのは HTML フォームの決まり）。",
+        "- 同じ名前のクエリが複数あるときに `@RequestParam String name` だと、Spring も最初の値を使います（`List<String>` で受けるとすべて取れます）。",
+        "- 405 では `Allow` ヘッダーで使えるメソッドを知らせます。"
+      ]
+    }
+  ]
+}
