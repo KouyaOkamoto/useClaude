@@ -1,0 +1,1154 @@
+{
+  "level": 8,
+  "title": "アルゴリズム",
+  "summary": "ソート、二分探索、BFS / DFS、動的計画法（ナップサック・LCS）、計算量",
+  "problems": [
+    {
+      "id": "n8-01",
+      "level": 8,
+      "type": "implement",
+      "title": "マージソートを自作する",
+      "statement": [
+        "`Sorts.sort(a)` を書いてください。整数の配列を小さい順に並べた**新しい配列**を返します（引数の配列は変えない）。",
+        "",
+        "- 標準ライブラリの並べ替え（`Arrays.sort`、`sorted()`、`TreeSet` など）は使わない",
+        "- 10 万個の配列でも、すでに並んでいる配列でも速く動くこと（**O(n log n)**）",
+        "",
+        "おすすめはマージソート: 半分に分けて、それぞれを並べ替えてから、2つの並んだ列を先頭から比べながら1つにまとめます。",
+        "",
+        "",
+        "> 大きな入力のテストには制限時間があります（この問題は 1 件 3 秒）。ブラウザの中の Java はふつうの JVM より数倍遅いので、計算量の良い方法でないと間に合いません。"
+      ],
+      "starter": [
+        "class Sorts {",
+        "",
+        "    static int[] sort(int[] a) {",
+        "        // ここに書く",
+        "        return a;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "小さい配列",
+          "expr": "Arrays.toString(Sorts.sort(new int[] {5, 2, 9, 1, 5, 6}))",
+          "expected": "\"[1, 2, 5, 5, 6, 9]\""
+        },
+        {
+          "name": "負の数",
+          "expr": "Arrays.toString(Sorts.sort(new int[] {0, -3, 7, -10}))",
+          "expected": "\"[-10, -3, 0, 7]\""
+        },
+        {
+          "name": "空",
+          "expr": "Sorts.sort(new int[0]).length",
+          "expected": "0"
+        },
+        {
+          "name": "1個",
+          "expr": "Arrays.toString(Sorts.sort(new int[] {42}))",
+          "expected": "\"[42]\""
+        },
+        {
+          "name": "引数の配列は変えない",
+          "body": "int[] a = {3, 1, 2}; Sorts.sort(a); return Arrays.toString(a);",
+          "expected": "\"[3, 1, 2]\""
+        },
+        {
+          "name": "ランダムな 10 万個",
+          "body": "int[] a = dojo.Gen.ints(100_000, 1, 1_000_000); int[] want = a.clone(); Arrays.sort(want); return Arrays.equals(Sorts.sort(a), want);",
+          "expected": "true"
+        },
+        {
+          "name": "すでに並んでいる 10 万個",
+          "body": "int[] a = dojo.Gen.sorted(100_000, 2, 5); return Arrays.equals(Sorts.sort(a), a);",
+          "expected": "true"
+        },
+        {
+          "name": "逆順の 10 万個",
+          "body": "int[] a = new int[100_000]; for (int i = 0; i < a.length; i++) a[i] = a.length - i; int[] r = Sorts.sort(a); return r[0] == 1 && r[99_999] == 100_000;",
+          "expected": "true"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\b(Arrays|Collections)\\s*\\.\\s*(sort|parallelSort)\\b|\\.sorted\\s*\\(|\\b(TreeSet|TreeMap|PriorityQueue)\\b|\\.sort\\s*\\(",
+          "max": 0,
+          "message": "標準ライブラリの並べ替え（Arrays.sort / sorted / TreeSet など）を使わない"
+        }
+      ],
+      "timeLimitMs": 3000,
+      "hints": [
+        "「半分に分けて、それぞれ並べ替えて、まとめる」を再帰で書きます。2つの並んだ列をまとめる（マージ）は、両方の先頭を比べて小さいほうを取り出すのを繰り返すだけで、O(n) でできます。",
+        "`Arrays.copyOfRange(a, from, to)`、再帰 `sort(left)`、添字を3つ（`i`, `j`, `k`）使うマージ。",
+        "分割は約 log₂n 段、各段のマージは合計 O(n) なので、全体で O(n log n)。挿入ソートや選択ソートは O(n²) で、10 万個だと 50 億回の比較になります。"
+      ],
+      "explanation": [
+        "- マージソートは「分割 → 再帰で並べ替え → マージ」。どんな入力でも O(n log n) で、同じ値の順番を保つ（安定）のも特長です",
+        "- 挿入ソート・選択ソートは O(n²)。小さな配列では速いのですが、10 万個では間に合いません",
+        "- 先頭の要素を軸にした素朴なクイックソートは、すでに並んだ配列で O(n²) になり、再帰も深くなります（軸をランダムや真ん中から選ぶのが対策）",
+        "- 実務では `Arrays.sort`（基本型はデュアルピボット・クイックソート、オブジェクトは TimSort）を使います"
+      ],
+      "solution": [
+        "import java.util.Arrays;",
+        "",
+        "class Sorts {",
+        "",
+        "    static int[] sort(int[] a) {",
+        "        if (a.length <= 1) {",
+        "            return a.clone();",
+        "        }",
+        "        int mid = a.length / 2;",
+        "        int[] left = sort(Arrays.copyOfRange(a, 0, mid));",
+        "        int[] right = sort(Arrays.copyOfRange(a, mid, a.length));",
+        "        return merge(left, right);",
+        "    }",
+        "",
+        "    private static int[] merge(int[] left, int[] right) {",
+        "        int[] out = new int[left.length + right.length];",
+        "        int i = 0;",
+        "        int j = 0;",
+        "        int k = 0;",
+        "        while (i < left.length && j < right.length) {",
+        "            out[k++] = left[i] <= right[j] ? left[i++] : right[j++];",
+        "        }",
+        "        while (i < left.length) {",
+        "            out[k++] = left[i++];",
+        "        }",
+        "        while (j < right.length) {",
+        "            out[k++] = right[j++];",
+        "        }",
+        "        return out;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "挿入ソート（O(n²)）",
+          "code": [
+            "class Sorts {",
+            "    static int[] sort(int[] a) {",
+            "        int[] r = a.clone();",
+            "        for (int i = 1; i < r.length; i++) {",
+            "            int x = r[i];",
+            "            int j = i - 1;",
+            "            while (j >= 0 && r[j] > x) {",
+            "                r[j + 1] = r[j];",
+            "                j--;",
+            "            }",
+            "            r[j + 1] = x;",
+            "        }",
+            "        return r;",
+            "    }",
+            "}"
+          ],
+          "expect": "timeout"
+        }
+      ]
+    },
+    {
+      "id": "n8-02",
+      "level": 8,
+      "type": "implement",
+      "title": "二分探索で数える",
+      "statement": [
+        "小さい順に並んだ配列（同じ値があってもよい）について、次のメソッドを**二分探索**で書いてください。",
+        "",
+        "- `lowerBound(a, x)` … `a[i] >= x` となる最初の添字。なければ `a.length`",
+        "- `upperBound(a, x)` … `a[i] > x` となる最初の添字。なければ `a.length`",
+        "- `countInRange(a, lo, hi)` … `lo <= 値 <= hi` の要素の個数",
+        "- `isqrt(n)` … `r * r <= n` となる最大の `long` の `r`（`n >= 0`）。**`n` が `Long.MAX_VALUE` でも正しく**",
+        "",
+        "20 万個の配列に 20 万回問い合わせるテストがあります。前から順に調べる（O(n)）方法では間に合いません。",
+        "",
+        "",
+        "> 大きな入力のテストには制限時間があります（この問題は 1 件 3 秒）。ブラウザの中の Java はふつうの JVM より数倍遅いので、計算量の良い方法でないと間に合いません。"
+      ],
+      "starter": [
+        "class Search {",
+        "",
+        "    static int lowerBound(int[] a, int x) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static int upperBound(int[] a, int x) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static int countInRange(int[] a, int lo, int hi) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static long isqrt(long n) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "lowerBound",
+          "expr": "Search.lowerBound(new int[] {1, 3, 3, 3, 8}, 3)",
+          "expected": "1"
+        },
+        {
+          "name": "lowerBound: 間の値",
+          "expr": "Search.lowerBound(new int[] {1, 3, 3, 3, 8}, 5)",
+          "expected": "4"
+        },
+        {
+          "name": "lowerBound: すべてより大きい",
+          "expr": "Search.lowerBound(new int[] {1, 3, 8}, 9)",
+          "expected": "3"
+        },
+        {
+          "name": "lowerBound: 空",
+          "expr": "Search.lowerBound(new int[0], 1)",
+          "expected": "0"
+        },
+        {
+          "name": "upperBound",
+          "expr": "Search.upperBound(new int[] {1, 3, 3, 3, 8}, 3)",
+          "expected": "4"
+        },
+        {
+          "name": "countInRange",
+          "expr": "Search.countInRange(new int[] {1, 3, 3, 5, 8, 9}, 3, 8)",
+          "expected": "4"
+        },
+        {
+          "name": "countInRange: なし",
+          "expr": "Search.countInRange(new int[] {1, 2}, 5, 9)",
+          "expected": "0"
+        },
+        {
+          "name": "isqrt",
+          "expr": "Search.isqrt(99) + \" \" + Search.isqrt(100) + \" \" + Search.isqrt(0)",
+          "expected": "\"9 10 0\""
+        },
+        {
+          "name": "isqrt: Long.MAX_VALUE",
+          "expr": "Search.isqrt(Long.MAX_VALUE)",
+          "expected": "3037000499"
+        },
+        {
+          "name": "20 万個 × 20 万回の lowerBound",
+          "body": "int[] a = dojo.Gen.ints(200_000, 7, 100_000); Arrays.sort(a); int j = 0; for (int q = 0; q < 200_000; q++) { int x = q / 2; while (j < a.length && a[j] < x) j++; if (Search.lowerBound(a, x) != j) return \"x=\" + x + \" でずれる\"; } return \"ok\";",
+          "expected": "\"ok\""
+        },
+        {
+          "name": "20 万個 × 20 万回の countInRange",
+          "body": "int[] a = dojo.Gen.ints(200_000, 8, 1_000); Arrays.sort(a); long total = 0; for (int q = 0; q < 200_000; q++) total += Search.countInRange(a, q % 1_000, q % 1_000); return total;",
+          "expected": "40000000"
+        }
+      ],
+      "timeLimitMs": 3000,
+      "hints": [
+        "「ここより左は条件を満たさない・ここから右は満たす」という境目を、範囲を半分ずつ狭めて探します。範囲は半開区間 `[lo, hi)` で持つと、終わりの条件が `lo < hi` ではっきりします。",
+        "`int mid = lo + (hi - lo) / 2;`、`if (a[mid] < x) lo = mid + 1; else hi = mid;`、`countInRange = upperBound(hi) - lowerBound(lo)`。",
+        "`isqrt` は答えの範囲 `[0, 3037000500)` を二分探索します。`mid * mid` はあふれることがあるので、`mid <= n / mid` のように割り算で比べます。"
+      ],
+      "explanation": [
+        "- 二分探索は「条件が途中から成り立つ」並びの境目を O(log n) で見つける方法。20 万回 × 約 18 回 ≒ 360 万回の比較で済みます（前から調べると 200 億回）",
+        "- 範囲を `[lo, hi)` で持ち、`lo = mid + 1` / `hi = mid` で必ず狭める。`lo = mid` と書くと、範囲が縮まずに終わらなくなることがあります",
+        "- `(lo + hi) / 2` は大きな値であふれるので `lo + (hi - lo) / 2`。`mid * mid <= n` も、あふれないように `mid <= n / mid` と比べます",
+        "- 「答えの値」を二分探索する（isqrt のような）使い方も定番です"
+      ],
+      "solution": [
+        "class Search {",
+        "",
+        "    static int lowerBound(int[] a, int x) {",
+        "        int lo = 0;",
+        "        int hi = a.length;",
+        "        while (lo < hi) {",
+        "            int mid = lo + (hi - lo) / 2;",
+        "            if (a[mid] < x) {",
+        "                lo = mid + 1;",
+        "            } else {",
+        "                hi = mid;",
+        "            }",
+        "        }",
+        "        return lo;",
+        "    }",
+        "",
+        "    static int upperBound(int[] a, int x) {",
+        "        int lo = 0;",
+        "        int hi = a.length;",
+        "        while (lo < hi) {",
+        "            int mid = lo + (hi - lo) / 2;",
+        "            if (a[mid] <= x) {",
+        "                lo = mid + 1;",
+        "            } else {",
+        "                hi = mid;",
+        "            }",
+        "        }",
+        "        return lo;",
+        "    }",
+        "",
+        "    static int countInRange(int[] a, int lo, int hi) {",
+        "        return upperBound(a, hi) - lowerBound(a, lo);",
+        "    }",
+        "",
+        "    static long isqrt(long n) {",
+        "        long lo = 0;",
+        "        long hi = 3_037_000_500L; // 答えはこれより小さい",
+        "        while (lo < hi) {",
+        "            long mid = lo + (hi - lo + 1) / 2;",
+        "            if (mid <= n / mid) {",
+        "                lo = mid;",
+        "            } else {",
+        "                hi = mid - 1;",
+        "            }",
+        "        }",
+        "        return lo;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "前から順に調べている（O(n)）",
+          "code": [
+            "class Search {",
+            "    static int lowerBound(int[] a, int x) { int i = 0; while (i < a.length && a[i] < x) i++; return i; }",
+            "    static int upperBound(int[] a, int x) { int i = 0; while (i < a.length && a[i] <= x) i++; return i; }",
+            "    static int countInRange(int[] a, int lo, int hi) { return upperBound(a, hi) - lowerBound(a, lo); }",
+            "    static long isqrt(long n) { long lo = 0, hi = 3_037_000_500L; while (lo < hi) { long m = lo + (hi - lo + 1) / 2; if (m <= n / m) lo = m; else hi = m - 1; } return lo; }",
+            "}"
+          ],
+          "expect": "timeout"
+        },
+        {
+          "note": "isqrt で mid * mid があふれる",
+          "code": [
+            "class Search {",
+            "    static int lowerBound(int[] a, int x) { int lo = 0, hi = a.length; while (lo < hi) { int m = lo + (hi - lo) / 2; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }",
+            "    static int upperBound(int[] a, int x) { int lo = 0, hi = a.length; while (lo < hi) { int m = lo + (hi - lo) / 2; if (a[m] <= x) lo = m + 1; else hi = m; } return lo; }",
+            "    static int countInRange(int[] a, int lo, int hi) { return upperBound(a, hi) - lowerBound(a, lo); }",
+            "    static long isqrt(long n) { long lo = 0, hi = n; while (lo < hi) { long m = lo + (hi - lo + 1) / 2; if (m * m <= n) lo = m; else hi = m - 1; } return lo; }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n8-03",
+      "level": 8,
+      "type": "implement",
+      "title": "迷路の最短経路と島の数",
+      "statement": [
+        "迷路は文字列の配列で表します。`'.'` は通れる、`'#'` は壁、`'S'` はスタート、`'G'` はゴールです。上下左右に1マスずつ動けます。",
+        "",
+        "- `Grid.shortest(maze)` … S から G までの最短の手数。たどり着けなければ `-1`",
+        "- `Grid.islands(map)` … `'#'` が上下左右でつながったかたまり（島）の数",
+        "",
+        "300 × 300 の迷路のテストがあります。すべての道順を試す方法では間に合いません。",
+        "",
+        "",
+        "> 大きな入力のテストには制限時間があります（この問題は 1 件 3 秒）。ブラウザの中の Java はふつうの JVM より数倍遅いので、計算量の良い方法でないと間に合いません。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class Grid {",
+        "",
+        "    static int shortest(String[] maze) {",
+        "        // ここに書く",
+        "        return -1;",
+        "    }",
+        "",
+        "    static int islands(String[] map) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "shortest: 小さい迷路",
+          "expr": "Grid.shortest(new String[] {\"S.#\", \".##\", \"..G\"})",
+          "expected": "4"
+        },
+        {
+          "name": "shortest: 回り道",
+          "expr": "Grid.shortest(new String[] {\"S#...\", \".#.#.\", \"...#G\"})",
+          "expected": "10"
+        },
+        {
+          "name": "shortest: 着かない",
+          "expr": "Grid.shortest(new String[] {\"S#G\"})",
+          "expected": "-1"
+        },
+        {
+          "name": "shortest: 隣",
+          "expr": "Grid.shortest(new String[] {\"SG\"})",
+          "expected": "1"
+        },
+        {
+          "name": "shortest: 300 × 300 の広場",
+          "body": "String row = \".\".repeat(300); String[] m = new String[300]; Arrays.fill(m, row); m[0] = \"S\" + row.substring(1); m[299] = row.substring(1) + \"G\"; return Grid.shortest(m);",
+          "expected": "598"
+        },
+        {
+          "name": "shortest: 300 × 300 のジグザグ",
+          "body": "String[] m = new String[300]; for (int r = 0; r < 300; r++) { if (r % 2 == 0) m[r] = \".\".repeat(300); else if (r % 4 == 1) m[r] = \"#\".repeat(299) + \".\"; else m[r] = \".\" + \"#\".repeat(299); } m[0] = \"S\" + m[0].substring(1); m[299] = m[299].substring(0, 299) + \"G\"; return Grid.shortest(m);",
+          "expected": "44850"
+        },
+        {
+          "name": "islands",
+          "expr": "Grid.islands(new String[] {\"##..#\", \"#...#\", \"..#..\", \"....#\"})",
+          "expected": "4"
+        },
+        {
+          "name": "islands: 斜めはつながらない",
+          "expr": "Grid.islands(new String[] {\"#.\", \".#\"})",
+          "expected": "2"
+        },
+        {
+          "name": "islands: なし",
+          "expr": "Grid.islands(new String[] {\"...\"})",
+          "expected": "0"
+        },
+        {
+          "name": "islands: 100 × 100 の縞",
+          "body": "String[] m = new String[100]; for (int r = 0; r < 100; r++) m[r] = r % 2 == 0 ? \"#\".repeat(100) : \".\".repeat(100); return Grid.islands(m);",
+          "expected": "50"
+        }
+      ],
+      "timeLimitMs": 3000,
+      "hints": [
+        "最短の手数は**幅優先探索（BFS）**: スタートから「1手で行けるマス」「2手で行けるマス」…と、近い順に広げます。一度訪れたマスは二度と入れません。島の数は、まだ訪れていない `'#'` を見つけるたびに、つながったマスを全部塗りつぶして数えます。",
+        "`ArrayDeque<int[]>` をキューにする（`offer` / `poll`）、`int[][] dist`（-1 で未訪問）、`int[] dr = {1, -1, 0, 0}`、`boolean[][] seen`。",
+        "塗りつぶしは再帰（DFS）でも書けますが、とても大きな島では再帰が深くなりすぎることがあります。BFS と同じキューを使うと安全です。"
+      ],
+      "explanation": [
+        "- BFS はキューを使い、近い順にマスを訪れます。最初にゴールに着いたときの手数が最短。各マスを1回ずつしか訪れないので O(行 × 列)",
+        "- 道順をすべて試す（バックトラック）と、道順の数は指数的に増えて、広い迷路では終わりません",
+        "- 「つながったかたまりを数える」は、BFS / DFS で塗りつぶすのが定番（連結成分）",
+        "- 再帰の DFS は書きやすい反面、深さが数万を超えるとスタックがあふれます。キューや自前のスタックを使えば安全です"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class Grid {",
+        "    private static final int[] DR = {1, -1, 0, 0};",
+        "    private static final int[] DC = {0, 0, 1, -1};",
+        "",
+        "    static int shortest(String[] maze) {",
+        "        int rows = maze.length;",
+        "        int cols = maze[0].length();",
+        "        int[][] dist = new int[rows][cols];",
+        "        for (int[] row : dist) {",
+        "            Arrays.fill(row, -1);",
+        "        }",
+        "        ArrayDeque<int[]> queue = new ArrayDeque<>();",
+        "        for (int r = 0; r < rows; r++) {",
+        "            for (int c = 0; c < cols; c++) {",
+        "                if (maze[r].charAt(c) == 'S') {",
+        "                    dist[r][c] = 0;",
+        "                    queue.offer(new int[] {r, c});",
+        "                }",
+        "            }",
+        "        }",
+        "        while (!queue.isEmpty()) {",
+        "            int[] cur = queue.poll();",
+        "            int r = cur[0];",
+        "            int c = cur[1];",
+        "            if (maze[r].charAt(c) == 'G') {",
+        "                return dist[r][c];",
+        "            }",
+        "            for (int d = 0; d < 4; d++) {",
+        "                int nr = r + DR[d];",
+        "                int nc = c + DC[d];",
+        "                if (nr >= 0 && nr < rows && nc >= 0 && nc < cols",
+        "                        && maze[nr].charAt(nc) != '#' && dist[nr][nc] < 0) {",
+        "                    dist[nr][nc] = dist[r][c] + 1;",
+        "                    queue.offer(new int[] {nr, nc});",
+        "                }",
+        "            }",
+        "        }",
+        "        return -1;",
+        "    }",
+        "",
+        "    static int islands(String[] map) {",
+        "        int rows = map.length;",
+        "        int cols = map[0].length();",
+        "        boolean[][] seen = new boolean[rows][cols];",
+        "        int count = 0;",
+        "        for (int r = 0; r < rows; r++) {",
+        "            for (int c = 0; c < cols; c++) {",
+        "                if (map[r].charAt(c) != '#' || seen[r][c]) {",
+        "                    continue;",
+        "                }",
+        "                count++;",
+        "                ArrayDeque<int[]> queue = new ArrayDeque<>();",
+        "                seen[r][c] = true;",
+        "                queue.offer(new int[] {r, c});",
+        "                while (!queue.isEmpty()) {",
+        "                    int[] cur = queue.poll();",
+        "                    for (int d = 0; d < 4; d++) {",
+        "                        int nr = cur[0] + DR[d];",
+        "                        int nc = cur[1] + DC[d];",
+        "                        if (nr >= 0 && nr < rows && nc >= 0 && nc < cols",
+        "                                && map[nr].charAt(nc) == '#' && !seen[nr][nc]) {",
+        "                            seen[nr][nc] = true;",
+        "                            queue.offer(new int[] {nr, nc});",
+        "                        }",
+        "                    }",
+        "                }",
+        "            }",
+        "        }",
+        "        return count;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "すべての道順を試す DFS（指数時間）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Grid {",
+            "    static int best;",
+            "    static int shortest(String[] maze) {",
+            "        best = Integer.MAX_VALUE;",
+            "        boolean[][] seen = new boolean[maze.length][maze[0].length()];",
+            "        for (int r = 0; r < maze.length; r++)",
+            "            for (int c = 0; c < maze[0].length(); c++)",
+            "                if (maze[r].charAt(c) == 'S') go(maze, seen, r, c, 0);",
+            "        return best == Integer.MAX_VALUE ? -1 : best;",
+            "    }",
+            "    static void go(String[] m, boolean[][] seen, int r, int c, int steps) {",
+            "        if (r < 0 || r >= m.length || c < 0 || c >= m[0].length() || m[r].charAt(c) == '#' || seen[r][c]) return;",
+            "        if (m[r].charAt(c) == 'G') { best = Math.min(best, steps); return; }",
+            "        seen[r][c] = true;",
+            "        go(m, seen, r + 1, c, steps + 1); go(m, seen, r - 1, c, steps + 1);",
+            "        go(m, seen, r, c + 1, steps + 1); go(m, seen, r, c - 1, steps + 1);",
+            "        seen[r][c] = false;",
+            "    }",
+            "    static int islands(String[] map) {",
+            "        int n = 0;",
+            "        boolean[][] seen = new boolean[map.length][map[0].length()];",
+            "        for (int r = 0; r < map.length; r++)",
+            "            for (int c = 0; c < map[0].length(); c++)",
+            "                if (map[r].charAt(c) == '#' && !seen[r][c]) { n++; fill(map, seen, r, c); }",
+            "        return n;",
+            "    }",
+            "    static void fill(String[] m, boolean[][] seen, int r, int c) {",
+            "        if (r < 0 || r >= m.length || c < 0 || c >= m[0].length() || m[r].charAt(c) != '#' || seen[r][c]) return;",
+            "        seen[r][c] = true;",
+            "        fill(m, seen, r + 1, c); fill(m, seen, r - 1, c); fill(m, seen, r, c + 1); fill(m, seen, r, c - 1);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n8-04",
+      "level": 8,
+      "type": "implement",
+      "title": "ナップサック問題と硬貨（動的計画法）",
+      "statement": [
+        "**動的計画法（DP）**で次の2つを書いてください。",
+        "",
+        "- `Dp.knapsack(weights, values, capacity)` … 重さの合計が `capacity` 以下になるように品物を選んだときの、価値の合計の最大値（各品物は1つまで）",
+        "- `Dp.minCoins(coins, amount)` … 硬貨（何枚でも使える）で `amount` ちょうどを払うときの最少枚数。払えなければ `-1`",
+        "",
+        "品物 100 個のテストがあります。選び方をすべて試す（2¹⁰⁰ 通り）方法では終わりません。",
+        "",
+        "",
+        "> 大きな入力のテストには制限時間があります（この問題は 1 件 3 秒）。ブラウザの中の Java はふつうの JVM より数倍遅いので、計算量の良い方法でないと間に合いません。"
+      ],
+      "starter": [
+        "class Dp {",
+        "",
+        "    static int knapsack(int[] weights, int[] values, int capacity) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static int minCoins(int[] coins, int amount) {",
+        "        // ここに書く",
+        "        return -1;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "knapsack: 小さい例",
+          "expr": "Dp.knapsack(new int[] {2, 1, 3, 2}, new int[] {3, 2, 4, 2}, 5)",
+          "expected": "7"
+        },
+        {
+          "name": "knapsack: 何も入らない",
+          "expr": "Dp.knapsack(new int[] {5, 6}, new int[] {10, 20}, 4)",
+          "expected": "0"
+        },
+        {
+          "name": "knapsack: 同じ品物は1つまで",
+          "expr": "Dp.knapsack(new int[] {1}, new int[] {10}, 5)",
+          "expected": "10"
+        },
+        {
+          "name": "minCoins",
+          "expr": "Dp.minCoins(new int[] {1, 5, 10, 25}, 63)",
+          "expected": "6"
+        },
+        {
+          "name": "minCoins: 欲張りでは最少にならない",
+          "expr": "Dp.minCoins(new int[] {1, 3, 4}, 6)",
+          "expected": "2"
+        },
+        {
+          "name": "minCoins: 払えない",
+          "expr": "Dp.minCoins(new int[] {5, 10}, 3)",
+          "expected": "-1"
+        },
+        {
+          "name": "minCoins: 0 円",
+          "expr": "Dp.minCoins(new int[] {2}, 0)",
+          "expected": "0"
+        },
+        {
+          "name": "knapsack: 品物 100 個・容量 10000",
+          "body": "int[] w = dojo.Gen.ints(100, 3, 500); int[] v = dojo.Gen.ints(100, 4, 1000); for (int i = 0; i < 100; i++) w[i]++; return Dp.knapsack(w, v, 10_000);",
+          "expected": "37351"
+        },
+        {
+          "name": "minCoins: 10 万円",
+          "expr": "Dp.minCoins(new int[] {7, 11, 13}, 100_000)",
+          "expected": "7694"
+        }
+      ],
+      "timeLimitMs": 3000,
+      "hints": [
+        "「容量 c までで、最初の i 個から選んだときの最大の価値」のように、小さな問題の答えを表にして、それを使って大きな問題の答えを作ります。同じ計算を二度しないのが DP の要点です。",
+        "`int[] best = new int[capacity + 1];`、品物ごとに `for (int c = capacity; c >= w; c--) best[c] = Math.max(best[c], best[c - w] + v);`。硬貨は `int[] min = new int[amount + 1];` を小さい金額から埋める。",
+        "ナップサックで容量のループを**大きい側から**回すのは、同じ品物を2回使わないためです。硬貨は何枚でも使えるので、小さい側から回して構いません。"
+      ],
+      "explanation": [
+        "- DP は「部分問題の答えを表に覚えて再利用する」方法。ナップサックは O(品物数 × 容量) = 100 × 10000 = 100 万回で解けます",
+        "- 全部の選び方を試すと 2¹⁰⁰ 通り。宇宙が終わっても終わりません",
+        "- 1次元の表で書くときは、ループの向きが意味を持ちます（大きい側から＝各品物1つまで、小さい側から＝何個でも）",
+        "- 硬貨の問題は「大きい硬貨から使う（欲張り法）」が最適とは限りません（{1, 3, 4} で 6 円 → 欲張りは 4+1+1 の 3 枚、最適は 3+3 の 2 枚）"
+      ],
+      "solution": [
+        "import java.util.Arrays;",
+        "",
+        "class Dp {",
+        "",
+        "    static int knapsack(int[] weights, int[] values, int capacity) {",
+        "        int[] best = new int[capacity + 1];",
+        "        for (int i = 0; i < weights.length; i++) {",
+        "            for (int c = capacity; c >= weights[i]; c--) {",
+        "                best[c] = Math.max(best[c], best[c - weights[i]] + values[i]);",
+        "            }",
+        "        }",
+        "        return best[capacity];",
+        "    }",
+        "",
+        "    static int minCoins(int[] coins, int amount) {",
+        "        final int INF = Integer.MAX_VALUE;",
+        "        int[] min = new int[amount + 1];",
+        "        Arrays.fill(min, INF);",
+        "        min[0] = 0;",
+        "        for (int x = 1; x <= amount; x++) {",
+        "            for (int coin : coins) {",
+        "                if (coin <= x && min[x - coin] != INF) {",
+        "                    min[x] = Math.min(min[x], min[x - coin] + 1);",
+        "                }",
+        "            }",
+        "        }",
+        "        return min[amount] == INF ? -1 : min[amount];",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "すべての選び方を再帰で試す（指数時間）",
+          "code": [
+            "import java.util.Arrays;",
+            "",
+            "class Dp {",
+            "    static int knapsack(int[] w, int[] v, int cap) { return go(w, v, 0, cap); }",
+            "    static int go(int[] w, int[] v, int i, int cap) {",
+            "        if (i == w.length) return 0;",
+            "        int skip = go(w, v, i + 1, cap);",
+            "        if (w[i] > cap) return skip;",
+            "        return Math.max(skip, v[i] + go(w, v, i + 1, cap - w[i]));",
+            "    }",
+            "    static int minCoins(int[] coins, int amount) {",
+            "        int[] min = new int[amount + 1];",
+            "        Arrays.fill(min, Integer.MAX_VALUE);",
+            "        min[0] = 0;",
+            "        for (int x = 1; x <= amount; x++) for (int c : coins) if (c <= x && min[x - c] != Integer.MAX_VALUE) min[x] = Math.min(min[x], min[x - c] + 1);",
+            "        return min[amount] == Integer.MAX_VALUE ? -1 : min[amount];",
+            "    }",
+            "}"
+          ],
+          "expect": "timeout"
+        },
+        {
+          "note": "容量のループを小さい側から回した（同じ品物を何度も使ってしまう）",
+          "code": [
+            "import java.util.Arrays;",
+            "",
+            "class Dp {",
+            "    static int knapsack(int[] w, int[] v, int cap) {",
+            "        int[] best = new int[cap + 1];",
+            "        for (int i = 0; i < w.length; i++) for (int c = w[i]; c <= cap; c++) best[c] = Math.max(best[c], best[c - w[i]] + v[i]);",
+            "        return best[cap];",
+            "    }",
+            "    static int minCoins(int[] coins, int amount) {",
+            "        int[] min = new int[amount + 1];",
+            "        Arrays.fill(min, Integer.MAX_VALUE);",
+            "        min[0] = 0;",
+            "        for (int x = 1; x <= amount; x++) for (int c : coins) if (c <= x && min[x - c] != Integer.MAX_VALUE) min[x] = Math.min(min[x], min[x - c] + 1);",
+            "        return min[amount] == Integer.MAX_VALUE ? -1 : min[amount];",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n8-05",
+      "level": 8,
+      "type": "implement",
+      "title": "LCS と編集距離",
+      "statement": [
+        "2つの文字列について、**DP の表**を使って次の2つを書いてください。",
+        "",
+        "- `Text.lcs(a, b)` … 最長共通部分列の長さ（両方から、順番を保ったまま文字を拾って作れる、いちばん長い文字列の長さ。続いていなくてよい）",
+        "- `Text.editDistance(a, b)` … 1文字の挿入・削除・置換を何回すれば `a` を `b` にできるか、の最小回数",
+        "",
+        "長さ 2000 の文字列どうしのテストがあります。",
+        "",
+        "",
+        "> 大きな入力のテストには制限時間があります（この問題は 1 件 3 秒）。ブラウザの中の Java はふつうの JVM より数倍遅いので、計算量の良い方法でないと間に合いません。"
+      ],
+      "starter": [
+        "class Text {",
+        "",
+        "    static int lcs(String a, String b) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "",
+        "    static int editDistance(String a, String b) {",
+        "        // ここに書く",
+        "        return 0;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "lcs",
+          "expr": "Text.lcs(\"ABCBDAB\", \"BDCABA\")",
+          "expected": "4"
+        },
+        {
+          "name": "lcs: 共通なし",
+          "expr": "Text.lcs(\"abc\", \"xyz\")",
+          "expected": "0"
+        },
+        {
+          "name": "lcs: 空",
+          "expr": "Text.lcs(\"\", \"abc\")",
+          "expected": "0"
+        },
+        {
+          "name": "lcs: 日本語",
+          "expr": "Text.lcs(\"とうきょうと\", \"きょうと\")",
+          "expected": "4"
+        },
+        {
+          "name": "editDistance",
+          "expr": "Text.editDistance(\"kitten\", \"sitting\")",
+          "expected": "3"
+        },
+        {
+          "name": "editDistance: 空から",
+          "expr": "Text.editDistance(\"\", \"java\")",
+          "expected": "4"
+        },
+        {
+          "name": "editDistance: 同じ",
+          "expr": "Text.editDistance(\"same\", \"same\")",
+          "expected": "0"
+        },
+        {
+          "name": "editDistance: 入れ替え",
+          "expr": "Text.editDistance(\"ab\", \"ba\")",
+          "expected": "2"
+        },
+        {
+          "name": "lcs: 長さ 2000 どうし",
+          "body": "String a = dojo.Gen.string(2000, 5, \"ACGT\"); String b = dojo.Gen.string(2000, 6, \"ACGT\"); return Text.lcs(a, b);",
+          "expected": "1298"
+        },
+        {
+          "name": "editDistance: 長さ 2000 どうし",
+          "body": "String a = dojo.Gen.string(2000, 5, \"ACGT\"); String b = dojo.Gen.string(2000, 6, \"ACGT\"); return Text.editDistance(a, b);",
+          "expected": "1054"
+        }
+      ],
+      "timeLimitMs": 3000,
+      "hints": [
+        "`t[i][j]` を「`a` の先頭 i 文字と `b` の先頭 j 文字についての答え」とした表を作り、`t[i-1][j-1]`・`t[i-1][j]`・`t[i][j-1]` から `t[i][j]` を決めます。",
+        "`new int[a.length() + 1][b.length() + 1]`、`a.charAt(i - 1) == b.charAt(j - 1)`、`Math.max` / `Math.min`。",
+        "LCS は「同じ文字なら左上 + 1、違えば上と左の大きいほう」。編集距離は「同じ文字なら左上、違えば 左上（置換）・上（削除）・左（挿入）の最小 + 1」。0 行目と 0 列目の初期値に気をつけます。"
+      ],
+      "explanation": [
+        "- どちらも「2つの文字列の先頭部分どうしの答え」を表に埋める典型的な DP。O(|a| × |b|) = 400 万マスで、2000 文字でもすぐ終わります",
+        "- 素直な再帰（同じ文字なら両方進める、違えば片方ずつ進めて大きいほう）は、同じ部分問題を何度も解くので指数時間になります。メモ化すれば DP と同じ計算量です",
+        "- 編集距離の 0 行目・0 列目は「空文字列にする・空文字列から作る」コストなので、`i` や `j` そのもの",
+        "- 実際の用途: `diff` コマンド（LCS）、スペルチェックの候補（編集距離）、DNA 配列の比較など"
+      ],
+      "solution": [
+        "class Text {",
+        "",
+        "    static int lcs(String a, String b) {",
+        "        int[][] t = new int[a.length() + 1][b.length() + 1];",
+        "        for (int i = 1; i <= a.length(); i++) {",
+        "            for (int j = 1; j <= b.length(); j++) {",
+        "                if (a.charAt(i - 1) == b.charAt(j - 1)) {",
+        "                    t[i][j] = t[i - 1][j - 1] + 1;",
+        "                } else {",
+        "                    t[i][j] = Math.max(t[i - 1][j], t[i][j - 1]);",
+        "                }",
+        "            }",
+        "        }",
+        "        return t[a.length()][b.length()];",
+        "    }",
+        "",
+        "    static int editDistance(String a, String b) {",
+        "        int[][] t = new int[a.length() + 1][b.length() + 1];",
+        "        for (int i = 0; i <= a.length(); i++) {",
+        "            t[i][0] = i;",
+        "        }",
+        "        for (int j = 0; j <= b.length(); j++) {",
+        "            t[0][j] = j;",
+        "        }",
+        "        for (int i = 1; i <= a.length(); i++) {",
+        "            for (int j = 1; j <= b.length(); j++) {",
+        "                if (a.charAt(i - 1) == b.charAt(j - 1)) {",
+        "                    t[i][j] = t[i - 1][j - 1];",
+        "                } else {",
+        "                    t[i][j] = 1 + Math.min(t[i - 1][j - 1], Math.min(t[i - 1][j], t[i][j - 1]));",
+        "                }",
+        "            }",
+        "        }",
+        "        return t[a.length()][b.length()];",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "メモなしの再帰（指数時間）",
+          "code": [
+            "class Text {",
+            "    static int lcs(String a, String b) { return l(a, b, 0, 0); }",
+            "    static int l(String a, String b, int i, int j) {",
+            "        if (i == a.length() || j == b.length()) return 0;",
+            "        if (a.charAt(i) == b.charAt(j)) return 1 + l(a, b, i + 1, j + 1);",
+            "        return Math.max(l(a, b, i + 1, j), l(a, b, i, j + 1));",
+            "    }",
+            "    static int editDistance(String a, String b) { return e(a, b, 0, 0); }",
+            "    static int e(String a, String b, int i, int j) {",
+            "        if (i == a.length()) return b.length() - j;",
+            "        if (j == b.length()) return a.length() - i;",
+            "        if (a.charAt(i) == b.charAt(j)) return e(a, b, i + 1, j + 1);",
+            "        return 1 + Math.min(e(a, b, i + 1, j + 1), Math.min(e(a, b, i + 1, j), e(a, b, i, j + 1)));",
+            "    }",
+            "}"
+          ],
+          "expect": "timeout"
+        }
+      ]
+    },
+    {
+      "id": "n8-06",
+      "level": 8,
+      "type": "bugfix",
+      "title": "終わらない二分探索と遅すぎるフィボナッチ",
+      "statement": [
+        "`Algo` の3つのメソッドに、それぞれバグがあります。テストが通るように直してください。",
+        "",
+        "- `indexOf(sorted, x)` … 並んだ配列から `x` の添字を二分探索で探す。なければ `-1`。**いまは終わらないことがある**",
+        "- `fib(n)` … フィボナッチ数（`fib(0) = 0`, `fib(1) = 1`）。**いまは `n = 80` で終わらない**",
+        "- `sumTo(n)` … `1 + 2 + … + n`。**いまは大きな `n` で答えがおかしい**"
+      ],
+      "starter": [
+        "class Algo {",
+        "",
+        "    static int indexOf(int[] sorted, int x) {",
+        "        int lo = 0;",
+        "        int hi = sorted.length - 1;",
+        "        while (lo < hi) {",
+        "            int mid = (lo + hi) / 2;",
+        "            if (sorted[mid] < x) {",
+        "                lo = mid;",
+        "            } else {",
+        "                hi = mid;",
+        "            }",
+        "        }",
+        "        return sorted.length > 0 && sorted[lo] == x ? lo : -1;",
+        "    }",
+        "",
+        "    static long fib(int n) {",
+        "        if (n < 2) {",
+        "            return n;",
+        "        }",
+        "        return fib(n - 1) + fib(n - 2);",
+        "    }",
+        "",
+        "    static long sumTo(int n) {",
+        "        int total = 0;",
+        "        for (int i = 1; i <= n; i++) {",
+        "            total += i;",
+        "        }",
+        "        return total;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "indexOf: 先頭",
+          "expr": "Algo.indexOf(new int[] {1, 3, 5, 7}, 1)",
+          "expected": "0"
+        },
+        {
+          "name": "indexOf: 末尾",
+          "expr": "Algo.indexOf(new int[] {1, 3, 5, 7}, 7)",
+          "expected": "3"
+        },
+        {
+          "name": "indexOf: ない",
+          "expr": "Algo.indexOf(new int[] {1, 3, 5, 7}, 6)",
+          "expected": "-1"
+        },
+        {
+          "name": "indexOf: 空",
+          "expr": "Algo.indexOf(new int[0], 1)",
+          "expected": "-1"
+        },
+        {
+          "name": "fib(10)",
+          "expr": "Algo.fib(10)",
+          "expected": "55"
+        },
+        {
+          "name": "fib(80)",
+          "expr": "Algo.fib(80)",
+          "expected": "23416728348467685"
+        },
+        {
+          "name": "sumTo(100)",
+          "expr": "Algo.sumTo(100)",
+          "expected": "5050"
+        },
+        {
+          "name": "sumTo(100000)",
+          "expr": "Algo.sumTo(100_000)",
+          "expected": "5000050000"
+        }
+      ],
+      "hints": [
+        "二分探索は、毎回かならず範囲が狭まるかを確かめます。フィボナッチは、同じ `fib(k)` を何回計算しているかを数えてみます。合計は、途中の値が `int` に入りきるかを考えます。",
+        "`lo = mid + 1`、`long[] memo` か、2つの変数を更新していくループ、`long total`。",
+        "`lo + 1 == hi` のとき `mid == lo` になります。そこで `lo = mid` だと範囲が変わりません。"
+      ],
+      "explanation": [
+        "- 二分探索で `lo = mid` と書くと、`mid` が `lo` と同じになったときに範囲が縮まず、無限ループになります。「`mid` は調べ終わったので、次の範囲に含めない」と考えて `mid + 1` にします",
+        "- 素直な再帰のフィボナッチは `fib(n-1)` と `fib(n-2)` が同じ計算を何度もするので O(φⁿ)。`n = 80` で約 10¹⁶ 回。メモ化かループで O(n) になります",
+        "- `int` は約 21 億まで。`5000050000` は入りきらず、あふれて負の数などになります。戻り値が `long` でも、途中の計算が `int` なら意味がありません"
+      ],
+      "solution": [
+        "class Algo {",
+        "",
+        "    static int indexOf(int[] sorted, int x) {",
+        "        int lo = 0;",
+        "        int hi = sorted.length - 1;",
+        "        while (lo < hi) {",
+        "            int mid = lo + (hi - lo) / 2;",
+        "            if (sorted[mid] < x) {",
+        "                lo = mid + 1;",
+        "            } else {",
+        "                hi = mid;",
+        "            }",
+        "        }",
+        "        return sorted.length > 0 && sorted[lo] == x ? lo : -1;",
+        "    }",
+        "",
+        "    static long fib(int n) {",
+        "        long a = 0;",
+        "        long b = 1;",
+        "        for (int i = 0; i < n; i++) {",
+        "            long next = a + b;",
+        "            a = b;",
+        "            b = next;",
+        "        }",
+        "        return a;",
+        "    }",
+        "",
+        "    static long sumTo(int n) {",
+        "        long total = 0;",
+        "        for (int i = 1; i <= n; i++) {",
+        "            total += i;",
+        "        }",
+        "        return total;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "fib と sumTo だけ直した（二分探索は終わらないまま）",
+          "code": [
+            "class Algo {",
+            "    static int indexOf(int[] s, int x) {",
+            "        int lo = 0, hi = s.length - 1;",
+            "        while (lo < hi) { int mid = (lo + hi) / 2; if (s[mid] < x) lo = mid; else hi = mid; }",
+            "        return s.length > 0 && s[lo] == x ? lo : -1;",
+            "    }",
+            "    static long fib(int n) { long a = 0, b = 1; for (int i = 0; i < n; i++) { long t = a + b; a = b; b = t; } return a; }",
+            "    static long sumTo(int n) { long t = 0; for (int i = 1; i <= n; i++) t += i; return t; }",
+            "}"
+          ],
+          "expect": "timeout"
+        }
+      ]
+    },
+    {
+      "id": "n8-07",
+      "level": 8,
+      "type": "refactor",
+      "title": "二重ループをハッシュで1重にする",
+      "statement": [
+        "`Pairs.find(a, target)` は、足して `target` になる2つの要素の添字 `[i, j]`（`i < j`）を返します。そうした組がいくつかあるときは、**`j` がいちばん小さい組**を、その中では **`i` がいちばん小さい組**を返します。なければ空の配列です。",
+        "",
+        "いまは二重ループ（O(n²)）で書かれています。**テストを通したまま**、`HashMap` を使って**ループ1つ**（O(n)）に書き直してください。",
+        "",
+        "- `for` / `while` は合わせて1つまで",
+        "- `HashMap`（または `Map`）を使う"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "",
+        "class Pairs {",
+        "",
+        "    static int[] find(int[] a, int target) {",
+        "        for (int j = 0; j < a.length; j++) {",
+        "            for (int i = 0; i < j; i++) {",
+        "                if (a[i] + a[j] == target) {",
+        "                    return new int[] {i, j};",
+        "                }",
+        "            }",
+        "        }",
+        "        return new int[0];",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "見つかる",
+          "expr": "Arrays.toString(Pairs.find(new int[] {2, 7, 11, 15}, 9))",
+          "expected": "\"[0, 1]\""
+        },
+        {
+          "name": "j が最小の組",
+          "expr": "Arrays.toString(Pairs.find(new int[] {1, 5, 3, 4, 2}, 6))",
+          "expected": "\"[0, 1]\""
+        },
+        {
+          "name": "i も最小の組",
+          "expr": "Arrays.toString(Pairs.find(new int[] {3, 1, 3, 5}, 8))",
+          "expected": "\"[0, 3]\""
+        },
+        {
+          "name": "同じ要素は2回使わない",
+          "expr": "Arrays.toString(Pairs.find(new int[] {3, 4}, 6))",
+          "expected": "\"[]\""
+        },
+        {
+          "name": "後ろのほうで見つかる",
+          "expr": "Arrays.toString(Pairs.find(new int[] {1, 2, 4, 8, 16, 32, 64, 48}, 80))",
+          "expected": "\"[4, 6]\""
+        },
+        {
+          "name": "ない",
+          "expr": "Arrays.toString(Pairs.find(new int[] {1, 2, 3}, 100))",
+          "expected": "\"[]\""
+        },
+        {
+          "name": "3000 個",
+          "body": "int[] a = new int[3000]; for (int i = 0; i < a.length; i++) a[i] = 2 * i; a[2999] = 1; return Arrays.toString(Pairs.find(a, 3001));",
+          "expected": "\"[1500, 2999]\""
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\b(for|while)\\b",
+          "max": 1,
+          "message": "ループは1つまで"
+        },
+        {
+          "pattern": "\\b(HashMap|Map)\\b",
+          "min": 1,
+          "message": "HashMap を使う"
+        }
+      ],
+      "hints": [
+        "`j` を前から1つずつ見ていき、「これまでに見た値」を覚えておきます。`a[j]` の相方 `target - a[j]` が、すでに見た値の中にあれば答えです。",
+        "`Map<Integer, Integer> firstIndex = new HashMap<>();`（値 → 最初に出てきた添字）、`containsKey`、`putIfAbsent`。",
+        "同じ値が何度も出てくるときは、**最初の**添字だけを覚えておけば、`i` がいちばん小さい組になります。`a[j]` を覚えるのは、相方を探した**後**にします（同じ要素を2回使わないため）。"
+      ],
+      "explanation": [
+        "- 「相方がこれまでに出てきたか」を `HashMap` で O(1) で調べれば、二重ループが1重になり O(n) です",
+        "- 時間（計算量）を、メモリ（`HashMap`）と引き換えに減らす、という典型的な考え方です",
+        "- 調べる順番と覚える順番を工夫すると、「`j` が最小・`i` も最小」の決まりもそのまま守れます"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "class Pairs {",
+        "",
+        "    static int[] find(int[] a, int target) {",
+        "        Map<Integer, Integer> firstIndex = new HashMap<>();",
+        "        for (int j = 0; j < a.length; j++) {",
+        "            Integer i = firstIndex.get(target - a[j]);",
+        "            if (i != null) {",
+        "                return new int[] {i, j};",
+        "            }",
+        "            firstIndex.putIfAbsent(a[j], j);",
+        "        }",
+        "        return new int[0];",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "put で後の添字に上書きしている（i が最小にならない）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Pairs {",
+            "    static int[] find(int[] a, int target) {",
+            "        Map<Integer, Integer> seen = new HashMap<>();",
+            "        for (int j = 0; j < a.length; j++) {",
+            "            Integer i = seen.get(target - a[j]);",
+            "            if (i != null) return new int[] {i, j};",
+            "            seen.put(a[j], j);",
+            "        }",
+            "        return new int[0];",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,763 @@
+{
+  "level": 3,
+  "title": "Stream / ラムダ",
+  "summary": "for 文 ⇔ Stream、Collectors、Comparator の組み立て",
+  "problems": [
+    {
+      "id": "n3-01",
+      "level": 3,
+      "type": "refactor",
+      "title": "for 文を Stream に書き換える",
+      "statement": [
+        "3つのメソッドが for 文で書かれています。テストは通っています。**テストを通したまま**、すべて Stream で書き直してください。",
+        "",
+        "- `evenSquares(nums)` … 偶数だけを2乗して、小さい順に並べたリスト",
+        "- `totalLength(words)` … 空文字列を除いた単語の文字数の合計",
+        "- `adultNames(people)` … 20 歳以上の人の名前を、元の順番で `\", \"` でつないだ文字列",
+        "",
+        "書き方の決まり:",
+        "",
+        "- `for` と `while` を使わない",
+        "- `stream()` を使う"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "record Person(String name, int age) { }",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<Integer> evenSquares(List<Integer> nums) {",
+        "        List<Integer> result = new ArrayList<>();",
+        "        for (int n : nums) {",
+        "            if (n % 2 == 0) {",
+        "                result.add(n * n);",
+        "            }",
+        "        }",
+        "        Collections.sort(result);",
+        "        return result;",
+        "    }",
+        "",
+        "    static int totalLength(List<String> words) {",
+        "        int total = 0;",
+        "        for (String w : words) {",
+        "            if (!w.isEmpty()) {",
+        "                total += w.length();",
+        "            }",
+        "        }",
+        "        return total;",
+        "    }",
+        "",
+        "    static String adultNames(List<Person> people) {",
+        "        StringBuilder sb = new StringBuilder();",
+        "        for (Person p : people) {",
+        "            if (p.age() >= 20) {",
+        "                if (sb.length() > 0) {",
+        "                    sb.append(\", \");",
+        "                }",
+        "                sb.append(p.name());",
+        "            }",
+        "        }",
+        "        return sb.toString();",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "evenSquares: 5,2,3,4",
+          "expr": "Solution.evenSquares(List.of(5, 2, 3, 4))",
+          "expected": "[4, 16]"
+        },
+        {
+          "name": "evenSquares: 負の偶数も",
+          "expr": "Solution.evenSquares(List.of(-4, 1, 2))",
+          "expected": "[4, 16]"
+        },
+        {
+          "name": "evenSquares: 偶数なし",
+          "expr": "Solution.evenSquares(List.of(1, 3))",
+          "expected": "[]"
+        },
+        {
+          "name": "totalLength",
+          "expr": "Solution.totalLength(List.of(\"java\", \"\", \"go\"))",
+          "expected": "6"
+        },
+        {
+          "name": "totalLength: 空",
+          "expr": "Solution.totalLength(List.of())",
+          "expected": "0"
+        },
+        {
+          "name": "adultNames",
+          "expr": "Solution.adultNames(List.of(new Person(\"Ann\", 25), new Person(\"Bob\", 17), new Person(\"Cy\", 20)))",
+          "expected": "\"Ann, Cy\""
+        },
+        {
+          "name": "adultNames: 該当なし",
+          "expr": "Solution.adultNames(List.of(new Person(\"Kid\", 3)))",
+          "expected": "\"\""
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\b(for|while)\\b",
+          "max": 0,
+          "message": "for と while を使わない"
+        },
+        {
+          "pattern": "\\.stream\\s*\\(",
+          "min": 3,
+          "message": "3つのメソッドすべてで stream() を使う"
+        }
+      ],
+      "hints": [
+        "for 文の中身を「しぼる（filter）」「変える（map）」「まとめる（collect / sum）」の3つに分けて考えます。",
+        "`filter`、`map`、`sorted`、`toList()`、`mapToInt(String::length).sum()`、`Collectors.joining(\", \")`。",
+        "`sorted()` は自然な順（小さい順）。`toList()` は Java 16 以降で使える、変更できないリストを返す終端操作です。"
+      ],
+      "explanation": [
+        "- for 文の「if で選ぶ」は `filter`、「変換して足す」は `map`、「最後にまとめる」は `collect` / `toList()` / `sum()` に対応します",
+        "- 数値の合計は `mapToInt(...).sum()`。`map` のままだと `Stream<Integer>` なので `sum()` がありません",
+        "- 区切り文字でつなぐ処理は `Collectors.joining(\", \")`。「最初だけ区切りを付けない」といった分岐が不要になります"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "record Person(String name, int age) { }",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<Integer> evenSquares(List<Integer> nums) {",
+        "        return nums.stream()",
+        "                .filter(n -> n % 2 == 0)",
+        "                .map(n -> n * n)",
+        "                .sorted()",
+        "                .toList();",
+        "    }",
+        "",
+        "    static int totalLength(List<String> words) {",
+        "        return words.stream()",
+        "                .filter(w -> !w.isEmpty())",
+        "                .mapToInt(String::length)",
+        "                .sum();",
+        "    }",
+        "",
+        "    static String adultNames(List<Person> people) {",
+        "        return people.stream()",
+        "                .filter(p -> p.age() >= 20)",
+        "                .map(Person::name)",
+        "                .collect(Collectors.joining(\", \"));",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "sorted を忘れた",
+          "code": [
+            "import java.util.*;",
+            "import java.util.stream.*;",
+            "",
+            "record Person(String name, int age) { }",
+            "",
+            "public class Solution {",
+            "    static List<Integer> evenSquares(List<Integer> nums) {",
+            "        return nums.stream().filter(n -> n % 2 == 0).map(n -> n * n).toList();",
+            "    }",
+            "    static int totalLength(List<String> words) {",
+            "        return words.stream().mapToInt(String::length).sum();",
+            "    }",
+            "    static String adultNames(List<Person> people) {",
+            "        return people.stream().filter(p -> p.age() > 20).map(Person::name).collect(Collectors.joining(\", \"));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n3-02",
+      "level": 3,
+      "type": "implement",
+      "title": "groupingBy で仕分ける",
+      "statement": [
+        "`Collectors` を使って、単語のリストを仕分ける3つのメソッドを実装してください。for 文は使わずに Stream で書きましょう。",
+        "",
+        "- `byInitial(words)` … 先頭の文字ごとに単語をまとめた `Map<Character, List<String>>`。キーは**小さい順**、各リストは元の順番",
+        "- `countByLength(words)` … 文字数ごとの単語の数 `Map<Integer, Long>`",
+        "- `initialsLine(words)` … 各単語の先頭の文字を大文字にして重複を除き、アルファベット順に `\"-\"` でつないで `[` `]` で囲んだ文字列。例: `[\"kiwi\", \"apple\", \"avocado\"]` → `\"[A-K]\"`",
+        "",
+        "単語はすべて英小文字の、空でない文字列です。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<Character, List<String>> byInitial(List<String> words) {",
+        "        // ここに書く",
+        "        return Map.of();",
+        "    }",
+        "",
+        "    static Map<Integer, Long> countByLength(List<String> words) {",
+        "        // ここに書く",
+        "        return Map.of();",
+        "    }",
+        "",
+        "    static String initialsLine(List<String> words) {",
+        "        // ここに書く",
+        "        return \"\";",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "byInitial",
+          "expr": "Solution.byInitial(List.of(\"kiwi\", \"apple\", \"avocado\", \"banana\"))",
+          "expected": "{'a'=[\"apple\", \"avocado\"], 'b'=[\"banana\"], 'k'=[\"kiwi\"]}"
+        },
+        {
+          "name": "byInitial: キーが小さい順",
+          "body": "List<Character> keys = new ArrayList<>(Solution.byInitial(List.of(\"zoo\", \"cat\", \"ant\")).keySet()); return keys;",
+          "expected": "['a', 'c', 'z']"
+        },
+        {
+          "name": "byInitial: 空",
+          "expr": "Solution.byInitial(List.of())",
+          "expected": "{}"
+        },
+        {
+          "name": "countByLength",
+          "expr": "new TreeMap<>(Solution.countByLength(List.of(\"a\", \"bb\", \"cc\", \"ddd\", \"e\")))",
+          "expected": "{1=2, 2=2, 3=1}"
+        },
+        {
+          "name": "initialsLine",
+          "expr": "Solution.initialsLine(List.of(\"kiwi\", \"apple\", \"avocado\"))",
+          "expected": "\"[A-K]\""
+        },
+        {
+          "name": "initialsLine: 空",
+          "expr": "Solution.initialsLine(List.of())",
+          "expected": "\"[]\""
+        }
+      ],
+      "hints": [
+        "「何をキーにまとめるか」を関数で渡すのが `groupingBy` です。キーを小さい順にしたいなら、まとめ先の Map の種類も指定できます。",
+        "`Collectors.groupingBy(w -> w.charAt(0), TreeMap::new, Collectors.toList())`、`Collectors.counting()`、`distinct()`、`sorted()`、`Collectors.joining(\"-\", \"[\", \"]\")`。",
+        "`charAt(0)` は `char` ですが、Map のキーになるときに `Character` にオートボクシングされます。大文字にするには `Character.toUpperCase`。"
+      ],
+      "explanation": [
+        "- `groupingBy(キーを作る関数)` だけだと `HashMap`（順番なし）。`groupingBy(関数, TreeMap::new, Collectors.toList())` で並びを決められます",
+        "- 「まとめた後に何をするか」を3つ目の引数（下流コレクタ）で指定します。数えるなら `counting()`（結果は `Long`）",
+        "- `joining(区切り, 先頭, 末尾)` は要素が0個でも先頭と末尾を付けるので、空なら `\"[]\"` になります"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<Character, List<String>> byInitial(List<String> words) {",
+        "        return words.stream()",
+        "                .collect(Collectors.groupingBy(w -> w.charAt(0), TreeMap::new, Collectors.toList()));",
+        "    }",
+        "",
+        "    static Map<Integer, Long> countByLength(List<String> words) {",
+        "        return words.stream()",
+        "                .collect(Collectors.groupingBy(String::length, Collectors.counting()));",
+        "    }",
+        "",
+        "    static String initialsLine(List<String> words) {",
+        "        return words.stream()",
+        "                .map(w -> String.valueOf(Character.toUpperCase(w.charAt(0))))",
+        "                .distinct()",
+        "                .sorted()",
+        "                .collect(Collectors.joining(\"-\", \"[\", \"]\"));",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "HashMap のままなのでキーの順番が保証されない・counting を忘れた",
+          "code": [
+            "import java.util.*;",
+            "import java.util.stream.*;",
+            "",
+            "public class Solution {",
+            "    static Map<Character, List<String>> byInitial(List<String> words) {",
+            "        return words.stream().collect(Collectors.groupingBy(w -> w.charAt(0)));",
+            "    }",
+            "    static Map<Integer, Long> countByLength(List<String> words) {",
+            "        return words.stream().collect(Collectors.groupingBy(String::length, Collectors.summingLong(w -> 2L)));",
+            "    }",
+            "    static String initialsLine(List<String> words) {",
+            "        return words.stream().map(w -> w.substring(0, 1).toUpperCase()).sorted().collect(Collectors.joining(\"-\", \"[\", \"]\"));",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n3-03",
+      "level": 3,
+      "type": "implement",
+      "title": "toMap と partitioningBy",
+      "statement": [
+        "商品 `Item(name, price)` のリストを扱う3つのメソッドを、Stream と `Collectors` で実装してください。",
+        "",
+        "- `cheapestPrice(items)` … 商品名 → 価格 の `Map<String, Integer>`。**同じ名前が複数あれば安いほう**を残す",
+        "- `splitByPrice(items, limit)` … 価格が `limit` **以下**の商品名（`true`）と、それより高い商品名（`false`）に分けた `Map<Boolean, List<String>>`。どちらのリストも元の順番",
+        "- `averagePrice(items)` … 平均価格。商品がなければ `0.0`"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "record Item(String name, int price) { }",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<String, Integer> cheapestPrice(List<Item> items) {",
+        "        // ここに書く",
+        "        return Map.of();",
+        "    }",
+        "",
+        "    static Map<Boolean, List<String>> splitByPrice(List<Item> items, int limit) {",
+        "        // ここに書く",
+        "        return Map.of();",
+        "    }",
+        "",
+        "    static double averagePrice(List<Item> items) {",
+        "        // ここに書く",
+        "        return -1;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "cheapestPrice: 重複は安いほう",
+          "expr": "new TreeMap<>(Solution.cheapestPrice(List.of(new Item(\"pen\", 120), new Item(\"ink\", 300), new Item(\"pen\", 100))))",
+          "expected": "{\"ink\"=300, \"pen\"=100}"
+        },
+        {
+          "name": "cheapestPrice: 空",
+          "expr": "Solution.cheapestPrice(List.of())",
+          "expected": "{}"
+        },
+        {
+          "name": "splitByPrice",
+          "expr": "new TreeMap<>(Solution.splitByPrice(List.of(new Item(\"a\", 100), new Item(\"b\", 500), new Item(\"c\", 300)), 300))",
+          "expected": "{false=[\"b\"], true=[\"a\", \"c\"]}"
+        },
+        {
+          "name": "splitByPrice: 空でも両方のキーがある",
+          "expr": "new TreeMap<>(Solution.splitByPrice(List.of(), 100))",
+          "expected": "{false=[], true=[]}"
+        },
+        {
+          "name": "averagePrice",
+          "expr": "Solution.averagePrice(List.of(new Item(\"a\", 100), new Item(\"b\", 250)))",
+          "expected": "175.0"
+        },
+        {
+          "name": "averagePrice: 空",
+          "expr": "Solution.averagePrice(List.of())",
+          "expected": "0.0"
+        }
+      ],
+      "hints": [
+        "`toMap` は「キーが重なったときにどちらを残すか」を3つ目の引数で決められます。2つに分けるのは `groupingBy` の特別版があります。",
+        "`Collectors.toMap(Item::name, Item::price, Math::min)`、`Collectors.partitioningBy(条件, Collectors.mapping(Item::name, Collectors.toList()))`、`mapToInt(...).average().orElse(0.0)`。",
+        "`partitioningBy` は該当する要素がなくても `true` と `false` の両方のキーを持ちます（`groupingBy` との違い）。"
+      ],
+      "explanation": [
+        "- `toMap(キー, 値)` はキーが重なると `IllegalStateException`。3つ目の引数（マージ関数）で `Math::min` などを渡します",
+        "- `partitioningBy(条件)` は `true` / `false` の2つに分ける専用版。空でも両方のキーがあるのが `groupingBy` との違いです",
+        "- 値を変換してから集めるには下流に `Collectors.mapping(変換, toList())`",
+        "- `average()` は `OptionalDouble` を返します。空のときの値を `orElse(0.0)` で決めます"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "record Item(String name, int price) { }",
+        "",
+        "public class Solution {",
+        "",
+        "    static Map<String, Integer> cheapestPrice(List<Item> items) {",
+        "        return items.stream()",
+        "                .collect(Collectors.toMap(Item::name, Item::price, Math::min));",
+        "    }",
+        "",
+        "    static Map<Boolean, List<String>> splitByPrice(List<Item> items, int limit) {",
+        "        return items.stream()",
+        "                .collect(Collectors.partitioningBy(i -> i.price() <= limit,",
+        "                        Collectors.mapping(Item::name, Collectors.toList())));",
+        "    }",
+        "",
+        "    static double averagePrice(List<Item> items) {",
+        "        return items.stream().mapToInt(Item::price).average().orElse(0.0);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "マージ関数なし（重複で例外）・groupingBy で空のキーが出ない",
+          "code": [
+            "import java.util.*;",
+            "import java.util.stream.*;",
+            "",
+            "record Item(String name, int price) { }",
+            "",
+            "public class Solution {",
+            "    static Map<String, Integer> cheapestPrice(List<Item> items) {",
+            "        return items.stream().collect(Collectors.toMap(Item::name, Item::price));",
+            "    }",
+            "    static Map<Boolean, List<String>> splitByPrice(List<Item> items, int limit) {",
+            "        return items.stream().collect(Collectors.groupingBy(i -> i.price() <= limit, Collectors.mapping(Item::name, Collectors.toList())));",
+            "    }",
+            "    static double averagePrice(List<Item> items) {",
+            "        return items.stream().mapToInt(Item::price).average().getAsDouble();",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n3-04",
+      "level": 3,
+      "type": "implement",
+      "title": "Comparator を組み立てる",
+      "statement": [
+        "社員 `Employee(name, dept, salary)` のリストを並べ替える3つのメソッドを実装してください。引数のリストは書き換えず、新しいリストを返します。",
+        "",
+        "- `byDeptThenSalaryDesc(list)` … 部署名の昇順、同じ部署なら給料の**高い順**、それも同じなら名前の昇順。名前のリストを返す",
+        "- `topEarners(list, n)` … 給料の高い順に上位 `n` 人の名前（同額なら名前の昇順）",
+        "- `longestName(list)` … 名前がいちばん長い社員の名前（同じ長さなら名前の昇順で先）。空なら `\"なし\"`",
+        "",
+        "`Comparator.comparing` / `thenComparing` / `reversed` を組み合わせて書いてみましょう。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "record Employee(String name, String dept, int salary) { }",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<String> byDeptThenSalaryDesc(List<Employee> list) {",
+        "        // ここに書く",
+        "        return List.of();",
+        "    }",
+        "",
+        "    static List<String> topEarners(List<Employee> list, int n) {",
+        "        // ここに書く",
+        "        return List.of();",
+        "    }",
+        "",
+        "    static String longestName(List<Employee> list) {",
+        "        // ここに書く",
+        "        return \"\";",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "byDeptThenSalaryDesc",
+          "expr": "Solution.byDeptThenSalaryDesc(List.of(new Employee(\"Dan\", \"sales\", 300), new Employee(\"Amy\", \"dev\", 500), new Employee(\"Bob\", \"dev\", 700), new Employee(\"Cat\", \"dev\", 500)))",
+          "expected": "[\"Bob\", \"Amy\", \"Cat\", \"Dan\"]"
+        },
+        {
+          "name": "topEarners: 上位2人",
+          "expr": "Solution.topEarners(List.of(new Employee(\"Dan\", \"s\", 300), new Employee(\"Amy\", \"d\", 500), new Employee(\"Bob\", \"d\", 700)), 2)",
+          "expected": "[\"Bob\", \"Amy\"]"
+        },
+        {
+          "name": "topEarners: 同額は名前順",
+          "expr": "Solution.topEarners(List.of(new Employee(\"Zed\", \"s\", 500), new Employee(\"Ann\", \"d\", 500)), 5)",
+          "expected": "[\"Ann\", \"Zed\"]"
+        },
+        {
+          "name": "longestName",
+          "expr": "Solution.longestName(List.of(new Employee(\"Bo\", \"s\", 1), new Employee(\"Carl\", \"d\", 1), new Employee(\"Anna\", \"d\", 1)))",
+          "expected": "\"Anna\""
+        },
+        {
+          "name": "longestName: 空",
+          "expr": "Solution.longestName(List.of())",
+          "expected": "\"なし\""
+        },
+        {
+          "name": "引数のリストを書き換えない",
+          "body": "List<Employee> src = new ArrayList<>(List.of(new Employee(\"B\", \"x\", 1), new Employee(\"A\", \"x\", 2))); Solution.topEarners(src, 2); return src.get(0).name();",
+          "expected": "\"B\""
+        }
+      ],
+      "hints": [
+        "並べ替えの基準を「1つ目の基準 → 同じなら2つ目 → …」と順番に足していきます。逆順にしたいのは給料だけ、という点に注意。",
+        "`Comparator.comparing(Employee::dept)`、`thenComparing(Employee::salary, Comparator.reverseOrder())`、`thenComparing(Employee::name)`、`sorted(…)`、`limit(n)`、`max(…)`。",
+        "`.reversed()` はそれまでに組み立てた比較全体を逆にします。給料だけを逆にするなら `thenComparing(キー, Comparator.reverseOrder())` か `Comparator.comparingInt(Employee::salary).reversed()` を部品として使います。"
+      ],
+      "explanation": [
+        "- `Comparator.comparing(キー)` に `thenComparing(...)` をつなげて、優先順位つきの並べ方を組み立てます",
+        "- `reversed()` は**それまで組み立てた全体**を逆にします。一部だけ逆にするなら `thenComparing(キー, Comparator.reverseOrder())`",
+        "- 「最大のもの1つ」は並べ替えず `max(comparator)` で。結果は `Optional` なので、空のときを `orElse` で決めます",
+        "- `stream().sorted()` は元のリストを変えません（`List#sort` は変えます）"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "record Employee(String name, String dept, int salary) { }",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<String> byDeptThenSalaryDesc(List<Employee> list) {",
+        "        return list.stream()",
+        "                .sorted(Comparator.comparing(Employee::dept)",
+        "                        .thenComparing(Employee::salary, Comparator.reverseOrder())",
+        "                        .thenComparing(Employee::name))",
+        "                .map(Employee::name)",
+        "                .toList();",
+        "    }",
+        "",
+        "    static List<String> topEarners(List<Employee> list, int n) {",
+        "        return list.stream()",
+        "                .sorted(Comparator.comparingInt(Employee::salary).reversed()",
+        "                        .thenComparing(Employee::name))",
+        "                .limit(n)",
+        "                .map(Employee::name)",
+        "                .toList();",
+        "    }",
+        "",
+        "    static String longestName(List<Employee> list) {",
+        "        return list.stream()",
+        "                .map(Employee::name)",
+        "                .max(Comparator.comparingInt(String::length)",
+        "                        .thenComparing(Comparator.reverseOrder()))",
+        "                .orElse(\"なし\");",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "reversed() を最後に付けて全体を逆にしてしまった",
+          "code": [
+            "import java.util.*;",
+            "import java.util.stream.*;",
+            "",
+            "record Employee(String name, String dept, int salary) { }",
+            "",
+            "public class Solution {",
+            "    static List<String> byDeptThenSalaryDesc(List<Employee> list) {",
+            "        return list.stream().sorted(Comparator.comparing(Employee::dept).thenComparing(Employee::salary).thenComparing(Employee::name).reversed()).map(Employee::name).toList();",
+            "    }",
+            "    static List<String> topEarners(List<Employee> list, int n) {",
+            "        return list.stream().sorted(Comparator.comparing(Employee::name).thenComparing(Employee::salary).reversed()).limit(n).map(Employee::name).toList();",
+            "    }",
+            "    static String longestName(List<Employee> list) {",
+            "        return list.stream().map(Employee::name).max(Comparator.comparingInt(String::length)).orElse(\"なし\");",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n3-05",
+      "level": 3,
+      "type": "predict",
+      "title": "Stream はいつ動くのか",
+      "statement": [
+        "次のコードの出力を答えてください（1行に1つ）。",
+        "",
+        "Stream の中間操作（`filter` / `map` / `peek`）は**終端操作が呼ばれるまで動かない**こと、要素は1つずつ流れること、`limit` や `findFirst` で途中で止まることがポイントです。"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "public class Main {",
+        "    public static void main(String[] args) {",
+        "        Stream<String> s = Stream.of(\"a\", \"bb\", \"ccc\")",
+        "                .peek(x -> System.out.println(\"見た \" + x));",
+        "        System.out.println(\"まだ\");",
+        "        System.out.println(s.count());",
+        "",
+        "        List<Integer> out = Stream.of(5, 1, 4, 2)",
+        "                .filter(n -> {",
+        "                    System.out.println(\"filter \" + n);",
+        "                    return n > 1;",
+        "                })",
+        "                .map(n -> n * 10)",
+        "                .limit(2)",
+        "                .toList();",
+        "        System.out.println(out);",
+        "",
+        "        int sum = IntStream.rangeClosed(1, 4).reduce(0, (a, b) -> a + b);",
+        "        System.out.println(sum);",
+        "",
+        "        Optional<String> first = Stream.of(\"x\", \"yy\", \"zz\").filter(w -> w.length() == 2).findFirst();",
+        "        System.out.println(first.orElse(\"なし\"));",
+        "",
+        "        System.out.println(Stream.of(3, 1, 3, 2).distinct().sorted().map(String::valueOf).collect(Collectors.joining(\"<\")));",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "まだ",
+        "3",
+        "filter 5",
+        "filter 1",
+        "filter 4",
+        "[50, 40]",
+        "10",
+        "yy",
+        "1<2<3"
+      ],
+      "hints": [
+        "中間操作は「予約」だけで、終端操作（`count` / `toList` / `findFirst` など）が呼ばれたときに、要素が1つずつ最後まで流れます。",
+        "`peek`、`limit(2)`（2つ集まったら上流を止める）、`reduce(初期値, 演算)`、`findFirst`、`distinct`、`Collectors.joining`。",
+        "`limit(2)` は2つ目が届いた時点で終わるので、それ以降の `filter` は呼ばれません。`count()` は、要素を流さなくても数がわかるなら流しません（Java 9 以降）。"
+      ],
+      "explanation": [
+        "- `peek` も中間操作なので、終端操作が呼ばれるまで何も出力されません（「まだ」が先）",
+        "- さらに Java 9 以降の `count()` は、`Stream.of(...)` のように**要素数が最初からわかる**なら要素を流さずに数を返します。そのため「見た …」は1行も出ません。`peek` を処理の本体に使ってはいけない理由です",
+        "- 要素は1つずつ「filter → map → limit」と流れます。5 と 4 で2つ集まった時点で止まるので、2 の `filter` は呼ばれません",
+        "- `reduce(0, (a, b) -> a + b)` は畳み込み。1+2+3+4 = 10",
+        "- `distinct` → `sorted` → `joining(\"<\")` で `1<2<3`"
+      ]
+    },
+    {
+      "id": "n3-06",
+      "level": 3,
+      "type": "bugfix",
+      "title": "Stream のよくある間違い",
+      "statement": [
+        "Stream を使った3つのメソッドに、よくある間違いが入っています。テストが通るように直してください。",
+        "",
+        "- `sortedCopy(list)` … 小さい順に並べた**新しい**リストを返す（引数のリストは書き換えない）",
+        "- `indexByName(names)` … 名前 → 名前の長さ の Map。同じ名前が何回出てきてもよい",
+        "- `averageLength(words)` … 単語の平均の長さ。単語がなければ `0.0`"
+      ],
+      "starter": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<Integer> sortedCopy(List<Integer> list) {",
+        "        List<Integer> copy = new ArrayList<>(list);",
+        "        copy.stream().sorted();",
+        "        return copy;",
+        "    }",
+        "",
+        "    static Map<String, Integer> indexByName(List<String> names) {",
+        "        return names.stream()",
+        "                .collect(Collectors.toMap(n -> n, String::length));",
+        "    }",
+        "",
+        "    static double averageLength(List<String> words) {",
+        "        return words.stream()",
+        "                .mapToInt(String::length)",
+        "                .average()",
+        "                .getAsDouble();",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "sortedCopy",
+          "expr": "Solution.sortedCopy(List.of(3, 1, 2))",
+          "expected": "[1, 2, 3]"
+        },
+        {
+          "name": "sortedCopy: 引数は書き換えない",
+          "body": "List<Integer> src = new ArrayList<>(List.of(3, 1, 2)); Solution.sortedCopy(src); return src;",
+          "expected": "[3, 1, 2]"
+        },
+        {
+          "name": "indexByName",
+          "expr": "new TreeMap<>(Solution.indexByName(List.of(\"ann\", \"bo\")))",
+          "expected": "{\"ann\"=3, \"bo\"=2}"
+        },
+        {
+          "name": "indexByName: 重複した名前",
+          "expr": "new TreeMap<>(Solution.indexByName(List.of(\"ann\", \"bo\", \"ann\")))",
+          "expected": "{\"ann\"=3, \"bo\"=2}"
+        },
+        {
+          "name": "averageLength",
+          "expr": "Solution.averageLength(List.of(\"ab\", \"abcd\"))",
+          "expected": "3.0"
+        },
+        {
+          "name": "averageLength: 空",
+          "expr": "Solution.averageLength(List.of())",
+          "expected": "0.0"
+        }
+      ],
+      "hints": [
+        "Stream は元のコレクションを変えません。操作の結果は、終端操作の戻り値として受け取る必要があります。",
+        "`sorted().toList()`、`Collectors.toMap` の3つ目の引数（マージ関数）、`OptionalDouble#orElse`。",
+        "`toMap` はキーが重なると `IllegalStateException: Duplicate key` を投げます。`(a, b) -> a` で先のほうを残せます。"
+      ],
+      "explanation": [
+        "- `copy.stream().sorted();` は並べ替えた Stream を作って捨てているだけ。Stream は元のリストを変えません。`list.stream().sorted().toList()` を返します",
+        "- `toMap` は重複キーで例外。マージ関数 `(a, b) -> a` を渡すか、`distinct()` で先に重複を除きます",
+        "- `average()` は空だと値のない `OptionalDouble`。`getAsDouble()` は `NoSuchElementException` になるので `orElse(0.0)`"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "import java.util.stream.*;",
+        "",
+        "public class Solution {",
+        "",
+        "    static List<Integer> sortedCopy(List<Integer> list) {",
+        "        return list.stream().sorted().toList();",
+        "    }",
+        "",
+        "    static Map<String, Integer> indexByName(List<String> names) {",
+        "        return names.stream()",
+        "                .collect(Collectors.toMap(n -> n, String::length, (a, b) -> a));",
+        "    }",
+        "",
+        "    static double averageLength(List<String> words) {",
+        "        return words.stream()",
+        "                .mapToInt(String::length)",
+        "                .average()",
+        "                .orElse(0.0);",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "引数のリストを直接並べ替えてしまう",
+          "code": [
+            "import java.util.*;",
+            "import java.util.stream.*;",
+            "",
+            "public class Solution {",
+            "    static List<Integer> sortedCopy(List<Integer> list) {",
+            "        list.sort(null);",
+            "        return list;",
+            "    }",
+            "    static Map<String, Integer> indexByName(List<String> names) {",
+            "        return names.stream().distinct().collect(Collectors.toMap(n -> n, String::length));",
+            "    }",
+            "    static double averageLength(List<String> words) {",
+            "        return words.stream().mapToInt(String::length).average().orElse(0.0);",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

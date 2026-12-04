@@ -1,5 +1,11 @@
 package dojo;
 
+import com.sun.tools.javac.api.JavacTaskImpl;
+import com.sun.tools.javac.api.JavacTaskPool;
+import com.sun.tools.javac.code.Symbol;
+import com.sun.tools.javac.code.Symtab;
+import com.sun.tools.javac.util.Context;
+
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.DoWhileLoopTree;
@@ -33,9 +39,11 @@ import java.util.TreeMap;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
+import javax.tools.DiagnosticListener;
 import javax.tools.FileObject;
 import javax.tools.ForwardingJavaFileManager;
 import javax.tools.JavaCompiler;
+import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.StandardJavaFileManager;
@@ -86,6 +94,7 @@ public final class Runner {
             j.diagnostics(first.diagnostics);
             if (!first.ok) {
                 j.str("phase", "compile").bool("ok", false);
+                if (!first.output.isBlank()) j.str("error", first.output.length() > 4000 ? first.output.substring(0, 4000) : first.output);
                 return j.end();
             }
             if (mainClass.isEmpty()) {
@@ -117,6 +126,8 @@ public final class Runner {
         boolean ok;
         final List<Diagnostic<? extends JavaFileObject>> diagnostics = new ArrayList<>();
         Map<String, byte[]> classes;
+        /** javac 自身が書いたもの（内部エラーなど。ふつうは空） */
+        String output = "";
     }
 
     static Map<String, String> parseFiles(String files) {
@@ -160,26 +171,87 @@ public final class Runner {
         return compiler;
     }
 
+    /**
+     * javac の作業場（Context）を使い回すプール。
+     * CheerpJ では、コンパイルのたびに javac の作業場を作り直していると、ちょうど 67 回目から
+     * 作業場の準備（Names や Symtab のコンストラクタ）が例外で失敗し、以後すべてのコンパイルが
+     * javac の内部エラーになった（同じページで何十回も判定すると Java が使えなくなる）。
+     * JShell と同じ JavacTaskPool で作業場を使い回すと、この準備は最初の1回だけで済む。
+     */
+    private static final JavacTaskPool POOL = new JavacTaskPool(2);
+
+    /**
+     * 使い回す作業場には、前のコンパイルで作ったクラスの記号が残る。残っていると、次のコンパイルで
+     * 同じ名前のクラス（Main など）が「もう作った」扱いになり、クラスファイルが出てこない。
+     * 文字列から作ったソース（string:///）のクラスを、コンパイルのたびに忘れさせる。
+     */
+    private static void forgetSourceClasses(Context context) {
+        Symtab syms = Symtab.instance(context);
+        List<Symbol.ClassSymbol> mine = new ArrayList<>();
+        for (Symbol.ClassSymbol c : syms.getAllClasses()) {
+            if (c.sourcefile != null && "string".equals(c.sourcefile.toUri().getScheme())) mine.add(c);
+        }
+        for (Symbol.ClassSymbol c : mine) syms.removeClass(c.packge().modle, c.flatname);
+    }
+
+    static <Z> Z withTask(java.io.Writer out, JavaFileManager fm, DiagnosticListener<? super JavaFileObject> dl,
+                          List<String> options, List<JavaFileObject> units, JavacTaskPool.Worker<Z> worker) {
+        return POOL.getTask(out, fm, dl, options, null, units, worker);
+    }
+
+    /** 使い回す作業場は最初のファイルマネージャーを覚えているので、ファイルマネージャーもずっと同じものを使う */
+    private static MemoryFiles compileFiles;
+    private static String compileClassPath;
+    private static StandardJavaFileManager parseFiles;
+
     static Compiled compile(String classPath, Map<String, String> sources) throws Exception {
         Locale.setDefault(Locale.JAPAN);
         JavaCompiler c = compiler();
+        if (compileFiles == null || !classPath.equals(compileClassPath)) {
+            StandardJavaFileManager std = c.getStandardFileManager(null, Locale.JAPAN, StandardCharsets.UTF_8);
+            if (!classPath.isEmpty()) std.setLocation(StandardLocation.CLASS_PATH, List.of(new File(classPath)));
+            compileFiles = new MemoryFiles(std);
+            compileClassPath = classPath;
+        }
+        MemoryFiles fm = compileFiles;
+        fm.classes.clear();
         DiagnosticCollector<JavaFileObject> dc = new DiagnosticCollector<>();
-        StandardJavaFileManager std = c.getStandardFileManager(dc, Locale.JAPAN, StandardCharsets.UTF_8);
-        if (!classPath.isEmpty()) std.setLocation(StandardLocation.CLASS_PATH, List.of(new File(classPath)));
-        MemoryFiles fm = new MemoryFiles(std);
         List<JavaFileObject> units = new ArrayList<>();
         for (Map.Entry<String, String> e : sources.entrySet()) units.add(new Source(e.getKey(), e.getValue()));
         Compiled r = new Compiled();
-        r.ok = c.getTask(null, fm, dc, List.of("-proc:none", "-g", "-Xlint:-options"), null, units).call();
-        r.classes = fm.classes;
+        java.io.StringWriter out = new java.io.StringWriter();
+        r.ok = withTask(out, fm, dc, List.of("-proc:none", "-g", "-Xlint:-options"), units, task -> {
+            Context context = ((JavacTaskImpl) task).getContext(); // call() の後は取れなくなる
+            try {
+                return task.call();
+            } finally {
+                forgetSourceClasses(context);
+            }
+        });
+        r.classes = new HashMap<>(fm.classes);
+        fm.classes.clear();
+        r.output = out.toString();
         r.diagnostics.addAll(dc.getDiagnostics());
         return r;
     }
 
     /** ループ本体とメソッドの先頭に dojo.G.t(); を差し込む（改行は増やさない） */
     static String instrument(String name, String src) throws Exception {
-        JavacTask task = (JavacTask) compiler().getTask(null, null, null, List.of("-proc:none"), null,
-                List.of(new Source(name, src)));
+        if (parseFiles == null) parseFiles = compiler().getStandardFileManager(null, Locale.JAPAN, StandardCharsets.UTF_8);
+        return instrument(parseFiles, name, src);
+    }
+
+    private static String instrument(StandardJavaFileManager fm, String name, String src) throws Exception {
+        return withTask(null, fm, null, List.of("-proc:none"), List.of(new Source(name, src)), task -> {
+            try {
+                return instrument(task, src);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+    }
+
+    private static String instrument(JavacTask task, String src) throws java.io.IOException {
         CompilationUnitTree cu = task.parse().iterator().next();
         SourcePositions pos = Trees.instance(task).getSourcePositions();
         TreeMap<Long, StringBuilder> open = new TreeMap<>();
@@ -270,12 +342,32 @@ public final class Runner {
             Class<?> c = new MemoryLoader(classes, Runner.class.getClassLoader()).loadClass(mainClass);
             Method m = c.getMethod("main", String[].class);
             if (!Modifier.isStatic(m.getModifiers())) throw new NoSuchMethodException("main が static ではありません");
-            m.invoke(null, (Object) new String[0]);
+            // main も別のスレッドで動かす（デッドロックしても戻ってこられるように）
+            Throwable[] thrown = new Throwable[1];
+            Thread th = new Thread(null, () -> {
+                try {
+                    m.invoke(null, (Object) new String[0]);
+                } catch (Throwable e) {
+                    thrown[0] = e;
+                }
+            }, "main", 64L * 1024 * 1024);
+            th.setDaemon(true);
+            th.start();
+            th.join(totalMs + 1000L);
+            if (th.isAlive()) {
+                status = "timeout";
+                error = totalMs + "ms 以内に終わりませんでした。無限ループやデッドロックになっていませんか？";
+            } else if (thrown[0] != null) {
+                throw thrown[0];
+            }
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause();
             if (cause instanceof G.Timeout) {
                 status = "timeout";
                 error = totalMs + "ms 以内に終わりませんでした。無限ループになっていませんか？";
+            } else if (cause instanceof StackOverflowError || looksLikeStackOverflow(cause)) {
+                status = "exception";
+                error = "Exception in thread \"main\" java.lang.StackOverflowError（再帰が深すぎます。終わらない再帰になっていませんか？）";
             } else {
                 status = "exception";
                 error = "Exception in thread \"main\" " + trace(cause);
@@ -302,12 +394,37 @@ public final class Runner {
         j.tests(T.results);
     }
 
-    /** スタックトレースから、呼び出しの仕組み（リフレクション・この jar）の行を除いて文字列にする */
+    /**
+     * CheerpJ ではスタックが尽きたとき StackOverflowError ではなく、メッセージのない ArithmeticException になることがある
+     * （深さ 5 万の再帰で確認）。スタックがとても深ければ、スタックの溢れとみなす。
+     */
+    static boolean looksLikeStackOverflow(Throwable e) {
+        return e instanceof ArithmeticException && e.getMessage() == null && e.getStackTrace().length > 2000;
+    }
+
+    /** スタックトレースから、呼び出しの仕組み（リフレクション・この jar）の行を除いて文字列にする。同じ行の繰り返しは畳む */
     static String trace(Throwable t) {
+        if (looksLikeStackOverflow(t)) {
+            return "java.lang.StackOverflowError（再帰が深すぎます。終わらない再帰になっていませんか？）\n";
+        }
         trim(t);
-        java.io.StringWriter sw = new java.io.StringWriter();
-        t.printStackTrace(new java.io.PrintWriter(sw));
-        return sw.toString();
+        StringBuilder sb = new StringBuilder();
+        for (Throwable c = t; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            sb.append(c == t ? "" : "Caused by: ").append(c).append('\n');
+            StackTraceElement prev = null;
+            int repeat = 0;
+            int lines = 0;
+            for (StackTraceElement e : c.getStackTrace()) {
+                if (e.equals(prev)) { repeat++; continue; }
+                if (repeat > 0) sb.append("\t…（同じ行が ").append(repeat).append(" 回続く）\n");
+                repeat = 0;
+                prev = e;
+                if (++lines > 30) { sb.append("\t…\n"); break; }
+                sb.append("\tat ").append(e).append('\n');
+            }
+            if (repeat > 0) sb.append("\t…（同じ行が ").append(repeat).append(" 回続く）\n");
+        }
+        return sb.toString();
     }
 
     private static void trim(Throwable t) {
@@ -415,13 +532,15 @@ public final class Runner {
     // ------------------------------------------------------------------ 手元の JDK での確認用
 
     /**
-     * java -cp dojo.jar dojo.Runner &lt;files.bin&gt; &lt;mainClass&gt;
+     * java -cp dojo.jar dojo.Runner &lt;files.bin&gt; &lt;mainClass&gt; [テスト1件の制限ms] [全体の制限ms]
      * files.bin は judge() の files と同じ形式（UTF-8）。tools/check-problems.mjs が使う。
      */
     public static void main(String[] args) throws Exception {
         String files = Files.readString(Path.of(args[0]), StandardCharsets.UTF_8);
         String jar = new File(Runner.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath();
         PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, StandardCharsets.UTF_8);
-        out.println(judge(jar, files, args.length > 1 ? args[1] : "", 2000, 5000));
+        int perTest = args.length > 2 ? Integer.parseInt(args[2]) : 1000;
+        int total = args.length > 3 ? Integer.parseInt(args[3]) : 6000;
+        out.println(judge(jar, files, args.length > 1 ? args[1] : "", perTest, total));
     }
 }

@@ -13,8 +13,11 @@ public final class G {
     /** 実行全体の締め切り（テスト1件ごとの締め切りはこれを超えない） */
     static volatile long total = Long.MAX_VALUE;
 
+    private static int calls;
+
+    /** 時計を見るのは 256 回に 1 回（毎回だとループが遅くなる） */
     public static void t() {
-        if (System.currentTimeMillis() > deadline) throw new Timeout();
+        if ((++calls & 255) == 0 && System.currentTimeMillis() > deadline) throw new Timeout();
     }
 
     /** 時間切れ。Exception ではなく Error にして、ふつうの catch (Exception e) で握りつぶされにくくする */

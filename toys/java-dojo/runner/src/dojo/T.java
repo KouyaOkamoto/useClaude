@@ -32,17 +32,18 @@ public final class T {
 
     /** 式の値を比べる */
     public static void eq(String name, Expr expr, String expected) {
+        Object[] r = call(() -> expr.get());
         String actual;
         String detail = "";
-        begin();
-        try {
-            actual = clip(show(expr.get()));
-        } catch (Throwable e) {
-            String[] r = describe(e);
-            actual = r[0];
-            detail = r[1];
-        } finally {
-            end();
+        if (r[2] != null) {
+            actual = "(止まらない)";
+            detail = stuck();
+        } else if (r[1] != null) {
+            String[] d = describe((Throwable) r[1]);
+            actual = d[0];
+            detail = d[1];
+        } else {
+            actual = clip(show(r[0]));
         }
         results.add(new String[] {name, String.valueOf(expected.equals(actual)), expected, actual, detail, "value"});
     }
@@ -51,22 +52,55 @@ public final class T {
     public static void out(String name, Block block, String expected) {
         PrintStream old = System.out;
         ByteArrayOutputStream buf = new Runner.Capture(32 * 1024);
-        String detail = "";
-        begin();
+        System.setOut(new PrintStream(buf, true, StandardCharsets.UTF_8));
+        Object[] r;
         try {
-            System.setOut(new PrintStream(buf, true, StandardCharsets.UTF_8));
-            block.run();
-        } catch (Throwable e) {
-            detail = describe(e)[1];
-            if (detail.isEmpty()) detail = describe(e)[0];
+            r = call(() -> { block.run(); return null; });
         } finally {
             System.out.flush();
             System.setOut(old);
-            end();
+        }
+        String detail = "";
+        if (r[2] != null) detail = stuck();
+        else if (r[1] != null) {
+            String[] d = describe((Throwable) r[1]);
+            detail = d[1].isEmpty() ? d[0] : d[0] + ": " + d[1];
         }
         String actual = clip(buf.toString(StandardCharsets.UTF_8));
         boolean pass = detail.isEmpty() && normalize(expected).equals(normalize(actual));
         results.add(new String[] {name, String.valueOf(pass), expected, actual, detail, "out"});
+    }
+
+    /**
+     * テスト1件を別のスレッドで動かし、制限時間まで待つ。戻り値は {値, 例外, 止まらなかったら TRUE}。
+     * CheerpJ のスレッドは協調型（1つが計算し続けると他は動かない）なので、
+     * 計算し続けるループは差し込んだ G.t() が例外で止め、デッドロックや待ちっぱなしは join の時間切れで見切る。
+     * 見切ったスレッドは止められないので、デーモンにして置き去りにする。
+     */
+    private static Object[] call(Expr body) {
+        Object[] box = new Object[3];
+        Thread t = new Thread(null, () -> {
+            try {
+                box[0] = body.get();
+            } catch (Throwable e) {
+                box[1] = e;
+            }
+        }, "dojo-test", 64L * 1024 * 1024);
+        t.setDaemon(true);
+        begin();
+        t.start();
+        try {
+            t.join(perTestMs + 500L);
+        } catch (InterruptedException ignore) {
+            Thread.currentThread().interrupt();
+        }
+        end();
+        if (t.isAlive()) box[2] = Boolean.TRUE;
+        return box;
+    }
+
+    private static String stuck() {
+        return perTestMs + "ms 以内に終わりませんでした。デッドロックや終わらない待ち（join / get / take など）、または待ち時間が積み重なっていて並行に動いていない、などが考えられます。";
     }
 
     private static void begin() {
@@ -82,7 +116,7 @@ public final class T {
         if (e instanceof G.Timeout) {
             return new String[] {"(時間切れ)", perTestMs + "ms 以内に終わりませんでした。無限ループになっていませんか？"};
         }
-        if (e instanceof StackOverflowError) {
+        if (e instanceof StackOverflowError || Runner.looksLikeStackOverflow(e)) {
             return new String[] {"throws StackOverflowError", "再帰が深すぎます。終わらない再帰になっていませんか？"};
         }
         String where = Runner.userFrame(e);

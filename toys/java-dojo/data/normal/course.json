@@ -2,13 +2,53 @@
   "id": "normal",
   "title": "ノーマル（バニラ Java）",
   "levels": [
-    { "level": 1, "title": "素手で書く", "summary": "配列・文字列・ループ・条件分岐", "file": "lv1.json" },
-    { "level": 2, "title": "コレクション", "summary": "List / Map / Set / Deque、集計、頻度カウント", "file": "lv2.json" },
-    { "level": 3, "title": "Stream", "summary": "map / filter / collect、groupingBy" },
-    { "level": 4, "title": "オブジェクト指向", "summary": "クラス設計、インターフェース、継承と委譲" },
-    { "level": 5, "title": "モダン Java", "summary": "record / sealed / パターンマッチ / switch 式" },
-    { "level": 6, "title": "例外とジェネリクス", "summary": "検査例外、try-with-resources、型パラメータ" },
-    { "level": 7, "title": "並行処理", "summary": "スレッド、ExecutorService、CompletableFuture" },
-    { "level": 8, "title": "アルゴリズム", "summary": "探索・ソート・動的計画法" }
+    {
+      "level": 1,
+      "title": "素手で書く",
+      "summary": "配列・文字列・ループ・条件分岐",
+      "file": "lv1.json"
+    },
+    {
+      "level": 2,
+      "title": "コレクション",
+      "summary": "List / Map / Set / Deque、集計、頻度カウント",
+      "file": "lv2.json"
+    },
+    {
+      "level": 3,
+      "title": "Stream",
+      "summary": "for 文 ⇔ Stream、Collectors（groupingBy / toMap / partitioningBy / joining）、Comparator",
+      "file": "lv3.json"
+    },
+    {
+      "level": 4,
+      "title": "OOP と設計",
+      "summary": "interface、継承と委譲、equals / hashCode、不変クラス",
+      "file": "lv4.json"
+    },
+    {
+      "level": 5,
+      "title": "モダン Java",
+      "summary": "record、sealed、パターンマッチの switch、Optional",
+      "file": "lv5.json"
+    },
+    {
+      "level": 6,
+      "title": "例外とジェネリクス",
+      "summary": "独自例外、try-with-resources、検査 / 非検査、境界付き型と PECS",
+      "file": "lv6.json"
+    },
+    {
+      "level": 7,
+      "title": "並行処理",
+      "summary": "CompletableFuture、ExecutorService、synchronized、Atomic、競合とデッドロック",
+      "file": "lv7.json"
+    },
+    {
+      "level": 8,
+      "title": "アルゴリズム",
+      "summary": "ソート、二分探索、BFS / DFS、動的計画法（ナップサック・LCS）、計算量",
+      "file": "lv8.json"
+    }
   ]
 }

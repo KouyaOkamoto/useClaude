@@ -7,13 +7,30 @@ export const TYPES = {
   predict: { label: '出力予測', runnable: false, desc: 'コードを読んで実行結果を答える' },
   bugfix: { label: 'バグ修正', runnable: true, desc: '壊れたコードを直してテストを通す' },
   refactor: { label: 'リファクタ', runnable: true, desc: 'テストを通したまま、決まりに沿って書き直す' },
+  compile: { label: 'コンパイル可否', runnable: false, desc: 'コンパイルが通るかを当て、通らないなら理由を選ぶ' },
 };
+
+/** ヒントの段階の名前（1段目は方針、2段目は使う API、3段目以降はもう一歩） */
+export function hintLabel(i) {
+  return i === 0 ? '方針' : i === 1 ? '使う API' : 'もう一歩';
+}
+
+/** テスト1件の制限時間の既定値（ミリ秒）。計算量を問う問題は timeLimitMs で延ばす */
+export const DEFAULT_TIME_LIMIT_MS = 1000;
+
+/** 問題の制限時間: テスト1件と全体 */
+export function timeLimits(problem) {
+  const perTestMs = problem.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS;
+  return { perTestMs, totalMs: Math.max(6000, perTestMs * 3) };
+}
 
 export const HARNESS_CLASS = '__DojoTest';
 const HARNESS_HEADER = [
   'import java.util.*;',
   'import java.util.function.*;',
   'import java.util.stream.*;',
+  'import java.util.concurrent.*;',
+  'import java.util.concurrent.atomic.*;',
   `public class ${HARNESS_CLASS} {`,
   '  public static void main(String[] args) {',
 ];
@@ -97,6 +114,12 @@ export function forbidden(code) {
   if (/\bSystem\s*\.\s*exit\s*\(/.test(src)) return 'System.exit は使えません（ブラウザの中の Java ごと止まってしまうため）。return で終わらせてください。';
   if (/^\s*package\s+[\w.]+\s*;/m.test(src)) return 'package 宣言は外してください。';
   if (/\bnew\s+Scanner\s*\(\s*System\s*\.\s*in\b/.test(src)) return 'この道場では標準入力は使いません。値はメソッドの引数で受け取ってください。';
+  const pool = src.match(/\b(newFixedThreadPool|newCachedThreadPool|newSingleThreadExecutor|newScheduledThreadPool|newSingleThreadScheduledExecutor|newWorkStealingPool|ThreadPoolExecutor|ForkJoinPool)\b/);
+  if (pool) {
+    return `${pool[1]} はこのブラウザ内の Java（CheerpJ）では止められず、ページごと固まってしまうため使えません。`
+      + '代わりに Executors.newVirtualThreadPerTaskExecutor()（try-with-resources で閉じる）か CompletableFuture を使ってください。'
+      + 'ふつうの JVM ではどちらも使えます。';
+  }
   return null;
 }
 
@@ -105,7 +128,10 @@ export function buildHarness(tests) {
   const lines = [...HARNESS_HEADER];
   for (const t of tests) {
     const name = javaString(t.name);
-    if (t.run != null) {
+    if (t.body != null) {
+      const body = text(t.body).replace(/\s*\n\s*/g, ' ');
+      lines.push(`    dojo.T.eq(${name}, () -> { ${body} }, ${javaString(text(t.expected))});`);
+    } else if (t.run != null) {
       const body = text(t.run).replace(/\s*\n\s*/g, ' ');
       lines.push(`    dojo.T.out(${name}, () -> { ${body} }, ${javaString(text(t.expected))});`);
     } else {
@@ -124,7 +150,7 @@ export function testIndexOfHarnessLine(line) {
 
 /**
  * 判定のためにコンパイルするファイルの組。
- * mode: 'judge'（隠しテストを一緒にコンパイルして実行）| 'main'（ユーザーの main を実行）
+ * mode: 'judge'（隠しテストを一緒にコンパイルして実行）| 'main'（ユーザーの main を実行）| 'compile'（コンパイルだけ）
  */
 export function buildJob(problem, code, mode) {
   const files = [[fileNameFor(code), code]];
@@ -132,6 +158,7 @@ export function buildJob(problem, code, mode) {
     files.push([HARNESS_CLASS + '.java', buildHarness(problem.tests ?? [])]);
     return { files, mainClass: HARNESS_CLASS };
   }
+  if (mode === 'compile') return { files: [[fileNameFor(code, 'Main'), code]], mainClass: '' };
   return { files, mainClass: mainClassOf(code) ?? '' };
 }
 
@@ -172,4 +199,30 @@ export function verdict(problem, result, rules) {
   const tests = result.tests ?? [];
   if (tests.length === 0 || tests.length < (problem.tests ?? []).length) return false;
   return tests.every((t) => t.pass) && rules.every((r) => r.pass);
+}
+
+/**
+ * コンパイル可否予測の答え合わせ。answers[i] = { compiles: true|false|null, reason: 番号|null }。
+ * 「通らない」が正解のときは、理由も合っていて正解。
+ */
+export function checkCompileAnswers(problem, answers) {
+  const rows = problem.questions.map((q, i) => {
+    const a = answers[i] ?? {};
+    const answered = a.compiles === true || a.compiles === false;
+    let pass = answered && a.compiles === q.compiles;
+    if (pass && !q.compiles) pass = a.reason === q.reason;
+    return { index: i, answered, pass };
+  });
+  return { pass: rows.every((r) => r.pass), rows };
+}
+
+/** コンパイル結果が問題データ（compiles と errorIncludes）と合っているか。問題の検証用 */
+export function compileMatches(question, result) {
+  const ok = result.phase === 'compile' && result.ok;
+  if (ok !== question.compiles) return false;
+  if (!question.compiles && question.errorIncludes) {
+    const msgs = (result.diagnostics ?? []).filter((d) => d.kind === 'ERROR').map((d) => d.message).join('\n');
+    return [question.errorIncludes].flat().some((k) => msgs.includes(k));
+  }
+  return true;
 }
