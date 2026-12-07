@@ -137,7 +137,7 @@ export class Round {
    * 締め切り（最初の命中から graceMs）までに届いたものは、押した時刻で判定する。
    */
   shoot(p: PlayerId, at: number, receivedAt: number): ShotRecord | null {
-    if (this.ended || !this.shooters.has(p) || this.used.has(p)) return null;
+    if (this.ended || !this.active.has(p) || this.used.has(p)) return null;
     if (this.closingAt != null && receivedAt > this.closingAt) return null;
     if (at < this.startAt) return null;
     this.used.add(p);

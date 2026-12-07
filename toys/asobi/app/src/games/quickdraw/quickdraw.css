@@ -1,0 +1,114 @@
+/* 早撃ち勝負（親機の画面） */
+.qd { display: flex; flex-direction: column; gap: 10px; min-height: 70vh; position: relative; }
+
+/* ---- 準備 ---- */
+.qd-setup { max-width: 860px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 14px; }
+.qd-setup h2 { margin: 0; font-size: 1.8rem; }
+.qd-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.qd-mode { display: flex; flex-direction: column; gap: 6px; padding: 22px; text-align: left; border-radius: 16px; }
+.qd-mode b { font-size: 1.4rem; }
+.qd-mode span { font-size: .95rem; opacity: .85; }
+.qd-settings summary { cursor: pointer; font-weight: 700; }
+.qd-form { display: grid; gap: 8px; margin-top: 10px; }
+.qd-form label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.qd-input { display: inline-flex; align-items: center; gap: 6px; }
+.qd-input input { width: 6em; text-align: right; }
+.qd-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qd-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.qd-pair { display: flex; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.qd-slot { flex: 1; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 10px; min-width: 0; }
+.qd-slot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qd-slot.bye { color: var(--muted); border-style: dashed; }
+.qd-slot.on { outline: 3px solid var(--accent); }
+.qd-vs { font-weight: 800; color: var(--muted); }
+.qd-note { min-height: 1.2em; }
+
+/* ---- 見出し（点数） ---- */
+.qd-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.qd-label { font-size: 1.3rem; font-weight: 800; }
+.qd-scores { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.qd-score { display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 4px; border-radius: 999px; border: 3px solid var(--pc); background: var(--card); }
+.qd-score b { font-size: 1.3rem; min-width: 1.5em; text-align: right; }
+.qd-score.big b { font-size: 1.8rem; }
+.qd-score.away { opacity: .45; border-style: dashed; }
+
+/* ---- 舞台 ---- */
+.qd-main { display: grid; grid-template-columns: 1fr minmax(240px, 320px); gap: 12px; flex: 1; }
+@media (max-width: 900px) { .qd-main { grid-template-columns: 1fr; } }
+.qd-stage {
+  position: relative; overflow: hidden; border-radius: 20px; min-height: min(68vh, 640px);
+  background: linear-gradient(#232946 0%, #3b3f6b 58%, #4a3f35 58%, #2f2822 100%);
+  display: grid; place-items: center;
+}
+.qd-stage::before { /* 街の建物の影 */
+  content: ""; position: absolute; inset: auto 0 42% 0; height: 30%;
+  background: linear-gradient(90deg, #1b1f38 0 12%, transparent 12% 16%, #1b1f38 16% 30%, transparent 30% 70%, #1b1f38 70% 82%, transparent 82% 86%, #1b1f38 86%);
+  opacity: .8;
+}
+.qd-figure { position: relative; height: min(56vh, 520px); aspect-ratio: 200 / 320; z-index: 1; }
+.qd-figure .qd-figure-svg { width: 100%; height: 100%; display: block; }
+.qd-figure.silhouette .qd-figure-svg { filter: drop-shadow(0 0 18px rgba(160, 180, 255, .35)); }
+/* 誤射された一般人はビクッとする（倒れない） */
+.qd-figure.shocked { animation: qd-shake .08s linear 6; }
+/* 命中：ビリビリ（揺れ＋点滅）→ 倒れる */
+.qd-figure.zapped .qd-figure-svg { animation: qd-shake .06s linear infinite, qd-flash .12s steps(2) infinite; }
+.qd-figure.zapped.down { animation: qd-fall .7s .7s ease-in forwards; transform-origin: 50% 100%; }
+.qd-figure.zapped.down .qd-figure-svg { animation: qd-shake .06s linear 12, qd-flash .12s steps(2) 6; }
+.qd-zap { position: absolute; inset: -10% -20%; width: 140%; height: 120%; animation: qd-flicker .09s steps(2) infinite; pointer-events: none; }
+.qd-figure.down .qd-zap { animation: qd-flicker .09s steps(2) 8, qd-fade .2s .75s forwards; }
+.qd-stars { position: absolute; left: 20%; top: -8%; width: 60%; opacity: 0; }
+.qd-figure.down .qd-stars { animation: qd-spin 1.2s 1.3s linear infinite, qd-fadein .2s 1.3s forwards; }
+.qd-figure.escape { animation: qd-run .6s ease-in forwards; }
+@keyframes qd-shake { 0% { transform: translate(0, 0); } 25% { transform: translate(-4px, 2px); } 50% { transform: translate(4px, -2px); } 75% { transform: translate(-3px, -1px); } 100% { transform: translate(0, 0); } }
+@keyframes qd-flash { 0% { filter: none; } 100% { filter: brightness(1.8) saturate(.3) drop-shadow(0 0 12px #7fe8ff); } }
+@keyframes qd-flicker { 0% { opacity: 1; } 100% { opacity: .2; } }
+@keyframes qd-fade { to { opacity: 0; } }
+@keyframes qd-fadein { to { opacity: 1; } }
+@keyframes qd-fall { to { transform: rotate(-84deg) translate(-10%, 10%); } }
+@keyframes qd-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes qd-run { to { transform: translateX(140%) scale(.8); opacity: 0; } }
+
+.qd-banner { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 2; }
+.qd-ready, .qd-intro { color: #fff; text-align: center; font-size: clamp(2rem, 5vw, 3.6rem); font-weight: 900; text-shadow: 0 3px 12px rgba(0,0,0,.6); }
+.qd-sub { font-size: clamp(1rem, 2vw, 1.4rem); font-weight: 600; opacity: .9; margin-top: 8px; }
+.qd-vsline { display: flex; align-items: center; justify-content: center; gap: 16px; font-size: clamp(1.4rem, 3vw, 2.4rem); margin-top: 12px; }
+.qd-hitter { position: absolute; right: 4%; top: 6%; z-index: 3; }
+.qd-hit-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 18px; border-radius: 18px; background: rgba(255,255,255,.95); border: 5px solid var(--pc); color: #222; animation: qd-pop .25s ease-out; }
+.qd-hit-card b { font-size: 1.4rem; }
+.qd-hit-card .qd-ms { font-size: 2rem; font-weight: 900; color: var(--pc); font-variant-numeric: tabular-nums; }
+@keyframes qd-pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+/* ---- 横の欄 ---- */
+.qd-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.qd-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.qd-feed-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-radius: 12px; border-left: 6px solid var(--pc); background: var(--card); animation: qd-pop .2s ease-out; }
+.qd-feed-item.flying span, .qd-feed-item.misfire span { color: var(--bad); font-weight: 700; }
+.qd-manual summary { cursor: pointer; color: var(--muted); }
+.qd-manual button { margin: 4px 4px 0 0; }
+
+/* ---- 回の結果 ---- */
+.qd-overlay { position: absolute; inset: auto 0 0 0; z-index: 5; display: flex; justify-content: center; padding: 12px; pointer-events: none; }
+.qd-result-box { pointer-events: auto; background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 14px 18px; box-shadow: 0 10px 40px rgba(0,0,0,.35); max-width: 760px; width: 100%; animation: qd-pop .25s ease-out; }
+.qd-result-box h3 { margin: 0 0 8px; font-size: 1.6rem; }
+.qd-result-table { width: 100%; border-collapse: collapse; font-size: 1.15rem; }
+.qd-result-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.qd-result-table tr { border-left: 6px solid var(--pc); }
+.qd-result-table .qd-rn { font-weight: 700; }
+.qd-result-table .qd-ms { font-variant-numeric: tabular-nums; font-weight: 700; }
+.qd-result-table .qd-pt { font-weight: 900; text-align: right; }
+.qd-result-table tr.hit .qd-pt { color: var(--ok); }
+.qd-result-table tr.misfire, .qd-result-table tr.flying { color: var(--bad); }
+.qd-result-table .qd-total { color: var(--muted); text-align: right; white-space: nowrap; }
+.qd-match-winner { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 1.6rem; font-weight: 900; }
+
+/* ---- 対戦表 ---- */
+.qd-bracket { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.qd-bcol { display: flex; flex-direction: column; justify-content: space-around; gap: 8px; min-width: 130px; }
+.qd-bhead { font-size: .8rem; color: var(--muted); text-align: center; }
+.qd-bmatch { border: 1px solid var(--border); border-radius: 10px; background: var(--card); overflow: hidden; font-size: .85rem; }
+.qd-bmatch.now { outline: 3px solid var(--accent); }
+.qd-brow { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border-left: 4px solid var(--pc, transparent); }
+.qd-brow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qd-brow.win { font-weight: 800; background: color-mix(in srgb, var(--pc) 14%, transparent); }
+.qd-brow.lose { opacity: .45; }
+.qd-bnote { font-size: .7rem; color: var(--muted); text-align: center; padding: 1px; }

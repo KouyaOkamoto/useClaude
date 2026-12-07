@@ -304,6 +304,161 @@ async function webrtc(browser) {
   for (const c of ctls) await c.context().close();
 }
 
+// ---------------------------------------------------------------- 早撃ち勝負（開発モードで通し）
+
+async function quickdraw(browser) {
+  const ctx = await newContext(browser);
+  const host = watch(await ctx.newPage(), "host(qd)");
+  await host.goto(`${BASE}host.html?t=bc&room=qd`);
+  const ctls = [];
+  for (let i = 0; i < 3; i++) {
+    const c = watch(await ctx.newPage(), `qd${i}`);
+    await c.setViewportSize(PHONE);
+    await c.goto(`${BASE}play.html?t=bc&room=qd`);
+    await toLobby(c);
+    ctls.push(c);
+  }
+  await host.waitForFunction(() => window.asobiHost.session.list().filter((p) => p.status === "connected").length === 3);
+  const ids = await host.evaluate(() => window.asobiHost.session.list().map((p) => p.id));
+  const shoot = (c) => c.dispatchEvent('[data-control="shoot"]', "pointerdown", { pointerId: 1 });
+  const waitKind = (kind) => host.waitForSelector(`.qd-figure[data-kind=${kind}]`, { timeout: 10000 });
+  const waitPhase = (p, timeout = 15000) => host.waitForFunction((p) => window.asobiQuickdraw?.phase === p, p, { timeout });
+  // 乱数を差し替える：次の人影を一般人（0）か不審者（0.99）に
+  const nextFigures = (...kinds) =>
+    host.evaluate((kinds) => {
+      const q = window.asobiQuickdraw;
+      const seq = [];
+      for (const k of kinds) seq.push(k === "civilian" ? 0 : 0.99, 0.5, 0); // 正体・ポーズ・待ち時間
+      q.rand = () => (seq.length ? seq.shift() : 0.99);
+    }, kinds);
+  const shortSettings = (rounds) => host.evaluate((rounds) => Object.assign(window.asobiQuickdraw.settings, { waitMinMs: 500, waitMaxMs: 600, civilianRate: 0.5, civilianStayMs: 900, suspectTimeoutMs: 1500, rounds }), rounds);
+  const gcText = (c) => c.textContent("[data-testid=gc]");
+  // 回の結果の後、次の回の準備に入った（人影はまだ出ていない）
+  const waitNextRound = () => host.waitForFunction(() => ["prep", "live"].includes(window.asobiQuickdraw?.phase) && !window.asobiQuickdraw.stage?.round.figures.length, null, { timeout: 15000 });
+
+  // ---- 全員一緒モード
+  await host.click("[data-game=quickdraw]");
+  await host.click("[data-testid=start]");
+  await host.waitForSelector("[data-testid=qd-mode-ffa]");
+  await ctls[0].waitForSelector("[data-testid=gc]");
+  check((await gcText(ctls[0])).includes("準備中"), "早撃ち：準備中はスマホに待機画面");
+  await shot(host, "qd-setup");
+  await shortSettings(2);
+  await nextFigures("suspect");
+  await host.click("[data-testid=qd-mode-ffa]");
+
+  // 第 1 回：不審者 → 1 人目が命中
+  await ctls[0].waitForSelector('[data-control="shoot"]:not([disabled])', { timeout: 10000 });
+  const big = await ctls[0].evaluate(() => document.querySelector('[data-control="shoot"]').getBoundingClientRect().height / innerHeight);
+  check(big > 0.5, `早撃ち：スマホの画面の大部分が撃つボタン（高さ ${Math.round(big * 100)}%）`);
+  await shot(ctls[0], "qd-ctl-shoot");
+  await host.waitForSelector(".qd-figure[data-kind=silhouette]", { timeout: 10000 });
+  await shot(host, "qd-silhouette");
+  // 解禁の瞬間にスマホの画面は変わらない
+  const before = await ctls[1].evaluate(() => document.querySelector("[data-testid=gc]").outerHTML);
+  await waitKind("suspect");
+  await host.waitForTimeout(150);
+  check((await ctls[1].evaluate(() => document.querySelector("[data-testid=gc]").outerHTML)) === before, "早撃ち：解禁の瞬間、スマホには何も送られない");
+  await shot(host, "qd-suspect");
+  await shoot(ctls[0]);
+  await waitPhase("roundResult");
+  await host.waitForTimeout(900);
+  await shot(host, "qd-hit");
+  const r1 = await host.evaluate(() => window.asobiQuickdraw.lastResult);
+  check(r1.end === "hit" && r1.winners[0] === ids[0] && r1.points[ids[0]] === 1, "早撃ち：不審者を撃った人が +1");
+  const ms = r1.shots[0].reaction;
+  check(ms > 0 && ms < 2000, `早撃ち：反応時間を測る（${Math.round(ms)}ms）`);
+  check((await host.textContent("[data-testid=qd-round-result]")).includes("ms"), "早撃ち：回の結果に反応時間が出る");
+  check((await gcText(ctls[0])).includes("+1 命中"), "早撃ち：スマホに自分の結果（+1 命中）");
+  await shot(ctls[0], "qd-ctl-result");
+  check((await ctls[0].getAttribute("[data-testid=gc] svg.avatar", "data-expression")) === "joy" && (await ctls[1].getAttribute("[data-testid=gc] svg.avatar", "data-expression")) === "sad", "早撃ち：命中した人は喜び顔、ほかは悲しみ顔");
+
+  // 第 2 回：一般人 → 2 人目が誤射 → 退場 → 不審者 → 3 人目が命中（1 人目と 3 人目が並ぶ）
+  await waitNextRound();
+  await nextFigures("civilian", "suspect");
+  await waitKind("civilian");
+  await shot(host, "qd-civilian");
+  await shoot(ctls[1]);
+  await ctls[1].waitForSelector("text=誤射！");
+  check((await gcText(ctls[1])).includes("この回は撃てません") && (await ctls[1].isDisabled('[data-control="shoot"]')), "早撃ち：誤射するとボタンが無効になり、理由が出る");
+  await shot(ctls[1], "qd-ctl-misfire");
+  await waitKind("suspect");
+  await shoot(ctls[2]);
+  await waitPhase("roundResult");
+  const r2 = await host.evaluate(() => window.asobiQuickdraw.lastResult);
+  check(r2.points[ids[1]] === -1 && r2.points[ids[2]] === 1 && r2.shots.filter((s) => s.player === ids[1]).length === 1, "早撃ち：誤射 -1、その後に出た不審者を別の人が命中");
+
+  // 並んだので 1 人目と 3 人目で再戦。2 人目は観戦
+  await waitNextRound();
+  await nextFigures("suspect");
+  const ffa = await host.evaluate(() => ({ phase: window.asobiQuickdraw.ffa.phase, c: window.asobiQuickdraw.ffa.contenders }));
+  check(ffa.phase === "rematch" && ffa.c.join() === [ids[0], ids[2]].join(), "早撃ち：1 位が並んだら、その人たちだけで再戦");
+  await ctls[1].waitForSelector("text=観戦中");
+  check(true, "早撃ち：再戦に出ない人は観戦画面");
+  await host.waitForSelector(".qd-figure[data-kind=silhouette]", { timeout: 10000 });
+  await shoot(ctls[0]); // フライング
+  await ctls[0].waitForSelector("text=フライング！");
+  await shoot(ctls[0]); // 2 発目は無視
+  await waitKind("suspect");
+  await shoot(ctls[2]);
+  await host.waitForSelector("[data-testid=ranking]", { timeout: 15000 });
+  const winnerName = (await ctls[2].textContent("[data-testid=me]")).trim();
+  check((await host.textContent("[data-testid=result-winner]")).includes(winnerName), `早撃ち：再戦の勝者（${winnerName}）が最終結果で大きく出る`);
+  const faces = await host.$$eval("[data-testid=ranking] svg.avatar", (els) => els.map((e) => e.dataset.expression));
+  check(faces[0] === "joy" && faces.slice(1).every((f) => f === "sad"), "早撃ち：最終結果は勝者が喜び、ほかは悲しみ");
+  await shot(host, "qd-final");
+
+  // ---- トーナメント（3 人 → シード 1）
+  await host.click("[data-testid=to-lobby]");
+  await host.click("[data-testid=start]");
+  await host.waitForSelector("[data-testid=qd-mode-tournament]");
+  await shortSettings(1);
+  await host.click("[data-testid=qd-mode-tournament]");
+  await host.waitForSelector("[data-testid=qd-slots]");
+  check((await host.$$(".qd-slot.bye")).length === 1, "トーナメント：3 人ならシード（不戦勝）が 1 つ");
+  // 枠の入れ替え
+  const slots0 = await host.evaluate(() => [...window.asobiQuickdraw.tour.slots]);
+  const a = slots0.findIndex((x) => x);
+  const b = slots0.findIndex((x, i) => x && i > (a | 1));
+  await host.click(`[data-slot="${a}"]`);
+  await host.click(`[data-slot="${b}"]`);
+  const slots1 = await host.evaluate(() => [...window.asobiQuickdraw.tour.slots]);
+  check(slots1[a] === slots0[b] && slots1[b] === slots0[a], "トーナメント：2 つの枠をタップして入れ替えられる");
+  await shot(host, "qd-bracket-edit");
+  await nextFigures("suspect");
+  await host.click("[data-testid=qd-start-tournament]");
+  const page = (id) => ctls[ids.indexOf(id)];
+  // 1 回戦（1 回勝負）：誰も撃たず時間切れ → サドンデス → 撃った人の勝ち
+  const m1 = await host.evaluate(() => { const m = window.asobiQuickdraw.tour.current(); return { a: m.a, b: m.b }; });
+  const spect = ids.find((id) => id !== m1.a && id !== m1.b);
+  await waitPhase("live", 15000);
+  const spText = await gcText(page(spect));
+  check(spText.includes("試合中") && /次の試合|次はあなた/.test(spText), "トーナメント：試合に出ない人は観戦画面（誰の試合か・次の試合）");
+  await shot(page(spect), "qd-ctl-spectate");
+  await waitPhase("roundResult", 15000);
+  check((await host.evaluate(() => window.asobiQuickdraw.lastResult.end)) === "timeout", "トーナメント：誰も撃たなければ時間切れ（得点なし）");
+  await waitNextRound();
+  await nextFigures("suspect");
+  check(await host.evaluate(() => window.asobiQuickdraw.tour.inSudden(window.asobiQuickdraw.tour.current())), "トーナメント：同点ならサドンデス");
+  await waitKind("suspect");
+  await shoot(page(m1.b));
+  await waitPhase("matchIntro", 15000);
+  const st = await host.evaluate(() => window.asobiQuickdraw.tour.rounds[0].map((m) => ({ w: m.winner, by: m.decidedBy })));
+  check(st.some((m) => m.w === m1.b && m.by === "play") && st.some((m) => m.by === "bye"), "トーナメント：サドンデスで勝った人が勝ち上がる（シードは不戦勝）");
+  await shot(host, "qd-bracket");
+  // 決勝
+  await nextFigures("suspect");
+  const m2 = await host.evaluate(() => { const m = window.asobiQuickdraw.tour.current(); return { a: m.a, b: m.b }; });
+  await waitKind("suspect");
+  await shoot(page(m2.a));
+  await host.waitForSelector("[data-testid=ranking]", { timeout: 20000 });
+  const winText = await host.textContent("[data-testid=result-winner]");
+  check(winText.includes((await page(m2.a).textContent("[data-testid=me]")).trim()), "トーナメント：決勝の勝者が優勝");
+  check((await host.textContent("[data-testid=ranking]")).includes("準優勝"), "トーナメント：最終結果（優勝・準優勝）");
+  await shot(host, "qd-tournament-final");
+  await ctx.close();
+}
+
 // ---------------------------------------------------------------- QR をカメラで読む経路（偽カメラに QR の映像を流す）
 
 async function cameraScan() {
@@ -409,6 +564,7 @@ async function offlineOnce(browser) {
   const run = (name) => !only.length || only.includes(name);
   try {
     if (run("dev")) await devModeAndSamples(browser);
+    if (run("quickdraw")) await quickdraw(browser);
     if (run("webrtc")) await webrtc(browser);
     if (run("camera")) await cameraScan();
     if (run("offline")) await offline(browser);
