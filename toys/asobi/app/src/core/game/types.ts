@@ -61,7 +61,19 @@ export interface GameResult {
   title?: string;
   message?: string;
   /** 上から順位順 */
-  ranking?: { player: PlayerId; score?: string | number; note?: string }[];
+  ranking?: ResultEntry[];
+  /** 大きく表示する勝者（省くと出さない） */
+  winner?: PlayerId;
+}
+
+export interface ResultEntry {
+  player: PlayerId;
+  score?: string | number;
+  note?: string;
+  /** 順位（同順位を表すとき。省くと並び順） */
+  rank?: number;
+  /** アバターの表情（省くと 1 位は喜び、ほかはふつう） */
+  expression?: Expression;
 }
 
 export type UiTarget = GamePlayer | GamePlayer[] | "all";
