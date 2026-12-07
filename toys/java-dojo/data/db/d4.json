@@ -1,0 +1,1767 @@
+{
+  "level": 4,
+  "title": "トランザクション",
+  "summary": "commit / rollback、失敗時の後始末、セーブポイント、分離レベルの概要",
+  "problems": [
+    {
+      "id": "d4-01",
+      "level": 4,
+      "type": "implement",
+      "title": "振込を1つのトランザクションにする",
+      "statement": [
+        "`Bank.transfer(c, from, to, amount)` を実装してください。振込は次の3つの書き込みです。**3つとも成功するか、1つも残らないか** のどちらかにします。",
+        "",
+        "1. `from` の口座の残高を `amount` 減らす",
+        "2. `to` の口座の残高を `amount` 増やす",
+        "3. `transfers` に記録を1行足す（`id` は DB が振る）",
+        "",
+        "決まり:",
+        "",
+        "- `accounts.balance` には `CHECK (balance >= 0)` があるので、残高が足りないと 1 で `SQLException` になる。そのときは **ロールバックして、例外をそのまま投げ直す**",
+        "- `to`（または `from`）の口座がなければ、ロールバックして `IllegalArgumentException`",
+        "- 終わったら（成功でも失敗でも）`autoCommit` を元の `true` に戻す",
+        "",
+        "JDBC では、`c.setAutoCommit(false)` にすると、そこから `c.commit()` か `c.rollback()` までが1つのトランザクションになります。",
+        "",
+        "**accounts**",
+        "",
+        "| id | owner | balance |",
+        "|---|---|---|",
+        "| 1 | 佐藤 | 10000 |",
+        "| 2 | 鈴木 | 3000 |",
+        "| 3 | 高橋 | 0 |",
+        "",
+        "**transfers**: `id`（自動採番）, `from_id`, `to_id`, `amount`（どちらも空）"
+      ],
+      "setup": [
+        "CREATE TABLE accounts (",
+        "  id integer PRIMARY KEY,",
+        "  owner text NOT NULL,",
+        "  balance numeric(12, 2) NOT NULL CHECK (balance >= 0)",
+        ");",
+        "CREATE TABLE transfers (",
+        "  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,",
+        "  from_id integer NOT NULL REFERENCES accounts(id),",
+        "  to_id integer NOT NULL REFERENCES accounts(id),",
+        "  amount numeric(12, 2) NOT NULL CHECK (amount > 0)",
+        ");",
+        "INSERT INTO accounts VALUES (1, '佐藤', 10000.00), (2, '鈴木', 3000.00), (3, '高橋', 0.00);"
+      ],
+      "consoleTable": "accounts",
+      "starter": [
+        "import java.math.BigDecimal;",
+        "",
+        "public class Bank {",
+        "    static void transfer(Connection c, int from, int to, BigDecimal amount) throws SQLException {",
+        "        // ここに書く",
+        "    }",
+        "",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) {",
+        "            transfer(c, 1, 2, new BigDecimal(\"2500\"));",
+        "            try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(\"SELECT * FROM accounts ORDER BY id\")) {",
+        "                while (rs.next()) System.out.println(rs.getString(\"owner\") + \" \" + rs.getBigDecimal(\"balance\"));",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "1 → 2 に 2500",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { Bank.transfer(c, 1, 2, new java.math.BigDecimal(\"2500\")); return c.getAutoCommit(); }",
+          "expected": "true",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  7500
+                ],
+                [
+                  2,
+                  5500
+                ],
+                [
+                  3,
+                  0
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT from_id, to_id, amount FROM transfers ORDER BY id",
+              "columns": [
+                "from_id",
+                "to_id",
+                "amount"
+              ],
+              "rows": [
+                [
+                  1,
+                  2,
+                  2500
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "残高不足（2 → 3 に 5000）は SQLException で、何も変わらない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { Bank.transfer(c, 2, 3, new java.math.BigDecimal(\"5000\")); return null; }",
+          "expected": "throws SQLException",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  10000
+                ],
+                [
+                  2,
+                  3000
+                ],
+                [
+                  3,
+                  0
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT COUNT(*) AS n FROM transfers",
+              "columns": [
+                "n"
+              ],
+              "rows": [
+                [
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "相手の口座がない（1 → 99）は IllegalArgumentException で、何も変わらない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { Bank.transfer(c, 1, 99, new java.math.BigDecimal(\"100\")); return null; }",
+          "expected": "throws IllegalArgumentException",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  10000
+                ],
+                [
+                  2,
+                  3000
+                ],
+                [
+                  3,
+                  0
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT COUNT(*) AS n FROM transfers",
+              "columns": [
+                "n"
+              ],
+              "rows": [
+                [
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "失敗のあとも同じ接続で振込できる",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { try { Bank.transfer(c, 2, 3, new java.math.BigDecimal(\"5000\")); } catch (SQLException e) { }",
+            "    Bank.transfer(c, 2, 3, new java.math.BigDecimal(\"1000\"));",
+            "    return c.getAutoCommit(); }"
+          ],
+          "expected": "true",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  10000
+                ],
+                [
+                  2,
+                  2000
+                ],
+                [
+                  3,
+                  1000
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT from_id, to_id, amount FROM transfers ORDER BY id",
+              "columns": [
+                "from_id",
+                "to_id",
+                "amount"
+              ],
+              "rows": [
+                [
+                  2,
+                  3,
+                  1000
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "口座がないときのあとも同じ接続で振込できる",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { try { Bank.transfer(c, 1, 99, new java.math.BigDecimal(\"100\")); } catch (IllegalArgumentException e) { }",
+            "    Bank.transfer(c, 1, 3, new java.math.BigDecimal(\"100\"));",
+            "    return c.getAutoCommit(); }"
+          ],
+          "expected": "true",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  9900
+                ],
+                [
+                  2,
+                  3000
+                ],
+                [
+                  3,
+                  100
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "hints": [
+        "形は `c.setAutoCommit(false); try { 3つの書き込み; c.commit(); } catch (SQLException | RuntimeException e) { c.rollback(); throw e; } finally { c.setAutoCommit(true); }` です。",
+        "口座があったかは `executeUpdate()` の戻り値（更新した行の数）で分かります。0 なら `throw new IllegalArgumentException(…)`（catch でロールバックされます）。記録は `INSERT INTO transfers (from_id, to_id, amount) VALUES (?, ?, ?)`。"
+      ],
+      "explanation": [
+        "- `setAutoCommit(false)` からがトランザクション。`commit()` で確定、`rollback()` でなかったことにする。途中で失敗したら **必ず rollback**（しないと、その接続の後の SQL がすべて「current transaction is aborted」で失敗する。PostgreSQL の特徴）",
+        "- 例外は SQLException だけでなく、自分で投げる IllegalArgumentException（RuntimeException）でも rollback が要る。`catch (SQLException | RuntimeException e)` か `catch (Exception e)` で受けて、rollback してから投げ直す",
+        "- `finally` で autoCommit を戻す。接続プールでは接続が使い回されるので、設定を変えたまま返すと次の利用者が困る",
+        "- 「残高が足りるか」を Java で先に読んで確かめる方法は、同時に2人が振り込むと両方とも通ってしまう（競合）。DB の制約（CHECK）や `UPDATE … WHERE balance >= ?` で確かめるほうが安全",
+        "- 現場では Spring の `@Transactional` がこの「begin / commit / rollback / 戻す」を代わりにやる。中でやっていることはこれと同じ"
+      ],
+      "solution": [
+        "import java.math.BigDecimal;",
+        "",
+        "public class Bank {",
+        "    static void transfer(Connection c, int from, int to, BigDecimal amount) throws SQLException {",
+        "        c.setAutoCommit(false);",
+        "        try {",
+        "            move(c, from, amount.negate());",
+        "            move(c, to, amount);",
+        "            try (PreparedStatement ps = c.prepareStatement(",
+        "                    \"INSERT INTO transfers (from_id, to_id, amount) VALUES (?, ?, ?)\")) {",
+        "                ps.setInt(1, from);",
+        "                ps.setInt(2, to);",
+        "                ps.setBigDecimal(3, amount);",
+        "                ps.executeUpdate();",
+        "            }",
+        "            c.commit();",
+        "        } catch (SQLException | RuntimeException e) {",
+        "            c.rollback();",
+        "            throw e;",
+        "        } finally {",
+        "            c.setAutoCommit(true);",
+        "        }",
+        "    }",
+        "",
+        "    private static void move(Connection c, int id, BigDecimal delta) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE accounts SET balance = balance + ? WHERE id = ?\")) {",
+        "            ps.setBigDecimal(1, delta);",
+        "            ps.setInt(2, id);",
+        "            if (ps.executeUpdate() == 0) throw new IllegalArgumentException(\"口座がありません: \" + id);",
+        "        }",
+        "    }",
+        "",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) {",
+        "            transfer(c, 1, 2, new BigDecimal(\"2500\"));",
+        "            try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(\"SELECT * FROM accounts ORDER BY id\")) {",
+        "                while (rs.next()) System.out.println(rs.getString(\"owner\") + \" \" + rs.getBigDecimal(\"balance\"));",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "トランザクションにしていない（相手がいないとお金が消える）",
+          "code": [
+            "import java.math.BigDecimal;",
+            "",
+            "public class Bank {",
+            "    static void transfer(Connection c, int from, int to, BigDecimal amount) throws SQLException {",
+            "        move(c, from, amount.negate());",
+            "        move(c, to, amount);",
+            "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO transfers (from_id, to_id, amount) VALUES (?, ?, ?)\")) {",
+            "            ps.setInt(1, from);",
+            "            ps.setInt(2, to);",
+            "            ps.setBigDecimal(3, amount);",
+            "            ps.executeUpdate();",
+            "        }",
+            "    }",
+            "",
+            "    private static void move(Connection c, int id, BigDecimal delta) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE accounts SET balance = balance + ? WHERE id = ?\")) {",
+            "            ps.setBigDecimal(1, delta);",
+            "            ps.setInt(2, id);",
+            "            if (ps.executeUpdate() == 0) throw new IllegalArgumentException(\"口座がありません: \" + id);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "SQLException のときしかロールバックしていない",
+          "code": [
+            "import java.math.BigDecimal;",
+            "",
+            "public class Bank {",
+            "    static void transfer(Connection c, int from, int to, BigDecimal amount) throws SQLException {",
+            "        c.setAutoCommit(false);",
+            "        try {",
+            "            move(c, from, amount.negate());",
+            "            move(c, to, amount);",
+            "            try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO transfers (from_id, to_id, amount) VALUES (?, ?, ?)\")) {",
+            "                ps.setInt(1, from);",
+            "                ps.setInt(2, to);",
+            "                ps.setBigDecimal(3, amount);",
+            "                ps.executeUpdate();",
+            "            }",
+            "            c.commit();",
+            "        } catch (SQLException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        } finally {",
+            "            c.setAutoCommit(true);",
+            "        }",
+            "    }",
+            "",
+            "    private static void move(Connection c, int id, BigDecimal delta) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE accounts SET balance = balance + ? WHERE id = ?\")) {",
+            "            ps.setBigDecimal(1, delta);",
+            "            ps.setInt(2, id);",
+            "            if (ps.executeUpdate() == 0) throw new IllegalArgumentException(\"口座がありません: \" + id);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "失敗してもロールバックしていない",
+          "code": [
+            "import java.math.BigDecimal;",
+            "",
+            "public class Bank {",
+            "    static void transfer(Connection c, int from, int to, BigDecimal amount) throws SQLException {",
+            "        c.setAutoCommit(false);",
+            "        move(c, from, amount.negate());",
+            "        move(c, to, amount);",
+            "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO transfers (from_id, to_id, amount) VALUES (?, ?, ?)\")) {",
+            "            ps.setInt(1, from);",
+            "            ps.setInt(2, to);",
+            "            ps.setBigDecimal(3, amount);",
+            "            ps.executeUpdate();",
+            "        }",
+            "        c.commit();",
+            "        c.setAutoCommit(true);",
+            "    }",
+            "",
+            "    private static void move(Connection c, int id, BigDecimal delta) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE accounts SET balance = balance + ? WHERE id = ?\")) {",
+            "            ps.setBigDecimal(1, delta);",
+            "            ps.setInt(2, id);",
+            "            if (ps.executeUpdate() == 0) throw new IllegalArgumentException(\"口座がありません: \" + id);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d4-02",
+      "level": 4,
+      "type": "bugfix",
+      "title": "途中までしか書かれない注文を直す",
+      "statement": [
+        "`OrderService.place` は、注文1件を書き込みます（注文の見出し → 明細と在庫の引き当てを商品ごとに）。ところが **途中の商品で失敗すると、それまでの書き込みが残ったまま** になります。例えば在庫が 0 の紅茶（id 7）を含む注文では、見出しと手前の明細だけが入り、在庫も減ってしまいます。",
+        "",
+        "注文全体を1つのトランザクションにして、失敗したら何も残らないように直してください（例外は呼び出し側にそのまま伝えます。`autoCommit` は最後に元に戻します）。",
+        "",
+        "- 在庫が足りない商品・存在しない商品があれば `IllegalStateException`（メッセージに商品 id）",
+        "- 数量が 0 以下（`CHECK (quantity > 0)`）や存在しない顧客（外部キー）は、DB が `SQLException` にする"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "orders",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class OrderService {",
+        "    /** items は 商品 id → 数量（順番どおりに処理する） */",
+        "    static void place(Connection c, int orderId, int customerId, LinkedHashMap<Integer, Integer> items) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(",
+        "                \"INSERT INTO orders (id, customer_id, ordered_at, status) VALUES (?, ?, TIMESTAMP '2025-04-01 12:00:00', 'paid')\")) {",
+        "            ps.setInt(1, orderId);",
+        "            ps.setInt(2, customerId);",
+        "            ps.executeUpdate();",
+        "        }",
+        "        for (Map.Entry<Integer, Integer> e : items.entrySet()) {",
+        "            int productId = e.getKey(), qty = e.getValue();",
+        "            try (PreparedStatement ps = c.prepareStatement(",
+        "                    \"UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?\")) {",
+        "                ps.setInt(1, qty);",
+        "                ps.setInt(2, productId);",
+        "                ps.setInt(3, qty);",
+        "                if (ps.executeUpdate() == 0) throw new IllegalStateException(\"在庫が足りません: 商品 \" + productId);",
+        "            }",
+        "            try (PreparedStatement ps = c.prepareStatement(",
+        "                    \"INSERT INTO order_items (order_id, product_id, quantity, unit_price) SELECT ?, id, ?, price FROM products WHERE id = ?\")) {",
+        "                ps.setInt(1, orderId);",
+        "                ps.setInt(2, qty);",
+        "                ps.setInt(3, productId);",
+        "                ps.executeUpdate();",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "ノート 2・ボールペン 3",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { var m = new java.util.LinkedHashMap<Integer, Integer>(); m.put(1, 2); m.put(2, 3); OrderService.place(c, 200, 5, m); return c.getAutoCommit(); }",
+          "expected": "true",
+          "db": [
+            {
+              "sql": "SELECT id, customer_id, status FROM orders WHERE id >= 200 ORDER BY id",
+              "columns": [
+                "id",
+                "customer_id",
+                "status"
+              ],
+              "rows": [
+                [
+                  200,
+                  5,
+                  "paid"
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT order_id, product_id, quantity, unit_price FROM order_items WHERE order_id >= 200 ORDER BY order_id, product_id",
+              "columns": [
+                "order_id",
+                "product_id",
+                "quantity",
+                "unit_price"
+              ],
+              "rows": [
+                [
+                  200,
+                  1,
+                  2,
+                  180
+                ],
+                [
+                  200,
+                  2,
+                  3,
+                  120
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT id, stock FROM products WHERE id IN (1, 2, 7) ORDER BY id",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  1,
+                  118
+                ],
+                [
+                  2,
+                  297
+                ],
+                [
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "3つ目の紅茶が在庫切れ → 何も残らない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { var m = new java.util.LinkedHashMap<Integer, Integer>(); m.put(1, 2); m.put(2, 3); m.put(7, 1); OrderService.place(c, 200, 5, m); return null; }",
+          "expected": "throws IllegalStateException",
+          "db": [
+            {
+              "sql": "SELECT id, customer_id, status FROM orders WHERE id >= 200 ORDER BY id",
+              "columns": [
+                "id",
+                "customer_id",
+                "status"
+              ],
+              "rows": []
+            },
+            {
+              "sql": "SELECT order_id, product_id, quantity, unit_price FROM order_items WHERE order_id >= 200 ORDER BY order_id, product_id",
+              "columns": [
+                "order_id",
+                "product_id",
+                "quantity",
+                "unit_price"
+              ],
+              "rows": []
+            },
+            {
+              "sql": "SELECT id, stock FROM products WHERE id IN (1, 2, 7) ORDER BY id",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  1,
+                  120
+                ],
+                [
+                  2,
+                  300
+                ],
+                [
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "2つ目が存在しない商品 → 何も残らない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { var m = new java.util.LinkedHashMap<Integer, Integer>(); m.put(1, 2); m.put(99, 1); OrderService.place(c, 200, 5, m); return null; }",
+          "expected": "throws IllegalStateException",
+          "db": [
+            {
+              "sql": "SELECT id, customer_id, status FROM orders WHERE id >= 200 ORDER BY id",
+              "columns": [
+                "id",
+                "customer_id",
+                "status"
+              ],
+              "rows": []
+            },
+            {
+              "sql": "SELECT order_id, product_id, quantity, unit_price FROM order_items WHERE order_id >= 200 ORDER BY order_id, product_id",
+              "columns": [
+                "order_id",
+                "product_id",
+                "quantity",
+                "unit_price"
+              ],
+              "rows": []
+            },
+            {
+              "sql": "SELECT id, stock FROM products WHERE id IN (1, 2, 7) ORDER BY id",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  1,
+                  120
+                ],
+                [
+                  2,
+                  300
+                ],
+                [
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "2つ目の数量が 0（CHECK 違反の SQLException）→ 何も残らない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { var m = new java.util.LinkedHashMap<Integer, Integer>(); m.put(1, 2); m.put(2, 0); OrderService.place(c, 200, 5, m); return null; }",
+          "expected": "throws SQLException",
+          "db": [
+            {
+              "sql": "SELECT id, customer_id, status FROM orders WHERE id >= 200 ORDER BY id",
+              "columns": [
+                "id",
+                "customer_id",
+                "status"
+              ],
+              "rows": []
+            },
+            {
+              "sql": "SELECT order_id, product_id, quantity, unit_price FROM order_items WHERE order_id >= 200 ORDER BY order_id, product_id",
+              "columns": [
+                "order_id",
+                "product_id",
+                "quantity",
+                "unit_price"
+              ],
+              "rows": []
+            },
+            {
+              "sql": "SELECT id, stock FROM products WHERE id IN (1, 2, 7) ORDER BY id",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  1,
+                  120
+                ],
+                [
+                  2,
+                  300
+                ],
+                [
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "失敗のあと同じ接続で次の注文が通る",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { var bad = new java.util.LinkedHashMap<Integer, Integer>(); bad.put(1, 2); bad.put(7, 1);",
+            "    try { OrderService.place(c, 200, 5, bad); } catch (IllegalStateException e) { }",
+            "    var ok = new java.util.LinkedHashMap<Integer, Integer>(); ok.put(2, 1);",
+            "    OrderService.place(c, 201, 5, ok);",
+            "    return c.getAutoCommit(); }"
+          ],
+          "expected": "true",
+          "db": [
+            {
+              "sql": "SELECT id, customer_id, status FROM orders WHERE id >= 200 ORDER BY id",
+              "columns": [
+                "id",
+                "customer_id",
+                "status"
+              ],
+              "rows": [
+                [
+                  201,
+                  5,
+                  "paid"
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT order_id, product_id, quantity, unit_price FROM order_items WHERE order_id >= 200 ORDER BY order_id, product_id",
+              "columns": [
+                "order_id",
+                "product_id",
+                "quantity",
+                "unit_price"
+              ],
+              "rows": [
+                [
+                  201,
+                  2,
+                  1,
+                  120
+                ]
+              ]
+            },
+            {
+              "sql": "SELECT id, stock FROM products WHERE id IN (1, 2, 7) ORDER BY id",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  1,
+                  120
+                ],
+                [
+                  2,
+                  299
+                ],
+                [
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "hints": [
+        "メソッドの中身全体を `c.setAutoCommit(false); try { …; c.commit(); } catch (…) { c.rollback(); throw e; } finally { c.setAutoCommit(true); }` で包みます。",
+        "在庫切れは自分で投げる `IllegalStateException`（RuntimeException）です。SQLException だけ catch すると、そちらではロールバックされません。"
+      ],
+      "explanation": [
+        "- 「全部か無か」が要る書き込み（見出し + 明細 + 在庫）は、1つのトランザクションにまとめる。autoCommit のままだと、文ごとに確定してしまう",
+        "- 失敗の種類（DB のエラー・自分で投げた業務エラー）にかかわらず rollback する",
+        "- 「在庫が足りるなら減らす」を `UPDATE … WHERE stock >= ?` の1文で行い、更新件数で判定するのは、競合に強い書き方",
+        "- テスト「存在しない商品」は、戻り値ではなく **DB に何も残っていないこと** だけを確かめている。DB の判定は、戻り値と後の状態の両方を見られる"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class OrderService {",
+        "    /** items は 商品 id → 数量（順番どおりに処理する） */",
+        "    static void place(Connection c, int orderId, int customerId, LinkedHashMap<Integer, Integer> items) throws SQLException {",
+        "        boolean old = c.getAutoCommit();",
+        "        c.setAutoCommit(false);",
+        "        try {",
+        "            try (PreparedStatement ps = c.prepareStatement(",
+        "                    \"INSERT INTO orders (id, customer_id, ordered_at, status) VALUES (?, ?, TIMESTAMP '2025-04-01 12:00:00', 'paid')\")) {",
+        "                ps.setInt(1, orderId);",
+        "                ps.setInt(2, customerId);",
+        "                ps.executeUpdate();",
+        "            }",
+        "            for (Map.Entry<Integer, Integer> e : items.entrySet()) {",
+        "                int productId = e.getKey(), qty = e.getValue();",
+        "                try (PreparedStatement ps = c.prepareStatement(",
+        "                        \"UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?\")) {",
+        "                    ps.setInt(1, qty);",
+        "                    ps.setInt(2, productId);",
+        "                    ps.setInt(3, qty);",
+        "                    if (ps.executeUpdate() == 0) throw new IllegalStateException(\"在庫が足りません: 商品 \" + productId);",
+        "                }",
+        "                try (PreparedStatement ps = c.prepareStatement(",
+        "                        \"INSERT INTO order_items (order_id, product_id, quantity, unit_price) SELECT ?, id, ?, price FROM products WHERE id = ?\")) {",
+        "                    ps.setInt(1, orderId);",
+        "                    ps.setInt(2, qty);",
+        "                    ps.setInt(3, productId);",
+        "                    ps.executeUpdate();",
+        "                }",
+        "            }",
+        "            c.commit();",
+        "        } catch (SQLException | RuntimeException e) {",
+        "            c.rollback();",
+        "            throw e;",
+        "        } finally {",
+        "            c.setAutoCommit(old);",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "SQLException だけロールバックしている",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class OrderService {",
+            "    static void place(Connection c, int orderId, int customerId, LinkedHashMap<Integer, Integer> items) throws SQLException {",
+            "        c.setAutoCommit(false);",
+            "        try {",
+            "            try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO orders (id, customer_id, ordered_at, status) VALUES (?, ?, TIMESTAMP '2025-04-01 12:00:00', 'paid')\")) {",
+            "                ps.setInt(1, orderId);",
+            "                ps.setInt(2, customerId);",
+            "                ps.executeUpdate();",
+            "            }",
+            "            for (Map.Entry<Integer, Integer> e : items.entrySet()) {",
+            "                int productId = e.getKey(), qty = e.getValue();",
+            "                try (PreparedStatement ps = c.prepareStatement(\"UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?\")) {",
+            "                    ps.setInt(1, qty);",
+            "                    ps.setInt(2, productId);",
+            "                    ps.setInt(3, qty);",
+            "                    if (ps.executeUpdate() == 0) throw new IllegalStateException(\"在庫が足りません: 商品 \" + productId);",
+            "                }",
+            "                try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO order_items (order_id, product_id, quantity, unit_price) SELECT ?, id, ?, price FROM products WHERE id = ?\")) {",
+            "                    ps.setInt(1, orderId);",
+            "                    ps.setInt(2, qty);",
+            "                    ps.setInt(3, productId);",
+            "                    ps.executeUpdate();",
+            "                }",
+            "            }",
+            "            c.commit();",
+            "        } catch (SQLException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        } finally {",
+            "            c.setAutoCommit(true);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "見出しだけトランザクションの外で書いている",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class OrderService {",
+            "    static void place(Connection c, int orderId, int customerId, LinkedHashMap<Integer, Integer> items) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO orders (id, customer_id, ordered_at, status) VALUES (?, ?, TIMESTAMP '2025-04-01 12:00:00', 'paid')\")) {",
+            "            ps.setInt(1, orderId);",
+            "            ps.setInt(2, customerId);",
+            "            ps.executeUpdate();",
+            "        }",
+            "        c.setAutoCommit(false);",
+            "        try {",
+            "            for (Map.Entry<Integer, Integer> e : items.entrySet()) {",
+            "                int productId = e.getKey(), qty = e.getValue();",
+            "                try (PreparedStatement ps = c.prepareStatement(\"UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?\")) {",
+            "                    ps.setInt(1, qty);",
+            "                    ps.setInt(2, productId);",
+            "                    ps.setInt(3, qty);",
+            "                    if (ps.executeUpdate() == 0) throw new IllegalStateException(\"在庫が足りません: 商品 \" + productId);",
+            "                }",
+            "                try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO order_items (order_id, product_id, quantity, unit_price) SELECT ?, id, ?, price FROM products WHERE id = ?\")) {",
+            "                    ps.setInt(1, orderId);",
+            "                    ps.setInt(2, qty);",
+            "                    ps.setInt(3, productId);",
+            "                    ps.executeUpdate();",
+            "                }",
+            "            }",
+            "            c.commit();",
+            "        } catch (SQLException | RuntimeException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        } finally {",
+            "            c.setAutoCommit(true);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d4-03",
+      "level": 4,
+      "type": "bugfix",
+      "title": "失敗した文のあとも続けたい（セーブポイント）",
+      "statement": [
+        "`Coupons.issueAll` は、顧客に複数のクーポンをまとめて発行します。**すでにあるコード（主キーの重複）はとばして、ほかは発行** し、発行できた数を返します。全体は1つのトランザクションです。",
+        "",
+        "ところが、このコードには2つのバグがあります。",
+        "",
+        "1. 重複でとばしたあと、残りのクーポンも全部失敗する",
+        "2. 最後まで行っても、何も保存されていない",
+        "",
+        "直してください。PostgreSQL では、トランザクションの中で1つでも文が失敗すると、そのトランザクションでは `ROLLBACK` までどの文も実行できなくなります（`current transaction is aborted`）。",
+        "",
+        "**coupons**",
+        "",
+        "| code | customer_id | amount |",
+        "|---|---|---|",
+        "| SPRING | 2 | 300 |",
+        "| WELCOME | 1 | 500 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);",
+        "CREATE TABLE coupons (",
+        "  code text PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  amount integer NOT NULL",
+        ");",
+        "INSERT INTO coupons VALUES ('WELCOME', 1, 500), ('SPRING', 2, 300);"
+      ],
+      "consoleTable": "coupons",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Coupons {",
+        "    static int issueAll(Connection c, int customerId, List<String> codes, int amount) throws SQLException {",
+        "        c.setAutoCommit(false);",
+        "        int issued = 0;",
+        "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO coupons (code, customer_id, amount) VALUES (?, ?, ?)\")) {",
+        "            for (String code : codes) {",
+        "                ps.setString(1, code);",
+        "                ps.setInt(2, customerId);",
+        "                ps.setInt(3, amount);",
+        "                try {",
+        "                    ps.executeUpdate();",
+        "                    issued++;",
+        "                } catch (SQLException e) {",
+        "                    if (!\"23505\".equals(e.getSQLState())) throw e; // 23505 = 一意制約の違反（重複）。ほかの失敗は投げる",
+        "                }",
+        "            }",
+        "        } catch (SQLException e) {",
+        "            c.rollback();",
+        "            throw e;",
+        "        }",
+        "        return issued;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "重複なし",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Coupons.issueAll(c, 3, java.util.List.of(\"A1\", \"A2\"), 200); }",
+          "expected": "2",
+          "db": [
+            {
+              "sql": "SELECT code, customer_id, amount FROM coupons ORDER BY code",
+              "columns": [
+                "code",
+                "customer_id",
+                "amount"
+              ],
+              "rows": [
+                [
+                  "A1",
+                  3,
+                  200
+                ],
+                [
+                  "A2",
+                  3,
+                  200
+                ],
+                [
+                  "SPRING",
+                  2,
+                  300
+                ],
+                [
+                  "WELCOME",
+                  1,
+                  500
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "SPRING（重複）をとばす",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Coupons.issueAll(c, 3, java.util.List.of(\"A1\", \"SPRING\", \"A2\"), 200); }",
+          "expected": "2",
+          "db": [
+            {
+              "sql": "SELECT code, customer_id, amount FROM coupons ORDER BY code",
+              "columns": [
+                "code",
+                "customer_id",
+                "amount"
+              ],
+              "rows": [
+                [
+                  "A1",
+                  3,
+                  200
+                ],
+                [
+                  "A2",
+                  3,
+                  200
+                ],
+                [
+                  "SPRING",
+                  2,
+                  300
+                ],
+                [
+                  "WELCOME",
+                  1,
+                  500
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "リストの中での重複もとばす",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Coupons.issueAll(c, 4, java.util.List.of(\"B1\", \"B1\", \"WELCOME\", \"B2\"), 100); }",
+          "expected": "2",
+          "db": [
+            {
+              "sql": "SELECT code, customer_id, amount FROM coupons ORDER BY code",
+              "columns": [
+                "code",
+                "customer_id",
+                "amount"
+              ],
+              "rows": [
+                [
+                  "B1",
+                  4,
+                  100
+                ],
+                [
+                  "B2",
+                  4,
+                  100
+                ],
+                [
+                  "SPRING",
+                  2,
+                  300
+                ],
+                [
+                  "WELCOME",
+                  1,
+                  500
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "存在しない顧客は SQLException で、何も残らない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Coupons.issueAll(c, 99, java.util.List.of(\"C1\", \"C2\"), 100); }",
+          "expected": "throws SQLException",
+          "db": [
+            {
+              "sql": "SELECT code, customer_id, amount FROM coupons ORDER BY code",
+              "columns": [
+                "code",
+                "customer_id",
+                "amount"
+              ],
+              "rows": [
+                [
+                  "SPRING",
+                  2,
+                  300
+                ],
+                [
+                  "WELCOME",
+                  1,
+                  500
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "hints": [
+        "1つ目のバグ: 失敗した文だけを取り消すには、文の前に `Savepoint sp = c.setSavepoint();` を置き、重複なら `c.rollback(sp);` で戻ります（成功したら `c.releaseSavepoint(sp);`）。",
+        "2つ目のバグ: `c.commit()` がありません。closeすると、確定していない変更はロールバックされます。`finally` で `setAutoCommit(true)` に戻すのも忘れずに（SQL を `INSERT … ON CONFLICT (code) DO NOTHING` にして更新件数を数えるやり方もあります。D7 で扱います）。"
+      ],
+      "explanation": [
+        "- PostgreSQL では、トランザクションの中で文が1つ失敗すると、そのトランザクション全体が「失敗した」状態になり、`ROLLBACK`（かセーブポイントへの `ROLLBACK TO`）までどの文も受け付けない。例外を catch して無視しても、DB の側は直っていない",
+        "- **セーブポイント** は、トランザクションの途中に置く「ここまで戻れる印」。失敗しそうな文の前に置けば、その文だけを取り消して続けられる",
+        "- `commit()` を忘れると、接続を閉じたとき（やプールに返したとき）に変更はロールバックされる。エラーが出ないので気づきにくい",
+        "- 重複をとばすだけなら `INSERT … ON CONFLICT DO NOTHING`（D7）の方が速くて簡単。セーブポイントは「失敗しても続けたい」一般の場面で使う"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Coupons {",
+        "    static int issueAll(Connection c, int customerId, List<String> codes, int amount) throws SQLException {",
+        "        c.setAutoCommit(false);",
+        "        int issued = 0;",
+        "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO coupons (code, customer_id, amount) VALUES (?, ?, ?)\")) {",
+        "            for (String code : codes) {",
+        "                ps.setString(1, code);",
+        "                ps.setInt(2, customerId);",
+        "                ps.setInt(3, amount);",
+        "                Savepoint sp = c.setSavepoint();",
+        "                try {",
+        "                    ps.executeUpdate();",
+        "                    c.releaseSavepoint(sp);",
+        "                    issued++;",
+        "                } catch (SQLException e) {",
+        "                    if (!\"23505\".equals(e.getSQLState())) throw e; // 23505 = 一意制約の違反（重複）。ほかの失敗は投げる",
+        "                    c.rollback(sp);",
+        "                }",
+        "            }",
+        "            c.commit();",
+        "        } catch (SQLException e) {",
+        "            c.rollback();",
+        "            throw e;",
+        "        } finally {",
+        "            c.setAutoCommit(true);",
+        "        }",
+        "        return issued;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "commit だけ足した（重複のあとが失敗する）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Coupons {",
+            "    static int issueAll(Connection c, int customerId, List<String> codes, int amount) throws SQLException {",
+            "        c.setAutoCommit(false);",
+            "        int issued = 0;",
+            "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO coupons (code, customer_id, amount) VALUES (?, ?, ?)\")) {",
+            "            for (String code : codes) {",
+            "                ps.setString(1, code);",
+            "                ps.setInt(2, customerId);",
+            "                ps.setInt(3, amount);",
+            "                try {",
+            "                    ps.executeUpdate();",
+            "                    issued++;",
+            "                } catch (SQLException e) {",
+            "                    if (!\"23505\".equals(e.getSQLState())) throw e;",
+            "                }",
+            "            }",
+            "            c.commit();",
+            "        } catch (SQLException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        } finally {",
+            "            c.setAutoCommit(true);",
+            "        }",
+            "        return issued;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "セーブポイントだけ足した（commit がない）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Coupons {",
+            "    static int issueAll(Connection c, int customerId, List<String> codes, int amount) throws SQLException {",
+            "        c.setAutoCommit(false);",
+            "        int issued = 0;",
+            "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO coupons (code, customer_id, amount) VALUES (?, ?, ?)\")) {",
+            "            for (String code : codes) {",
+            "                ps.setString(1, code);",
+            "                ps.setInt(2, customerId);",
+            "                ps.setInt(3, amount);",
+            "                Savepoint sp = c.setSavepoint();",
+            "                try {",
+            "                    ps.executeUpdate();",
+            "                    issued++;",
+            "                } catch (SQLException e) {",
+            "                    if (!\"23505\".equals(e.getSQLState())) throw e;",
+            "                    c.rollback(sp);",
+            "                }",
+            "            }",
+            "        } catch (SQLException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        }",
+            "        return issued;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d4-04",
+      "level": 4,
+      "type": "sqlPredict",
+      "title": "COMMIT・ROLLBACK・SAVEPOINT の結果を当てる",
+      "statement": [
+        "各問のスクリプトを上から順に実行したあと、最後の SELECT が返す値を答えてください。どの問も、始める前の `accounts` は下の表のとおりです（問ごとにやり直します）。",
+        "",
+        "**accounts**",
+        "",
+        "| id | owner | balance |",
+        "|---|---|---|",
+        "| 1 | 佐藤 | 10000 |",
+        "| 2 | 鈴木 | 3000 |",
+        "| 3 | 高橋 | 0 |",
+        "",
+        "`BEGIN` から `COMMIT` / `ROLLBACK` までが1つのトランザクションです。`BEGIN` の外の文は、1文ずつすぐ確定します（autoCommit）。"
+      ],
+      "setup": [
+        "CREATE TABLE accounts (",
+        "  id integer PRIMARY KEY,",
+        "  owner text NOT NULL,",
+        "  balance numeric(12, 2) NOT NULL CHECK (balance >= 0)",
+        ");",
+        "CREATE TABLE transfers (",
+        "  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,",
+        "  from_id integer NOT NULL REFERENCES accounts(id),",
+        "  to_id integer NOT NULL REFERENCES accounts(id),",
+        "  amount numeric(12, 2) NOT NULL CHECK (amount > 0)",
+        ");",
+        "INSERT INTO accounts VALUES (1, '佐藤', 10000.00), (2, '鈴木', 3000.00), (3, '高橋', 0.00);"
+      ],
+      "consoleTable": "accounts",
+      "questions": [
+        {
+          "sql": [
+            "BEGIN;",
+            "UPDATE accounts SET balance = balance - 1000 WHERE id = 1;",
+            "UPDATE accounts SET balance = balance + 1000 WHERE id = 2;",
+            "ROLLBACK;",
+            "SELECT balance FROM accounts WHERE id = 1;"
+          ],
+          "ask": "`balance` は？",
+          "column": "balance",
+          "note": "ROLLBACK で、BEGIN からの変更はすべてなかったことになる。",
+          "answer": 10000
+        },
+        {
+          "sql": [
+            "UPDATE accounts SET balance = balance - 1000 WHERE id = 1;",
+            "BEGIN;",
+            "UPDATE accounts SET balance = balance - 1000 WHERE id = 1;",
+            "ROLLBACK;",
+            "SELECT balance FROM accounts WHERE id = 1;"
+          ],
+          "ask": "`balance` は？",
+          "column": "balance",
+          "note": "BEGIN の前の UPDATE は、その時点で確定している。ROLLBACK で消えるのは BEGIN の後の1回だけ。",
+          "answer": 10000
+        },
+        {
+          "sql": [
+            "BEGIN;",
+            "UPDATE accounts SET balance = balance - 1000 WHERE id = 1;",
+            "SAVEPOINT a;",
+            "UPDATE accounts SET balance = balance - 2000 WHERE id = 1;",
+            "ROLLBACK TO SAVEPOINT a;",
+            "UPDATE accounts SET balance = balance - 500 WHERE id = 1;",
+            "COMMIT;",
+            "SELECT balance FROM accounts WHERE id = 1;"
+          ],
+          "ask": "`balance` は？",
+          "column": "balance",
+          "note": "ROLLBACK TO で、セーブポイント a の後の変更（-2000）だけが消える。-1000 と -500 は COMMIT で確定する。",
+          "answer": 8500
+        },
+        {
+          "sql": [
+            "BEGIN;",
+            "SAVEPOINT a;",
+            "UPDATE accounts SET balance = 0 WHERE id = 2;",
+            "SAVEPOINT b;",
+            "UPDATE accounts SET balance = 1 WHERE id = 2;",
+            "ROLLBACK TO SAVEPOINT a;",
+            "COMMIT;",
+            "SELECT balance FROM accounts WHERE id = 2;"
+          ],
+          "ask": "`balance` は？",
+          "column": "balance",
+          "note": "a に戻ると、a より後の変更はすべて（b の前も後も）消える。",
+          "answer": 3000
+        },
+        {
+          "sql": [
+            "BEGIN;",
+            "INSERT INTO accounts VALUES (4, '伊藤', 500);",
+            "SAVEPOINT a;",
+            "UPDATE accounts SET balance = balance + 100 WHERE id = 4;",
+            "RELEASE SAVEPOINT a;",
+            "ROLLBACK;",
+            "SELECT COUNT(*) AS n FROM accounts;"
+          ],
+          "ask": "`n` は？",
+          "column": "n",
+          "note": "RELEASE はセーブポイントを消すだけで、確定ではない。最後の ROLLBACK でトランザクション全体（INSERT も）が消える。",
+          "answer": 3
+        },
+        {
+          "sql": [
+            "BEGIN ISOLATION LEVEL REPEATABLE READ;",
+            "SELECT SUM(balance) AS total FROM accounts;",
+            "UPDATE accounts SET balance = balance + 1 WHERE id = 3;",
+            "COMMIT;",
+            "SHOW transaction_isolation;"
+          ],
+          "ask": "`transaction_isolation` は？（COMMIT の後）",
+          "column": "transaction_isolation",
+          "note": "分離レベルの指定は、そのトランザクションだけ。終わると既定の read committed に戻る。",
+          "answer": "read committed"
+        }
+      ],
+      "hints": [
+        "ROLLBACK はトランザクション（BEGIN から）全体を、ROLLBACK TO SAVEPOINT はそのセーブポイントより後だけを取り消します。",
+        "BEGIN の外の文は、それぞれが1つのトランザクションとしてすぐ確定します。RELEASE SAVEPOINT は確定ではありません。"
+      ],
+      "explanation": [
+        "- `BEGIN … COMMIT` が1つのトランザクション。`ROLLBACK` で BEGIN からの変更をすべて捨てる",
+        "- `SAVEPOINT 名前` はトランザクションの中の「戻れる印」。`ROLLBACK TO SAVEPOINT` はそこより後だけを取り消し、トランザクションは続く。`RELEASE` は印を消すだけ",
+        "- JDBC では `setAutoCommit(false)` が BEGIN に、`commit()` / `rollback()` / `setSavepoint()` / `rollback(sp)` がそれぞれの文に当たる",
+        "- **分離レベル**（同時に動くトランザクションどうしがどこまで見えるか）。PostgreSQL の既定は READ COMMITTED",
+        "  - READ COMMITTED: 文ごとに、その時点で確定しているデータを見る。同じ SELECT を2回すると、間にほかの人が確定した変更が見える",
+        "  - REPEATABLE READ: トランザクションの最初のスナップショットを見続ける。同じ行をほかの人が先に更新していたら、更新はエラー（やり直しが必要）",
+        "  - SERIALIZABLE: 1つずつ順番に実行したのと同じ結果になることを保証する。保証できないときはエラーにするので、アプリはやり直す",
+        "  - 分離レベルを上げるほど安全だが、エラー（やり直し）が増える。この道場の DB は接続が1本なので、同時実行の違いは体験できない（ここでは指定のしかたを練習する）"
+      ]
+    },
+    {
+      "id": "d4-05",
+      "level": 4,
+      "type": "implement",
+      "title": "トランザクションの枠を部品にする",
+      "statement": [
+        "d4-01・d4-02 で書いた「begin / commit / rollback / 元に戻す」の枠を、何度も書かずに済むよう部品にします。`Tx.run(c, isolation, work)` を実装してください。",
+        "",
+        "- `work` を1つのトランザクションの中で実行し、その戻り値を返す。成功したら commit",
+        "- `work` が例外（`SQLException` でも `RuntimeException` でも）を投げたら rollback して、同じ例外を投げ直す",
+        "- `isolation` は `Connection.TRANSACTION_READ_COMMITTED` などの分離レベル。このトランザクションだけに使う",
+        "- 終わったら `autoCommit` と分離レベルを、呼ぶ前の値に戻す",
+        "",
+        "`work` の型は、JDBC を呼べるように `throws SQLException` を許す関数型インターフェース `SqlWork<T>` です（`Supplier` などは検査例外を投げられないので使えません。d3-06）。"
+      ],
+      "setup": [
+        "CREATE TABLE accounts (",
+        "  id integer PRIMARY KEY,",
+        "  owner text NOT NULL,",
+        "  balance numeric(12, 2) NOT NULL CHECK (balance >= 0)",
+        ");",
+        "CREATE TABLE transfers (",
+        "  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,",
+        "  from_id integer NOT NULL REFERENCES accounts(id),",
+        "  to_id integer NOT NULL REFERENCES accounts(id),",
+        "  amount numeric(12, 2) NOT NULL CHECK (amount > 0)",
+        ");",
+        "INSERT INTO accounts VALUES (1, '佐藤', 10000.00), (2, '鈴木', 3000.00), (3, '高橋', 0.00);"
+      ],
+      "consoleTable": "accounts",
+      "starter": [
+        "public class Tx {",
+        "    @FunctionalInterface",
+        "    interface SqlWork<T> {",
+        "        T run(Connection c) throws SQLException;",
+        "    }",
+        "",
+        "    static <T> T run(Connection c, int isolation, SqlWork<T> work) throws SQLException {",
+        "        return work.run(c);",
+        "    }",
+        "",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) {",
+        "            String level = run(c, Connection.TRANSACTION_SERIALIZABLE, cc -> {",
+        "                try (Statement st = cc.createStatement(); ResultSet rs = st.executeQuery(\"SHOW transaction_isolation\")) {",
+        "                    rs.next();",
+        "                    return rs.getString(1);",
+        "                }",
+        "            });",
+        "            System.out.println(level);",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "中の分離レベルが指定どおり（SERIALIZABLE）",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Tx.run(c, Connection.TRANSACTION_SERIALIZABLE, cc -> {",
+            "        try (Statement st = cc.createStatement(); ResultSet rs = st.executeQuery(\"SHOW transaction_isolation\")) { rs.next(); return rs.getString(1); }",
+            "    }); }"
+          ],
+          "expected": "\"serializable\""
+        },
+        {
+          "name": "中の分離レベルが指定どおり（REPEATABLE READ）",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Tx.run(c, Connection.TRANSACTION_REPEATABLE_READ, cc -> {",
+            "        try (Statement st = cc.createStatement(); ResultSet rs = st.executeQuery(\"SHOW transaction_isolation\")) { rs.next(); return rs.getString(1); }",
+            "    }); }"
+          ],
+          "expected": "\"repeatable read\""
+        },
+        {
+          "name": "成功したら commit（戻り値はそのまま）",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Tx.run(c, Connection.TRANSACTION_READ_COMMITTED, cc -> {",
+            "        try (Statement st = cc.createStatement()) { return st.executeUpdate(\"UPDATE accounts SET balance = balance + 100 WHERE id >= 2\"); }",
+            "    }); }"
+          ],
+          "expected": "2",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  10000
+                ],
+                [
+                  2,
+                  3100
+                ],
+                [
+                  3,
+                  100
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "RuntimeException なら rollback して投げ直す",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Tx.run(c, Connection.TRANSACTION_READ_COMMITTED, cc -> {",
+            "        try (Statement st = cc.createStatement()) { st.executeUpdate(\"UPDATE accounts SET balance = 0\"); }",
+            "        throw new IllegalStateException(\"やめる\");",
+            "    }); }"
+          ],
+          "expected": "throws IllegalStateException",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  10000
+                ],
+                [
+                  2,
+                  3000
+                ],
+                [
+                  3,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "SQLException なら rollback して投げ直す（同じ接続で続けられる）",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { try {",
+            "        Tx.run(c, Connection.TRANSACTION_READ_COMMITTED, cc -> {",
+            "            try (Statement st = cc.createStatement()) { st.executeUpdate(\"UPDATE accounts SET balance = 1 WHERE id = 1\"); st.executeUpdate(\"UPDATE accounts SET balance = -1 WHERE id = 2\"); }",
+            "            return null;",
+            "        });",
+            "        return \"例外が起きない\";",
+            "    } catch (SQLException e) {",
+            "        return e.getSQLState() + \" \" + Tx.run(c, Connection.TRANSACTION_READ_COMMITTED, cc -> { try (Statement st = cc.createStatement()) { return st.executeUpdate(\"UPDATE accounts SET balance = 5 WHERE id = 3\"); } });",
+            "    } }"
+          ],
+          "expected": "\"23514 1\"",
+          "db": [
+            {
+              "sql": "SELECT id, balance FROM accounts ORDER BY id",
+              "columns": [
+                "id",
+                "balance"
+              ],
+              "rows": [
+                [
+                  1,
+                  10000
+                ],
+                [
+                  2,
+                  3000
+                ],
+                [
+                  3,
+                  5
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "終わったら autoCommit と分離レベルが元どおり",
+          "body": [
+            "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);",
+            "    Tx.run(c, Connection.TRANSACTION_SERIALIZABLE, cc -> null);",
+            "    try { Tx.run(c, Connection.TRANSACTION_REPEATABLE_READ, cc -> { throw new IllegalStateException(); }); } catch (IllegalStateException e) { }",
+            "    return c.getAutoCommit() + \" \" + (c.getTransactionIsolation() == Connection.TRANSACTION_READ_COMMITTED); }"
+          ],
+          "expected": "\"true true\""
+        }
+      ],
+      "hints": [
+        "最初に `boolean oldAuto = c.getAutoCommit(); int oldLevel = c.getTransactionIsolation();` を取っておき、`c.setTransactionIsolation(isolation); c.setAutoCommit(false);` の順に設定します（分離レベルはトランザクションの外でしか変えられません）。",
+        "`try { T r = work.run(c); c.commit(); return r; } catch (SQLException | RuntimeException e) { c.rollback(); throw e; } finally { c.setAutoCommit(oldAuto); c.setTransactionIsolation(oldLevel); }`。finally の中も、autoCommit を先に戻して（トランザクションを終えて）から分離レベルを戻します。"
+      ],
+      "explanation": [
+        "- 「前処理 → 本体 → 成功なら A・失敗なら B → 後片付け」の枠を、本体だけ関数で受け取る形にすると、枠の書き間違いが1か所に閉じ込められる（テンプレートメソッド / 実行アラウンドと呼ばれる形）。Spring の `TransactionTemplate` がこれ",
+        "- 関数型インターフェースに `throws SQLException` を付けると、ラムダの中から JDBC を素直に呼べる",
+        "- 分離レベルは `setTransactionIsolation` で、トランザクションを始める前に設定する（途中では変えられない）。このドライバでは、autoCommit を false にした後の最初の SQL で `BEGIN ISOLATION LEVEL …` を送っている",
+        "- どの分離レベルを選ぶか: ふつうは既定の READ COMMITTED。「読んだ値をもとに書く」処理で競合が困るなら、`SELECT … FOR UPDATE` で行をロックするか、SERIALIZABLE にしてエラー時にやり直す"
+      ],
+      "solution": [
+        "public class Tx {",
+        "    @FunctionalInterface",
+        "    interface SqlWork<T> {",
+        "        T run(Connection c) throws SQLException;",
+        "    }",
+        "",
+        "    static <T> T run(Connection c, int isolation, SqlWork<T> work) throws SQLException {",
+        "        boolean oldAuto = c.getAutoCommit();",
+        "        int oldLevel = c.getTransactionIsolation();",
+        "        c.setTransactionIsolation(isolation);",
+        "        c.setAutoCommit(false);",
+        "        try {",
+        "            T result = work.run(c);",
+        "            c.commit();",
+        "            return result;",
+        "        } catch (SQLException | RuntimeException e) {",
+        "            c.rollback();",
+        "            throw e;",
+        "        } finally {",
+        "            c.setAutoCommit(oldAuto);",
+        "            c.setTransactionIsolation(oldLevel);",
+        "        }",
+        "    }",
+        "",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) {",
+        "            String level = run(c, Connection.TRANSACTION_SERIALIZABLE, cc -> {",
+        "                try (Statement st = cc.createStatement(); ResultSet rs = st.executeQuery(\"SHOW transaction_isolation\")) {",
+        "                    rs.next();",
+        "                    return rs.getString(1);",
+        "                }",
+        "            });",
+        "            System.out.println(level);",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "分離レベルを設定していない",
+          "code": [
+            "public class Tx {",
+            "    @FunctionalInterface",
+            "    interface SqlWork<T> {",
+            "        T run(Connection c) throws SQLException;",
+            "    }",
+            "",
+            "    static <T> T run(Connection c, int isolation, SqlWork<T> work) throws SQLException {",
+            "        boolean oldAuto = c.getAutoCommit();",
+            "        c.setAutoCommit(false);",
+            "        try {",
+            "            T result = work.run(c);",
+            "            c.commit();",
+            "            return result;",
+            "        } catch (SQLException | RuntimeException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        } finally {",
+            "            c.setAutoCommit(oldAuto);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "分離レベルを戻していない",
+          "code": [
+            "public class Tx {",
+            "    @FunctionalInterface",
+            "    interface SqlWork<T> {",
+            "        T run(Connection c) throws SQLException;",
+            "    }",
+            "",
+            "    static <T> T run(Connection c, int isolation, SqlWork<T> work) throws SQLException {",
+            "        boolean oldAuto = c.getAutoCommit();",
+            "        c.setTransactionIsolation(isolation);",
+            "        c.setAutoCommit(false);",
+            "        try {",
+            "            T result = work.run(c);",
+            "            c.commit();",
+            "            return result;",
+            "        } catch (SQLException | RuntimeException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        } finally {",
+            "            c.setAutoCommit(oldAuto);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "RuntimeException でロールバックしていない",
+          "code": [
+            "public class Tx {",
+            "    @FunctionalInterface",
+            "    interface SqlWork<T> {",
+            "        T run(Connection c) throws SQLException;",
+            "    }",
+            "",
+            "    static <T> T run(Connection c, int isolation, SqlWork<T> work) throws SQLException {",
+            "        boolean oldAuto = c.getAutoCommit();",
+            "        int oldLevel = c.getTransactionIsolation();",
+            "        c.setTransactionIsolation(isolation);",
+            "        c.setAutoCommit(false);",
+            "        try {",
+            "            T result = work.run(c);",
+            "            c.commit();",
+            "            return result;",
+            "        } catch (SQLException e) {",
+            "            c.rollback();",
+            "            throw e;",
+            "        } finally {",
+            "            c.setAutoCommit(oldAuto);",
+            "            c.setTransactionIsolation(oldLevel);",
+            "        }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -9,10 +9,13 @@
 //   コンパイル可否 … 各コードのコンパイル結果が compiles と一致し、通らないものはエラー文に errorIncludes を含む
 //   HTTP予測       … 各問の答えを期待値にしたリクエストのテストを、コードがすべて通る。答えを少し変えると不正解になる
 //   Web コース     … app（Handler を返す式）があれば、模範解答に HTTP クライアントパネルからリクエストを送れる
+//   SQL            … 模範解答はすべてのテスト（データ）で期待する表を返し、初期コードと wrong は通らない。ordered なら ORDER BY がある
+//   SQL結果予測     … 各問の answer が、SQL を実際に流した結果と一致する。答えを少し変えると不正解になる
+//   DB コース      … DB を確かめるテストの SQL は、2行以上を期待するなら ORDER BY を付ける（順番が決まるように）
 // wrong の expect が "timeout" なら、不合格の理由が時間切れであることも確かめる（計算量の悪い解）
 import {
   TYPES, text, checkRules, verdict, checkPrediction, forbidden, compileMatches,
-  checkHttpAnswers, httpAnswerOf, usesHttp,
+  checkHttpAnswers, httpAnswerOf, usesHttp, judgeSql, hasOrderBy, sqlPredictActual, canonExpectedCell, checkSqlAnswers,
 } from '../js/judge-core.js';
 
 const COMMON = ['id', 'level', 'type', 'title', 'statement', 'hints', 'explanation'];
@@ -34,7 +37,7 @@ const timedOut = (r) => r?.phase === 'run' && (r.status === 'timeout' || (r.test
  * @param {object} p 問題
  * @param {(p, code, mode) => Promise<object>} judge
  */
-export async function verifyProblem(p, judge) {
+export async function verifyProblem(p, judge, ctx = {}) {
   const errors = [];
   const notes = [];
   for (const k of COMMON) if (p[k] == null) errors.push(`${k} がない`);
@@ -70,6 +73,14 @@ export async function verifyProblem(p, judge) {
       }
     }
     return { errors, notes };
+  }
+
+  if (p.type === 'sql') return verifySql(p, ctx.bridge, errors, notes);
+  if (p.type === 'sqlPredict') return verifySqlPredict(p, ctx.bridge, errors, notes);
+  for (const t of p.tests ?? []) {
+    for (const c of t.db ?? []) {
+      if ((c.rows ?? []).length > 1 && !hasOrderBy(text(c.sql))) errors.push(`${t.name}: DB を確かめる SQL に ORDER BY がない（${text(c.sql)}）`);
+    }
   }
 
   if (p.type === 'compile') {
@@ -127,5 +138,50 @@ export async function verifyProblem(p, judge) {
     if (r.status !== 'ok' || !/^HTTP\/1\.1 \d{3}/.test(r.stdout ?? '')) errors.push('模範解答に HTTP クライアントパネルから送れない: ' + describeResult(r) + ' ' + (r.stdout ?? ''));
   }
   if (usesHttp(p) && !p.libFiles?.length) errors.push('学習用ライブラリが付いていない');
+  return { errors, notes };
+}
+
+async function verifySql(p, bridge, errors, notes) {
+  if (!bridge) return { errors: [...errors, 'DB（PGlite）が用意されていない'], notes };
+  if (p.setup == null || p.solution == null || p.starter == null) errors.push('setup・solution・starter のどれかがない');
+  if (errors.length) return { errors, notes };
+  if (p.ordered && !hasOrderBy(text(p.solution))) errors.push('ordered なのに模範解答に ORDER BY がない');
+  const sol = await judgeSql(p, text(p.solution), bridge);
+  const solRules = checkRules(p, text(p.solution));
+  if (!verdict(p, sol, solRules)) errors.push('模範解答が通らない: ' + describeResult(sol) + ' ' + JSON.stringify(solRules.filter((x) => !x.pass)));
+  else notes.push('模範解答 OK');
+  const st = await judgeSql(p, text(p.starter), bridge);
+  if (verdict(p, st, checkRules(p, text(p.starter)))) errors.push('初期コードのままで通ってしまう');
+  if (!(p.wrong ?? []).length) errors.push('誤答例（wrong）がない');
+  for (const [i, w] of (p.wrong ?? []).entries()) {
+    const code = text(w.code);
+    const r = await judgeSql(p, code, bridge);
+    const label = `誤答例${i + 1}（${w.note ?? ''}）`;
+    if (verdict(p, r, checkRules(p, code))) errors.push(`${label} が通ってしまう`);
+    else notes.push(`${label} は不合格 OK`);
+  }
+  return { errors, notes };
+}
+
+async function verifySqlPredict(p, bridge, errors, notes) {
+  if (!bridge) return { errors: [...errors, 'DB（PGlite）が用意されていない'], notes };
+  if (p.setup == null || !p.questions?.length) errors.push('setup か questions がない');
+  if (errors.length) return { errors, notes };
+  for (const [i, q] of p.questions.entries()) {
+    try {
+      const actual = await sqlPredictActual(p, q, bridge);
+      if (actual !== canonExpectedCell(q.answer)) errors.push(`問${i + 1}: answer が実際と違う（実際 ${actual} / データ ${canonExpectedCell(q.answer)}）`);
+    } catch (e) {
+      errors.push(`問${i + 1}: SQL を流せない: ${e?.message ?? e}`);
+    }
+  }
+  const right = p.questions.map((q) => (q.answer === null ? 'NULL' : String(q.answer)));
+  if (!checkSqlAnswers(p, right).pass) errors.push('模範の答えを入れても正解にならない');
+  for (const [i, q] of p.questions.entries()) {
+    const bad = [...right];
+    bad[i] = q.answer === null ? '0' : typeof q.answer === 'number' ? String(q.answer + 1) : String(q.answer) + 'x';
+    if (checkSqlAnswers(p, bad).pass) errors.push(`問${i + 1}: 答えを変えても正解になってしまう`);
+  }
+  await bridge.reset(text(p.setup));
   return { errors, notes };
 }

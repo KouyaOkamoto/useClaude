@@ -54,7 +54,15 @@ class JavaEngine {
         document.head.append(s);
       });
     }
-    await window.cheerpjInit({ version: JAVA_VERSION, status: 'none' });
+    // DB コース: 自作 JDBC ドライバの native メソッド（dojo.pg.Native.call0）を JavaScript で実装する。
+    // async 関数（Promise）でよく、CheerpJ が結果を待ってから Java に戻すので、Java からは同期呼び出しに見える
+    const natives = {
+      async Java_dojo_pg_Native_call0(lib, request) {
+        const { db } = await import('./db.js');
+        return (await db.bridge()).handle(String(request));
+      },
+    };
+    await window.cheerpjInit({ version: JAVA_VERSION, status: 'none', natives });
     this.#set('loading', '判定ツールを読み込み中…');
     const lib = await window.cheerpjRunLibrary(JAR);
     this.#runner = await lib.dojo.Runner;

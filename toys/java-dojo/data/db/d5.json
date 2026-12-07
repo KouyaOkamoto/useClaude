@@ -1,0 +1,999 @@
+{
+  "level": 5,
+  "title": "SQL インジェクション",
+  "summary": "連結の危険、PreparedStatement、LIKE のエスケープ、並び替えのホワイトリスト、可変長の IN",
+  "problems": [
+    {
+      "id": "d5-01",
+      "level": 5,
+      "type": "predict",
+      "title": "SQL インジェクションを体験する",
+      "statement": [
+        "ログインの確かめを、文字列の連結で SQL を組み立てて行うコードです。出力を答えてください。",
+        "",
+        "**users**",
+        "",
+        "| id | name | password | role |",
+        "|---|---|---|---|",
+        "| 1 | admin | S3cret! | admin |",
+        "| 2 | sato | pass1234 | member |",
+        "| 3 | suzuki | qwerty | member |",
+        "| 4 | o'brien | irish | member |",
+        "",
+        "`Statement` は、組み立てた文字列をそのまま SQL として DB に送ります（`;` で区切れば複数の文も実行できます）。"
+      ],
+      "setup": [
+        "CREATE TABLE users (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL UNIQUE,",
+        "  password text NOT NULL,",
+        "  role text NOT NULL",
+        ");",
+        "INSERT INTO users VALUES",
+        "  (1, 'admin', 'S3cret!', 'admin'),",
+        "  (2, 'sato', 'pass1234', 'member'),",
+        "  (3, 'suzuki', 'qwerty', 'member'),",
+        "  (4, 'o''brien', 'irish', 'member');"
+      ],
+      "consoleTable": "users",
+      "starter": [
+        "public class Main {",
+        "    static String login(Connection c, String name, String password) throws SQLException {",
+        "        String sql = \"SELECT name, role FROM users WHERE name = '\" + name + \"' AND password = '\" + password + \"'\";",
+        "        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(sql)) {",
+        "            return rs.next() ? rs.getString(\"name\") + \"(\" + rs.getString(\"role\") + \")\" : \"失敗\";",
+        "        }",
+        "    }",
+        "",
+        "    static String safeLogin(Connection c, String name, String password) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name, role FROM users WHERE name = ? AND password = ?\")) {",
+        "            ps.setString(1, name);",
+        "            ps.setString(2, password);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                return rs.next() ? rs.getString(\"name\") + \"(\" + rs.getString(\"role\") + \")\" : \"失敗\";",
+        "            }",
+        "        }",
+        "    }",
+        "",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) {",
+        "            System.out.println(login(c, \"sato\", \"pass1234\"));",
+        "            System.out.println(login(c, \"sato\", \"x' OR '1'='1\"));",
+        "            System.out.println(login(c, \"admin'--\", \"なんでも\"));",
+        "            System.out.println(safeLogin(c, \"admin'--\", \"なんでも\"));",
+        "            try {",
+        "                System.out.println(login(c, \"o'brien\", \"irish\"));",
+        "            } catch (SQLException e) {",
+        "                System.out.println(\"エラー \" + e.getSQLState());",
+        "            }",
+        "            System.out.println(safeLogin(c, \"o'brien\", \"irish\"));",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "sato(member)",
+        "admin(admin)",
+        "admin(admin)",
+        "失敗",
+        "エラー 42601",
+        "o'brien(member)"
+      ],
+      "hints": [
+        "入力をそのまま `'…'` の中に入れた SQL を、頭の中で組み立ててみましょう。2行目は `… AND password = 'x' OR '1'='1'` です。AND は OR より先に結びつきます。",
+        "`--` から行の終わりまでは SQL のコメントです。`'` が1つ多いと SQL の文法エラー（SQLState 42601）。PreparedStatement は値を SQL の一部としてではなく「値」として送るので、`'` も `--` もただの文字です。"
+      ],
+      "explanation": [
+        "- 2行目: `WHERE name = 'sato' AND password = 'x' OR '1'='1'` は `(name = 'sato' AND password = 'x') OR '1'='1'`。後ろが常に真なので **全員** が当てはまり、最初の行（admin）でログインできてしまう",
+        "- 3行目: `WHERE name = 'admin'--' AND password = '…'` の `--` 以降はコメント。パスワードの確かめが消える",
+        "- 5行目: 名前に `'` が入っているだけの正しいユーザーが、文法エラーでログインできない。インジェクションは「攻撃」だけでなく「ふつうの入力で壊れる」バグでもある",
+        "- `PreparedStatement` の `?` に入れた値は、SQL の文の一部にならない（DB には SQL と値が別々に届く）。入力がどんな文字でも、文の意味は変わらない",
+        "- 対策は「**値は必ず `?` で渡す**」。自分でエスケープするのは間違えやすいのでしない"
+      ]
+    },
+    {
+      "id": "d5-02",
+      "level": 5,
+      "type": "bugfix",
+      "title": "ログインのインジェクションを直す",
+      "statement": [
+        "`Auth` の2つのメソッドは、入力を連結して SQL を組み立てているので、SQL インジェクションができます。`PreparedStatement` を使って直してください（動きは同じまま）。",
+        "",
+        "- `login(c, name, password)` … 名前とパスワードが合うユーザーの `role`。合わなければ `Optional.empty()`",
+        "- `changePassword(c, name, newPassword)` … パスワードを変え、変えた行の数を返す",
+        "",
+        "**users**",
+        "",
+        "| id | name | password | role |",
+        "|---|---|---|---|",
+        "| 1 | admin | S3cret! | admin |",
+        "| 2 | sato | pass1234 | member |",
+        "| 3 | suzuki | qwerty | member |",
+        "| 4 | o'brien | irish | member |"
+      ],
+      "setup": [
+        "CREATE TABLE users (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL UNIQUE,",
+        "  password text NOT NULL,",
+        "  role text NOT NULL",
+        ");",
+        "INSERT INTO users VALUES",
+        "  (1, 'admin', 'S3cret!', 'admin'),",
+        "  (2, 'sato', 'pass1234', 'member'),",
+        "  (3, 'suzuki', 'qwerty', 'member'),",
+        "  (4, 'o''brien', 'irish', 'member');"
+      ],
+      "consoleTable": "users",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Auth {",
+        "    static Optional<String> login(Connection c, String name, String password) throws SQLException {",
+        "        try (Statement st = c.createStatement();",
+        "             ResultSet rs = st.executeQuery(\"SELECT role FROM users WHERE name = '\" + name + \"' AND password = '\" + password + \"'\")) {",
+        "            return rs.next() ? Optional.of(rs.getString(\"role\")) : Optional.empty();",
+        "        }",
+        "    }",
+        "",
+        "    static int changePassword(Connection c, String name, String newPassword) throws SQLException {",
+        "        try (Statement st = c.createStatement()) {",
+        "            return st.executeUpdate(\"UPDATE users SET password = '\" + newPassword + \"' WHERE name = '\" + name + \"'\");",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "正しい名前とパスワード",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.login(c, \"sato\", \"pass1234\"); }",
+          "expected": "Optional[\"member\"]"
+        },
+        {
+          "name": "パスワード違い",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.login(c, \"sato\", \"wrong\"); }",
+          "expected": "Optional.empty"
+        },
+        {
+          "name": "' OR '1'='1 ではログインできない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.login(c, \"sato\", \"x' OR '1'='1\"); }",
+          "expected": "Optional.empty"
+        },
+        {
+          "name": "admin'-- ではログインできない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.login(c, \"admin'--\", \"なんでも\"); }",
+          "expected": "Optional.empty"
+        },
+        {
+          "name": "名前に ' が入るユーザー",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.login(c, \"o'brien\", \"irish\"); }",
+          "expected": "Optional[\"member\"]"
+        },
+        {
+          "name": "changePassword",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.changePassword(c, \"suzuki\", \"n3w-pa$$\"); }",
+          "expected": "1",
+          "db": [
+            {
+              "sql": "SELECT id, name, password, role FROM users ORDER BY id",
+              "columns": [
+                "id",
+                "name",
+                "password",
+                "role"
+              ],
+              "rows": [
+                [
+                  1,
+                  "admin",
+                  "S3cret!",
+                  "admin"
+                ],
+                [
+                  2,
+                  "sato",
+                  "pass1234",
+                  "member"
+                ],
+                [
+                  3,
+                  "suzuki",
+                  "n3w-pa$$",
+                  "member"
+                ],
+                [
+                  4,
+                  "o'brien",
+                  "irish",
+                  "member"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "changePassword で全員のパスワードを変えられない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.changePassword(c, \"x' OR '1'='1\", \"hacked\"); }",
+          "expected": "0",
+          "db": [
+            {
+              "sql": "SELECT id, name, password, role FROM users ORDER BY id",
+              "columns": [
+                "id",
+                "name",
+                "password",
+                "role"
+              ],
+              "rows": [
+                [
+                  1,
+                  "admin",
+                  "S3cret!",
+                  "admin"
+                ],
+                [
+                  2,
+                  "sato",
+                  "pass1234",
+                  "member"
+                ],
+                [
+                  3,
+                  "suzuki",
+                  "qwerty",
+                  "member"
+                ],
+                [
+                  4,
+                  "o'brien",
+                  "irish",
+                  "member"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "新しいパスワードに SQL を仕込めない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Auth.changePassword(c, \"sato\", \"x'; DELETE FROM users; --\"); }",
+          "expected": "1",
+          "db": [
+            {
+              "sql": "SELECT id, name, password, role FROM users ORDER BY id",
+              "columns": [
+                "id",
+                "name",
+                "password",
+                "role"
+              ],
+              "rows": [
+                [
+                  1,
+                  "admin",
+                  "S3cret!",
+                  "admin"
+                ],
+                [
+                  2,
+                  "sato",
+                  "x'; DELETE FROM users; --",
+                  "member"
+                ],
+                [
+                  3,
+                  "suzuki",
+                  "qwerty",
+                  "member"
+                ],
+                [
+                  4,
+                  "o'brien",
+                  "irish",
+                  "member"
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bcreateStatement\\b",
+          "max": 0,
+          "message": "createStatement（文字列を組み立てて送る Statement）を使わない"
+        }
+      ],
+      "hints": [
+        "SQL の中の `'\" + name + \"'` を `?` にして、`c.prepareStatement(…)` → `ps.setString(1, name)` で値を渡します。`?` のまわりに `'` は付けません。",
+        "`executeQuery` / `executeUpdate` は引数なしで呼びます（PreparedStatement に SQL の文字列を渡すと、組み立て済みの SQL ではなくなります）。"
+      ],
+      "explanation": [
+        "- 値を `?` で渡せば、入力に `'` や `--` や `;` が入っていても、ただの文字として扱われる",
+        "- 文字列連結の SQL は、`' OR '1'='1` で条件を骨抜きにされたり、`'; DELETE FROM users; --` でほかの文を実行されたりする（PostgreSQL の単純問い合わせは `;` で区切った複数の文を実行する）",
+        "- `?` を `'?'` と書くと、ただの文字列「?」になる。`?` は引用符なしで書く",
+        "- 本物のシステムではパスワードをそのまま保存しない（bcrypt などでハッシュにして、ハッシュを比べる）。ここは SQL の書き方の練習なので、そのまま保存している"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Auth {",
+        "    static Optional<String> login(Connection c, String name, String password) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT role FROM users WHERE name = ? AND password = ?\")) {",
+        "            ps.setString(1, name);",
+        "            ps.setString(2, password);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                return rs.next() ? Optional.of(rs.getString(\"role\")) : Optional.empty();",
+        "            }",
+        "        }",
+        "    }",
+        "",
+        "    static int changePassword(Connection c, String name, String newPassword) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE users SET password = ? WHERE name = ?\")) {",
+        "            ps.setString(1, newPassword);",
+        "            ps.setString(2, name);",
+        "            return ps.executeUpdate();",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "' を '' にして自分でエスケープした（ルール違反）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Auth {",
+            "    static String q(String s) {",
+            "        return \"'\" + s.replace(\"'\", \"''\") + \"'\";",
+            "    }",
+            "",
+            "    static Optional<String> login(Connection c, String name, String password) throws SQLException {",
+            "        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(\"SELECT role FROM users WHERE name = \" + q(name) + \" AND password = \" + q(password))) {",
+            "            return rs.next() ? Optional.of(rs.getString(\"role\")) : Optional.empty();",
+            "        }",
+            "    }",
+            "",
+            "    static int changePassword(Connection c, String name, String newPassword) throws SQLException {",
+            "        try (Statement st = c.createStatement()) {",
+            "            return st.executeUpdate(\"UPDATE users SET password = \" + q(newPassword) + \" WHERE name = \" + q(name));",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "changePassword だけ直し忘れた",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Auth {",
+            "    static Optional<String> login(Connection c, String name, String password) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT role FROM users WHERE name = ? AND password = ?\")) {",
+            "            ps.setString(1, name);",
+            "            ps.setString(2, password);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                return rs.next() ? Optional.of(rs.getString(\"role\")) : Optional.empty();",
+            "            }",
+            "        }",
+            "    }",
+            "",
+            "    static int changePassword(Connection c, String name, String newPassword) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE users SET password = '\" + newPassword + \"' WHERE name = '\" + name + \"'\")) {",
+            "            return ps.executeUpdate();",
+            "        }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d5-03",
+      "level": 5,
+      "type": "implement",
+      "title": "LIKE の % と _ をエスケープする",
+      "statement": [
+        "商品名の部分一致検索 `Search.containing(c, word)` を実装してください。名前に `word` を **文字どおり含む** 商品の名前を、id 順に返します。",
+        "",
+        "`LIKE` では `%`（0文字以上の何でも）と `_`（1文字の何でも）が特別な意味を持ちます。`?` で渡しても、この2つは LIKE の記号として効いてしまいます。例えば「100%」で探すと「100円ノート」も当たってしまいます（`%` が「何でも」になるため）。",
+        "",
+        "**items**",
+        "",
+        "| id | name | price |",
+        "|---|---|---|",
+        "| 1 | 果汁100%ジュース | 150 |",
+        "| 2 | 100円ノート | 100 |",
+        "| 3 | ノート100枚 | 480 |",
+        "| 4 | file_a.txt | 0 |",
+        "| 5 | fileXa.txt | 0 |",
+        "| 6 | C:\\temp | 0 |",
+        "| 7 | 割引50% | 0 |"
+      ],
+      "setup": [
+        "CREATE TABLE items (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  price integer NOT NULL",
+        ");",
+        "INSERT INTO items VALUES",
+        "  (1, '果汁100%ジュース', 150),",
+        "  (2, '100円ノート', 100),",
+        "  (3, 'ノート100枚', 480),",
+        "  (4, 'file_a.txt', 0),",
+        "  (5, 'fileXa.txt', 0),",
+        "  (6, 'C:\\temp', 0),",
+        "  (7, '割引50%', 0);"
+      ],
+      "consoleTable": "items",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Search {",
+        "    static List<String> containing(Connection c, String word) throws SQLException {",
+        "        List<String> names = new ArrayList<>();",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM items WHERE name LIKE ? ORDER BY id\")) {",
+        "            ps.setString(1, \"%\" + word + \"%\");",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                while (rs.next()) names.add(rs.getString(1));",
+        "            }",
+        "        }",
+        "        return names;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "ノート",
+          "expr": "Search.containing(java.sql.DriverManager.getConnection(\"jdbc:pglite:mem\"), \"ノート\")",
+          "expected": "[\"100円ノート\", \"ノート100枚\"]"
+        },
+        {
+          "name": "100%（% を文字として）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Search.containing(c, \"100%\"); }",
+          "expected": "[\"果汁100%ジュース\"]"
+        },
+        {
+          "name": "%（% を含む名前）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Search.containing(c, \"%\"); }",
+          "expected": "[\"果汁100%ジュース\", \"割引50%\"]"
+        },
+        {
+          "name": "file_a（_ を文字として）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Search.containing(c, \"file_a\"); }",
+          "expected": "[\"file_a.txt\"]"
+        },
+        {
+          "name": "\\（\\ を文字として）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Search.containing(c, \"C:\\\\\"); }",
+          "expected": "[\"C:\\\\temp\"]"
+        },
+        {
+          "name": "'（引用符も文字として）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Search.containing(c, \"'\"); }",
+          "expected": "[]"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bcreateStatement\\b",
+          "max": 0,
+          "message": "createStatement（文字列を組み立てて送る Statement）を使わない"
+        }
+      ],
+      "hints": [
+        "SQL を `name LIKE ? ESCAPE '\\'` にすると、`\\` の後ろの `%` `_` は文字どおりの意味になります。Java 側で、`word` の中の `\\` `%` `_` の前に `\\` を足してから `%…%` で囲みます。",
+        "置き換えは `\\` を最初に: `word.replace(\"\\\\\", \"\\\\\\\\\").replace(\"%\", \"\\\\%\").replace(\"_\", \"\\\\_\")`。先に `%` を置き換えると、足した `\\` まで二重にしてしまいます。"
+      ],
+      "explanation": [
+        "- `?` で渡すとインジェクションは防げるが、`LIKE` の **パターン記号**（`%` `_`）は値の中でも効く。検索語は「パターン」ではなく「文字列」なので、記号をエスケープしてから渡す",
+        "- `ESCAPE '\\'` でエスケープ文字を決め、`\\` → `\\\\`、`%` → `\\%`、`_` → `\\_` の順に置き換える（エスケープ文字そのものを最初に）",
+        "- 例: 「file_a」をそのまま渡すと `_` が1文字の何でもになり「fileXa.txt」も当たる",
+        "- これは安全の問題でもある。`%` だけを入れると全件が返り、大きなテーブルでは重い検索を起こせる",
+        "- 前方一致（`word%`）だけなら索引が使える場合があるが、部分一致（`%word%`）はふつう全件を調べる。大量のデータには全文検索（PostgreSQL の `pg_trgm` など）を使う"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Search {",
+        "    static List<String> containing(Connection c, String word) throws SQLException {",
+        "        String escaped = word.replace(\"\\\\\", \"\\\\\\\\\").replace(\"%\", \"\\\\%\").replace(\"_\", \"\\\\_\");",
+        "        List<String> names = new ArrayList<>();",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM items WHERE name LIKE ? ESCAPE '\\\\' ORDER BY id\")) {",
+        "            ps.setString(1, \"%\" + escaped + \"%\");",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                while (rs.next()) names.add(rs.getString(1));",
+        "            }",
+        "        }",
+        "        return names;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "_ をエスケープしていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Search {",
+            "    static List<String> containing(Connection c, String word) throws SQLException {",
+            "        String escaped = word.replace(\"\\\\\", \"\\\\\\\\\").replace(\"%\", \"\\\\%\");",
+            "        List<String> names = new ArrayList<>();",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM items WHERE name LIKE ? ESCAPE '\\\\' ORDER BY id\")) {",
+            "            ps.setString(1, \"%\" + escaped + \"%\");",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                while (rs.next()) names.add(rs.getString(1));",
+            "            }",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "\\ を後から置き換えた（足した \\ を二重にしてしまう）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Search {",
+            "    static List<String> containing(Connection c, String word) throws SQLException {",
+            "        String escaped = word.replace(\"%\", \"\\\\%\").replace(\"_\", \"\\\\_\").replace(\"\\\\\", \"\\\\\\\\\");",
+            "        List<String> names = new ArrayList<>();",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM items WHERE name LIKE ? ESCAPE '\\\\' ORDER BY id\")) {",
+            "            ps.setString(1, \"%\" + escaped + \"%\");",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                while (rs.next()) names.add(rs.getString(1));",
+            "            }",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d5-04",
+      "level": 5,
+      "type": "implement",
+      "title": "並び替えの列は ? にできない（ホワイトリスト）",
+      "statement": [
+        "画面から「並び替えの列」と「向き」を受け取って商品一覧を返す `Catalog.list(c, sort, dir)` を実装してください。",
+        "",
+        "- `sort` は `\"price\"` / `\"name\"` / `\"stock\"` のどれか。それ以外は `IllegalArgumentException`",
+        "- `dir` は `\"asc\"` / `\"desc\"`（大文字小文字は問わない）。それ以外は `IllegalArgumentException`",
+        "- 同じ値の商品は id 順。返すのは商品名のリスト",
+        "",
+        "`?` で渡せるのは **値** だけです。列名や `ASC` / `DESC` のような SQL の一部は `?` にできないので、SQL の文字列に入れるしかありません。そのときは、**決めた候補の中から選ぶ**（入力をそのまま入れない）ようにします。"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "products",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Catalog {",
+        "    static List<String> list(Connection c, String sort, String dir) throws SQLException {",
+        "        List<String> names = new ArrayList<>();",
+        "        String sql = \"SELECT name FROM products ORDER BY \" + sort + \" \" + dir + \", id\";",
+        "        try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {",
+        "            while (rs.next()) names.add(rs.getString(1));",
+        "        }",
+        "        return names;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "price asc",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Catalog.list(c, \"price\", \"asc\"); }",
+          "expected": "[\"ボールペン\", \"ノート\", \"クッキー\", \"紅茶\", \"マグカップ\", \"コーヒー豆\", \"トートバッグ\", \"万年筆\"]"
+        },
+        {
+          "name": "stock DESC",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Catalog.list(c, \"stock\", \"DESC\"); }",
+          "expected": "[\"ボールペン\", \"ノート\", \"コーヒー豆\", \"マグカップ\", \"クッキー\", \"トートバッグ\", \"万年筆\", \"紅茶\"]"
+        },
+        {
+          "name": "name desc",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Catalog.list(c, \"name\", \"desc\").subList(0, 3); }",
+          "expected": "[\"紅茶\", \"万年筆\", \"マグカップ\"]"
+        },
+        {
+          "name": "ない列は IllegalArgumentException",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Catalog.list(c, \"secret\", \"asc\"); }",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "SQL を仕込んだ列名は IllegalArgumentException で、テーブルは無事",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Catalog.list(c, \"price; DELETE FROM products; --\", \"asc\"); }",
+          "expected": "throws IllegalArgumentException",
+          "db": [
+            {
+              "sql": "SELECT COUNT(*) AS n FROM products",
+              "columns": [
+                "n"
+              ],
+              "rows": [
+                [
+                  8
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "向きに SQL を仕込めない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Catalog.list(c, \"price\", \"asc, (SELECT 1/0)\"); }",
+          "expected": "throws IllegalArgumentException"
+        },
+        {
+          "name": "列名の判定は大文字小文字を区別する（Price は ×）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Catalog.list(c, \"Price\", \"asc\"); }",
+          "expected": "throws IllegalArgumentException"
+        }
+      ],
+      "hints": [
+        "`Map.of(\"price\", \"price\", \"name\", \"name\", \"stock\", \"stock\")` のような「入力 → SQL に書く列名」の表を作り、`get` が `null` なら例外にします。",
+        "向きは `dir.equalsIgnoreCase(\"asc\") ? \"ASC\" : dir.equalsIgnoreCase(\"desc\") ? \"DESC\" : 例外`。SQL に入れるのは、表から取り出した決まった文字列だけです。"
+      ],
+      "explanation": [
+        "- `?` に入れられるのは値（文字列・数・日付…）だけ。テーブル名・列名・`ASC`/`DESC`・`LIMIT` 以外のキーワードは `?` にできない",
+        "- それらを入力で変えたいときは、**ホワイトリスト**（許す候補の一覧）から選ぶ。入力をそのまま SQL に入れると、`price; DELETE …` や `(SELECT …)` のような式を入れられる",
+        "- 候補の表を「入力 → SQL に書く文字列」の Map にすると、画面の名前と DB の列名を分けられる（`\"newest\"` → `\"created_at DESC\"` など）",
+        "- 並び順に `, id` を足すのは、同じ値のときの順番を決めるため（ページングで重要。D6）"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Catalog {",
+        "    private static final Map<String, String> COLUMNS = Map.of(\"price\", \"price\", \"name\", \"name\", \"stock\", \"stock\");",
+        "",
+        "    static List<String> list(Connection c, String sort, String dir) throws SQLException {",
+        "        String column = COLUMNS.get(sort);",
+        "        if (column == null) throw new IllegalArgumentException(\"並び替えられない列: \" + sort);",
+        "        String order;",
+        "        if (\"asc\".equalsIgnoreCase(dir)) order = \"ASC\";",
+        "        else if (\"desc\".equalsIgnoreCase(dir)) order = \"DESC\";",
+        "        else throw new IllegalArgumentException(\"向きは asc か desc: \" + dir);",
+        "",
+        "        List<String> names = new ArrayList<>();",
+        "        String sql = \"SELECT name FROM products ORDER BY \" + column + \" \" + order + \", id\";",
+        "        try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {",
+        "            while (rs.next()) names.add(rs.getString(1));",
+        "        }",
+        "        return names;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "列だけ確かめて、向きはそのまま入れた",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Catalog {",
+            "    static List<String> list(Connection c, String sort, String dir) throws SQLException {",
+            "        if (!Set.of(\"price\", \"name\", \"stock\").contains(sort)) throw new IllegalArgumentException(sort);",
+            "        List<String> names = new ArrayList<>();",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products ORDER BY \" + sort + \" \" + dir + \", id\"); ResultSet rs = ps.executeQuery()) {",
+            "            while (rs.next()) names.add(rs.getString(1));",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "「含んでいるか」で確かめた（price; DELETE … が通る）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Catalog {",
+            "    static List<String> list(Connection c, String sort, String dir) throws SQLException {",
+            "        if (!(sort.startsWith(\"price\") || sort.startsWith(\"name\") || sort.startsWith(\"stock\"))) throw new IllegalArgumentException(sort);",
+            "        String order;",
+            "        if (\"asc\".equalsIgnoreCase(dir)) order = \"ASC\";",
+            "        else if (\"desc\".equalsIgnoreCase(dir)) order = \"DESC\";",
+            "        else throw new IllegalArgumentException(dir);",
+            "        List<String> names = new ArrayList<>();",
+            "        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(\"SELECT name FROM products ORDER BY \" + sort + \" \" + order + \", id\")) {",
+            "            while (rs.next()) names.add(rs.getString(1));",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d5-05",
+      "level": 5,
+      "type": "implement",
+      "title": "IN (?, ?, …) を数に合わせて作る",
+      "statement": [
+        "都市の名前のリストを受け取り、そのどれかに住む顧客の名前を id 順に返す `Finder.inCities(c, cities)` を実装してください。",
+        "",
+        "`IN (?)` の `?` 1つにリストは入りません。**リストの長さだけ `?` を並べた SQL** を作り、1つずつ `setString` します（値を SQL の文字列に連結しない）。",
+        "",
+        "- リストが空なら、DB に問い合わせずに空のリストを返す（`IN ()` は SQL の文法エラー）",
+        "- 同じ都市が2回あっても、顧客は1回だけ",
+        "",
+        "**customers**",
+        "",
+        "| id | name | city |",
+        "|---|---|---|",
+        "| 1 | 佐藤 | 東京 |",
+        "| 2 | 鈴木 | 大阪 |",
+        "| 3 | 高橋 | 東京 |",
+        "| 4 | 田中 | NULL |",
+        "| 5 | 伊藤 | 福岡 |",
+        "| 6 | 渡辺 | 大阪 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "customers",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class Finder {",
+        "    static List<String> inCities(Connection c, List<String> cities) throws SQLException {",
+        "        List<String> names = new ArrayList<>();",
+        "        return names;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "東京・福岡",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Finder.inCities(c, java.util.List.of(\"東京\", \"福岡\")); }",
+          "expected": "[\"佐藤\", \"高橋\", \"伊藤\"]"
+        },
+        {
+          "name": "大阪だけ",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Finder.inCities(c, java.util.List.of(\"大阪\")); }",
+          "expected": "[\"鈴木\", \"渡辺\"]"
+        },
+        {
+          "name": "同じ都市が2回",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Finder.inCities(c, java.util.List.of(\"大阪\", \"大阪\", \"東京\")); }",
+          "expected": "[\"佐藤\", \"鈴木\", \"高橋\", \"渡辺\"]"
+        },
+        {
+          "name": "空のリストは問い合わせない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { var r = Finder.inCities(c, java.util.List.of()); return r + \" \" + dojo.Db.queries(); }",
+          "expected": "\"[] 0\""
+        },
+        {
+          "name": "' を含む都市名でも壊れない",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Finder.inCities(c, java.util.List.of(\"東京') OR ('1'='1\")); }",
+          "expected": "[]"
+        },
+        {
+          "name": "1回の問い合わせで済ませる",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { Finder.inCities(c, java.util.List.of(\"東京\", \"大阪\", \"福岡\")); return dojo.Db.queries(); }",
+          "expected": "1"
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bcreateStatement\\b",
+          "max": 0,
+          "message": "createStatement（文字列を組み立てて送る Statement）を使わない"
+        }
+      ],
+      "hints": [
+        "`String marks = String.join(\", \", Collections.nCopies(cities.size(), \"?\"));` で `?, ?, ?` が作れます。SQL は `\"SELECT name FROM customers WHERE city IN (\" + marks + \") ORDER BY id\"`。",
+        "`for (int i = 0; i < cities.size(); i++) ps.setString(i + 1, cities.get(i));`（番号は 1 から）。重複は IN が自然に扱います（1人の顧客は1行）。"
+      ],
+      "explanation": [
+        "- SQL に連結してよいのは、自分で作った `?, ?, ?` という **記号** だけ。値は必ず `set…` で渡す",
+        "- `IN ()` は文法エラーなので、空のリストは問い合わせる前に返す",
+        "- PostgreSQL なら、配列を1つの `?` で渡して `WHERE city = ANY(?)` と書く方法もある（`c.createArrayOf(\"text\", …)` と `setArray`）。`?` の数が毎回変わらないので、DB が SQL の解析結果を使い回しやすい（この道場のドライバは配列に対応していない）",
+        "- `IN` の中の値が何千にもなるなら、一時テーブルに入れて結合するなど、別の方法を考える"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class Finder {",
+        "    static List<String> inCities(Connection c, List<String> cities) throws SQLException {",
+        "        List<String> names = new ArrayList<>();",
+        "        if (cities.isEmpty()) return names;",
+        "        String marks = String.join(\", \", Collections.nCopies(cities.size(), \"?\"));",
+        "        try (PreparedStatement ps = c.prepareStatement(",
+        "                \"SELECT name FROM customers WHERE city IN (\" + marks + \") ORDER BY id\")) {",
+        "            for (int i = 0; i < cities.size(); i++) ps.setString(i + 1, cities.get(i));",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                while (rs.next()) names.add(rs.getString(1));",
+        "            }",
+        "        }",
+        "        return names;",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "値を連結した",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Finder {",
+            "    static List<String> inCities(Connection c, List<String> cities) throws SQLException {",
+            "        List<String> names = new ArrayList<>();",
+            "        if (cities.isEmpty()) return names;",
+            "        String in = \"'\" + String.join(\"', '\", cities) + \"'\";",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM customers WHERE city IN (\" + in + \") ORDER BY id\"); ResultSet rs = ps.executeQuery()) {",
+            "            while (rs.next()) names.add(rs.getString(1));",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "都市ごとに問い合わせた（順番と重複が崩れる）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Finder {",
+            "    static List<String> inCities(Connection c, List<String> cities) throws SQLException {",
+            "        List<String> names = new ArrayList<>();",
+            "        for (String city : cities) {",
+            "            try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM customers WHERE city = ? ORDER BY id\")) {",
+            "                ps.setString(1, city);",
+            "                try (ResultSet rs = ps.executeQuery()) {",
+            "                    while (rs.next()) names.add(rs.getString(1));",
+            "                }",
+            "            }",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "空のリストで IN () を送った",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class Finder {",
+            "    static List<String> inCities(Connection c, List<String> cities) throws SQLException {",
+            "        List<String> names = new ArrayList<>();",
+            "        String marks = String.join(\", \", Collections.nCopies(cities.size(), \"?\"));",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM customers WHERE city IN (\" + marks + \") ORDER BY id\")) {",
+            "            for (int i = 0; i < cities.size(); i++) ps.setString(i + 1, cities.get(i));",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                while (rs.next()) names.add(rs.getString(1));",
+            "            }",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    }
+  ]
+}

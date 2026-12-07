@@ -1,0 +1,16 @@
+{
+  "id": "db",
+  "title": "DB（Java + PostgreSQL を素手で）",
+  "levelPrefix": "D",
+  "autoImports": ["java.sql"],
+  "levels": [
+    { "level": 1, "title": "SQL 基礎", "summary": "SELECT / WHERE / ORDER BY / 集約 / GROUP BY / HAVING、NULL の扱い", "file": "d1.json" },
+    { "level": 2, "title": "結合と副問い合わせ", "summary": "INNER / LEFT JOIN、サブクエリ、EXISTS、CTE（WITH）", "file": "d2.json" },
+    { "level": 3, "title": "JDBC 基礎", "summary": "Connection、PreparedStatement、ResultSet、try-with-resources、NULL の扱い", "file": "d3.json" },
+    { "level": 4, "title": "トランザクション", "summary": "commit / rollback、失敗時の後始末、セーブポイント、分離レベルの概要", "file": "d4.json" },
+    { "level": 5, "title": "SQL インジェクション", "summary": "連結の危険、PreparedStatement、LIKE のエスケープ、並び替えのホワイトリスト、可変長の IN", "file": "d5.json" },
+    { "level": 6, "title": "DAO とマッピング", "summary": "RowMapper、Repository、ページング、型と NULL の写し方、JDBC の共通化", "file": "d6.json" },
+    { "level": 7, "title": "PostgreSQL らしさ", "summary": "IDENTITY、RETURNING、ON CONFLICT（upsert）、JSONB、ウィンドウ関数", "file": "d7.json" },
+    { "level": 8, "title": "パフォーマンスと自作", "summary": "N+1、索引と EXPLAIN、JdbcTemplate と自動マッピングを自作する", "file": "d8.json" }
+  ]
+}

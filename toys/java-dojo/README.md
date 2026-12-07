@@ -6,11 +6,13 @@
 ## 画面
 
 ```
-#/                コース選択（ノーマル / Web / DB / Web + DB。DB と Web + DB は準備中）
+#/                コース選択（ノーマル / Web / DB / Web + DB。Web + DB は準備中）
 #/normal          単元（Lv1〜8）と問題の一覧。単元ごとの進み具合（クリア数 / 問題数）、クリア状況、AI断ちの自己ベストを表示
 #/normal/n1-01    問題（問題文・エディタ・判定結果・標準出力・コンパイルエラー）
 #/web             Web コースの単元（W1〜W8）と問題の一覧
 #/web/w4-01       Web の問題（上に加えて、学習用ライブラリの表示と HTTP クライアントパネル）
+#/db              DB コースの単元（D1〜D8）と問題の一覧
+#/db/d3-01        DB の問題（上に加えて、SQL コンソール）
 ```
 
 右上の「AI断ち」を ON にすると:
@@ -32,6 +34,13 @@ Web コースの問題の画面では、さらに:
   送るたびに新しいアプリへ「これまでに送ったリクエスト」を順に流し直してから送るので、メモリ上のデータが積み重なる
   （「状態をリセット」で空にする）。AI断ちでは、ここも貼り付けできない
 
+DB コースの問題の画面では、さらに:
+
+- 結果欄の「SQL コンソール」タブで、今の DB に SQL を流して結果を表で見られる（`;` で区切った複数の文も可）。
+  左にはテーブルの一覧（列の型・NOT NULL・既定値・制約・索引・行数）と「中身を見る」。「DB を初期化」で問題の初期データに戻す
+- 判定のあと DB は問題の初期データに戻る。「main を実行」は今の DB の上で動くので、実行後の DB をコンソールで確かめられる
+- 予測の問題（SQL結果予測・出力予測など）では、クリアするか解答を見るまでコンソールは使えない（答えを確かめられてしまうため）
+
 設定・進み具合・書きかけのコードは localStorage（キー `java-dojo:v1`）に保存する。読み書きはすべて try/catch で囲んでいて、使えない環境ではメモリの中だけで動く。
 
 ## ファイル
@@ -51,6 +60,15 @@ data/web/course.json Web コースの単元（levelPrefix "W"、lib で学習用
 data/web/w1.json … w8.json  問題（W1 HTTP を素手で / W2 ルーティング / W3 JSON / W4 REST API 設計 / W5 レイヤードと DI /
                      W6 Spring を自作 / W7 フィルタと認証 / W8 Web セキュリティ）
 data/web/lib/        学習用ライブラリ（下の「Web コース」）と、判定用の隠しファイル __Web.java
+data/db/course.json  DB コースの単元（levelPrefix "D"、autoImports ["java.sql"]）
+data/db/d1.json … d8.json  問題（D1 SQL 基礎 / D2 結合と副問い合わせ / D3 JDBC 基礎 / D4 トランザクション /
+                     D5 SQL インジェクション / D6 DAO とマッピング / D7 PostgreSQL らしさ / D8 パフォーマンスと自作）
+js/pg.js             PGlite との橋渡し（PgBridge: 初期化・リセット・問い合わせ・テーブルの一覧）と、結果の表の正規化・比較。ブラウザと tools の両方で使う
+js/db.js             ブラウザの DB（PGlite を必要になったときに読み込む）
+vendor/pglite/       PGlite 0.6.1（WebAssembly 版の PostgreSQL。npm の @electric-sql/pglite の dist から必要なファイルだけ）
+runner/src/dojo/pg/  自作の JDBC ドライバ（jdbc:pglite:）。Base*.java は runner/GenStubs.java で作った「未対応」の土台
+runner/src/dojo/Db.java  判定用: DB のリセット、状態の表、問い合わせの回数、閉じ忘れの数
+tools/pg-server.mjs  手元の JDK で検証するときの DB（PGlite を HTTP で使えるようにする。check-problems.mjs が自動で起動する）
 runner/src/dojo/     判定用の Java（Runner: コンパイルと実行 / T: 小さいテストランナー / G: 時間切れの見張り /
                      Gen: 大きな入力の生成 / Inspect: リフレクションでの構造の検査）
 runner/dojo.jar      ↑のビルド結果（runner/build.sh で作ってコミットする）
@@ -58,7 +76,7 @@ vendor/codemirror.js CodeMirror 6 を1ファイルにしたもの（tools/editor
 tools/serve.mjs      ローカル確認用のサーバー（Range 対応）
 tools/verify.js      問題データの検証ロジック（JDK 版とブラウザ版で共通）
 tools/problems.js    問題データの読み込みと、形の検査
-tools/check-problems.mjs  問題データの検証（手元の JDK）
+tools/check-problems.mjs  問題データの検証（手元の JDK）。引数で id の先頭を指定できる（例: d3）
 tools/check.html, check-browser.mjs  問題データの検証（ブラウザの CheerpJ。時間切れの確認はこちらが本番）
 tools/e2e.mjs        画面を通した動作確認（Playwright）
 ```
@@ -287,7 +305,82 @@ Allow: (なし)
 検証（`tools/verify.js`）では、HTTP予測は「答えを期待値にしたテストをコードがすべて通る」「模範の答えで正解になる」
 「ステータスや本文を変えると不正解になる」を確かめる。`app` のある問題は、模範解答に HTTP クライアントパネルから送れることも確かめる。
 
-## コースの追加（DB など）
+## DB コース
+
+コンセプトは「Java + PostgreSQL を素手で」。SQL と JDBC を手で書き、最後に JdbcTemplate 相当を自作する。
+DB はブラウザの中で動く PostgreSQL（[PGlite](https://pglite.dev/)、WebAssembly 版。データはメモリの中だけ）で、
+Java からは **自作の JDBC ドライバ** でつなぐ（URL は `jdbc:pglite:mem`）。
+
+```
+Java（CheerpJ）  DriverManager.getConnection("jdbc:pglite:mem")
+  └ dojo.pg.PgDriver / PgConnection / PgStatement（PreparedStatement も） / PgResultSet
+      └ dojo.pg.Native.call0(String)   ← CheerpJ のネイティブメソッド（JavaScript で書く）
+          └ js/java.js の natives → js/db.js → PgBridge.handle（js/pg.js）→ PGlite（非同期）
+```
+
+### 非同期の PGlite を Java から同期で呼ぶ
+
+PGlite の API はすべて Promise を返す。CheerpJ のネイティブメソッドは `async` 関数で書くことができ、
+Java 側からは **戻り値が出るまで待つふつうの（同期の）メソッド呼び出し** に見える（待つ間、CheerpJ は JVM のスレッドを止めて
+ブラウザのイベントループに制御を返す）。メインスレッドでも、`new Thread` で作ったスレッドでも動くことを確かめた。
+1回の呼び出しは 2ms ほど（100 回で約 0.2 秒）。そのため H2 などの Java 製 DB に替える必要はなかった。
+
+やりとりは JSON の文字列1本（`{"op":"query","sql":…,"params":[…]}` → `{"results":[{columns, rows, command, count}]}`）。
+値はすべて PostgreSQL のテキスト形式で受け渡し（PGlite の型の変換は全部切って、文字列のまま受け取る）、Java 側で型に直す。
+
+### 自作 JDBC ドライバの対応範囲
+
+| | 対応 |
+|---|---|
+| 接続 | `DriverManager.getConnection("jdbc:pglite:mem")`（ServiceLoader でも登録）。`close` / `isValid` / `getMetaData`（一部） |
+| 文 | `Statement`（単純問い合わせ。`;` で区切った複数の文も実行できる = SQL インジェクションを体験できる）、`PreparedStatement`（拡張問い合わせ。`?` → `$1`。引用符・コメント・ドル引用の中の `?` は数えない。`??` は演算子の `?`） |
+| 実行 | `executeQuery` / `executeUpdate` / `execute` / `getMoreResults` / `addBatch` / `executeBatch` / `setMaxRows`、`RETURN_GENERATED_KEYS` と列名指定の `getGeneratedKeys`（中で `RETURNING` を足す） |
+| 値を入れる | `setInt` / `setLong` / `setShort` / `setByte` / `setDouble` / `setFloat` / `setBigDecimal` / `setString` / `setBoolean` / `setDate` / `setTime` / `setTimestamp` / `setNull` / `setObject`（数・文字列・`BigDecimal`・`LocalDate` / `LocalDateTime` / `OffsetDateTime` / `Instant`・`UUID`・enum・null） |
+| 結果 | 前にだけ進む `ResultSet`。列番号・列名（大文字小文字を問わない）で `getInt` / `getLong` / `getBigDecimal` / `getString` / `getBoolean` / `getDate` / `getTimestamp` / `getObject`（型に合わせたクラス）/ `getObject(列, Class)`（java.time の型を含む）/ `wasNull`、`ResultSetMetaData` |
+| 型 | int2 / int4 / int8 / numeric / float4 / float8 / text / varchar / char / boolean / date / time / timestamp / timestamptz / uuid / json / jsonb（文字列）/ NULL |
+| トランザクション | `setAutoCommit(false)`（最初の SQL の前に `BEGIN` を送る）、`commit` / `rollback`、セーブポイント、`setTransactionIsolation`（`BEGIN ISOLATION LEVEL …`）、`setReadOnly`。`close` で確定していない変更はロールバック |
+| エラー | PostgreSQL のエラーを、pgjdbc と同じ形のメッセージ（`ERROR: …` / `Detail:` / `Hint:` / `Position:`）と SQLState の `SQLException` にする |
+
+制限:
+
+- DB のセッションは1本だけ。接続は何本でも開けるが、ある接続がトランザクションの途中のときに別の接続で SQL を送るとエラー
+  （本物の DB のような同時実行・ロック・分離レベルの違いは体験できない）
+- パラメータは型を付けずに文字列で送り、PostgreSQL に型を推測させる（ほとんどの場面で困らないが、`SELECT ?` の結果は text になる）
+- `ResultSet` は `TYPE_FORWARD_ONLY` / `CONCUR_READ_ONLY` だけ。更新可能な結果・スクロールはなし
+- 未対応（`SQLFeatureNotSupportedException`）: `prepareCall`（ストアド呼び出し）、`setBytes` / `getBytes` と BLOB / CLOB、配列（`createArrayOf` / `getArray`）、`getParentLogger` など。
+  未対応のメソッドは「…はこの学習用ドライバ（jdbc:pglite）では使えません」と分かるメッセージで失敗する
+- `setQueryTimeout` / `setFetchSize` は受け付けるが何もしない。json / jsonb は文字列で返す
+
+### 判定
+
+- 判定のたびに DB を作り直し、問題の `setup`（SQL）を流してから、テストごとにまたリセットする（約 6ms。2 万行の問題でも 0.1 秒ほど）
+- Java の問題は、テストの戻り値に加えて、テストの後の **DB の状態** も比べられる（テストの `db`。下記）。状態を調べる前に、確定していない変更はロールバックする
+  （commit 忘れは「変わっていない」として見つかる）
+- `dojo.Db.queries()`（このテストで送った問い合わせの数。N+1 の検出）、`dojo.Db.openResources()`（閉じていない Connection / Statement / ResultSet の数）もテストで使える
+- `java.sql` は自動 import（コースの `autoImports`）
+
+### 問題の形式
+
+`setup` は問題の初期データ（SQL）。`consoleTable` はコンソールで最初に開くテーブル。
+
+- **`sql`（SQL）**: SQL を書く。テストごとに `setup` に足す SQL（`setup`）と、実行後に流して比べる SQL（`check`。なければ書いた SQL の最後の結果）、
+  期待する表（`columns` / `rows`。値は JSON の数・文字列・true/false・null・オブジェクト）。`"ordered": true` のときだけ行の順番も比べる
+  （そのときは模範解答に `ORDER BY` が要る）。そうでなければ行を並べ替えてから比べる。列名は大文字小文字を問わず、数は `12.50` と `12.5` を同じとみなす
+- **`sqlPredict`（SQL結果予測）**: SQL（問ごとの `sql`、なければ問題の `sql`）とテーブルの中身を読み、結果の「行数」（`"kind": "rows"`）や
+  ある行（`row` 番目、または `where` で指定）のある列の値を当てる。答えは数（`3` と `3.00` は同じ）・文字列・`NULL`・true / false で入れる
+- Java の問題（`implement` / `bugfix` / `refactor` / `predict` / `compile`）のテストには `setup`（そのテストだけ足すデータ）と
+  `db: [{sql, columns, rows}]`（テストの後の状態）を書ける
+
+SQL結果予測を設けた理由: SQL は「書けば動く」が「結果を正しく読めている」とは限らない。NULL と集約、LEFT JOIN の行の増え方、
+トランザクションとセーブポイント、ウィンドウ関数の順位、索引が使われるかなど、**頭の中で実行する力** を問うために、
+出力予測と同じく「書かずに当てる」形にした。答えは数か値1つにして、表全体を書かせない（入力の手間ではなく理解を問う）。
+正解するまで SQL コンソールは使えない。
+
+検証（`tools/verify.js`）では、`sql` は「模範解答が期待の表と一致する」「誤答例が不一致になる」「`ordered` なら `ORDER BY` がある」、
+`sqlPredict` は「答えが実際に流した結果と一致する」「答えを変えると不正解になる」、Java の `db` は「2行以上の状態を調べる SQL に `ORDER BY` がある」を確かめる。
+問題データは、期待値を模範解答を流して作っている（手で書いた表を信じない）。
+
+## コースの追加
 
 `data/courses.json` の `status` を `"open"` にし、`index` にコースの単元ファイル（`course.json` と同じ形）を書く。
 単元ファイルには `levelPrefix`（単元の呼び名。既定 `Lv`）と `lib`（学習用ライブラリの `index.json` へのパス）も書ける。
@@ -308,10 +401,12 @@ node toys/java-dojo/tools/e2e.mjs            # 別のターミナルで（Playwr
 ```sh
 toys/java-dojo/runner/build.sh         # dojo.jar（JDK 21。javac の内部 API を使うので、ほかの版だと作り直しが要るかもしれない）
 toys/java-dojo/tools/editor/build.sh   # vendor/codemirror.js（Node.js）
+java toys/java-dojo/runner/GenStubs.java toys/java-dojo/runner/src/dojo/pg   # JDBC ドライバの「未対応」の土台（Base*.java）。JDK を替えたとき
 ```
 
 ## 外部への通信とライセンス
 
-- 外へ出る通信は CheerpJ（`cjrtnc.leaningtech.com`）だけ。ローダーは 5.0 に固定（`js/java.js`）
+- 外へ出る通信は CheerpJ（`cjrtnc.leaningtech.com`）だけ。ローダーは 5.0 に固定（`js/java.js`）。PGlite は同梱（`vendor/pglite/`）なので通信しない
 - CheerpJ は Leaning Technologies の製品。個人・非商用の利用は無料で、商用利用にはライセンスが要る（条件は https://cheerpj.com/docs/licensing で確認すること）
 - CodeMirror（と構文解析の Lezer）は MIT ライセンス（`vendor/codemirror.js` の先頭に表記）
+- PGlite は Apache License 2.0（`vendor/pglite/LICENSE`）。中の PostgreSQL は PostgreSQL License

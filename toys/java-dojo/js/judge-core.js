@@ -1,5 +1,6 @@
 // 判定まわりの純粋なロジック。ブラウザ（app.js）と、手元での問題チェック（tools/check-problems.mjs）の両方から使う。
 // DOM にも CheerpJ にも依存しない。
+import { expectedTable, resultTable, sameTable, canonExpectedCell, canonCell, canonNumber, stripSql } from './pg.js';
 
 /** 問題の形式。データの "type" で区別する */
 export const TYPES = {
@@ -9,6 +10,8 @@ export const TYPES = {
   refactor: { label: 'リファクタ', runnable: true, desc: 'テストを通したまま、決まりに沿って書き直す' },
   compile: { label: 'コンパイル可否', runnable: false, desc: 'コンパイルが通るかを当て、通らないなら理由を選ぶ' },
   httpPredict: { label: 'HTTP予測', runnable: false, desc: 'リクエストとコードから、返るレスポンス（ステータス・ヘッダー・本文）を当てる' },
+  sql: { label: 'SQL', runnable: false, sql: true, desc: 'SQL を書き、返る結果（表）で判定' },
+  sqlPredict: { label: 'SQL結果予測', runnable: false, desc: 'SQL とテーブルの中身を読み、結果（件数や値）を当てる' },
 };
 
 /** ヒントの段階の名前（1段目は方針、2段目は使う API、3段目以降はもう一歩） */
@@ -38,23 +41,33 @@ export const AUTO_IMPORT_PACKAGES = [
 ];
 export const AUTO_IMPORTS = AUTO_IMPORT_PACKAGES.map((p) => `import ${p}.*;`).join(' ') + ' ';
 
+/**
+ * 問題ごとの自動 import。コースの "autoImports"（DB コースは java.sql）を足す。
+ * java.sql は java.util と Date が、java.lang.reflect と Array がぶつかるので、DB コースだけに付ける（使うときは java.util.Date のように書く）。
+ */
+export function autoImports(problem = {}) {
+  if (!problem.autoImports?.length) return AUTO_IMPORTS;
+  return [...AUTO_IMPORT_PACKAGES, ...problem.autoImports].map((p) => `import ${p}.*;`).join(' ') + ' ';
+}
+
 /** ユーザーのコードに自動 import を付ける（コンパイル用。行番号は変わらない） */
-export function withAutoImports(code) {
-  return AUTO_IMPORTS + code;
+export function withAutoImports(code, problem) {
+  return autoImports(problem) + code;
 }
 
 /** 自動 import でずれた、ユーザーのファイル1行目の文字位置を戻す */
-export function fixDiagnosticCol(d, userFile) {
+export function fixDiagnosticCol(d, userFile, problem) {
   if (d.file !== userFile || d.line !== 1 || !(d.col > 0)) return d.col;
-  return Math.max(1, d.col - AUTO_IMPORTS.length);
+  return Math.max(1, d.col - autoImports(problem).length);
 }
 
 export const HARNESS_CLASS = '__DojoTest';
-const HARNESS_HEADER = [
-  AUTO_IMPORTS.trim(),
+const harnessHeader = (problem) => [
+  autoImports(problem).trim(),
   `public class ${HARNESS_CLASS} {`,
   '  public static void main(String[] args) {',
 ];
+const HARNESS_HEADER = harnessHeader();
 
 /** JSON では複数行の文字列を「行の配列」でも書けるようにしている。どちらでも1つの文字列にする */
 export function text(v) {
@@ -146,20 +159,29 @@ export function forbidden(code) {
 
 /** 隠しテストの Main を作る。テスト i 件目は (HARNESS_HEADER の行数 + i + 1) 行目に1行で置く */
 export function buildHarness(tests, problem = {}) {
-  const lines = [...HARNESS_HEADER];
+  const lines = harnessHeader(problem);
+  const db = usesDb(problem);
   for (const t of tests) {
     const name = javaString(t.name);
-    if (t.request != null) {
-      lines.push(`    dojo.T.http(${name}, () -> ${httpCheckCall(t, t.app ?? problem.app)}, ${javaString(expectedHttp(t.expect ?? {}))});`);
+    // DB コース: テストごとに DB をまっさらにして初期データ（と、テストの追加の準備）を入れる
+    const reset = db ? `dojo.Db.reset(${DB_CLASS}.SETUP${t.setup ? ' + ' + javaString('\n' + text(t.setup)) : ''}); ` : '';
+    if (t.db != null) {
+      const body = t.body != null ? `{ ${text(t.body).replace(/\s*\n\s*/g, ' ')} }`
+        : t.expr != null ? text(t.expr).replace(/\s*\n\s*/g, ' ')
+          : `{ ${text(t.run ?? '').replace(/\s*\n\s*/g, ' ')} return null; }`;
+      lines.push(`    ${reset}dojo.T.db(${name}, () -> ${body}, ${t.expected != null ? javaString(text(t.expected)) : 'null'}, `
+        + `${javaStrings(t.db.map((c) => text(c.sql)))}, ${javaString(expectedDb(t))});`);
+    } else if (t.request != null) {
+      lines.push(`    ${reset}dojo.T.http(${name}, () -> ${httpCheckCall(t, t.app ?? problem.app)}, ${javaString(expectedHttp(t.expect ?? {}))});`);
     } else if (t.body != null) {
       const body = text(t.body).replace(/\s*\n\s*/g, ' ');
-      lines.push(`    dojo.T.eq(${name}, () -> { ${body} }, ${javaString(text(t.expected))});`);
+      lines.push(`    ${reset}dojo.T.eq(${name}, () -> { ${body} }, ${javaString(text(t.expected))});`);
     } else if (t.run != null) {
       const body = text(t.run).replace(/\s*\n\s*/g, ' ');
-      lines.push(`    dojo.T.out(${name}, () -> { ${body} }, ${javaString(text(t.expected))});`);
+      lines.push(`    ${reset}dojo.T.out(${name}, () -> { ${body} }, ${javaString(text(t.expected))});`);
     } else {
       const expr = text(t.expr).replace(/\s*\n\s*/g, ' ');
-      lines.push(`    dojo.T.eq(${name}, () -> ${expr}, ${javaString(text(t.expected))});`);
+      lines.push(`    ${reset}dojo.T.eq(${name}, () -> ${expr}, ${javaString(text(t.expected))});`);
     }
   }
   lines.push('  }', '}');
@@ -177,14 +199,14 @@ export function testIndexOfHarnessLine(line) {
  * Web コースの問題は、学習用ライブラリ（problem.libFiles。attachLib が付ける）も一緒にコンパイルする。
  */
 export function buildJob(problem, code, mode) {
-  const lib = problem.libFiles ?? [];
-  const files = [[fileNameFor(code), withAutoImports(code)], ...lib];
+  const lib = [...(problem.libFiles ?? []), ...(usesDb(problem) ? [dbSetupFile(problem)] : [])];
+  const files = [[fileNameFor(code), withAutoImports(code, problem)], ...lib];
   if (mode === 'judge') {
     const tests = problem.type === 'httpPredict' ? httpPredictTests(problem) : problem.tests ?? [];
     files.push([HARNESS_CLASS + '.java', buildHarness(tests, problem)]);
     return { files, mainClass: HARNESS_CLASS };
   }
-  if (mode === 'compile') return { files: [[fileNameFor(code, 'Main'), withAutoImports(code)], ...lib], mainClass: '' };
+  if (mode === 'compile') return { files: [[fileNameFor(code, 'Main'), withAutoImports(code, problem)], ...lib], mainClass: '' };
   if (mode === 'panel') return buildPanelJob(problem, code, [sampleRequests(problem)[0]]);
   return { files, mainClass: mainClassOf(code) ?? '' };
 }
@@ -196,9 +218,11 @@ export function bundle(files) {
 
 /** リファクタなどの「書き方の決まり」を確かめる。コメントと文字列の中は数えない */
 export function checkRules(problem, code) {
-  const src = stripCommentsAndStrings(code);
+  // SQL の問題は、文字列とコメントを除いてから、大文字小文字を問わずに数える
+  const isSql = TYPES[problem.type]?.sql;
+  const src = isSql ? stripSql(code) : stripCommentsAndStrings(code);
   return (problem.rules ?? []).map((r) => {
-    const count = (src.match(new RegExp(r.pattern, 'g')) ?? []).length;
+    const count = (src.match(new RegExp(r.pattern, isSql ? 'gi' : 'g')) ?? []).length;
     const pass = (r.max == null || count <= r.max) && (r.min == null || count >= r.min);
     return { message: r.message, count, pass };
   });
@@ -433,7 +457,7 @@ export function buildPanelJob(problem, code, requests) {
     '  }',
     '}',
   ].join('\n');
-  return { files: [[fileNameFor(code), withAutoImports(code)], ...(problem.libFiles ?? []), [PANEL_CLASS + '.java', main]], mainClass: PANEL_CLASS };
+  return { files: [[fileNameFor(code), withAutoImports(code, problem)], ...(problem.libFiles ?? []), [PANEL_CLASS + '.java', main]], mainClass: PANEL_CLASS };
 }
 
 /** パネルのヘッダー欄（"名前: 値" の行）を読む */
@@ -445,3 +469,128 @@ export function parseHeaderLines(s) {
   }
   return out;
 }
+
+// ------------------------------------------------------------------ DB コース
+
+export const DB_CLASS = '__DojoDb';
+
+/** DB を使う問題か（初期データ setup がある） */
+export function usesDb(problem) {
+  return problem.setup != null;
+}
+
+/** 問題の初期データ（SQL）を持つ隠しファイル。判定ではテストごとに dojo.Db.reset(__DojoDb.SETUP) で入れ直す */
+export function dbSetupFile(problem) {
+  return [DB_CLASS + '.java', `final class ${DB_CLASS} {\n  static final String SETUP = ${javaString(text(problem.setup))};\n}\n`];
+}
+
+/** コースの設定（autoImports など）と学習用ライブラリを問題に付ける */
+export function prepareProblem(problem, index, lib) {
+  if (index?.autoImports) problem.autoImports = index.autoImports;
+  return attachLib(problem, lib);
+}
+
+/**
+ * DB を確かめるテストの期待値を、dojo.T.db と同じ書式にする。
+ *   戻り値: <expected>（expected があるとき）
+ *   -- <SQL>
+ *   列名 | 列名
+ *   値 | 値
+ */
+export function expectedDb(t) {
+  const lines = [];
+  if (t.expected != null) lines.push('戻り値: ' + text(t.expected));
+  for (const c of t.db ?? []) lines.push('-- ' + text(c.sql), expectedTable(c, true));
+  return lines.join('\n');
+}
+
+/** SQL を書く問題のテスト（tests がなければ、初期データのまま1件） */
+export function sqlTests(problem) {
+  return problem.tests?.length ? problem.tests : [{ name: '例のデータ', columns: problem.columns, rows: problem.rows }];
+}
+
+/** SQL に ORDER BY があるか（文字列・コメントは除く） */
+export function hasOrderBy(sql) {
+  return /\border\s+by\b/i.test(stripSql(sql));
+}
+
+/**
+ * SQL を書く問題の判定。bridge は js/pg.js の PgBridge。結果は Runner.judge と同じ形（phase: 'run', tests）。
+ * - 書いた SQL の結果セット（またはテストの check に書いた SQL の結果）を、期待する表と比べる
+ * - problem.ordered が true のときだけ行の順番も比べる（ORDER BY の指定がない問題は順番を問わない）
+ * - 列名は大文字小文字を問わずに比べる
+ */
+export async function judgeSql(problem, sql, bridge) {
+  const ordered = !!problem.ordered;
+  const tests = [];
+  const start = Date.now();
+  for (const t of sqlTests(problem)) {
+    await bridge.reset(text(problem.setup) + '\n' + text(t.setup ?? ''));
+    const expected = expectedTable(t, ordered || !!t.check);
+    let actual = '';
+    let detail = '';
+    try {
+      const rs = await bridge.exec(sql);
+      if (t.check) {
+        actual = await bridge.table(text(t.check), true);
+      } else {
+        const withRows = rs.filter((r) => r.hasRows);
+        if (withRows.length === 0) { actual = '(結果セットなし)'; detail = 'SELECT（結果を返す SQL）を書いてください。'; }
+        else if (withRows.length > 1) { actual = '(結果セットが複数)'; detail = '結果を返す SQL は1つだけにしてください。'; }
+        else actual = resultTable(withRows[0], ordered);
+      }
+    } catch (e) {
+      actual = '(エラー)';
+      detail = 'ERROR: ' + (e?.message ?? e) + (e?.position ? `（${e.position} 文字目あたり）` : '');
+    }
+    tests.push({ name: t.name, pass: !detail && sameTable(expected, actual), expected, actual, detail, kind: 'out' });
+  }
+  await bridge.reset(text(problem.setup));
+  return { phase: 'run', ok: true, status: 'ok', error: '', stdout: '', runMs: Date.now() - start, tests };
+}
+
+/** 結果予測の答え（入力欄の文字列）を、期待する値の種類に合わせて比べる */
+export function sameAnswer(input, want) {
+  const s = String(input ?? '').trim();
+  if (want === null) return /^null$/i.test(s);
+  if (typeof want === 'number') return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) && canonNumber(s) === canonNumber(String(want));
+  if (typeof want === 'boolean') return s.toLowerCase() === String(want) || s.toLowerCase() === (want ? 't' : 'f');
+  const unq = s.length >= 2 && ((s[0] === "'" && s.at(-1) === "'") || (s[0] === '"' && s.at(-1) === '"')) ? s.slice(1, -1) : s;
+  return unq === String(want);
+}
+
+/** SQL結果予測の答え合わせ。answers[i] は入力欄の文字列 */
+export function checkSqlAnswers(problem, answers) {
+  const rows = problem.questions.map((q, i) => ({ index: i, pass: sameAnswer(answers[i], q.answer) }));
+  return { pass: rows.every((r) => r.pass), rows };
+}
+
+/**
+ * SQL結果予測の1問の「実際の答え」を DB で求める（問題の検証用）。
+ *   kind "rows"  … 行数
+ *   kind "value" … 列 column の値。row（1 から）か where（{列: 値}）で行を決める。省略したら1行目
+ * 値は正規形（canonCell）で返す。期待値は canonExpectedCell(q.answer) と比べる
+ */
+export async function sqlPredictActual(problem, q, bridge) {
+  await bridge.reset(text(problem.setup));
+  const rs = await bridge.exec(text(q.sql ?? problem.sql ?? problem.starter));
+  const r = [...rs].reverse().find((x) => x.hasRows);
+  if (!r) throw new Error('結果セットがない');
+  if ((q.kind ?? 'value') === 'rows') return canonNumber(String(r.rows.length));
+  const ci = r.columns.findIndex((c) => c.name.toLowerCase() === String(q.column).toLowerCase());
+  if (ci < 0) throw new Error(`列 ${q.column} がない（${r.columns.map((c) => c.name).join(', ')}）`);
+  let row;
+  if (q.where) {
+    row = r.rows.find((x) => Object.entries(q.where).every(([k, v]) => {
+      const k2 = r.columns.findIndex((c) => c.name.toLowerCase() === k.toLowerCase());
+      return k2 >= 0 && canonCell(x[k2], r.columns[k2].oid) === canonExpectedCell(v);
+    }));
+  } else {
+    row = r.rows[(q.row ?? 1) - 1];
+  }
+  if (!row) throw new Error('該当する行がない');
+  return canonCell(row[ci], r.columns[ci].oid);
+}
+
+/** 正規形どうしを比べる準備: 期待値（JSON の値）の正規形 */
+export { canonExpectedCell };

@@ -1,0 +1,1180 @@
+{
+  "level": 2,
+  "title": "結合と副問い合わせ",
+  "summary": "INNER / LEFT JOIN、サブクエリ、EXISTS、CTE（WITH）",
+  "problems": [
+    {
+      "id": "d2-01",
+      "level": 2,
+      "type": "sql",
+      "title": "注文に顧客名を付ける（INNER JOIN）",
+      "statement": [
+        "注文の一覧に顧客の名前を付けます。`orders` と `customers` を結合して、次の列を **注文 id の順** に出す SQL を書いてください。",
+        "",
+        "| 列 | 中身 |",
+        "|---|---|",
+        "| `order_id` | 注文の id（`orders.id`） |",
+        "| `customer_name` | 顧客の名前（`customers.name`） |",
+        "| `status` | 注文の状態 |",
+        "",
+        "**orders**（`customer_id` が `customers.id` を指す）",
+        "",
+        "| id | customer_id | ordered_at | status |",
+        "|---|---|---|---|",
+        "| 101 | 1 | 2025-03-01 10:15:00 | shipped |",
+        "| 102 | 2 | 2025-03-02 14:00:00 | paid |",
+        "| 103 | 1 | 2025-03-05 09:30:00 | paid |",
+        "| 104 | 3 | 2025-03-07 18:45:00 | cancelled |",
+        "| 105 | 4 | 2025-03-08 11:00:00 | shipped |",
+        "| 106 | 2 | 2025-03-10 20:10:00 | shipped |",
+        "| 107 | 6 | 2025-03-11 08:05:00 | paid |",
+        "| 108 | 1 | 2025-03-12 13:40:00 | shipped |",
+        "",
+        "**customers**",
+        "",
+        "| id | name | city | referred_by |",
+        "|---|---|---|---|",
+        "| 1 | 佐藤 | 東京 | NULL |",
+        "| 2 | 鈴木 | 大阪 | 1 |",
+        "| 3 | 高橋 | 東京 | 1 |",
+        "| 4 | 田中 | NULL | 2 |",
+        "| 5 | 伊藤 | 福岡 | NULL |",
+        "| 6 | 渡辺 | 大阪 | 3 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "orders",
+      "starter": [
+        "SELECT o.id AS order_id, o.status",
+        "FROM orders o",
+        "ORDER BY o.id;"
+      ],
+      "ordered": true,
+      "tests": [
+        {
+          "name": "例のデータ",
+          "columns": [
+            "order_id",
+            "customer_name",
+            "status"
+          ],
+          "rows": [
+            [
+              101,
+              "佐藤",
+              "shipped"
+            ],
+            [
+              102,
+              "鈴木",
+              "paid"
+            ],
+            [
+              103,
+              "佐藤",
+              "paid"
+            ],
+            [
+              104,
+              "高橋",
+              "cancelled"
+            ],
+            [
+              105,
+              "田中",
+              "shipped"
+            ],
+            [
+              106,
+              "鈴木",
+              "shipped"
+            ],
+            [
+              107,
+              "渡辺",
+              "paid"
+            ],
+            [
+              108,
+              "佐藤",
+              "shipped"
+            ]
+          ]
+        },
+        {
+          "name": "注文が増えたとき",
+          "setup": [
+            "INSERT INTO orders VALUES (109, 5, '2025-03-20 09:00:00', 'paid');"
+          ],
+          "columns": [
+            "order_id",
+            "customer_name",
+            "status"
+          ],
+          "rows": [
+            [
+              101,
+              "佐藤",
+              "shipped"
+            ],
+            [
+              102,
+              "鈴木",
+              "paid"
+            ],
+            [
+              103,
+              "佐藤",
+              "paid"
+            ],
+            [
+              104,
+              "高橋",
+              "cancelled"
+            ],
+            [
+              105,
+              "田中",
+              "shipped"
+            ],
+            [
+              106,
+              "鈴木",
+              "shipped"
+            ],
+            [
+              107,
+              "渡辺",
+              "paid"
+            ],
+            [
+              108,
+              "佐藤",
+              "shipped"
+            ],
+            [
+              109,
+              "伊藤",
+              "paid"
+            ]
+          ]
+        }
+      ],
+      "hints": [
+        "`FROM orders o JOIN customers c ON 結合の条件` で、条件に合う行どうしをつなげます。`o` と `c` はテーブルの別名です。",
+        "条件は `ON c.id = o.customer_id`。列は `o.id AS order_id, c.name AS customer_name, o.status`。"
+      ],
+      "explanation": [
+        "- `A JOIN B ON 条件`（`INNER JOIN` と同じ）は、条件に合う A と B の行の組をすべて返す。相手が見つからない行は消える",
+        "- テーブルに別名（`orders o`）を付け、`o.id` のように「どのテーブルの列か」を書く。両方にある列名（`id`）は書かないとエラー（ambiguous）",
+        "- 結合の条件は「外部キー = 主キー」が基本。`o.id = c.id` のように取り違えても、エラーにならずに **それらしいが間違った結果** が返るので注意"
+      ],
+      "solution": [
+        "SELECT o.id AS order_id, c.name AS customer_name, o.status",
+        "FROM orders o",
+        "JOIN customers c ON c.id = o.customer_id",
+        "ORDER BY o.id;"
+      ],
+      "wrong": [
+        {
+          "note": "結合の条件を取り違えた",
+          "code": [
+            "SELECT o.id AS order_id, c.name AS customer_name, o.status FROM orders o JOIN customers c ON c.id = o.id ORDER BY o.id;"
+          ]
+        },
+        {
+          "note": "顧客の側から LEFT JOIN した（注文のない顧客も出る）",
+          "code": [
+            "SELECT o.id AS order_id, c.name AS customer_name, o.status FROM customers c LEFT JOIN orders o ON o.customer_id = c.id ORDER BY o.id;"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2-02",
+      "level": 2,
+      "type": "sql",
+      "title": "全顧客の注文数（LEFT JOIN）",
+      "statement": [
+        "**すべての顧客** について、`id`, `name` と注文の数 `order_count` を出す SQL を書いてください。注文が1件もない顧客は `0` にします（キャンセルも1件と数える）。行の順番は問いません。",
+        "",
+        "**customers**",
+        "",
+        "| id | name | city | referred_by |",
+        "|---|---|---|---|",
+        "| 1 | 佐藤 | 東京 | NULL |",
+        "| 2 | 鈴木 | 大阪 | 1 |",
+        "| 3 | 高橋 | 東京 | 1 |",
+        "| 4 | 田中 | NULL | 2 |",
+        "| 5 | 伊藤 | 福岡 | NULL |",
+        "| 6 | 渡辺 | 大阪 | 3 |",
+        "",
+        "**orders**",
+        "",
+        "| id | customer_id | ordered_at | status |",
+        "|---|---|---|---|",
+        "| 101 | 1 | 2025-03-01 10:15:00 | shipped |",
+        "| 102 | 2 | 2025-03-02 14:00:00 | paid |",
+        "| 103 | 1 | 2025-03-05 09:30:00 | paid |",
+        "| 104 | 3 | 2025-03-07 18:45:00 | cancelled |",
+        "| 105 | 4 | 2025-03-08 11:00:00 | shipped |",
+        "| 106 | 2 | 2025-03-10 20:10:00 | shipped |",
+        "| 107 | 6 | 2025-03-11 08:05:00 | paid |",
+        "| 108 | 1 | 2025-03-12 13:40:00 | shipped |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "customers",
+      "starter": [
+        "SELECT c.id, c.name, COUNT(*) AS order_count",
+        "FROM customers c",
+        "JOIN orders o ON o.customer_id = c.id",
+        "GROUP BY c.id, c.name;"
+      ],
+      "tests": [
+        {
+          "name": "例のデータ",
+          "columns": [
+            "id",
+            "name",
+            "order_count"
+          ],
+          "rows": [
+            [
+              4,
+              "田中",
+              1
+            ],
+            [
+              6,
+              "渡辺",
+              1
+            ],
+            [
+              2,
+              "鈴木",
+              2
+            ],
+            [
+              3,
+              "高橋",
+              1
+            ],
+            [
+              5,
+              "伊藤",
+              0
+            ],
+            [
+              1,
+              "佐藤",
+              3
+            ]
+          ]
+        },
+        {
+          "name": "注文のない顧客が増えたとき",
+          "setup": [
+            "INSERT INTO customers VALUES (7, '中村', '札幌', '2025-03-01', NULL);"
+          ],
+          "columns": [
+            "id",
+            "name",
+            "order_count"
+          ],
+          "rows": [
+            [
+              4,
+              "田中",
+              1
+            ],
+            [
+              6,
+              "渡辺",
+              1
+            ],
+            [
+              2,
+              "鈴木",
+              2
+            ],
+            [
+              3,
+              "高橋",
+              1
+            ],
+            [
+              5,
+              "伊藤",
+              0
+            ],
+            [
+              7,
+              "中村",
+              0
+            ],
+            [
+              1,
+              "佐藤",
+              3
+            ]
+          ]
+        }
+      ],
+      "hints": [
+        "初期コードの `JOIN` では、注文のない顧客（伊藤）が消えてしまいます。左の表の行を必ず残すのは `LEFT JOIN` です。",
+        "`LEFT JOIN orders o ON …` にすると、注文のない顧客は `o` の列がすべて NULL の1行になります。`COUNT(*)` ではなく `COUNT(o.id)` で数えると 0 になります。"
+      ],
+      "explanation": [
+        "- `LEFT JOIN` は左のテーブルの行をすべて残し、相手がいなければ右の列を NULL で埋める",
+        "- そのため注文のない顧客も1行になり、`COUNT(*)` だと 1 になってしまう。`COUNT(o.id)`（NULL を数えない）なら 0",
+        "- 「〜ごとの件数（0件も含む）」は `LEFT JOIN` ＋ `COUNT(右の列)` が定番"
+      ],
+      "solution": [
+        "SELECT c.id, c.name, COUNT(o.id) AS order_count",
+        "FROM customers c",
+        "LEFT JOIN orders o ON o.customer_id = c.id",
+        "GROUP BY c.id, c.name;"
+      ],
+      "wrong": [
+        {
+          "note": "LEFT JOIN にしたが COUNT(*) のまま",
+          "code": [
+            "SELECT c.id, c.name, COUNT(*) AS order_count FROM customers c LEFT JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name;"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2-03",
+      "level": 2,
+      "type": "sql",
+      "title": "誰も紹介していない顧客（NOT EXISTS）",
+      "statement": [
+        "`customers.referred_by` は「紹介してくれた顧客の id」です（いなければ NULL）。",
+        "**誰のことも紹介していない** 顧客の `id` と `name` を出す SQL を書いてください。行の順番は問いません。",
+        "",
+        "**customers**",
+        "",
+        "| id | name | city | referred_by |",
+        "|---|---|---|---|",
+        "| 1 | 佐藤 | 東京 | NULL |",
+        "| 2 | 鈴木 | 大阪 | 1 |",
+        "| 3 | 高橋 | 東京 | 1 |",
+        "| 4 | 田中 | NULL | 2 |",
+        "| 5 | 伊藤 | 福岡 | NULL |",
+        "| 6 | 渡辺 | 大阪 | 3 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "customers",
+      "starter": [
+        "SELECT id, name",
+        "FROM customers",
+        "WHERE id NOT IN (SELECT referred_by FROM customers);"
+      ],
+      "tests": [
+        {
+          "name": "例のデータ",
+          "columns": [
+            "id",
+            "name"
+          ],
+          "rows": [
+            [
+              5,
+              "伊藤"
+            ],
+            [
+              6,
+              "渡辺"
+            ],
+            [
+              4,
+              "田中"
+            ]
+          ]
+        },
+        {
+          "name": "紹介が増えたとき",
+          "setup": [
+            "INSERT INTO customers VALUES (7, '中村', '札幌', '2025-03-01', 5);"
+          ],
+          "columns": [
+            "id",
+            "name"
+          ],
+          "rows": [
+            [
+              6,
+              "渡辺"
+            ],
+            [
+              4,
+              "田中"
+            ],
+            [
+              7,
+              "中村"
+            ]
+          ]
+        }
+      ],
+      "hints": [
+        "初期コードは1行も返しません。サブクエリの結果に NULL が混ざると `NOT IN` がどうなるかを考えてみましょう。",
+        "「その顧客を referred_by に持つ行が存在しない」は `WHERE NOT EXISTS (SELECT 1 FROM customers r WHERE r.referred_by = c.id)` と書けます。"
+      ],
+      "explanation": [
+        "- `x NOT IN (1, 2, NULL)` は `x <> 1 AND x <> 2 AND x <> NULL`。最後が「不明」なので、全体が真にならず **1行も返らない**",
+        "- `NOT EXISTS (相関サブクエリ)` は NULL に影響されない。「〜が存在しない行」は `NOT EXISTS` で書くのが安全",
+        "- `NOT IN` を使うなら、サブクエリ側で `WHERE referred_by IS NOT NULL` と NULL を除く",
+        "- `EXISTS` のサブクエリの SELECT 句は何でもよい（`SELECT 1` がよく使われる）。行があるかどうかだけを見る"
+      ],
+      "solution": [
+        "SELECT c.id, c.name",
+        "FROM customers c",
+        "WHERE NOT EXISTS (",
+        "  SELECT 1 FROM customers r WHERE r.referred_by = c.id",
+        ");"
+      ],
+      "wrong": [
+        {
+          "note": "EXISTS にしてしまった（紹介した顧客）",
+          "code": [
+            "SELECT c.id, c.name FROM customers c WHERE EXISTS (SELECT 1 FROM customers r WHERE r.referred_by = c.id);"
+          ]
+        },
+        {
+          "note": "紹介された顧客を除いた",
+          "code": [
+            "SELECT id, name FROM customers WHERE referred_by IS NULL;"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2-04",
+      "level": 2,
+      "type": "sql",
+      "title": "カテゴリの平均より高い商品（相関サブクエリ）",
+      "statement": [
+        "**自分と同じカテゴリの平均価格** より高い商品の `name`, `category`, `price` を出す SQL を書いてください。行の順番は問いません。",
+        "",
+        "**products**",
+        "",
+        "| id | name | category | price |",
+        "|---|---|---|---|",
+        "| 1 | ノート | 文具 | 180 |",
+        "| 2 | ボールペン | 文具 | 120 |",
+        "| 3 | 万年筆 | 文具 | 4800 |",
+        "| 4 | マグカップ | 雑貨 | 1200 |",
+        "| 5 | トートバッグ | 雑貨 | 2400 |",
+        "| 6 | コーヒー豆 | 食品 | 1600 |",
+        "| 7 | 紅茶 | 食品 | 900 |",
+        "| 8 | クッキー | 食品 | 650 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "products",
+      "starter": [
+        "SELECT name, category, price",
+        "FROM products",
+        "WHERE price > (SELECT AVG(price) FROM products);"
+      ],
+      "tests": [
+        {
+          "name": "例のデータ",
+          "columns": [
+            "name",
+            "category",
+            "price"
+          ],
+          "rows": [
+            [
+              "万年筆",
+              "文具",
+              4800
+            ],
+            [
+              "トートバッグ",
+              "雑貨",
+              2400
+            ],
+            [
+              "コーヒー豆",
+              "食品",
+              1600
+            ]
+          ]
+        },
+        {
+          "name": "食品と、1品だけのカテゴリが増えたとき",
+          "setup": [
+            "INSERT INTO products VALUES (9, 'チョコレート', '食品', 1300.00, 30), (10, '花瓶', 'インテリア', 3000.00, 2);"
+          ],
+          "columns": [
+            "name",
+            "category",
+            "price"
+          ],
+          "rows": [
+            [
+              "万年筆",
+              "文具",
+              4800
+            ],
+            [
+              "トートバッグ",
+              "雑貨",
+              2400
+            ],
+            [
+              "コーヒー豆",
+              "食品",
+              1600
+            ],
+            [
+              "チョコレート",
+              "食品",
+              1300
+            ]
+          ]
+        }
+      ],
+      "hints": [
+        "初期コードは全商品の平均と比べています。サブクエリの中から外側の行（いま見ている商品）を参照すると、行ごとに違う値を計算できます（相関サブクエリ）。",
+        "`WHERE p.price > (SELECT AVG(x.price) FROM products x WHERE x.category = p.category)`。外と中で別名を分けます。"
+      ],
+      "explanation": [
+        "- サブクエリの中で外側の列（`p.category`）を使うと、外側の1行ごとにサブクエリが評価される（相関サブクエリ）",
+        "- 同じテーブルを外と中で使うときは、別名（`p` と `x`）で区別する",
+        "- 同じことはウィンドウ関数（`AVG(price) OVER (PARTITION BY category)`、D7）や、カテゴリごとの平均を JOIN しても書ける"
+      ],
+      "solution": [
+        "SELECT p.name, p.category, p.price",
+        "FROM products p",
+        "WHERE p.price > (",
+        "  SELECT AVG(x.price) FROM products x WHERE x.category = p.category",
+        ");"
+      ],
+      "wrong": [
+        {
+          "note": "全商品の平均と比べた（初期コードのまま）",
+          "code": [
+            "SELECT name, category, price FROM products WHERE price > (SELECT AVG(price) FROM products);"
+          ]
+        },
+        {
+          "note": "「以上」にした",
+          "code": [
+            "SELECT p.name, p.category, p.price FROM products p WHERE p.price >= (SELECT AVG(x.price) FROM products x WHERE x.category = p.category);"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2-05",
+      "level": 2,
+      "type": "sql",
+      "title": "購入金額の多い顧客（WITH）",
+      "statement": [
+        "顧客ごとの購入金額（キャンセルを除く注文の `quantity * unit_price` の合計）を **`WITH`（CTE）** で求め、合計が **5000 以上** の顧客の `name` と `total` を、`total` の **多い順** に出す SQL を書いてください。行の順番も判定します。",
+        "",
+        "**orders**",
+        "",
+        "| id | customer_id | ordered_at | status |",
+        "|---|---|---|---|",
+        "| 101 | 1 | 2025-03-01 10:15:00 | shipped |",
+        "| 102 | 2 | 2025-03-02 14:00:00 | paid |",
+        "| 103 | 1 | 2025-03-05 09:30:00 | paid |",
+        "| 104 | 3 | 2025-03-07 18:45:00 | cancelled |",
+        "| 105 | 4 | 2025-03-08 11:00:00 | shipped |",
+        "| 106 | 2 | 2025-03-10 20:10:00 | shipped |",
+        "| 107 | 6 | 2025-03-11 08:05:00 | paid |",
+        "| 108 | 1 | 2025-03-12 13:40:00 | shipped |",
+        "",
+        "**order_items**",
+        "",
+        "| order_id | product_id | quantity | unit_price |",
+        "|---|---|---|---|",
+        "| 101 | 1 | 3 | 180 |",
+        "| 101 | 2 | 5 | 120 |",
+        "| 102 | 6 | 2 | 1600 |",
+        "| 103 | 1 | 2 | 180 |",
+        "| 103 | 3 | 1 | 4800 |",
+        "| 104 | 4 | 2 | 1200 |",
+        "| 105 | 7 | 1 | 900 |",
+        "| 105 | 8 | 4 | 650 |",
+        "| 106 | 4 | 1 | 1200 |",
+        "| 106 | 5 | 1 | 2400 |",
+        "| 106 | 6 | 1 | 1500 |",
+        "| 107 | 2 | 10 | 120 |",
+        "| 108 | 6 | 3 | 1600 |",
+        "",
+        "`customers` は SQL コンソールで見られます。"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "order_items",
+      "starter": [
+        "WITH totals AS (",
+        "  SELECT o.customer_id, 0 AS total",
+        "  FROM orders o",
+        ")",
+        "SELECT *",
+        "FROM totals;"
+      ],
+      "ordered": true,
+      "tests": [
+        {
+          "name": "例のデータ",
+          "columns": [
+            "name",
+            "total"
+          ],
+          "rows": [
+            [
+              "佐藤",
+              11100
+            ],
+            [
+              "鈴木",
+              8300
+            ]
+          ]
+        },
+        {
+          "name": "大きなキャンセルがあるとき",
+          "setup": [
+            "INSERT INTO orders VALUES (109, 4, '2025-03-20 09:00:00', 'cancelled');",
+            "INSERT INTO order_items VALUES (109, 3, 2, 4800.00);"
+          ],
+          "columns": [
+            "name",
+            "total"
+          ],
+          "rows": [
+            [
+              "佐藤",
+              11100
+            ],
+            [
+              "鈴木",
+              8300
+            ]
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "pattern": "\\bWITH\\b",
+          "min": 1,
+          "message": "WITH（CTE）を使う"
+        }
+      ],
+      "hints": [
+        "`WITH 名前 AS (SELECT …)` で、名前の付いた一時的な結果を作り、後ろの SELECT でテーブルのように使えます。まず「顧客 id ごとの合計」を作りましょう。",
+        "`WITH totals AS (SELECT o.customer_id, SUM(i.quantity * i.unit_price) AS total FROM orders o JOIN order_items i ON i.order_id = o.id WHERE o.status <> 'cancelled' GROUP BY o.customer_id)` のあと、`customers` と結合して `WHERE t.total >= 5000 ORDER BY t.total DESC`。"
+      ],
+      "explanation": [
+        "- `WITH` は、長い SQL を「名前の付いた部品」に分けて読みやすくする。サブクエリを FROM に書くのと同じ意味",
+        "- 集計（GROUP BY）してから結合する、という段階を分けて書けるのが利点",
+        "- `WITH` はいくつも並べられ（`WITH a AS (…), b AS (… a …)`）、後の部品は前の部品を使える"
+      ],
+      "solution": [
+        "WITH totals AS (",
+        "  SELECT o.customer_id, SUM(i.quantity * i.unit_price) AS total",
+        "  FROM orders o",
+        "  JOIN order_items i ON i.order_id = o.id",
+        "  WHERE o.status <> 'cancelled'",
+        "  GROUP BY o.customer_id",
+        ")",
+        "SELECT c.name, t.total",
+        "FROM totals t",
+        "JOIN customers c ON c.id = t.customer_id",
+        "WHERE t.total >= 5000",
+        "ORDER BY t.total DESC;"
+      ],
+      "wrong": [
+        {
+          "note": "キャンセルも足した",
+          "code": [
+            "WITH totals AS (SELECT o.customer_id, SUM(i.quantity * i.unit_price) AS total FROM orders o JOIN order_items i ON i.order_id = o.id GROUP BY o.customer_id) SELECT c.name, t.total FROM totals t JOIN customers c ON c.id = t.customer_id WHERE t.total >= 5000 ORDER BY t.total DESC;"
+          ]
+        },
+        {
+          "note": "WITH を使わずサブクエリで書いた",
+          "code": [
+            "SELECT c.name, t.total FROM (SELECT o.customer_id, SUM(i.quantity * i.unit_price) AS total FROM orders o JOIN order_items i ON i.order_id = o.id WHERE o.status <> 'cancelled' GROUP BY o.customer_id) t JOIN customers c ON c.id = t.customer_id WHERE t.total >= 5000 ORDER BY t.total DESC;"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2-06",
+      "level": 2,
+      "type": "sqlPredict",
+      "title": "LEFT JOIN の行数を当てる",
+      "statement": [
+        "各問の SQL が返す値を答えてください。顧客ごとの注文の数は、佐藤 3・鈴木 2・高橋 1（キャンセル）・田中 1・伊藤 0・渡辺 1 です。",
+        "",
+        "**orders**",
+        "",
+        "| id | customer_id | ordered_at | status |",
+        "|---|---|---|---|",
+        "| 101 | 1 | 2025-03-01 10:15:00 | shipped |",
+        "| 102 | 2 | 2025-03-02 14:00:00 | paid |",
+        "| 103 | 1 | 2025-03-05 09:30:00 | paid |",
+        "| 104 | 3 | 2025-03-07 18:45:00 | cancelled |",
+        "| 105 | 4 | 2025-03-08 11:00:00 | shipped |",
+        "| 106 | 2 | 2025-03-10 20:10:00 | shipped |",
+        "| 107 | 6 | 2025-03-11 08:05:00 | paid |",
+        "| 108 | 1 | 2025-03-12 13:40:00 | shipped |",
+        "",
+        "**order_items**（注文 101 と 103 は2品、108 は1品）",
+        "",
+        "| order_id | product_id | quantity | unit_price |",
+        "|---|---|---|---|",
+        "| 101 | 1 | 3 | 180 |",
+        "| 101 | 2 | 5 | 120 |",
+        "| 102 | 6 | 2 | 1600 |",
+        "| 103 | 1 | 2 | 180 |",
+        "| 103 | 3 | 1 | 4800 |",
+        "| 104 | 4 | 2 | 1200 |",
+        "| 105 | 7 | 1 | 900 |",
+        "| 105 | 8 | 4 | 650 |",
+        "| 106 | 4 | 1 | 1200 |",
+        "| 106 | 5 | 1 | 2400 |",
+        "| 106 | 6 | 1 | 1500 |",
+        "| 107 | 2 | 10 | 120 |",
+        "| 108 | 6 | 3 | 1600 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "orders",
+      "questions": [
+        {
+          "sql": [
+            "SELECT COUNT(*) AS n",
+            "FROM customers c",
+            "LEFT JOIN orders o ON o.customer_id = c.id;"
+          ],
+          "ask": "`n` は？",
+          "column": "n",
+          "note": "注文のある顧客は注文の数だけ行になり、注文のない伊藤も NULL の1行として残る（3+2+1+1+1+1）。",
+          "answer": 9
+        },
+        {
+          "sql": [
+            "SELECT COUNT(*) AS n",
+            "FROM customers c",
+            "LEFT JOIN orders o ON o.customer_id = c.id",
+            "WHERE o.status = 'paid';"
+          ],
+          "ask": "`n` は？",
+          "column": "n",
+          "note": "WHERE は結合の **後** に効く。NULL の行（伊藤）や paid 以外の行は落ちるので、結果は INNER JOIN と同じになる。",
+          "answer": 3
+        },
+        {
+          "sql": [
+            "SELECT COUNT(*) AS n",
+            "FROM customers c",
+            "LEFT JOIN orders o ON o.customer_id = c.id AND o.status = 'paid';"
+          ],
+          "ask": "`n` は？（条件を ON に書いた）",
+          "column": "n",
+          "note": "ON に書いた条件は「どの注文とつなぐか」。つなぐ相手がいない顧客も NULL の1行として残るので、全員が1行以上になる。",
+          "answer": 6
+        },
+        {
+          "sql": [
+            "SELECT COUNT(*) AS n",
+            "FROM orders o",
+            "JOIN order_items i ON i.order_id = o.id",
+            "WHERE o.customer_id = 1;"
+          ],
+          "ask": "`n` は？",
+          "column": "n",
+          "note": "注文1件に明細が複数あると、結合で行が増える（2+2+1）。結合してから注文の数を数えたいなら `COUNT(DISTINCT o.id)`。",
+          "answer": 5
+        }
+      ],
+      "hints": [
+        "LEFT JOIN は左の行を必ず残します。WHERE は結合の後、ON は結合の条件です。",
+        "WHERE で右のテーブルの列を条件にすると、NULL の行が落ちて INNER JOIN と同じになります。"
+      ],
+      "explanation": [
+        "- `LEFT JOIN … WHERE 右の列 = 値` は、NULL の行が落ちるので実質 INNER JOIN（よくあるバグ）",
+        "- 右のテーブルを絞りながら左を全部残したいなら、条件を `ON` に書く",
+        "- 1対多の結合で行が増えることを忘れると、件数や合計が膨らむ（合計を出すなら、結合の前に集計するか DISTINCT を考える）"
+      ]
+    }
+  ]
+}
