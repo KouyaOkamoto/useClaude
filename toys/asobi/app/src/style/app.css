@@ -88,3 +88,79 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .rotate-icon.portrait { animation-name: rotback; }
 @keyframes rot { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 @keyframes rotback { 0%, 20% { transform: rotate(-90deg); } 60%, 100% { transform: rotate(0); } }
+
+/* ---------- 汎用コントローラ ---------- */
+.gc { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 12px; align-items: stretch; justify-content: center; }
+.gc-title { margin: 0; text-align: center; font-size: 1.2rem; }
+.gc-row { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; }
+.gc-row > * { flex: 1 1 0; min-width: min(40vw, 140px); }
+.gc-row > .gc-btn.size-m { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+.gc-col { display: flex; flex-direction: column; gap: 12px; }
+.gc-msg { text-align: center; overflow-wrap: anywhere; }
+.gc-msg.size-s { font-size: .9rem; color: var(--muted); }
+.gc-msg.size-m { font-size: 1.1rem; }
+.gc-msg.size-l { font-size: 1.6rem; font-weight: 700; }
+.gc-msg.size-xl { font-size: 2.6rem; font-weight: 800; }
+.gc-msg.tone-primary { color: var(--pc, var(--accent)); }
+.gc-msg.tone-danger { color: var(--bad); }
+.gc-msg.tone-success { color: var(--ok); }
+.gc-wait { text-align: center; color: var(--muted); }
+.gc-btn { --bc: var(--pc, var(--accent)); border: none; border-radius: 18px; font-weight: 700; color: #fff; background: var(--bc); box-shadow: 0 6px 0 color-mix(in srgb, var(--bc) 60%, #000); transition: transform .05s, box-shadow .05s; touch-action: none; }
+.gc-btn.tone-normal { --bc: #6b7280; }
+.gc-btn.tone-primary { --bc: var(--pc, var(--accent)); }
+.gc-btn.tone-danger { --bc: var(--bad); }
+.gc-btn.tone-success { --bc: var(--ok); }
+.gc-btn.size-m { padding: 12px 10px; font-size: 1rem; border-radius: 12px; box-shadow: 0 4px 0 color-mix(in srgb, var(--bc) 60%, #000); }
+.gc-btn.size-l { padding: 24px; font-size: 1.5rem; }
+.gc-btn.size-xl { min-height: 42vh; font-size: 2.4rem; border-radius: 28px; }
+.gc-btn.down, .gc-btn:active { transform: translateY(5px); box-shadow: 0 1px 0 color-mix(in srgb, var(--bc) 60%, #000); }
+.gc-btn:disabled { filter: grayscale(1); opacity: .4; }
+.gc-dpad { position: relative; width: min(64vw, 260px); aspect-ratio: 1; margin: 0 auto; border-radius: 50%; background: var(--card); border: 2px solid var(--border); touch-action: none; }
+.gc-dpad span { position: absolute; width: 34%; height: 34%; display: grid; place-items: center; font-size: 1.6rem; color: var(--muted); border-radius: 12px; }
+.gc-dpad .up { top: 2%; left: 33%; } .gc-dpad .down { bottom: 2%; left: 33%; }
+.gc-dpad .left { left: 2%; top: 33%; } .gc-dpad .right { right: 2%; top: 33%; }
+.gc-dpad[data-dir=up] .up, .gc-dpad[data-dir=down] .down, .gc-dpad[data-dir=left] .left, .gc-dpad[data-dir=right] .right { background: var(--pc, var(--accent)); color: #fff; }
+.gc-stick { position: relative; width: min(70vw, 300px); aspect-ratio: 1; margin: 0 auto; border-radius: 50%; background: radial-gradient(circle, var(--card) 0 60%, color-mix(in srgb, var(--pc, var(--accent)) 25%, var(--card)) 100%); border: 2px solid var(--border); touch-action: none; display: grid; place-items: center; }
+.gc-stick .knob { width: 40%; height: 40%; border-radius: 50%; background: var(--pc, var(--accent)); box-shadow: 0 4px 10px rgba(0,0,0,.3); pointer-events: none; }
+.gc-choices { display: flex; flex-direction: column; gap: 10px; }
+.gc-choice { padding: 16px; font-size: 1.15rem; border-radius: 14px; border-width: 2px; }
+.gc-choice.picked { border-color: var(--pc, var(--accent)); background: color-mix(in srgb, var(--pc, var(--accent)) 18%, var(--card)); font-weight: 700; }
+.gc-field { display: flex; flex-direction: column; gap: 6px; }
+.gc-inline { display: flex; gap: 8px; }
+.gc-inline input { flex: 1; min-width: 0; font-size: 1.2rem; text-align: center; }
+.gc-inline button { padding: 10px 16px; font-size: 1.1rem; }
+.gc-custom { flex: 1; display: flex; flex-direction: column; }
+
+/* ---------- 親機：ゲーム選択・ロビー・結果・モーダル ---------- */
+.small { font-size: .85rem; }
+.back-btn { border: none; background: none; color: var(--muted); padding: 4px 6px; }
+.game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.game-card { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 18px; border-radius: 14px; border: 1px solid var(--border); background: var(--card); transition: transform .15s, border-color .15s; }
+.game-card:hover { transform: translateY(-2px); }
+.game-card.sample { opacity: .85; }
+.game-card .gc-icon { font-size: 2.2rem; }
+.game-card .gc-name { font-weight: 700; font-size: 1.15rem; }
+.game-card .gc-desc { color: var(--muted); font-size: .9rem; }
+.game-card .gc-players { font-size: .8rem; color: var(--muted); margin-top: auto; }
+.lobby-game { display: flex; flex-direction: column; gap: 6px; }
+.lobby-game .lg-name { font-size: 1.4rem; font-weight: 700; }
+.lobby-game button.big { margin-top: 8px; }
+.chips { display: flex; gap: 4px; }
+.chip { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--pc); font-size: 18px; }
+.chip.disconnected { opacity: .35; outline: 2px dashed var(--bad); }
+.game-root { flex: 1; position: relative; min-height: 60vh; }
+.result { max-width: 640px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+.ranking { margin: 0; padding-left: 1.6em; font-size: 1.3rem; }
+.ranking li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.ranking li::marker { font-weight: 800; color: var(--pc); }
+.ranking .rk-icon { margin-right: 6px; }
+.ranking .rk-name { font-weight: 700; margin-right: 12px; }
+.ranking .rk-score { font-variant-numeric: tabular-nums; margin-right: 8px; }
+.result-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 30; display: grid; place-items: center; padding: 16px; }
+.modal-box { background: var(--bg); border-radius: 16px; padding: 16px; width: min(1100px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; }
+.modal-head h2 { margin: 0; }
+.gallery { display: flex; flex-direction: column; gap: 10px; }
+.gal-turn { font-size: 1.4rem; font-weight: 700; }
+.gal-log { font-family: ui-monospace, monospace; font-size: .9rem; max-height: 60vh; overflow: auto; }

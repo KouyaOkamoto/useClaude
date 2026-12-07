@@ -1,5 +1,5 @@
 // DOM を組み立てる小さな関数（フレームワークは使わない）
-type Attrs = Record<string, string | number | boolean | null | undefined | ((ev: Event) => void)> & { class?: string; style?: string };
+type Attrs = Record<string, string | number | boolean | null | undefined | ((ev: Event) => void)> & { class?: string | null; style?: string | null };
 type Child = Node | string | number | null | undefined | false | Child[];
 
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs | null = null, ...children: Child[]): HTMLElementTagNameMap[K] {

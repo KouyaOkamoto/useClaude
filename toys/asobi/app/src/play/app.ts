@@ -10,6 +10,7 @@ import { sound } from "../core/util/sound";
 import { wakeLock } from "../core/util/wakelock";
 import { toggleFullscreen, vibrate } from "../core/util/device";
 import { ConnectView, takeOfferFromUrl } from "./connect-view";
+import { GenericController } from "./generic-controller";
 
 export class ControllerApp {
   readonly el = h("div", { class: "ctl-shell" });
@@ -21,10 +22,7 @@ export class ControllerApp {
   private connectView: ConnectView | null = null;
   private screen: UiScreen | null = null;
   private netTimer: ReturnType<typeof setInterval> | null = null;
-  /** 画面（UiScreen）を描く係。フェーズ4で汎用コントローラに差し替える */
-  renderScreen: (screen: UiScreen, root: HTMLElement, session: ControllerSession) => void = (s, root) => {
-    root.append(h("pre", { class: "mono" }, JSON.stringify(s, null, 2)));
-  };
+  private gc: GenericController | null = null;
 
   constructor(readonly cfg: AsobiConfig) {
     this.store = createTokenStore(cfg.transport === "bc" ? "session" : "local", cfg.transport === "bc" ? cfg.room : "rtc");
@@ -76,6 +74,8 @@ export class ControllerApp {
   }
 
   private onTransport(t: Transport): void {
+    this.gc?.dispose();
+    this.gc = null;
     const s = new ControllerSession(t, { build: BUILD_ID, store: this.store, timeoutMs: this.cfg.heartbeatTimeoutMs });
     this.session = s;
     s.welcomed.on((w) => {
@@ -100,6 +100,8 @@ export class ControllerApp {
     s.lost.on((reason) => {
       if (this.session !== s) return;
       this.session = null;
+      this.gc?.dispose();
+      this.gc = null;
       if (this.netTimer) clearInterval(this.netTimer);
       if (reason === "left" || reason === "rejected") return;
       if (this.cfg.transport === "bc") void this.connectBc();
@@ -139,14 +141,16 @@ export class ControllerApp {
 
   private render(): void {
     if (!this.screen) return this.renderLobby();
-    clear(this.main);
-    if (this.session) this.renderScreen(this.screen, this.main, this.session);
+    if (!this.session) return;
+    if (!this.gc) this.gc = new GenericController(this.session, this.main);
+    this.gc.render(this.screen);
   }
 
   private renderLobby(): void {
     const s = this.session;
     const me = s?.me;
     if (!s || !me) return;
+    this.gc?.dispose();
     clear(this.main);
     const input = h("input", { value: me.name, maxLength: 12, enterKeyHint: "done", "aria-label": "名前" });
     const save = () => input.value.trim() && input.value.trim() !== me.name && s.setName(input.value.trim());
