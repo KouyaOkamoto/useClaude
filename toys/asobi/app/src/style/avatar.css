@@ -1,0 +1,18 @@
+/* アバター（確認用ページ・編集画面・一覧で共通） */
+svg.avatar { display: block; flex: none; }
+
+/* ---- 確認用ページ ---- */
+.avatar-gallery main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+.ag-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; position: sticky; top: 0; z-index: 2; }
+.ag-colors { display: flex; gap: 4px; }
+.swatch { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid rgba(0,0,0,.15); display: inline-block; }
+.swatch.on { outline: 3px solid var(--fg); outline-offset: 1px; }
+.ag-section { margin-top: 16px; overflow-x: auto; }
+.ag-table { border-collapse: collapse; }
+.ag-table th, .ag-table td { padding: 4px 8px; text-align: center; vertical-align: middle; }
+.ag-table th:first-child { text-align: left; white-space: nowrap; }
+.ag-table tr:nth-child(even) { background: rgba(127,127,127,.06); }
+.ag-table tr.hidden-part { opacity: .5; }
+.ag-cell { display: inline-flex; }
+.ag-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.ag-grid.small { gap: 6px; }

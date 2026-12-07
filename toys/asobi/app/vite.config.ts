@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => ({
         index: "index.html",
         host: "host.html",
         play: "play.html",
+        avatar: "avatar.html",
       },
     },
   },
