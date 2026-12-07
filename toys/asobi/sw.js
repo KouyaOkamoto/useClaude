@@ -1,0 +1,45 @@
+// 自動生成（app/sw-plugin.ts）。編集しない
+const VERSION = "202612071104";
+const CACHE = "asobi-" + VERSION;
+const FILES = ["./","build/controller-CtPviS54.js","build/diagnostics-BTxvooU2.js","build/diagnostics-CZNRhW1d.css","build/host-CtzxEw7V.js","build/index-BAppaQHp.js","build/jsQR-D0Zg7Bl1.js","build/play-BP1IpXrf.js","build/sw-BgWPJUCd.css","build/sw-D9ZV07WC.js","host.html","index.html","play.html"];
+
+self.addEventListener("install", (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (e) => {
+  // 直前の版は残す（開いたままの古いページが後から読む部品のため）
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => keys.filter((k) => k.startsWith("asobi-")).sort().reverse())
+      .then((keys) => Promise.all(keys.slice(2).filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener("fetch", (e) => {
+  const req = e.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin || !url.href.startsWith(self.registration.scope)) return;
+  if (req.mode === "navigate") {
+    // ページはネットワーク優先（更新を取り込む）。つながらなければキャッシュ
+    e.respondWith(
+      Promise.race([
+        fetch(req).then((res) => {
+          if (res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
+          return res;
+        }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 4000)),
+      ]).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match("./"))),
+    );
+    return;
+  }
+  // build/ の部品は名前にハッシュが付いているのでキャッシュ優先
+  e.respondWith(
+    caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
+      return res;
+    })),
+  );
+});
