@@ -5,11 +5,13 @@
 import { java } from './java.js';
 import { store } from './store.js';
 import { createEditor } from './editor.js';
+import { db } from './db.js';
+import { TYPE_NAMES, errorInfo } from './pg.js';
 import {
   TYPES, text, buildJob, bundle, checkRules, checkPrediction, verdict, forbidden, fileNameFor,
   mainClassOf, testIndexOfHarnessLine, HARNESS_CLASS, hintLabel, timeLimits, checkCompileAnswers,
   loadLib, attachLib, visibleLibFiles, buildPanelJob, sampleRequests, parseHeaderLines, checkHttpAnswers,
-  requestLine, fixDiagnosticCol,
+  requestLine, fixDiagnosticCol, prepareProblem, usesDb, judgeSql, checkSqlAnswers,
 } from './judge-core.js';
 
 const app = document.getElementById('app');
@@ -123,7 +125,7 @@ async function loadCourse(id) {
   const lib = index.lib ? await loadLib(getJson, getText, dir + index.lib) : null;
   const levels = await Promise.all(index.levels.map(async (lv) => ({
     ...lv,
-    problems: lv.file ? (await getJson(dir + lv.file)).problems.map((p) => attachLib(p, lib)) : [],
+    problems: lv.file ? (await getJson(dir + lv.file)).problems.map((p) => prepareProblem(p, index, lib)) : [],
   })));
   return { ...course, ...index, levels };
 }
@@ -248,6 +250,20 @@ function engineBanner() {
   return el;
 }
 
+function dbBanner() {
+  const el = h('div', { class: 'engine db-engine', role: 'status', 'aria-live': 'polite' });
+  const draw = () => {
+    el.dataset.state = db.state;
+    if (db.state === 'loading') el.replaceChildren(h('span', { class: 'spinner' }), db.message);
+    else if (db.state === 'error') el.replaceChildren('⚠ ' + db.message + ' ', h('button', { class: 'link', onclick: () => location.reload() }, '再読み込み'));
+    else if (db.state === 'ready') el.replaceChildren('● ' + db.message);
+    else el.replaceChildren('PostgreSQL はまだ読み込んでいません');
+  };
+  const off = db.onChange(() => { if (!el.isConnected) off(); else draw(); });
+  draw();
+  return el;
+}
+
 // ---------------------------------------------------------------- 画面: 問題
 
 let current = null; // 開いている問題画面の後片付け用
@@ -260,6 +276,12 @@ async function renderProblem(courseId, problemId) {
   document.title = `${problem.title} | Java 道場`;
   const runnable = TYPES[problem.type]?.runnable;
   if (runnable) java.start().catch(() => {});
+  // DB コース: 問題を開いたら DB を初期データにする（PGlite の読み込みも始まる）
+  const isDb = usesDb(problem);
+  const isSql = problem.type === 'sql';
+  const isSqlPredict = problem.type === 'sqlPredict';
+  const editable = runnable || isSql;
+  const dbReady = isDb ? db.reset(text(problem.setup)).catch((e) => { console.error(e); }) : null;
 
   const list = level.problems;
   const idx = list.indexOf(problem);
@@ -273,6 +295,7 @@ async function renderProblem(courseId, problemId) {
     timerStopped: null,
     busy: false,
   };
+  let sqlConsole = null; // DB コースの SQL コンソール（下で作る）
 
   // --- 左: 問題文
   const hintList = h('ol', { class: 'hints' });
@@ -299,6 +322,7 @@ async function renderProblem(courseId, problemId) {
       if (problem.explanation) answerBox.append(h('p', { class: 'muted small' }, '解説と模範解答は、クリアすると表示されます。'));
       return;
     }
+    sqlConsole?.unlock(); // 予測の問題: 答え合わせのあとはコンソールで SQL を投げられる
     if (problem.explanation) answerBox.append(h('h3', {}, '解説（要点）'), h('div', { class: 'md explanation', html: md(problem.explanation) }));
     if (problem.solution) {
       answerBox.append(h('details', {}, h('summary', {}, '模範解答を見る'), h('pre', { class: 'block code' }, text(problem.solution))));
@@ -341,34 +365,40 @@ async function renderProblem(courseId, problemId) {
 
   const editorHost = h('div', { class: 'editor' });
   const hasPanel = runnable && problem.app != null;
-  const resultTabs = makeTabs(hasPanel);
-  const judgeBtn = h('button', { class: 'primary', onclick: () => (runnable ? judge() : checkAnswer()) });
-  const mainBtn = h('button', { class: 'ghost', onclick: () => runMain(), hidden: true }, 'main を実行');
-  const resetBtn = h('button', { class: 'ghost', onclick: () => resetCode() }, runnable ? '初期コードに戻す' : '答えを消す');
+  const resultTabs = makeTabs(hasPanel, isDb);
+  const doJudge = () => (isSql ? judgeSqlProblem() : runnable ? judge() : checkAnswer());
+  const judgeBtn = h('button', { class: 'primary', onclick: doJudge });
+  const mainBtn = h('button', { class: 'ghost', onclick: () => (isSql ? runSqlInConsole() : runMain()), hidden: true }, isSql ? 'SQL を実行（コンソール）' : 'main を実行');
+  const resetBtn = h('button', { class: 'ghost', onclick: () => resetCode() }, editable ? '初期コードに戻す' : '答えを消す');
 
   const isCompile = problem.type === 'compile';
+  // エディタを出さない形式（コンパイル可否予測と、各問に SQL を書いた SQL結果予測）
+  const noEditor = isCompile || (isSqlPredict && problem.starter == null);
   const starter = text(problem.starter);
-  const draft = runnable ? store.draft(problem.id) : null;
+  const draft = editable ? store.draft(problem.id) : null;
   let saveTimer;
-  const editor = isCompile ? null : createEditor(editorHost, {
+  const editor = noEditor ? null : createEditor(editorHost, {
     doc: draft ?? starter,
-    readOnly: !runnable,
+    readOnly: !editable,
+    language: isSql || isSqlPredict ? 'sql' : 'java',
     aiFree: store.aiFree,
     onBlocked: () => toast('AI断ちモード中は貼り付けできません。手で書きましょう'),
-    onRun: () => (runnable ? judge() : checkAnswer()),
+    onRun: doJudge,
     onChange: (code) => {
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => store.setDraft(problem.id, code), 400);
-      mainBtn.hidden = !mainClassOf(code);
+      if (!isSql) mainBtn.hidden = !mainClassOf(code);
     },
   });
-  mainBtn.hidden = !runnable || !mainClassOf(editor?.code ?? '');
+  mainBtn.hidden = isSql ? false : !runnable || !mainClassOf(editor?.code ?? '');
 
   // コンパイル可否予測の設問
   const compile = isCompile ? makeCompileQuestions(problem) : null;
   // HTTP予測の設問
   const isHttpPredict = problem.type === 'httpPredict';
   const httpQ = isHttpPredict ? makeHttpQuestions(problem) : null;
+  // SQL結果予測の設問
+  const sqlQ = isSqlPredict ? makeSqlQuestions(problem) : null;
 
   // 出力予測の回答欄
   let answerInput = null;
@@ -385,10 +415,13 @@ async function renderProblem(courseId, problemId) {
 
   const right = h('section', { class: 'pane work' },
     runnable ? engineBanner() : null,
+    isDb ? dbBanner() : null,
     h('div', { class: 'toolbar' }, judgeBtn, mainBtn, resetBtn, h('span', { class: 'spacer' }), timerBox),
-    isCompile ? null : h('div', { class: 'file-name' }, runnable ? fileNameFor(editor.code) : fileNameFor(starter, 'Main') + '（読むだけ）'),
-    isCompile ? compile.el : editorHost,
+    noEditor ? null : h('div', { class: 'file-name' }, isSql ? 'query.sql' : isSqlPredict ? 'SQL（読むだけ）'
+      : runnable ? fileNameFor(editor.code) : fileNameFor(starter, 'Main') + '（読むだけ）'),
+    isCompile ? compile.el : noEditor ? null : editorHost,
     httpQ ? httpQ.el : null,
+    sqlQ ? sqlQ.el : null,
     answerInput ? h('label', { class: 'answer-label' }, '実行結果の予想', answerInput) : null,
     resultTabs.el,
   );
@@ -397,6 +430,12 @@ async function renderProblem(courseId, problemId) {
 
   // --- ボタンの状態
   const drawJudgeBtn = () => {
+    if (isSql) {
+      judgeBtn.textContent = state.busy ? '判定中…' : db.state === 'loading' ? '準備中…' : '実行して判定';
+      judgeBtn.disabled = state.busy || db.state === 'loading';
+      mainBtn.disabled = judgeBtn.disabled;
+      return;
+    }
     if (!runnable) {
       judgeBtn.textContent = '答え合わせ';
       return;
@@ -408,6 +447,7 @@ async function renderProblem(courseId, problemId) {
     mainBtn.disabled = judgeBtn.disabled;
   };
   const offJava = java.onChange(drawJudgeBtn);
+  const offDb = db.onChange(drawJudgeBtn);
   drawJudgeBtn();
 
   // --- タイマー（AI断ちのときだけ表示）
@@ -428,9 +468,11 @@ async function renderProblem(courseId, problemId) {
   current = () => {
     clearInterval(tick);
     clearTimeout(saveTimer);
-    if (runnable) store.setDraft(problem.id, editor.code);
+    if (editable) store.setDraft(problem.id, editor.code);
     aiListeners.delete(onAi);
     offJava();
+    offDb();
+    sqlConsole?.destroy();
     editor?.destroy();
     compile?.destroy();
   };
@@ -451,7 +493,10 @@ async function renderProblem(courseId, problemId) {
     const rules = checkRules(problem, code);
     const job = buildJob(problem, code, 'judge');
     try {
+      if (isDb) await dbReady;
       const r = await java.run(bundle(job.files), job.mainClass, timeLimits(problem));
+      // 判定ではテストごとに DB を初期化している。終わったら問題の初期データに戻す
+      if (isDb) { await db.reset(text(problem.setup)); sqlConsole?.refresh('判定が終わったので、DB を初期データに戻しました'); }
       showResult(r, rules, code);
     } catch (e) {
       resultTabs.show('result', h('div', { class: 'summary ng' }, 'Java を動かせませんでした: ' + (e?.message ?? e)));
@@ -470,7 +515,10 @@ async function renderProblem(courseId, problemId) {
     drawJudgeBtn();
     const job = buildJob(problem, code, 'main');
     try {
+      if (isDb) await dbReady;
+      // main はいまの DB に対して動く（初期化しない）。結果は SQL コンソールで確かめられる
       const r = await java.run(bundle(job.files), job.mainClass, { ...timeLimits(problem), totalMs: Math.max(5000, timeLimits(problem).totalMs) });
+      if (isDb) sqlConsole?.refresh('main を実行したあとの DB です');
       if (r.phase === 'compile' && !r.ok) showCompileErrors(r, code);
       else if (r.phase === 'internal') resultTabs.show('result', h('div', { class: 'summary ng' }, '内部エラー'), h('pre', { class: 'block' }, r.error));
       else {
@@ -507,7 +555,7 @@ async function renderProblem(courseId, problemId) {
         continue;
       }
       if (d.kind === 'ERROR') marks.push(d.line);
-      const col = fixDiagnosticCol(d, userFile);
+      const col = fixDiagnosticCol(d, userFile, problem);
       const src = d.file === userFile ? editor.lineText(d.line) : '';
       const caret = src && col > 0 ? ' '.repeat(Math.max(0, col - 1)) + '^' : '';
       items.push(h('li', { class: 'diag ' + (d.kind === 'ERROR' ? 'error' : 'warning') },
@@ -614,6 +662,7 @@ async function renderProblem(courseId, problemId) {
   function checkAnswer() {
     if (isCompile) return checkCompile();
     if (isHttpPredict) return checkHttp();
+    if (isSqlPredict) return checkSqlPredict();
     const input = answerInput.value;
     if (!input.trim()) { toast('予想した出力を入力してください'); answerInput.focus(); return; }
     store.countAttempt(problem.id);
@@ -761,6 +810,83 @@ async function renderProblem(courseId, problemId) {
     return { el, send };
   }
 
+  // --- SQL を書く問題: ブラウザの PostgreSQL で判定する（Java は使わない）
+  async function judgeSqlProblem() {
+    if (state.busy) return;
+    const code = editor.code;
+    store.setDraft(problem.id, code);
+    if (!code.trim()) { toast('SQL を書いてください'); return; }
+    state.busy = true;
+    drawJudgeBtn();
+    store.countAttempt(problem.id);
+    const rules = checkRules(problem, code);
+    try {
+      await dbReady;
+      const r = await judgeSql(problem, code, await db.bridge());
+      sqlConsole?.refresh('判定が終わったので、DB を初期データに戻しました');
+      showSqlResult(r, rules);
+    } catch (e) {
+      resultTabs.show('result', h('div', { class: 'summary ng' }, 'PostgreSQL を動かせませんでした: ' + (e?.message ?? e)));
+    } finally {
+      state.busy = false;
+      drawJudgeBtn();
+    }
+  }
+
+  function showSqlResult(r, rules) {
+    const tests = r.tests;
+    const ok = verdict(problem, r, rules);
+    const parts = [];
+    if (ok) parts.push(onClear());
+    else {
+      parts.push(h('div', { class: 'summary ng' },
+        `テスト ${tests.filter((t) => t.pass).length} / ${tests.length} 合格` + (rules.length ? ` ・ 決まり ${rules.filter((x) => x.pass).length} / ${rules.length}` : '')));
+    }
+    if (rules.length) {
+      parts.push(h('ul', { class: 'rule-results' }, rules.map((x) => h('li', { class: x.pass ? 'pass' : 'fail' },
+        `${x.pass ? '✓' : '✗'} ${x.message}（いま ${x.count}）`))));
+    }
+    parts.push(h('p', { class: 'muted small' }, problem.ordered
+      ? '行の順番も比べます（ORDER BY の指定がある問題です）。列名は大文字小文字を問いません。'
+      : '行の順番は問いません（ORDER BY の指定がない問題です）。列名は大文字小文字を問いません。'));
+    parts.push(h('table', { class: 'tests' },
+      h('thead', {}, h('tr', {}, h('th', {}, '結果'), h('th', {}, 'データ'), h('th', {}, '期待する結果'), h('th', {}, 'あなたの SQL の結果'))),
+      h('tbody', {}, tests.map((t) => h('tr', { class: t.pass ? 'pass' : 'fail' },
+        h('td', { class: 'res' }, t.pass ? '✓ 合格' : '✗ 不合格'),
+        h('td', {}, t.name),
+        h('td', {}, canonTableEl(t.expected)),
+        h('td', {}, canonTableEl(t.actual), t.detail ? h('div', { class: 'detail' }, t.detail) : null))))));
+    parts.push(h('p', { class: 'muted small' }, `実行 ${r.runMs} ms`));
+    resultTabs.show('result', ...parts);
+  }
+
+  async function runSqlInConsole() {
+    resultTabs.select('sql');
+    await sqlConsole?.run(editor.code);
+  }
+
+  function checkSqlPredict() {
+    const answers = sqlQ.answers();
+    if (answers.some((a) => !String(a).trim())) {
+      toast('すべての問に答えてください（NULL なら NULL と書きます）');
+      return;
+    }
+    store.countAttempt(problem.id);
+    const res = checkSqlAnswers(problem, answers);
+    sqlQ.mark(res.rows, state.revealed || res.pass);
+    const right = res.rows.filter((r) => r.pass).length;
+    const parts = [];
+    if (res.pass) parts.push(onClear());
+    else {
+      parts.push(h('div', { class: 'summary ng' }, `${res.rows.length} 問中 ${right} 問正解。✗ のついた問を見直してください。`));
+      if (!state.revealed) {
+        parts.push(h('button', { class: 'ghost', onclick: () => { state.revealed = true; drawAnswer(); sqlQ.mark(res.rows, true); sqlConsole?.unlock(); resultTabs.show('result', h('p', { class: 'muted' }, '各問に正解と解説を表示しました。SQL コンソールも使えるようになりました。')); } }, 'あきらめて答えと解説を見る'));
+      }
+    }
+    if (res.pass) sqlConsole?.unlock();
+    resultTabs.show('result', ...parts);
+  }
+
   function resetCode() {
     if (isCompile) {
       compile.reset();
@@ -770,7 +896,11 @@ async function renderProblem(courseId, problemId) {
       httpQ.reset();
       return;
     }
-    if (!runnable) {
+    if (isSqlPredict) {
+      sqlQ.reset();
+      return;
+    }
+    if (!editable) {
       answerInput.value = '';
       return;
     }
@@ -786,10 +916,17 @@ async function renderProblem(courseId, problemId) {
   }
   const panel = hasPanel ? makeHttpPanel() : null;
   if (panel) resultTabs.setContent('http', panel.el);
+  // 予測の問題では、答える前にコンソールで実行できると答えが分かってしまうので、テーブルの定義と中身だけ見せる
+  const predictLike = isSqlPredict || problem.type === 'predict';
+  sqlConsole = isDb ? makeSqlConsole(problem, { locked: predictLike && !state.cleared, dbReady, isBusy: () => state.busy, setBusy: (b) => { state.busy = b; drawJudgeBtn(); } }) : null;
+  if (sqlConsole) resultTabs.setContent('sql', sqlConsole.el);
+  const consoleNote = isDb ? '「SQL コンソール」タブで、テーブルの定義と中身を見たり、いまの DB に SQL を投げたりできます。' : '';
   resultTabs.setContent('result', h('p', { class: 'muted' },
-    runnable ? '「実行して判定」（Ctrl+Enter）で、隠しテストを実行します。' + (hasPanel ? '「HTTP」タブから、自分のコードに自由にリクエストを送って試せます。' : '')
+    isSql ? '「実行して判定」（Ctrl+Enter）で、書いた SQL を問題のデータ（と隠しデータ）に流して結果を比べます。' + consoleNote
+    : runnable ? '「実行して判定」（Ctrl+Enter）で、隠しテストを実行します。' + (hasPanel ? '「HTTP」タブから、自分のコードに自由にリクエストを送って試せます。' : '') + consoleNote
       : isCompile ? '各問について「コンパイルが通るか」を選び、通らないなら理由も選んで「答え合わせ」を押してください。'
         : isHttpPredict ? 'コードを読んで、各リクエストへのレスポンス（ステータス・ヘッダー・本文）を答え、「答え合わせ」を押してください。'
+        : isSqlPredict ? 'SQL とテーブルの中身を読んで、各問の答えを入れ、「答え合わせ」を押してください。' + consoleNote
         : 'コードを読んで出力を予想し、「答え合わせ」を押してください。実行ボタンはありません。'));
 }
 
@@ -909,10 +1046,184 @@ function makeHttpQuestions(problem) {
   };
 }
 
-// 結果欄のタブ（判定 / 標準出力 / コンパイルエラー / HTTP）
-function makeTabs(withHttp = false) {
+// 正規形の表（js/pg.js の canonTable: 1行目が列名、" | " 区切り）を HTML の表で見せる
+function canonTableEl(s) {
+  const lines = String(s).split('\n');
+  if (lines.length < 2 || s.startsWith('(')) return h('pre', {}, s);
+  const [head, ...rows] = lines;
+  const cell = (v) => (v === 'null' ? h('td', { class: 'null' }, 'NULL') : h('td', {}, v.startsWith('"') && v.endsWith('"') ? JSON.parse(v) : v));
+  return h('table', { class: 'rs small' },
+    h('thead', {}, h('tr', {}, head.split(' | ').map((c) => h('th', {}, c)))),
+    h('tbody', {}, rows.map((r) => (r === '(0 行)' ? h('tr', {}, h('td', { class: 'muted', colspan: '99' }, '（0 行）')) : h('tr', {}, r.split(' | ').map(cell))))));
+}
+
+// 結果セット（PgBridge の結果）を表にする
+function resultSetEl(r, limit = 500) {
+  if (!r.hasRows) return h('div', { class: 'rs-command' }, `${r.command}${['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'SELECT'].includes(r.command) ? ' ' + r.count : ''}`);
+  const rows = r.rows.slice(0, limit);
+  return h('div', { class: 'rs-wrap' },
+    h('table', { class: 'rs' },
+      h('thead', {}, h('tr', {}, r.columns.map((c) => h('th', {}, c.name, h('span', { class: 'rs-type' }, TYPE_NAMES[c.oid] ?? `oid ${c.oid}`))))),
+      h('tbody', {}, rows.map((row) => h('tr', {}, row.map((v) => (v == null ? h('td', { class: 'null' }, 'NULL') : h('td', {}, v))))))),
+    h('div', { class: 'muted small' }, `${r.rows.length} 行` + (r.rows.length > limit ? `（先頭 ${limit} 行を表示）` : '')));
+}
+
+/**
+ * SQL コンソール: いまの DB に SQL を投げる（結果は表）。左にテーブルの一覧と列の定義。
+ * locked のあいだ（予測の問題で答える前）は、SQL の入力欄を出さず、テーブルの定義と中身だけ見せる。
+ */
+function makeSqlConsole(problem, { locked, dbReady, isBusy, setBusy }) {
+  let isLocked = locked;
+  const tablesEl = h('div', { class: 'sql-tables' }, h('p', { class: 'muted small' }, '読み込み中…'));
+  const out = h('div', { class: 'sql-out' }, h('p', { class: 'muted small' }, 'SQL を書いて「実行」（Ctrl+Enter）。複数の文は ; で区切ります。'));
+  const note = h('div', { class: 'sql-note muted small' });
+  const editorHost = h('div', { class: 'editor sql-editor' });
+  let schema = {};
+  const ed = createEditor(editorHost, {
+    doc: 'SELECT * FROM ' + (problem.consoleTable ?? '') + '\n',
+    language: 'sql',
+    aiFree: store.aiFree,
+    onBlocked: () => toast('AI断ちモード中は貼り付けできません'),
+    onRun: () => run(ed.code),
+  });
+  const onAi = (on) => ed.setAiFree(on);
+  aiListeners.add(onAi);
+  const runBtn = h('button', { class: 'primary small', onclick: () => run(ed.code) }, '実行');
+  const resetBtn = h('button', { class: 'ghost small', onclick: async () => {
+    if (isBusy()) return;
+    await db.reset(text(problem.setup));
+    note.textContent = 'DB を初期データに戻しました';
+    drawTables();
+    out.replaceChildren(h('p', { class: 'muted small' }, 'DB を初期データに戻しました。'));
+  } }, 'DB を初期化');
+  const inputBox = h('div', { class: 'sql-input' }, editorHost, h('div', { class: 'sql-buttons' }, runBtn, resetBtn));
+  const lockedMsg = h('p', { class: 'callout small' }, '予測の問題なので、答え合わせ（正解するか「あきらめて答えを見る」）のあとで SQL を投げられるようになります。いまはテーブルの定義と中身を見られます。');
+
+  async function drawTables() {
+    try {
+      await dbReady;
+      const b = await db.bridge();
+      const tables = await b.tables();
+      schema = Object.fromEntries(tables.map((t) => [t.name, t.columns.map((c) => c.name)]));
+      tablesEl.replaceChildren(
+        h('div', { class: 'sql-tables-head' }, `テーブル（${tables.length}）`),
+        ...(tables.length ? [] : [h('p', { class: 'muted small' }, 'テーブルがありません')]),
+        ...tables.map((t) => h('details', { class: 'sql-table' },
+          h('summary', {}, h('code', {}, t.name), t.view ? ' (ビュー)' : h('span', { class: 'muted small' }, ` ${t.rows} 行`)),
+          h('table', { class: 'cols' }, h('tbody', {}, t.columns.map((c) => h('tr', {},
+            h('td', {}, h('code', {}, c.name)), h('td', { class: 'muted' }, c.type + (c.notNull ? ' NOT NULL' : '')),
+            h('td', { class: 'muted small' }, c.default ?? ''))))),
+          t.constraints.length ? h('ul', { class: 'small muted cons' }, t.constraints.map((x) => h('li', {}, x))) : null,
+          t.indexes.length ? h('ul', { class: 'small muted cons' }, t.indexes.map((x) => h('li', {}, x.replace(/ USING btree/, '')))) : null,
+          h('button', { class: 'link small', onclick: () => showRows(t.name) }, '中身を見る'))));
+    } catch (e) {
+      tablesEl.replaceChildren(h('p', { class: 'summary ng' }, String(e?.message ?? e)));
+    }
+  }
+
+  async function showRows(table) {
+    const sql = `SELECT * FROM "${table.replace(/"/g, '""')}" LIMIT 200`;
+    if (!isLocked) ed.setCode(sql + '\n');
+    await run(sql, true);
+  }
+
+  async function run(sql, internal = false) {
+    if (isLocked && !internal) return;
+    if (!sql.trim()) return;
+    if (isBusy()) { toast('実行中です。終わってからもう一度どうぞ'); return; }
+    setBusy(true);
+    runBtn.disabled = true;
+    out.replaceChildren(h('p', { class: 'muted small' }, '実行中…'));
+    const t = performance.now();
+    try {
+      await dbReady;
+      const b = await db.bridge();
+      const rs = await b.exec(sql);
+      const ms = (performance.now() - t).toFixed(0);
+      out.replaceChildren(...(rs.length ? rs : [{ hasRows: false, command: '(文がありません)' }]).map((r) => resultSetEl(r)), h('p', { class: 'muted small' }, `${ms} ms`));
+      if (!internal) await drawTables();
+    } catch (e) {
+      const info = errorInfo(e);
+      out.replaceChildren(...[h('div', { class: 'summary ng' }, 'ERROR: ' + info.message),
+        info.detail ? h('div', { class: 'muted small' }, 'Detail: ' + info.detail) : null,
+        info.hint ? h('div', { class: 'muted small' }, 'Hint: ' + info.hint) : null,
+        info.position ? h('div', { class: 'muted small' }, `${info.position} 文字目あたり`) : null,
+        h('p', { class: 'muted small' }, 'エラーのあとも、トランザクションの途中でなければそのまま続けられます。BEGIN の途中なら ROLLBACK を実行してください。')].filter(Boolean));
+    } finally {
+      runBtn.disabled = false;
+      setBusy(false);
+    }
+  }
+
+  const el = h('div', { class: 'sql-console' },
+    h('div', { class: 'sql-side' }, tablesEl),
+    h('div', { class: 'sql-main' }, note, isLocked ? lockedMsg : inputBox, out));
+  drawTables();
+  return {
+    el,
+    run: (sql) => { if (isLocked) { toast('答え合わせのあとで使えます'); return; } return run(sql); },
+    refresh(message) {
+      note.textContent = message ?? '';
+      drawTables();
+    },
+    unlock() {
+      if (!isLocked) return;
+      isLocked = false;
+      lockedMsg.replaceWith(inputBox);
+    },
+    destroy() { aiListeners.delete(onAi); ed.destroy(); },
+  };
+}
+
+// SQL結果予測の設問（件数や値を答える）
+function makeSqlQuestions(problem) {
+  const noPaste = (e) => { if (store.aiFree) { e.preventDefault(); toast('AI断ちモード中は貼り付けできません'); } };
+  const show = (v) => (v === null ? 'NULL' : typeof v === 'string' ? v : String(v));
+  const cards = problem.questions.map((q, i) => {
+    const input = h('input', { class: 'sq-answer', spellcheck: 'false', autocomplete: 'off', onpaste: noPaste, ondrop: noPaste,
+      placeholder: q.kind === 'rows' ? '行数' : '値（NULL なら NULL）', 'aria-label': `問${i + 1} の答え` });
+    const mark = h('span', { class: 'cq-mark' });
+    const reveal = h('div', { class: 'cq-reveal', hidden: true });
+    const card = h('div', { class: 'cq sq' },
+      h('div', { class: 'cq-head' }, `問${i + 1}`, mark),
+      q.sql ? h('pre', { class: 'block code' }, text(q.sql)) : null,
+      h('div', { class: 'md', html: md(q.ask) }),
+      h('label', { class: 'sq-form' }, '答え ', input),
+      reveal);
+    return { card, input, mark, reveal, q };
+  });
+  return {
+    el: h('div', { class: 'compile-questions sql-questions' }, cards.map((c) => c.card)),
+    answers: () => cards.map((c) => c.input.value),
+    mark(rows, showAnswer) {
+      rows.forEach((row, i) => {
+        const c = cards[i];
+        c.card.classList.toggle('pass', row.pass);
+        c.card.classList.toggle('fail', !row.pass);
+        c.mark.textContent = row.pass ? '✓ 正解' : '✗ ちがう';
+        if (showAnswer) {
+          c.reveal.hidden = false;
+          c.reveal.replaceChildren(h('div', { class: 'cq-answer' }, '正解: ', h('code', {}, show(c.q.answer))),
+            c.q.note ? h('div', { class: 'md', html: md(c.q.note) }) : null);
+        }
+      });
+    },
+    reset() {
+      for (const c of cards) {
+        c.input.value = '';
+        c.card.classList.remove('pass', 'fail');
+        c.mark.textContent = '';
+        c.reveal.hidden = true;
+      }
+    },
+  };
+}
+
+// 結果欄のタブ（判定 / 標準出力 / コンパイルエラー / HTTP / SQL コンソール）
+function makeTabs(withHttp = false, withSql = false) {
   const defs = [['result', '判定結果'], ['stdout', '標準出力'], ['errors', 'コンパイルエラー']];
   if (withHttp) defs.push(['http', 'HTTP']);
+  if (withSql) defs.push(['sql', 'SQL コンソール']);
   const buttons = {};
   const panels = {};
   const counts = {};

@@ -19,9 +19,10 @@
     {
       "id": "db",
       "title": "DB",
-      "subtitle": "SQL と JDBC",
-      "description": "テーブル設計、SQL、JDBC でのデータの読み書き。",
-      "status": "soon"
+      "subtitle": "Java + PostgreSQL を素手で",
+      "description": "ブラウザの中の PostgreSQL（PGlite）に、自作の JDBC ドライバでつなぐ。SQL・JDBC・トランザクション・SQL インジェクション対策から、ミニ JdbcTemplate の自作まで。",
+      "status": "open",
+      "index": "db/course.json"
     },
     {
       "id": "web-db",

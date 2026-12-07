@@ -6,7 +6,7 @@ import {
   defaultKeymap, history, historyKeymap, indentWithTab,
   indentOnInput, bracketMatching, syntaxHighlighting, defaultHighlightStyle, indentUnit,
   autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, completeAnyWord,
-  searchKeymap, highlightSelectionMatches, java, oneDark,
+  searchKeymap, highlightSelectionMatches, java, sql, PostgreSQL, oneDark,
 } from '../vendor/codemirror.js';
 
 // ふだんのモードの補完候補（キーワードとよく使う API）。文書中の単語も候補に出す
@@ -68,12 +68,16 @@ function aiFreeExtensions(onBlocked) {
   ];
 }
 
-const normalExtensions = () => [
-  autocompletion({ override: [keywordSource, completeAnyWord], activateOnTyping: true }),
+// SQL の補完候補（PostgreSQL のキーワードは lang-sql が出す。ここでは文書中の単語を足す）
+const normalExtensions = (language) => [
+  language === 'sql'
+    ? autocompletion({ activateOnTyping: true })
+    : autocompletion({ override: [keywordSource, completeAnyWord], activateOnTyping: true }),
   keymap.of(completionKeymap),
 ];
 
-export function createEditor(parent, { doc, readOnly = false, aiFree = false, onChange, onBlocked, onRun }) {
+/** language: 'java'（既定）| 'sql'（PostgreSQL の方言）。schema（{テーブル名: [列名…]}）を渡すと SQL の補完に出る */
+export function createEditor(parent, { doc, readOnly = false, aiFree = false, onChange, onBlocked, onRun, language = 'java', schema }) {
   const mode = new Compartment();
   const dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
   const view = new EditorView({
@@ -92,17 +96,18 @@ export function createEditor(parent, { doc, readOnly = false, aiFree = false, on
         closeBrackets(),
         highlightSelectionMatches(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        java(),
+        language === 'sql' ? sql({ dialect: PostgreSQL, schema, upperCaseKeywords: true }) : java(),
+        language === 'sql' ? PostgreSQL.language.data.of({ autocomplete: completeAnyWord }) : [],
         errorLines,
         keymap.of([
           { key: 'Mod-Enter', run: () => { onRun?.(); return true; } },
           ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab,
         ]),
-        mode.of(readOnly ? [] : aiFree ? aiFreeExtensions(onBlocked) : normalExtensions()),
+        mode.of(readOnly ? [] : aiFree ? aiFreeExtensions(onBlocked) : normalExtensions(language)),
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
         EditorView.updateListener.of((u) => { if (u.docChanged) onChange?.(u.state.doc.toString()); }),
-        EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', 'aria-label': 'Java のコード' }),
+        EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', 'aria-label': language === 'sql' ? 'SQL' : 'Java のコード' }),
         dark ? oneDark : [],
       ],
     }),
@@ -116,7 +121,7 @@ export function createEditor(parent, { doc, readOnly = false, aiFree = false, on
     },
     setAiFree(on) {
       if (readOnly) return;
-      view.dispatch({ effects: mode.reconfigure(on ? aiFreeExtensions(onBlocked) : normalExtensions()) });
+      view.dispatch({ effects: mode.reconfigure(on ? aiFreeExtensions(onBlocked) : normalExtensions(language)) });
     },
     markErrors(lines) {
       view.dispatch({ effects: setErrorLines.of(lines) });

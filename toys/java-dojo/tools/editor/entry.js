@@ -6,4 +6,5 @@ export { indentOnInput, bracketMatching, syntaxHighlighting, defaultHighlightSty
 export { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, completeAnyWord } from '@codemirror/autocomplete';
 export { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 export { java } from '@codemirror/lang-java';
+export { sql, PostgreSQL } from '@codemirror/lang-sql';
 export { oneDark } from '@codemirror/theme-one-dark';

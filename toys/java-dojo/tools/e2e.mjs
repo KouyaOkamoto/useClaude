@@ -16,6 +16,8 @@ const problems = Object.fromEntries(LEVEL_FILES
   .flatMap((f) => JSON.parse(readFileSync(join(root, 'data/normal', f), 'utf8')).problems).map((p) => [p.id, p]));
 const webProblems = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8]
   .flatMap((n) => JSON.parse(readFileSync(join(root, `data/web/w${n}.json`), 'utf8')).problems).map((p) => [p.id, p]));
+const dbProblems = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8]
+  .flatMap((n) => JSON.parse(readFileSync(join(root, `data/db/d${n}.json`), 'utf8')).problems).map((p) => [p.id, p]));
 
 let failed = 0;
 const t0 = Date.now();
@@ -57,7 +59,7 @@ await open('');
 await page.evaluate(() => localStorage.clear());
 await open('#/');
 check(await page.locator('.card').count() === 4, 'コース選択に 4 コース');
-check(await page.locator('.card.disabled').count() === 2, 'DB / Web+DB は準備中（Web は開いている）');
+check(await page.locator('.card.disabled').count() === 1, 'Web+DB は準備中（Web と DB は開いている）');
 check(await page.locator('a.card[href="#/web"]').count() === 1, 'Web コースに入れる');
 await shot('1-home');
 
@@ -344,6 +346,90 @@ await page.click('.toolbar .primary');
 check((await summary()).includes('クリア'), 'Web: 出力予測（ライブラリの Json を使う）');
 await open('#/web');
 check((await page.textContent('a[href="#/web/w4-01"]')).includes('クリア'), 'Web: コース画面にクリアの印');
+
+// 17. DB コース
+await open('#/');
+check(await page.locator('a.card[href="#/db"]').count() === 1, 'DB コースに入れる');
+await page.click('a.card[href="#/db"]');
+await page.waitForSelector('.problems li');
+check(await page.locator('.problems li').count() === Object.keys(dbProblems).length, `DB: D1〜D8 で ${Object.keys(dbProblems).length} 問`);
+const dbHeads = await page.locator('.level-head h2').allTextContents();
+check(dbHeads.length === 8 && dbHeads[0].startsWith('D1 ') && dbHeads[7].startsWith('D8 '), 'DB: 単元は D1〜D8: ' + dbHeads.join(' / '));
+
+// 17a. SQL を書く問題: 初期の SQL は不合格 → 模範解答でクリア（表で比べる）
+const waitDb = () => page.waitForFunction(() => document.querySelector('.db-engine')?.dataset.state === 'ready', null, { timeout: 120000 });
+await open('#/db/d1-01');
+await waitDb();
+check(await page.locator('.md-table').count() >= 1, 'DB: 問題文にテーブルの中身');
+await judge();
+check(!(await summary()).includes('クリア') && await page.locator('table.rs').count() >= 2, 'DB: 初期の SQL は不合格（期待と実際の表を表示）');
+await pasteCode(text(dbProblems['d1-01'].solution));
+await judge();
+check((await summary()).includes('クリア'), 'DB: SQL の模範解答でクリア');
+await shot('17-sql-clear');
+
+// 17b. SQL コンソール: テーブルの一覧と列、SQL を流して結果を表で見る
+await page.click('.tab:has-text("SQL コンソール")');
+await page.waitForSelector('.sql-table');
+const tables = await page.locator('.sql-table summary').allTextContents();
+check(['customers', 'orders', 'order_items', 'products'].every((t) => tables.some((x) => x.includes(t))), 'SQL コンソール: テーブルの一覧: ' + tables.join(', '));
+await page.locator('.sql-editor .cm-content').fill("UPDATE products SET stock = 0 WHERE id = 1; SELECT id, stock FROM products WHERE id <= 2 ORDER BY id");
+await page.click('.sql-buttons button:has-text("実行")');
+await page.waitForSelector('.sql-out table.rs');
+const out = await page.textContent('.sql-out');
+check(out.includes('UPDATE 1') && /1\s*0/.test(out.replace(/\s+/g, ' ')), 'SQL コンソール: 複数の文を流して結果を表で表示: ' + out.slice(0, 80));
+await page.click('.sql-buttons button:has-text("DB を初期化")');
+await page.locator('.sql-editor .cm-content').fill('SELECT stock FROM products WHERE id = 1');
+await page.click('.sql-buttons button:has-text("実行")');
+await page.waitForFunction(() => document.querySelector('.sql-out')?.textContent.includes('120'), null, { timeout: 30000 });
+check(true, 'SQL コンソール: DB を初期化すると問題の初期データに戻る');
+await shot('17-sql-console');
+
+// 17c. SQL結果予測: まちがい → 正解。正解するまでコンソールは使えない
+const sp = dbProblems['d1-04'];
+await open('#/db/d1-04');
+await waitDb();
+const fmt = (v) => v === null ? 'NULL' : String(v);
+check(await page.locator('.sq-answer').count() === sp.questions.length, `SQL結果予測: ${sp.questions.length} 問の入力欄`);
+for (const [i, q] of sp.questions.entries()) await page.locator('.sq-answer').nth(i).fill(i === 0 ? '999' : fmt(q.answer));
+await page.click('.toolbar .primary');
+check(!(await summary()).includes('クリア'), 'SQL結果予測: まちがいがあると不合格');
+await page.click('.tab:has-text("SQL コンソール")');
+check(await page.locator('.sql-editor').count() === 0, 'SQL結果予測: 正解するまでコンソールで答えを確かめられない');
+await page.click('.tab >> nth=0');
+await page.locator('.sq-answer').nth(0).fill(fmt(sp.questions[0].answer));
+await page.click('.toolbar .primary');
+check((await summary()).includes('クリア'), 'SQL結果予測: 全問正解でクリア');
+await page.click('.tab:has-text("SQL コンソール")');
+check(await page.locator('.sql-editor').count() === 1, 'SQL結果予測: クリア後はコンソールが使える');
+
+// 17d. Java + JDBC: 自作ドライバ（CheerpJ のネイティブ → PGlite）で判定。戻り値と DB の状態
+await open('#/db/d3-01');
+await waitDb();
+await judge();
+check(!(await summary()).includes('クリア'), 'JDBC: 初期コードは不合格');
+await pasteCode(text(dbProblems['d3-01'].solution));
+await judge();
+check((await summary()).includes('クリア'), 'JDBC: 模範解答でクリア（java.sql は自動 import）');
+await page.click('text=main を実行');
+await page.waitForFunction(() => document.querySelector('.stdout')?.textContent.includes('紅茶'), null, { timeout: 60000 });
+check((await page.textContent('.stdout')).includes('Optional[万年筆]'), 'JDBC: main を実行して DB を読む');
+await open('#/db/d3-04');
+await waitDb();
+await pasteCode(text(dbProblems['d3-04'].solution).replace('stock + ? >= 0', 'stock + ? >= -1000'));
+await judge();
+check(!(await summary()).includes('クリア') && (await page.textContent('table.tests')).includes('-- SELECT'), 'JDBC: DB の状態の違いで不合格（期待と実際の表）');
+await pasteCode(text(dbProblems['d3-04'].solution));
+await judge();
+check((await summary()).includes('クリア'), 'JDBC: 戻り値と DB の状態の両方が合ってクリア');
+await page.click('.tab:has-text("SQL コンソール")');
+await page.locator('.sql-editor .cm-content').fill('SELECT COUNT(*) AS n FROM products');
+await page.click('.sql-buttons button:has-text("実行")');
+await page.waitForSelector('.sql-out table.rs');
+check((await page.textContent('.sql-out')).includes('8'), 'JDBC: 判定のあと DB は初期データに戻る');
+await shot('17-jdbc');
+await open('#/db');
+check((await page.textContent('a[href="#/db/d3-04"]')).includes('クリア'), 'DB: コース画面にクリアの印');
 
 check(errors.length === 0, 'ページのエラーなし ' + errors.join(' / '));
 await browser.close();

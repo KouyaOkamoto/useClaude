@@ -1,0 +1,1347 @@
+{
+  "level": 3,
+  "title": "JDBC 基礎",
+  "summary": "Connection、PreparedStatement、ResultSet、try-with-resources、NULL の扱い",
+  "problems": [
+    {
+      "id": "d3-01",
+      "level": 3,
+      "type": "implement",
+      "title": "JDBC で読む（PreparedStatement と ResultSet）",
+      "statement": [
+        "Java から DB を読む基本の形を書きます。`ProductQueries` の3つのメソッドを実装してください。引数の `Connection` は呼び出し側が開いて閉じるので、メソッドの中では閉じません（`PreparedStatement` と `ResultSet` は閉じます）。",
+        "",
+        "| メソッド | 返すもの |",
+        "|---|---|",
+        "| `countAll(c)` | 商品の数 |",
+        "| `findName(c, id)` | その id の商品名。なければ `Optional.empty()` |",
+        "| `namesInCategory(c, category)` | そのカテゴリの商品名のリスト（価格の安い順。同じ価格は id 順） |",
+        "",
+        "基本の形:",
+        "",
+        "```java",
+        "try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE id = ?\")) {",
+        "    ps.setInt(1, id);                       // 1番目の ? に値を入れる",
+        "    try (ResultSet rs = ps.executeQuery()) {",
+        "        while (rs.next()) {                  // 1行ずつ進む（最初は「1行目の前」にいる）",
+        "            String name = rs.getString(\"name\");",
+        "        }",
+        "    }",
+        "}",
+        "```",
+        "",
+        "この道場の DB は、ブラウザの中の PostgreSQL（PGlite）に、自作の JDBC ドライバでつながっています。URL は `jdbc:pglite:mem` です（`java.sql` は import しなくても使えます）。",
+        "",
+        "**products**",
+        "",
+        "| id | name | category | price | stock |",
+        "|---|---|---|---|---|",
+        "| 1 | ノート | 文具 | 180 | 120 |",
+        "| 2 | ボールペン | 文具 | 120 | 300 |",
+        "| 3 | 万年筆 | 文具 | 4800 | 8 |",
+        "| 4 | マグカップ | 雑貨 | 1200 | 40 |",
+        "| 5 | トートバッグ | 雑貨 | 2400 | 15 |",
+        "| 6 | コーヒー豆 | 食品 | 1600 | 60 |",
+        "| 7 | 紅茶 | 食品 | 900 | 0 |",
+        "| 8 | クッキー | 食品 | 650 | 25 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "products",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class ProductQueries {",
+        "    static int countAll(Connection c) throws SQLException {",
+        "        return 0;",
+        "    }",
+        "",
+        "    static Optional<String> findName(Connection c, int id) throws SQLException {",
+        "        return Optional.empty();",
+        "    }",
+        "",
+        "    static List<String> namesInCategory(Connection c, String category) throws SQLException {",
+        "        return List.of();",
+        "    }",
+        "",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) {",
+        "            System.out.println(countAll(c));",
+        "            System.out.println(findName(c, 3));",
+        "            System.out.println(namesInCategory(c, \"食品\"));",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "countAll",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return ProductQueries.countAll(c); }",
+          "expected": "8"
+        },
+        {
+          "name": "countAll（商品が増えたら）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return ProductQueries.countAll(c); }",
+          "expected": "10",
+          "setup": [
+            "INSERT INTO products VALUES (9, '付箋', '文具', 250.00, 50), (10, '花瓶', '雑貨', 3000.00, 2);"
+          ]
+        },
+        {
+          "name": "findName(3)",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return ProductQueries.findName(c, 3); }",
+          "expected": "Optional[\"万年筆\"]"
+        },
+        {
+          "name": "findName(99)（ない）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return ProductQueries.findName(c, 99); }",
+          "expected": "Optional.empty"
+        },
+        {
+          "name": "namesInCategory(\"食品\")",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return ProductQueries.namesInCategory(c, \"食品\"); }",
+          "expected": "[\"クッキー\", \"紅茶\", \"コーヒー豆\"]"
+        },
+        {
+          "name": "namesInCategory（同じ価格は id 順）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return ProductQueries.namesInCategory(c, \"文具\"); }",
+          "expected": "[\"ボールペン\", \"ノート\", \"付箋\", \"メモ帳\", \"万年筆\"]",
+          "setup": [
+            "INSERT INTO products VALUES (9, '付箋', '文具', 180.00, 50), (10, 'メモ帳', '文具', 180.00, 10);"
+          ]
+        },
+        {
+          "name": "namesInCategory（ないカテゴリ）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return ProductQueries.namesInCategory(c, \"家具\"); }",
+          "expected": "[]"
+        },
+        {
+          "name": "ResultSet と Statement を閉じている（Connection は呼び出し側が開いている）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { ProductQueries.countAll(c); ProductQueries.findName(c, 1); ProductQueries.namesInCategory(c, \"文具\"); return dojo.Db.openResources(); }",
+          "expected": "\"Connection 1 / Statement 0 / ResultSet 0\""
+        }
+      ],
+      "hints": [
+        "どのメソッドも「`prepareStatement` → `?` に値を入れる → `executeQuery` → `while (rs.next())` で読む」の形です。`try (…)` に入れておけば自動で閉じます。",
+        "`SELECT COUNT(*) FROM products` の結果は1行1列なので、`rs.next(); return rs.getInt(1);`（列は 1 から数える）。一覧は `ORDER BY price, id` を付けて `List<String>` に `rs.getString(\"name\")` を足していきます。"
+      ],
+      "explanation": [
+        "- 流れは `Connection` → `PreparedStatement`（SQL の雛形）→ `ResultSet`（結果のカーソル）。どれも使い終わったら `close` が要るので、try-with-resources で書く",
+        "- `?` に値を入れるのは `setInt(番号, 値)` / `setString(…)`。番号は **1 から**。SQL の文字列に値を連結しない（D5 の SQL インジェクション）",
+        "- `ResultSet` は最初「1行目の前」にいる。`next()` が `true` を返したら、その行の列を `getXxx(\"列名\")` か `getXxx(列番号)` で読む",
+        "- 「0件か1件」は `if (rs.next())`、「何件でも」は `while (rs.next())`",
+        "- 並び順が要るなら SQL の `ORDER BY` で決める（Java で並べ替えるより速く、DB の得意分野）"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class ProductQueries {",
+        "    static int countAll(Connection c) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT COUNT(*) FROM products\");",
+        "             ResultSet rs = ps.executeQuery()) {",
+        "            rs.next();",
+        "            return rs.getInt(1);",
+        "        }",
+        "    }",
+        "",
+        "    static Optional<String> findName(Connection c, int id) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE id = ?\")) {",
+        "            ps.setInt(1, id);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                return rs.next() ? Optional.of(rs.getString(\"name\")) : Optional.empty();",
+        "            }",
+        "        }",
+        "    }",
+        "",
+        "    static List<String> namesInCategory(Connection c, String category) throws SQLException {",
+        "        List<String> names = new ArrayList<>();",
+        "        try (PreparedStatement ps = c.prepareStatement(",
+        "                \"SELECT name FROM products WHERE category = ? ORDER BY price, id\")) {",
+        "            ps.setString(1, category);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                while (rs.next()) names.add(rs.getString(\"name\"));",
+        "            }",
+        "        }",
+        "        return names;",
+        "    }",
+        "",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) {",
+        "            System.out.println(countAll(c));",
+        "            System.out.println(findName(c, 3));",
+        "            System.out.println(namesInCategory(c, \"食品\"));",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "価格の順に並べていない（id 順のまま）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class ProductQueries {",
+            "    static int countAll(Connection c) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT COUNT(*) FROM products\"); ResultSet rs = ps.executeQuery()) {",
+            "            rs.next();",
+            "            return rs.getInt(1);",
+            "        }",
+            "    }",
+            "",
+            "    static Optional<String> findName(Connection c, int id) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE id = ?\")) {",
+            "            ps.setInt(1, id);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                return rs.next() ? Optional.of(rs.getString(\"name\")) : Optional.empty();",
+            "            }",
+            "        }",
+            "    }",
+            "",
+            "    static List<String> namesInCategory(Connection c, String category) throws SQLException {",
+            "        List<String> names = new ArrayList<>();",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE category = ? ORDER BY id\")) {",
+            "            ps.setString(1, category);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                while (rs.next()) names.add(rs.getString(\"name\"));",
+            "            }",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "ResultSet を閉じていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class ProductQueries {",
+            "    static int countAll(Connection c) throws SQLException {",
+            "        PreparedStatement ps = c.prepareStatement(\"SELECT COUNT(*) FROM products\");",
+            "        ResultSet rs = ps.executeQuery();",
+            "        rs.next();",
+            "        return rs.getInt(1);",
+            "    }",
+            "",
+            "    static Optional<String> findName(Connection c, int id) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE id = ?\")) {",
+            "            ps.setInt(1, id);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                return rs.next() ? Optional.of(rs.getString(\"name\")) : Optional.empty();",
+            "            }",
+            "        }",
+            "    }",
+            "",
+            "    static List<String> namesInCategory(Connection c, String category) throws SQLException {",
+            "        List<String> names = new ArrayList<>();",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE category = ? ORDER BY price, id\")) {",
+            "            ps.setString(1, category);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                while (rs.next()) names.add(rs.getString(\"name\"));",
+            "            }",
+            "        }",
+            "        return names;",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d3-02",
+      "level": 3,
+      "type": "implement",
+      "title": "NULL を正しく扱う（IS NULL と wasNull）",
+      "statement": [
+        "`customers` の `city` と `referred_by` には NULL があります。次の2つを実装してください。",
+        "",
+        "- `namesByCity(c, city)` … その `city` の顧客名のリスト（id 順）。**`city` が `null` なら、city が NULL の顧客** を返す",
+        "- `referrerOf(c, id)` … その顧客の `referred_by`（紹介者の id）。NULL なら **`null`** を返す（`0` ではない）。顧客がいなければ `IllegalArgumentException`",
+        "",
+        "**customers**",
+        "",
+        "| id | name | city | referred_by |",
+        "|---|---|---|---|",
+        "| 1 | 佐藤 | 東京 | NULL |",
+        "| 2 | 鈴木 | 大阪 | 1 |",
+        "| 3 | 高橋 | 東京 | 1 |",
+        "| 4 | 田中 | NULL | 2 |",
+        "| 5 | 伊藤 | 福岡 | NULL |",
+        "| 6 | 渡辺 | 大阪 | 3 |"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "customers",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class CustomerQueries {",
+        "    static List<String> namesByCity(Connection c, String city) throws SQLException {",
+        "        List<String> names = new ArrayList<>();",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM customers WHERE city = ? ORDER BY id\")) {",
+        "            ps.setString(1, city);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                while (rs.next()) names.add(rs.getString(\"name\"));",
+        "            }",
+        "        }",
+        "        return names;",
+        "    }",
+        "",
+        "    static Integer referrerOf(Connection c, int id) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT referred_by FROM customers WHERE id = ?\")) {",
+        "            ps.setInt(1, id);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                rs.next();",
+        "                return rs.getInt(\"referred_by\");",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "namesByCity(\"大阪\")",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return CustomerQueries.namesByCity(c, \"大阪\"); }",
+          "expected": "[\"鈴木\", \"渡辺\"]"
+        },
+        {
+          "name": "namesByCity(null)",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return CustomerQueries.namesByCity(c, null); }",
+          "expected": "[\"田中\"]"
+        },
+        {
+          "name": "namesByCity(null)（2人）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return CustomerQueries.namesByCity(c, null); }",
+          "expected": "[\"田中\", \"中村\"]",
+          "setup": [
+            "INSERT INTO customers VALUES (7, '中村', NULL, '2025-03-01', NULL);"
+          ]
+        },
+        {
+          "name": "namesByCity(\"札幌\")（いない）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return CustomerQueries.namesByCity(c, \"札幌\"); }",
+          "expected": "[]"
+        },
+        {
+          "name": "referrerOf(2)",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return CustomerQueries.referrerOf(c, 2); }",
+          "expected": "1"
+        },
+        {
+          "name": "referrerOf(1)（NULL）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return CustomerQueries.referrerOf(c, 1); }",
+          "expected": "null"
+        },
+        {
+          "name": "referrerOf(99)（いない）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return CustomerQueries.referrerOf(c, 99); }",
+          "expected": "throws IllegalArgumentException"
+        }
+      ],
+      "hints": [
+        "SQL では `city = NULL` は「不明」になり、1行も当てはまりません。NULL を探すには `city IS NULL` と書きます。`getInt` は NULL のとき `0` を返します。",
+        "`city == null` なら `\"… WHERE city IS NULL …\"` の SQL を使い分けます（または `WHERE city IS NOT DISTINCT FROM ?`）。`referrerOf` は `int v = rs.getInt(\"referred_by\"); return rs.wasNull() ? null : v;` か `rs.getObject(\"referred_by\", Integer.class)`。行がなければ `rs.next()` が `false` です。"
+      ],
+      "explanation": [
+        "- SQL の NULL は「値がない」。`= NULL` / `<> NULL` は常に「不明」で、行は当てはまらない。調べるのは `IS NULL` / `IS NOT NULL`（PostgreSQL では `IS NOT DISTINCT FROM ?` で「NULL どうしも等しい」比較もできる）",
+        "- `setString(1, null)` は SQL の NULL を送るが、`city = NULL` になるので当てはまらない",
+        "- `getInt` / `getLong` / `getBoolean` などプリミティブを返すメソッドは、NULL のとき `0` / `false` を返す。直後に `wasNull()` で「本当は NULL だったか」を調べる",
+        "- `getObject(列, Integer.class)` なら NULL は `null` で返る。NULL があり得る列は、ラッパー型（`Integer`）で受けるのが安全"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class CustomerQueries {",
+        "    static List<String> namesByCity(Connection c, String city) throws SQLException {",
+        "        String sql = city == null",
+        "                ? \"SELECT name FROM customers WHERE city IS NULL ORDER BY id\"",
+        "                : \"SELECT name FROM customers WHERE city = ? ORDER BY id\";",
+        "        List<String> names = new ArrayList<>();",
+        "        try (PreparedStatement ps = c.prepareStatement(sql)) {",
+        "            if (city != null) ps.setString(1, city);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                while (rs.next()) names.add(rs.getString(\"name\"));",
+        "            }",
+        "        }",
+        "        return names;",
+        "    }",
+        "",
+        "    static Integer referrerOf(Connection c, int id) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(\"SELECT referred_by FROM customers WHERE id = ?\")) {",
+        "            ps.setInt(1, id);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                if (!rs.next()) throw new IllegalArgumentException(\"顧客がいません: \" + id);",
+        "                int v = rs.getInt(\"referred_by\");",
+        "                return rs.wasNull() ? null : v;",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "NULL を 0 のまま返した",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class CustomerQueries {",
+            "    static List<String> namesByCity(Connection c, String city) throws SQLException {",
+            "        String sql = city == null ? \"SELECT name FROM customers WHERE city IS NULL ORDER BY id\" : \"SELECT name FROM customers WHERE city = ? ORDER BY id\";",
+            "        List<String> names = new ArrayList<>();",
+            "        try (PreparedStatement ps = c.prepareStatement(sql)) {",
+            "            if (city != null) ps.setString(1, city);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                while (rs.next()) names.add(rs.getString(\"name\"));",
+            "            }",
+            "        }",
+            "        return names;",
+            "    }",
+            "",
+            "    static Integer referrerOf(Connection c, int id) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT referred_by FROM customers WHERE id = ?\")) {",
+            "            ps.setInt(1, id);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                if (!rs.next()) throw new IllegalArgumentException(\"顧客がいません: \" + id);",
+            "                return rs.getInt(\"referred_by\");",
+            "            }",
+            "        }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d3-03",
+      "level": 3,
+      "type": "bugfix",
+      "title": "閉じ忘れを直す（try-with-resources）",
+      "statement": [
+        "`StockReport` は、自分で `Connection` を開いて在庫の少ない商品を調べます。動きは合っていますが、**`Connection` / `Statement` / `ResultSet` を閉じ忘れる道** があります。本物のアプリでは、閉じ忘れた接続がたまって、そのうち DB につながらなくなります。",
+        "",
+        "try-with-resources を使って、**どんな道を通っても（途中で例外が起きても）** すべて閉じるように直してください。テストでは、呼んだあとに閉じていないものの数を数えます。",
+        "",
+        "- `lowStock(threshold)` … 在庫が `threshold` 未満の商品名（在庫の少ない順。同じなら id 順）。`threshold` が負なら `IllegalArgumentException`",
+        "- `stockOf(id)` … その商品の在庫。なければ `-1`"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "products",
+      "starter": [
+        "import java.util.*;",
+        "",
+        "public class StockReport {",
+        "    static final String URL = \"jdbc:pglite:mem\";",
+        "",
+        "    static List<String> lowStock(int threshold) throws SQLException {",
+        "        Connection c = DriverManager.getConnection(URL);",
+        "        PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE stock < ? ORDER BY stock, id\");",
+        "        if (threshold < 0) throw new IllegalArgumentException(\"threshold は 0 以上\");",
+        "        ps.setInt(1, threshold);",
+        "        ResultSet rs = ps.executeQuery();",
+        "        List<String> names = new ArrayList<>();",
+        "        while (rs.next()) names.add(rs.getString(1));",
+        "        rs.close();",
+        "        ps.close();",
+        "        c.close();",
+        "        return names;",
+        "    }",
+        "",
+        "    static int stockOf(int id) throws SQLException {",
+        "        Connection c = DriverManager.getConnection(URL);",
+        "        PreparedStatement ps = c.prepareStatement(\"SELECT stock FROM products WHERE id = ?\");",
+        "        ps.setInt(1, id);",
+        "        ResultSet rs = ps.executeQuery();",
+        "        if (!rs.next()) return -1;",
+        "        int stock = rs.getInt(1);",
+        "        c.close();",
+        "        return stock;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "lowStock(20)",
+          "expr": "StockReport.lowStock(20)",
+          "expected": "[\"紅茶\", \"万年筆\", \"トートバッグ\"]"
+        },
+        {
+          "name": "lowStock(20) のあと全部閉じている",
+          "body": "StockReport.lowStock(20); return dojo.Db.openResources();",
+          "expected": "\"Connection 0 / Statement 0 / ResultSet 0\""
+        },
+        {
+          "name": "lowStock(-1) は例外で、全部閉じている",
+          "body": "try { StockReport.lowStock(-1); return \"例外が起きない\"; } catch (IllegalArgumentException e) { return dojo.Db.openResources(); }",
+          "expected": "\"Connection 0 / Statement 0 / ResultSet 0\""
+        },
+        {
+          "name": "stockOf(4)",
+          "expr": "StockReport.stockOf(4)",
+          "expected": "40"
+        },
+        {
+          "name": "stockOf(4) のあと全部閉じている",
+          "body": "StockReport.stockOf(4); return dojo.Db.openResources();",
+          "expected": "\"Connection 0 / Statement 0 / ResultSet 0\""
+        },
+        {
+          "name": "stockOf(99)",
+          "expr": "StockReport.stockOf(99)",
+          "expected": "-1"
+        },
+        {
+          "name": "stockOf(99) のあと全部閉じている",
+          "body": "StockReport.stockOf(99); return dojo.Db.openResources();",
+          "expected": "\"Connection 0 / Statement 0 / ResultSet 0\""
+        }
+      ],
+      "hints": [
+        "`close()` を最後に並べる書き方は、途中の `return` や例外で飛ばされます。`try (Connection c = …; PreparedStatement ps = …)` と書けば、ブロックを出るときに必ず逆順で閉じられます。",
+        "`ResultSet` も `try (ResultSet rs = ps.executeQuery()) { … }` で囲みます。`setInt` のあとに開くので、内側の try にします。"
+      ],
+      "explanation": [
+        "- `Connection` / `Statement` / `ResultSet` はどれも `AutoCloseable`。try-with-resources なら、正常終了・`return`・例外のどれでも、宣言と **逆の順番** で `close` される",
+        "- `close()` を最後に並べる書き方は、途中の `return`（`stockOf` の -1）や例外（`lowStock(-1)`）で飛ばされて漏れる",
+        "- 本物の DB では接続の数に上限があり、漏れた接続がたまると新しく接続できなくなる（接続プールも枯渇する）",
+        "- JDBC の決まりでは `Statement` を閉じるとその `ResultSet` も閉じ、`Connection` を閉じると `Statement` も閉じる。それでも、それぞれ try-with-resources にするのが読みやすく安全"
+      ],
+      "solution": [
+        "import java.util.*;",
+        "",
+        "public class StockReport {",
+        "    static final String URL = \"jdbc:pglite:mem\";",
+        "",
+        "    static List<String> lowStock(int threshold) throws SQLException {",
+        "        if (threshold < 0) throw new IllegalArgumentException(\"threshold は 0 以上\");",
+        "        try (Connection c = DriverManager.getConnection(URL);",
+        "             PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE stock < ? ORDER BY stock, id\")) {",
+        "            ps.setInt(1, threshold);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                List<String> names = new ArrayList<>();",
+        "                while (rs.next()) names.add(rs.getString(1));",
+        "                return names;",
+        "            }",
+        "        }",
+        "    }",
+        "",
+        "    static int stockOf(int id) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(URL);",
+        "             PreparedStatement ps = c.prepareStatement(\"SELECT stock FROM products WHERE id = ?\")) {",
+        "            ps.setInt(1, id);",
+        "            try (ResultSet rs = ps.executeQuery()) {",
+        "                return rs.next() ? rs.getInt(1) : -1;",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "stockOf を直し忘れた（-1 を返す道で閉じない）",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class StockReport {",
+            "    static final String URL = \"jdbc:pglite:mem\";",
+            "",
+            "    static List<String> lowStock(int threshold) throws SQLException {",
+            "        if (threshold < 0) throw new IllegalArgumentException(\"threshold は 0 以上\");",
+            "        try (Connection c = DriverManager.getConnection(URL);",
+            "             PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE stock < ? ORDER BY stock, id\")) {",
+            "            ps.setInt(1, threshold);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                List<String> names = new ArrayList<>();",
+            "                while (rs.next()) names.add(rs.getString(1));",
+            "                return names;",
+            "            }",
+            "        }",
+            "    }",
+            "",
+            "    static int stockOf(int id) throws SQLException {",
+            "        Connection c = DriverManager.getConnection(URL);",
+            "        PreparedStatement ps = c.prepareStatement(\"SELECT stock FROM products WHERE id = ?\");",
+            "        ps.setInt(1, id);",
+            "        ResultSet rs = ps.executeQuery();",
+            "        if (!rs.next()) return -1;",
+            "        int stock = rs.getInt(1);",
+            "        c.close();",
+            "        return stock;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "例外のときに閉じていない",
+          "code": [
+            "import java.util.*;",
+            "",
+            "public class StockReport {",
+            "    static final String URL = \"jdbc:pglite:mem\";",
+            "",
+            "    static List<String> lowStock(int threshold) throws SQLException {",
+            "        Connection c = DriverManager.getConnection(URL);",
+            "        if (threshold < 0) throw new IllegalArgumentException(\"threshold は 0 以上\");",
+            "        try (c; PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products WHERE stock < ? ORDER BY stock, id\")) {",
+            "            ps.setInt(1, threshold);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                List<String> names = new ArrayList<>();",
+            "                while (rs.next()) names.add(rs.getString(1));",
+            "                return names;",
+            "            }",
+            "        }",
+            "    }",
+            "",
+            "    static int stockOf(int id) throws SQLException {",
+            "        try (Connection c = DriverManager.getConnection(URL); PreparedStatement ps = c.prepareStatement(\"SELECT stock FROM products WHERE id = ?\")) {",
+            "            ps.setInt(1, id);",
+            "            try (ResultSet rs = ps.executeQuery()) {",
+            "                return rs.next() ? rs.getInt(1) : -1;",
+            "            }",
+            "        }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d3-04",
+      "level": 3,
+      "type": "implement",
+      "title": "書き込む（executeUpdate と更新件数）",
+      "statement": [
+        "`Inventory` の2つのメソッドを実装してください。どちらも `executeUpdate`（INSERT / UPDATE / DELETE 用。戻り値は変わった行の数）を使います。",
+        "",
+        "- `addProduct(c, id, name, category, price)` … 商品を追加する（在庫は 0）",
+        "- `addStock(c, productId, delta)` … 在庫を `delta` だけ増やす（負なら減らす）。**在庫が負になるなら変えずに `false`**。商品がなくても `false`。変えたら `true`",
+        "",
+        "判定では、メソッドを呼んだあとの `products` テーブルの中身も確かめます。"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "products",
+      "starter": [
+        "import java.math.BigDecimal;",
+        "",
+        "public class Inventory {",
+        "    static void addProduct(Connection c, int id, String name, String category, BigDecimal price) throws SQLException {",
+        "    }",
+        "",
+        "    static boolean addStock(Connection c, int productId, int delta) throws SQLException {",
+        "        return false;",
+        "    }",
+        "}"
+      ],
+      "tests": [
+        {
+          "name": "addProduct",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { Inventory.addProduct(c, 9, \"付箋\", \"文具\", new java.math.BigDecimal(\"250.50\")); return null; }",
+          "db": [
+            {
+              "sql": "SELECT id, name, category, price, stock FROM products WHERE id >= 8 ORDER BY id",
+              "columns": [
+                "id",
+                "name",
+                "category",
+                "price",
+                "stock"
+              ],
+              "rows": [
+                [
+                  8,
+                  "クッキー",
+                  "食品",
+                  650,
+                  25
+                ],
+                [
+                  9,
+                  "付箋",
+                  "文具",
+                  250.5,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "addStock(4, 5)",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Inventory.addStock(c, 4, 5); }",
+          "expected": "true",
+          "db": [
+            {
+              "sql": "SELECT id, stock FROM products WHERE id IN (4, 7) ORDER BY id",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  4,
+                  45
+                ],
+                [
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "addStock(4, -40)（ちょうど 0 になる）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Inventory.addStock(c, 4, -40); }",
+          "expected": "true",
+          "db": [
+            {
+              "sql": "SELECT id, stock FROM products WHERE id = 4",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  4,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "addStock(7, -1)（負になる）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Inventory.addStock(c, 7, -1); }",
+          "expected": "false",
+          "db": [
+            {
+              "sql": "SELECT id, stock FROM products WHERE id = 7",
+              "columns": [
+                "id",
+                "stock"
+              ],
+              "rows": [
+                [
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "name": "addStock(99, 1)（商品がない）",
+          "body": "try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\")) { return Inventory.addStock(c, 99, 1); }",
+          "expected": "false"
+        }
+      ],
+      "hints": [
+        "`ps.executeUpdate()` は、変わった行の数（int）を返します。`UPDATE … WHERE id = ?` で商品がなければ 0 です。",
+        "負にならない条件を SQL に入れると、確かめと更新が1回で済みます: `UPDATE products SET stock = stock + ? WHERE id = ? AND stock + ? >= 0`。戻り値が 1 なら `true`。`setBigDecimal` でお金を渡します。"
+      ],
+      "explanation": [
+        "- 読むのは `executeQuery`（`ResultSet` を返す）、書くのは `executeUpdate`（変わった行の数を返す）。取り違えるとドライバが例外を投げる",
+        "- 更新件数で「対象があったか」が分かる。0 なら、行がなかったか、条件に合わなかった",
+        "- 「読んでから、Java で確かめて、書く」と2回に分けると、その間にほかの人が書き換えるかもしれない（競合）。`WHERE stock + ? >= 0` のように **条件を UPDATE に含めると1回で安全** に確かめられる",
+        "- お金は `double` ではなく `BigDecimal` と `setBigDecimal` / `getBigDecimal`（numeric 型）で扱う"
+      ],
+      "solution": [
+        "import java.math.BigDecimal;",
+        "",
+        "public class Inventory {",
+        "    static void addProduct(Connection c, int id, String name, String category, BigDecimal price) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(",
+        "                \"INSERT INTO products (id, name, category, price, stock) VALUES (?, ?, ?, ?, 0)\")) {",
+        "            ps.setInt(1, id);",
+        "            ps.setString(2, name);",
+        "            ps.setString(3, category);",
+        "            ps.setBigDecimal(4, price);",
+        "            ps.executeUpdate();",
+        "        }",
+        "    }",
+        "",
+        "    static boolean addStock(Connection c, int productId, int delta) throws SQLException {",
+        "        try (PreparedStatement ps = c.prepareStatement(",
+        "                \"UPDATE products SET stock = stock + ? WHERE id = ? AND stock + ? >= 0\")) {",
+        "            ps.setInt(1, delta);",
+        "            ps.setInt(2, productId);",
+        "            ps.setInt(3, delta);",
+        "            return ps.executeUpdate() == 1;",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "wrong": [
+        {
+          "note": "負になる確かめをしていない",
+          "code": [
+            "import java.math.BigDecimal;",
+            "",
+            "public class Inventory {",
+            "    static void addProduct(Connection c, int id, String name, String category, BigDecimal price) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO products (id, name, category, price, stock) VALUES (?, ?, ?, ?, 0)\")) {",
+            "            ps.setInt(1, id);",
+            "            ps.setString(2, name);",
+            "            ps.setString(3, category);",
+            "            ps.setBigDecimal(4, price);",
+            "            ps.executeUpdate();",
+            "        }",
+            "    }",
+            "",
+            "    static boolean addStock(Connection c, int productId, int delta) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE products SET stock = stock + ? WHERE id = ?\")) {",
+            "            ps.setInt(1, delta);",
+            "            ps.setInt(2, productId);",
+            "            return ps.executeUpdate() == 1;",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "note": "価格を int に丸めて渡した",
+          "code": [
+            "import java.math.BigDecimal;",
+            "",
+            "public class Inventory {",
+            "    static void addProduct(Connection c, int id, String name, String category, BigDecimal price) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"INSERT INTO products (id, name, category, price, stock) VALUES (?, ?, ?, ?, 0)\")) {",
+            "            ps.setInt(1, id);",
+            "            ps.setString(2, name);",
+            "            ps.setString(3, category);",
+            "            ps.setInt(4, price.intValue());",
+            "            ps.executeUpdate();",
+            "        }",
+            "    }",
+            "",
+            "    static boolean addStock(Connection c, int productId, int delta) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"UPDATE products SET stock = stock + ? WHERE id = ? AND stock + ? >= 0\")) {",
+            "            ps.setInt(1, delta);",
+            "            ps.setInt(2, productId);",
+            "            ps.setInt(3, delta);",
+            "            return ps.executeUpdate() == 1;",
+            "        }",
+            "    }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d3-05",
+      "level": 3,
+      "type": "predict",
+      "title": "ResultSet の値の型を当てる",
+      "statement": [
+        "このプログラムの出力を答えてください。DB は `products` と `customers` の例のデータです（佐藤は `city` が東京・`referred_by` が NULL、田中は `city` が NULL・`referred_by` が 2。ノートの `price` は 180.00、`stock` は 120）。"
+      ],
+      "setup": [
+        "CREATE TABLE customers (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  city text,",
+        "  joined_on date NOT NULL,",
+        "  referred_by integer REFERENCES customers(id)",
+        ");",
+        "CREATE TABLE products (",
+        "  id integer PRIMARY KEY,",
+        "  name text NOT NULL,",
+        "  category text NOT NULL,",
+        "  price numeric(10, 2) NOT NULL,",
+        "  stock integer NOT NULL",
+        ");",
+        "CREATE TABLE orders (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer NOT NULL REFERENCES customers(id),",
+        "  ordered_at timestamp NOT NULL,",
+        "  status text NOT NULL CHECK (status IN ('paid', 'shipped', 'cancelled'))",
+        ");",
+        "CREATE TABLE order_items (",
+        "  order_id integer NOT NULL REFERENCES orders(id),",
+        "  product_id integer NOT NULL REFERENCES products(id),",
+        "  quantity integer NOT NULL CHECK (quantity > 0),",
+        "  unit_price numeric(10, 2) NOT NULL,",
+        "  PRIMARY KEY (order_id, product_id)",
+        ");",
+        "INSERT INTO customers VALUES",
+        "  (1, '佐藤', '東京', '2024-04-01', NULL),",
+        "  (2, '鈴木', '大阪', '2024-05-10', 1),",
+        "  (3, '高橋', '東京', '2024-06-15', 1),",
+        "  (4, '田中', NULL, '2024-07-20', 2),",
+        "  (5, '伊藤', '福岡', '2025-01-05', NULL),",
+        "  (6, '渡辺', '大阪', '2025-02-14', 3);",
+        "INSERT INTO products VALUES",
+        "  (1, 'ノート', '文具', 180.00, 120),",
+        "  (2, 'ボールペン', '文具', 120.00, 300),",
+        "  (3, '万年筆', '文具', 4800.00, 8),",
+        "  (4, 'マグカップ', '雑貨', 1200.00, 40),",
+        "  (5, 'トートバッグ', '雑貨', 2400.00, 15),",
+        "  (6, 'コーヒー豆', '食品', 1600.00, 60),",
+        "  (7, '紅茶', '食品', 900.00, 0),",
+        "  (8, 'クッキー', '食品', 650.00, 25);",
+        "INSERT INTO orders VALUES",
+        "  (101, 1, '2025-03-01 10:15:00', 'shipped'),",
+        "  (102, 2, '2025-03-02 14:00:00', 'paid'),",
+        "  (103, 1, '2025-03-05 09:30:00', 'paid'),",
+        "  (104, 3, '2025-03-07 18:45:00', 'cancelled'),",
+        "  (105, 4, '2025-03-08 11:00:00', 'shipped'),",
+        "  (106, 2, '2025-03-10 20:10:00', 'shipped'),",
+        "  (107, 6, '2025-03-11 08:05:00', 'paid'),",
+        "  (108, 1, '2025-03-12 13:40:00', 'shipped');",
+        "INSERT INTO order_items VALUES",
+        "  (101, 1, 3, 180.00), (101, 2, 5, 120.00),",
+        "  (102, 6, 2, 1600.00),",
+        "  (103, 3, 1, 4800.00), (103, 1, 2, 180.00),",
+        "  (104, 4, 2, 1200.00),",
+        "  (105, 8, 4, 650.00), (105, 7, 1, 900.00),",
+        "  (106, 5, 1, 2400.00), (106, 4, 1, 1200.00), (106, 6, 1, 1500.00),",
+        "  (107, 2, 10, 120.00),",
+        "  (108, 6, 3, 1600.00);"
+      ],
+      "consoleTable": "customers",
+      "starter": [
+        "public class Main {",
+        "    public static void main(String[] args) throws SQLException {",
+        "        try (Connection c = DriverManager.getConnection(\"jdbc:pglite:mem\");",
+        "             Statement st = c.createStatement()) {",
+        "            try (ResultSet rs = st.executeQuery(",
+        "                    \"SELECT id, city, referred_by FROM customers WHERE id IN (1, 4) ORDER BY id\")) {",
+        "                while (rs.next()) {",
+        "                    int ref = rs.getInt(\"referred_by\");",
+        "                    boolean refIsNull = rs.wasNull();",
+        "                    System.out.println(rs.getInt(\"id\") + \" \" + rs.getString(\"city\") + \" \" + ref + \" \" + refIsNull);",
+        "                }",
+        "            }",
+        "            try (ResultSet rs = st.executeQuery(",
+        "                    \"SELECT price, price * 2 AS twice, stock > 100 AS many FROM products WHERE id = 1\")) {",
+        "                rs.next();",
+        "                System.out.println(rs.getBigDecimal(\"price\") + \" \" + rs.getString(\"twice\"));",
+        "                System.out.println(rs.getBoolean(\"many\") + \" \" + rs.getString(\"many\"));",
+        "                System.out.println(rs.getObject(\"price\").getClass().getSimpleName());",
+        "                System.out.println(rs.next());",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "answer": [
+        "1 東京 0 true",
+        "4 null 2 false",
+        "180.00 360.00",
+        "true t",
+        "BigDecimal",
+        "false"
+      ],
+      "hints": [
+        "`getInt` は NULL のとき 0 を返し、`wasNull()` はその直前に読んだ値が NULL だったかを返します。`getString` は NULL なら `null` です。",
+        "numeric(10, 2) は小数2桁まで持つ型で、`BigDecimal` の `180.00` として返ります。PostgreSQL の真偽値をテキストで読むと `t` / `f` です。結果が1行なら、2回目の `next()` は `false`。"
+      ],
+      "explanation": [
+        "- `getInt` などプリミティブを返すメソッドは NULL を 0 にする。`wasNull()` は **直前に読んだ列** が NULL だったかを返すので、読んだすぐ後に呼ぶ",
+        "- `getString` は NULL なら `null`（文字列連結すると `\"null\"` と表示される）",
+        "- numeric は `BigDecimal`。`numeric(10, 2)` の値は小数2桁（`180.00`）で返る。計算結果（`price * 2`）も numeric",
+        "- PostgreSQL の boolean を `getString` で読むと `\"t\"` / `\"f\"`（PostgreSQL の JDBC ドライバと同じ）。`getBoolean` で読むのが普通",
+        "- `getObject` は列の型に合わせたクラス（int4 → Integer、int8 → Long、numeric → BigDecimal、timestamp → Timestamp…）を返す"
+      ]
+    },
+    {
+      "id": "d3-06",
+      "level": 3,
+      "type": "compile",
+      "title": "SQLException と try-with-resources",
+      "statement": [
+        "それぞれのコードが **コンパイルできるか** を答えてください。できない場合は理由も選んでください。",
+        "",
+        "JDBC のメソッドのほとんどは `throws SQLException`（検査例外）です。コンパイラが「処理し忘れ」を止めてくれるので、そのルールを押さえておきましょう。"
+      ],
+      "questions": [
+        {
+          "code": [
+            "class Repo {",
+            "    int count(Connection c) {",
+            "        try (Statement st = c.createStatement();",
+            "             ResultSet rs = st.executeQuery(\"SELECT COUNT(*) FROM products\")) {",
+            "            rs.next();",
+            "            return rs.getInt(1);",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 0,
+          "errorIncludes": [
+            "unreported exception",
+            "報告されません"
+          ],
+          "note": [
+            "`createStatement` などは `throws SQLException`。try-with-resources の `close()` も SQLException を投げうる。メソッドに `throws SQLException` を付けるか、catch して別の例外に包む。"
+          ]
+        },
+        {
+          "code": [
+            "class Repo {",
+            "    int count(Connection c) throws SQLException {",
+            "        try (Statement st = c.createStatement();",
+            "             ResultSet rs = st.executeQuery(\"SELECT COUNT(*) FROM products\")) {",
+            "            rs.next();",
+            "            return rs.getInt(1);",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "`throws SQLException` があるので呼び出し側に任せられる。try-with-resources の () の中で、前の資源（`st`）を後ろの資源で使える。"
+          ]
+        },
+        {
+          "code": [
+            "class Repo {",
+            "    int parse(String s) {",
+            "        try {",
+            "            return Integer.parseInt(s);",
+            "        } catch (SQLException e) {",
+            "            return -1;",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 1,
+          "errorIncludes": [
+            "is never thrown",
+            "スローされません"
+          ],
+          "note": [
+            "try の中で SQLException を投げうる呼び出しがないのに、検査例外の SQLException を catch するとエラー（RuntimeException の仲間なら書けてしまう）。"
+          ]
+        },
+        {
+          "code": [
+            "import java.util.*;",
+            "",
+            "class Repo {",
+            "    void deleteAll(Connection c, List<Integer> ids) throws SQLException {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"DELETE FROM products WHERE id = ?\")) {",
+            "            ids.forEach(id -> {",
+            "                ps.setInt(1, id);",
+            "                ps.executeUpdate();",
+            "            });",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 2,
+          "errorIncludes": [
+            "unreported exception",
+            "報告されません"
+          ],
+          "note": [
+            "`forEach` に渡す `Consumer` の `accept` は throws を宣言していないので、ラムダの中から検査例外を投げられない（外側の `throws SQLException` は関係ない）。ふつうの for 文で書くのが簡単。"
+          ]
+        },
+        {
+          "code": [
+            "class Repo {",
+            "    String first(Connection c) throws SQLException {",
+            "        try (String sql = \"SELECT name FROM products ORDER BY id\";",
+            "             PreparedStatement ps = c.prepareStatement(sql)) {",
+            "            return \"\";",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": false,
+          "reason": 3,
+          "errorIncludes": [
+            "AutoCloseable",
+            "AutoCloseable"
+          ],
+          "note": [
+            "try-with-resources の () に書けるのは `AutoCloseable` を実装したものだけ。SQL の文字列は外で宣言する。"
+          ]
+        },
+        {
+          "code": [
+            "class Repo {",
+            "    String first(Connection c) {",
+            "        try (PreparedStatement ps = c.prepareStatement(\"SELECT name FROM products ORDER BY id LIMIT 1\");",
+            "             ResultSet rs = ps.executeQuery()) {",
+            "            return rs.next() ? rs.getString(1) : null;",
+            "        } catch (SQLException e) {",
+            "            throw new IllegalStateException(\"DB の読み込みに失敗しました\", e);",
+            "        }",
+            "    }",
+            "}"
+          ],
+          "compiles": true,
+          "note": [
+            "catch して非検査例外に包み直すのはよくある形（Spring の JdbcTemplate は DataAccessException に包む。D8 で自作する）。元の例外を cause に渡すと、原因をたどれる。"
+          ]
+        }
+      ],
+      "reasons": [
+        "SQLException（検査例外）を catch も throws もしていない",
+        "try の本体で起こり得ない検査例外を catch している",
+        "ラムダの中で検査例外が投げられるが、関数型インターフェースが throws を許していない",
+        "try-with-resources の () に、AutoCloseable ではないものを書いている"
+      ],
+      "hints": [
+        "JDBC のメソッドは `throws SQLException`。メソッドが `throws` を宣言するか、try で catch するかのどちらかが要ります。",
+        "ラムダの本体が投げられる例外は、そのラムダを受ける関数型インターフェースのメソッドの throws で決まります。`Consumer.accept` は何も throws しません。"
+      ],
+      "explanation": [
+        "- 検査例外（`SQLException` など `Exception` の仲間で `RuntimeException` でないもの）は、catch するか throws を宣言しないとコンパイルできない",
+        "- try の中で起こり得ない検査例外を catch するのもエラー",
+        "- ラムダの中では、関数型インターフェースが許す例外しか投げられない（`forEach` / `map` の中で JDBC を呼ぶと困る）。for 文で書くか、自分で `throws SQLException` 付きのインターフェースを作る（D8 の `RowMapper`）",
+        "- 現場のコードでは、DAO の中で SQLException を catch し、意味のある非検査例外に包み直すことが多い"
+      ]
+    }
+  ]
+}

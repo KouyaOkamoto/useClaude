@@ -9,15 +9,17 @@
 <pre id="log">Java を読み込み中…</pre>
 <script type="module">
 import { java } from '../js/java.js';
-import { buildJob, bundle, timeLimits, TYPES } from '../js/judge-core.js';
+import { buildJob, bundle, timeLimits, TYPES, usesDb, text } from '../js/judge-core.js';
+import { db } from '../js/db.js';
 import { verifyProblem } from './verify.js';
 import { loadAllProblems, structuralErrors } from './problems.js';
 
 const log = document.getElementById('log');
 const say = (line, cls) => { const s = document.createElement('span'); if (cls) s.className = cls; s.textContent = line + '\n'; log.append(s); };
 const only = new URLSearchParams(location.search).get('only')?.split(',') ?? [];
-const judge = (p, code, mode) => {
+const judge = async (p, code, mode) => {
   const job = buildJob(p, code, mode);
+  if (usesDb(p)) await db.reset(text(p.setup));
   return java.run(bundle(job.files), job.mainClass, timeLimits(p));
 };
 const results = [];
@@ -34,7 +36,7 @@ try {
     if (only.length && !only.some((f) => p.id.startsWith(f))) continue;
     const t = performance.now();
     let res;
-    try { res = await verifyProblem(p, judge); } catch (e) { res = { errors: [String(e)], notes: [] }; }
+    try { res = await verifyProblem(p, judge, { bridge: (usesDb(p) || p.type === 'sql' || p.type === 'sqlPredict') ? await db.bridge() : null }); } catch (e) { res = { errors: [String(e)], notes: [] }; }
     const errors = [...structural.get(p.id), ...res.errors];
     results.push({ id: p.id, title: p.title, type: p.type, errors, notes: res.notes, ms: Math.round(performance.now() - t) });
     say(`${errors.length ? 'NG' : 'OK'}  ${p.id}  [${TYPES[p.type]?.label}] ${p.title}  (${((performance.now() - t) / 1000).toFixed(1)}s)`, errors.length ? 'ng' : 'ok');

@@ -67,6 +67,43 @@ public final class T {
         results.add(new String[] {name, String.valueOf(pass), expected, actual, detail, "out"});
     }
 
+    /**
+     * DB コース: 式の値（expectedValue が null なら見ない）と、実行後の DB の中身（sqls の結果）をまとめて比べる。
+     * 書式は js/judge-core.js の expectedDb と同じ:
+     *   戻り値: 3
+     *   -- SELECT id, name FROM users ORDER BY id
+     *   id | name
+     *   1 | "Alice"
+     * DB の中身は、コミットされていない変更を捨ててから調べる（コミットし忘れは「変わっていない」に見える）。
+     */
+    public static void db(String name, Expr expr, String expectedValue, String[] sqls, String expected) {
+        Object[] r = call(() -> expr.get());
+        StringBuilder actual = new StringBuilder();
+        String detail = "";
+        if (r[2] != null) {
+            results.add(new String[] {name, "false", expected, "(止まらない)", stuck(), "out"});
+            return;
+        }
+        if (r[1] != null) {
+            String[] d = describe((Throwable) r[1]);
+            if (expectedValue == null || !expectedValue.equals(d[0])) detail = d[1];
+            if (expectedValue != null) actual.append("戻り値: ").append(d[0]).append('\n');
+        } else if (expectedValue != null) {
+            actual.append("戻り値: ").append(clip(show(r[0]))).append('\n');
+        }
+        for (String sql : sqls) {
+            actual.append("-- ").append(sql).append('\n');
+            try {
+                actual.append(Db.table(sql)).append('\n');
+            } catch (RuntimeException e) {
+                actual.append("(調べられません: ").append(e.getMessage()).append(")\n");
+            }
+        }
+        String a = clip(actual.toString());
+        boolean pass = detail.isEmpty() && normalize(expected).equals(normalize(a));
+        results.add(new String[] {name, String.valueOf(pass), expected, a, detail, "out"});
+    }
+
     /** 標準出力を比べる（行末の空白と最後の改行は無視） */
     public static void out(String name, Block block, String expected) {
         PrintStream old = System.out;
