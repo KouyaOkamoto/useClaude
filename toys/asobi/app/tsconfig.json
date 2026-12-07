@@ -10,7 +10,8 @@
     "skipLibCheck": true,
     "types": ["vite/client"],
     "isolatedModules": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "vite.config.ts", "sw-plugin.ts"]
 }

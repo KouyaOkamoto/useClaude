@@ -15,6 +15,7 @@ export class JoinPanel {
   private readonly scanner: QrScanner;
   private readonly qrCanvas = h("canvas", { class: "qr", "data-testid": "offer-qr" });
   private readonly heading = h("div", { class: "join-heading" });
+  private readonly nextEl = h("div", { class: "join-next", "data-testid": "join-next" });
   private readonly offerText = h("textarea", { class: "mono offer-text", readOnly: true, rows: 3, "data-testid": "offer-text" });
   private readonly answerInput = h("textarea", { class: "mono", rows: 3, placeholder: "スマホに出たテキストを貼り付け", "data-testid": "answer-input" });
   private readonly msg = h("div", { class: "join-msg", role: "status" });
@@ -101,16 +102,23 @@ export class JoinPanel {
       return;
     }
     this.qrCanvas.classList.remove("hidden");
+    this.updateNext();
     renderQr(o.url, this.qrCanvas, 340);
     this.offerText.value = o.url;
     this.heading.append(
-      h("div", { class: "join-next" }, `次の人（${this.nextNumber()}人目）`),
+      this.nextEl,
       h("div", { class: "join-step" }, "① スマホのカメラでこの QR を読む"),
     );
     if (o.gathering === "timeout") this.heading.append(h("div", { class: "muted" }, "※ 候補の収集がタイムアウトしました（つながりにくいかも）"));
   }
 
+  /** 「次の人（N人目）」を数え直す（人数が変わったら呼ぶ） */
+  updateNext(): void {
+    this.nextEl.textContent = `次の人（${this.nextNumber()}人目）`;
+  }
+
   private showPending(list: PendingJoin[]): void {
+    this.updateNext();
     clear(this.pendingList);
     for (const p of list) {
       this.pendingList.append(

@@ -164,3 +164,19 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .gallery { display: flex; flex-direction: column; gap: 10px; }
 .gal-turn { font-size: 1.4rem; font-weight: 700; }
 .gal-log { font-family: ui-monospace, monospace; font-size: .9rem; max-height: 60vh; overflow: auto; }
+.buzzer { display: flex; flex-direction: column; gap: 14px; }
+.bz-signal { font-size: clamp(3rem, 12vw, 9rem); font-weight: 900; text-align: center; padding: 20px; border-radius: 20px; background: var(--card); border: 1px solid var(--border); }
+.bz-signal.armed { color: var(--muted); }
+.bz-signal.open { background: var(--bad); color: #fff; }
+.bz-controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.bz-table td.bz-used { font-weight: 800; }
+.bz-table td { font-variant-numeric: tabular-nums; }
+.dots { display: grid; grid-template-columns: 1fr minmax(260px, 340px); gap: 12px; height: calc(100dvh - 110px); }
+@media (max-width: 800px) { .dots { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } }
+.dots-canvas { width: 100%; height: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+.dots-side { display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+.diag .modal-box { width: min(1300px, 100%); }
+.diag-scroll { overflow-x: auto; }
+.diag-table td { white-space: nowrap; font-size: .82rem; }
+.diag th { white-space: nowrap; }
+.diag td { overflow-wrap: anywhere; }

@@ -11,6 +11,7 @@ import { wakeLock } from "../core/util/wakelock";
 import { toggleFullscreen, vibrate } from "../core/util/device";
 import { ConnectView, takeOfferFromUrl } from "./connect-view";
 import { GenericController } from "./generic-controller";
+import { openControllerDiagnostics } from "./diagnostics";
 
 export class ControllerApp {
   readonly el = h("div", { class: "ctl-shell" });
@@ -96,14 +97,19 @@ export class ControllerApp {
     });
     s.vibrate.on((p) => vibrate(p));
     s.sound.on((n) => sound.play(n));
-    s.rejected.on((r) => this.showRejected(r.message, r.reason));
+    let rejected = false;
+    s.rejected.on((r) => {
+      rejected = true;
+      this.showRejected(r.message, r.reason);
+    });
     s.lost.on((reason) => {
       if (this.session !== s) return;
       this.session = null;
       this.gc?.dispose();
       this.gc = null;
       if (this.netTimer) clearInterval(this.netTimer);
-      if (reason === "left" || reason === "rejected") return;
+      // 断られたときは「参加できませんでした」の表示を残す
+      if (reason === "left" || rejected) return;
       if (this.cfg.transport === "bc") void this.connectBc();
       else this.showConnect(null, true);
     });
@@ -194,6 +200,7 @@ export class ControllerApp {
         { class: "sheet" },
         h("button", { onclick: () => (close(), toggleFullscreen()) }, "全画面 切り替え"),
         h("button", { onclick: () => (close(), this.renderLobby()) }, "名前を変える（ロビー画面）"),
+        h("button", { onclick: () => (close(), openControllerDiagnostics(this.session)) }, "診断"),
         h(
           "button",
           {

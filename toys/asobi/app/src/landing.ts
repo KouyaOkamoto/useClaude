@@ -1,4 +1,7 @@
 import "./style/base.css";
+import { registerServiceWorker } from "./core/util/sw";
+
+registerServiceWorker();
 
 document.getElementById("open-dev")?.addEventListener("click", () => {
   window.open("host.html?t=bc", "_blank");

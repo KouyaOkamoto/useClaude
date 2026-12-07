@@ -14,6 +14,7 @@ import { GAMES, findGame } from "../games/registry";
 import { GameRunner } from "./game-runner";
 import { JoinPanel } from "./join-panel";
 import { playerCard } from "./player-card";
+import { HostDiagnostics } from "./diagnostics";
 
 type Screen = "home" | "lobby" | "game" | "result";
 
@@ -34,8 +35,7 @@ export class HostApp {
   private game: GameModule | null = null;
   private runner: GameRunner | null = null;
   private result: GameResult | null = null;
-  /** 開いているオーバーレイ（診断画面など）。フェーズ5で使う */
-  extraButtons: HTMLElement[] = [];
+  readonly diagnostics: HostDiagnostics;
 
   constructor(readonly cfg: AsobiConfig) {
     this.session = new HostSession(cfg, { build: BUILD_ID });
@@ -63,7 +63,8 @@ export class HostApp {
     this.session.start();
     setInterval(() => this.session.list().some((p) => p.status === "disconnected") && this.refreshPlayers(), 1000);
 
-    this.el.append(this.bar, this.main, this.joinModal);
+    this.diagnostics = new HostDiagnostics(this.session, this.joinPanel);
+    this.el.append(this.bar, this.main, this.joinModal, this.diagnostics.el);
     this.joinModal.addEventListener("click", (e) => e.target === this.joinModal && this.closeJoinModal());
     sound.unlockOnFirstGesture();
     void wakeLock.enable();
@@ -154,7 +155,7 @@ export class HostApp {
       this.cfg.transport === "bc" ? h("span", { class: "muted small" }, `開発モード（タブ間 room=${this.cfg.room}）`) : null,
       this.screen !== "lobby" ? h("button", { onclick: () => this.openJoinModal(), "data-testid": "open-join" }, "＋ 参加 / 再接続") : null,
       inGame ? h("button", { onclick: () => confirm("ゲームを中断してロビーに戻りますか？") && this.abortGame() }, "中断") : null,
-      ...this.extraButtons,
+      h("button", { onclick: () => this.diagnostics.open(), "data-testid": "open-diag" }, "診断"),
       h("button", { onclick: () => toggleFullscreen() }, "全画面"),
     );
   }
@@ -254,6 +255,7 @@ export class HostApp {
     const list = this.session.list();
     this.count.textContent = `${list.length} / ${this.session.maxPlayers} 人`;
     this.joinPanel?.setFull(this.session.isFull);
+    this.joinPanel?.updateNext();
     clear(this.playersEl);
     const now = performance.now();
     for (const p of list) {

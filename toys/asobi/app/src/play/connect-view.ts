@@ -9,6 +9,7 @@ import type { Transport } from "../core/transport/types";
 import { clear, h } from "../core/ui/dom";
 import { hasCameraApi, holdCameraPermission, QrScanner, renderQr } from "../core/ui/qr";
 import { AbortedError } from "../core/signaling/types";
+import { openControllerDiagnostics } from "./diagnostics";
 
 const CAM_FIRST_KEY = "asobi.camFirst";
 
@@ -60,6 +61,7 @@ export class ConnectView {
         h("button", { "data-testid": "offer-submit", onclick: () => this.tryOffer(paste.value) }, "接続"),
       ),
       h("label", { class: "small muted" }, camFirst, " つながらないとき：カメラ許可を取ってから接続する"),
+      h("button", { class: "small", onclick: () => openControllerDiagnostics(null) }, "この端末の診断"),
     );
   }
 

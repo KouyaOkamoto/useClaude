@@ -3,6 +3,9 @@ import "../style/app.css";
 import { readConfig } from "../core/config";
 import { $ } from "../core/ui/dom";
 import { ControllerApp } from "./app";
+import { registerServiceWorker } from "../core/util/sw";
+
+registerServiceWorker();
 
 const app = new ControllerApp(readConfig());
 $("#app").append(app.el);

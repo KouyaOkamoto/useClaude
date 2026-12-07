@@ -9,6 +9,9 @@ export function setVibrationEnabled(on: boolean): void {
 /** 振動（Android の Chrome など。iOS Safari は非対応） */
 export function vibrate(pattern: number | number[]): boolean {
   if (!vibrationEnabled || typeof navigator.vibrate !== "function") return false;
+  // 一度もタップしていないページでは鳴らせない（Chrome は警告を出す）
+  const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+  if (ua && !ua.hasBeenActive) return false;
   try {
     return navigator.vibrate(pattern);
   } catch {
