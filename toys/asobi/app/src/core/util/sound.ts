@@ -35,6 +35,10 @@ const BUILTIN: Record<string, Synth> = {
   ng: tone(160, 0.3, "square", 0.15),
   go: tone(1200, 0.25, "square", 0.15),
   tick: tone(1500, 0.03, "square", 0.06),
+  // 命中（パルスガンのビリビリ）・誤射・フライング
+  zap: seq(...Array.from({ length: 7 }, (_, i): [Synth, number] => [tone(i % 2 ? 1900 : 1300, 0.045, "sawtooth", 0.12, i % 2 ? 900 : 2400), i * 0.045]), [tone(300, 0.25, "square", 0.08, 90), 0.3]),
+  miss: tone(520, 0.45, "triangle", 0.22, 130),
+  foul: seq([tone(240, 0.14, "square", 0.14), 0], [tone(240, 0.22, "square", 0.14), 0.18]),
   win: seq([tone(523, 0.12, "triangle"), 0], [tone(659, 0.12, "triangle"), 0.12], [tone(784, 0.12, "triangle"), 0.24], [tone(1047, 0.35, "triangle"), 0.36]),
 };
 

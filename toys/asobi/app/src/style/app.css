@@ -180,3 +180,8 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .diag th { white-space: nowrap; }
 .diag td { overflow-wrap: anywhere; }
 .bz-player { display: inline-flex; align-items: center; gap: 6px; }
+/* 画面いっぱいのボタン（size: "fill"） */
+.gc:has(> .gc-btn.size-fill) { justify-content: stretch; }
+.gc-btn.size-fill { flex: 1 1 auto; min-height: 55dvh; font-size: clamp(2.4rem, 12vw, 4rem); border-radius: 32px; letter-spacing: .1em; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.result-winner { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px; border-radius: 16px; background: color-mix(in srgb, var(--pc) 14%, var(--card)); }
+.result-winner .rw-name { font-size: 2rem; font-weight: 900; }

@@ -5,8 +5,12 @@ import type { Expression } from "../avatar/parts";
 export type Tone = "normal" | "primary" | "danger" | "success";
 
 export type UiNode =
-  /** ボタン。hold:true なら press と release を両方送る（押しっぱなしの判定用） */
-  | { type: "button"; id: string; label: string; tone?: Tone; color?: string; size?: "m" | "l" | "xl"; disabled?: boolean; hold?: boolean }
+  /**
+   * ボタン。hold:true なら press と release を両方送る（押しっぱなしの判定用）。
+   * size "fill" は画面の残りいっぱいに広がる（早撃ちのトリガーなど）。
+   * haptic は押したときの振動（ms かパターン。0 で振動なし。既定 12）
+   */
+  | { type: "button"; id: string; label: string; tone?: Tone; color?: string; size?: "m" | "l" | "xl" | "fill"; disabled?: boolean; hold?: boolean; haptic?: number | number[] }
   /** 十字キー。押した方向と、離したとき none を送る */
   | { type: "dpad"; id: string }
   /** アナログスティック。input チャネルで rate Hz（既定 30）まで送る。x,y は -1〜1 */

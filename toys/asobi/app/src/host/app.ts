@@ -2,6 +2,7 @@
 //   ゲーム選択（home）→ ロビー（lobby）→ ゲーム（game）→ 結果（result）→ ロビー
 import { BUILD_ID, type AsobiConfig } from "../core/config";
 import type { GameModule, GameResult } from "../core/game/types";
+import type { Expression } from "../core/avatar/parts";
 import { HostSession, type HostPlayer } from "../core/session/host-session";
 import { BroadcastChannelAcceptor } from "../core/transport/broadcast";
 import type { TransportAcceptor } from "../core/transport/types";
@@ -130,8 +131,11 @@ export class HostApp {
       const i = rankOf.get(p.id);
       const body: UiScreen["body"] = [{ type: "message", text: r.title ?? "結果", size: "m" }];
       if (i != null) {
-        body.push({ type: "message", text: `${i + 1} 位`, size: "xl", tone: i === 0 ? "primary" : "normal" });
-        const score = r.ranking![i].score;
+        const e = r.ranking![i];
+        const rank = e.rank ?? i + 1;
+        body.push({ type: "avatar", expression: resultExpression(r, i), size: "m" });
+        body.push({ type: "message", text: r.winner === p.id ? "優勝！" : `${rank} 位`, size: "xl", tone: rank === 1 ? "primary" : "normal" });
+        const score = e.score;
         if (score != null) body.push({ type: "message", text: String(score), size: "l" });
       }
       if (r.message) body.push({ type: "message", text: r.message, size: "s" });
@@ -232,13 +236,13 @@ export class HostApp {
 
   private renderResult(): void {
     const r = this.result!;
+    const winner = r.winner ? this.session.players.get(r.winner) : undefined;
     const list = h("ol", { class: "ranking", "data-testid": "ranking" });
     (r.ranking ?? []).forEach((x, i) => {
       const p = this.session.players.get(x.player);
-      // 1 位は喜び顔
-      const face = p ? renderAvatar(p.avatar, { size: 44, color: p.color, expression: i === 0 ? "joy" : "normal", title: p.name }) : "👤";
+      const face = p ? renderAvatar(p.avatar, { size: 44, color: p.color, expression: resultExpression(r, i), title: p.name }) : "👤";
       list.append(
-        h("li", { style: p ? `--pc:${p.color}` : null }, h("span", { class: "rk-icon" }, face), h("span", { class: "rk-name" }, p?.name ?? "（退室）"), x.score != null ? h("span", { class: "rk-score" }, String(x.score)) : null, x.note ? h("span", { class: "muted" }, x.note) : null),
+        h("li", { style: p ? `--pc:${p.color}` : null, value: x.rank ?? i + 1 }, h("span", { class: "rk-icon" }, face), h("span", { class: "rk-name" }, p?.name ?? "（退室）"), x.score != null ? h("span", { class: "rk-score" }, String(x.score)) : null, x.note ? h("span", { class: "muted" }, x.note) : null),
       );
     });
     add(
@@ -247,6 +251,7 @@ export class HostApp {
         "section",
         { class: "result card" },
         h("h2", null, r.title ?? "結果"),
+        winner ? h("div", { class: "result-winner", style: `--pc:${winner.color}`, "data-testid": "result-winner" }, renderAvatar(winner.avatar, { size: 160, color: winner.color, expression: "joy", title: winner.name }), h("div", { class: "rw-name" }, `🏆 ${winner.name}`)) : null,
         r.ranking?.length ? list : null,
         r.message ? h("p", null, r.message) : null,
         h("div", { class: "result-buttons" }, h("button", { class: "primary big", "data-testid": "to-lobby", onclick: () => this.openLobby(this.game!) }, "ロビーに戻る"), h("button", { class: "big", onclick: () => this.confirmHome() }, "ほかのゲームを選ぶ")),
@@ -297,4 +302,10 @@ export class HostApp {
     if (this.flashTimer) clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => this.notice.classList.add("hidden"), 4000);
   }
+}
+
+/** 結果の表情：指定があればそれ、無ければ 1 位（同順位含む）は喜び */
+function resultExpression(r: GameResult, i: number): Expression {
+  const e = r.ranking![i];
+  return e.expression ?? ((e.rank ?? i + 1) === 1 ? "joy" : "normal");
 }

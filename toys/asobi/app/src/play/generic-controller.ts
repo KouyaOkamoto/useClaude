@@ -83,8 +83,8 @@ export class GenericController {
     return h("div", { class: "gc-avatar" }, renderAvatar(p.avatar, { size: px, expression: n.expression, color: p.color, title: p.name }), n.label ? h("div", { class: "gc-avatar-name" }, p.name) : null);
   }
 
-  private buzz(): void {
-    if (this.haptics) vibrate(12);
+  private buzz(pattern: number | number[] = 12): void {
+    if (this.haptics) vibrate(pattern);
   }
 
   private button(n: Extract<UiNode, { type: "button" }>): HTMLElement {
@@ -101,8 +101,9 @@ export class GenericController {
       down = true;
       b.classList.add("down");
       b.setPointerCapture?.(ev.pointerId);
-      this.buzz();
+      // 送信を先に（振動の呼び出しで遅らせない）
       this.send({ kind: "press", id: n.id, at: eventTime(ev) });
+      if (n.haptic !== 0) this.buzz(n.haptic);
     });
     const up = (ev: Event) => {
       if (!down) return;
