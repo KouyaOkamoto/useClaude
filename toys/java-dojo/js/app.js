@@ -9,7 +9,7 @@ import {
   TYPES, text, buildJob, bundle, checkRules, checkPrediction, verdict, forbidden, fileNameFor,
   mainClassOf, testIndexOfHarnessLine, HARNESS_CLASS, hintLabel, timeLimits, checkCompileAnswers,
   loadLib, attachLib, visibleLibFiles, buildPanelJob, sampleRequests, parseHeaderLines, checkHttpAnswers,
-  requestLine,
+  requestLine, fixDiagnosticCol,
 } from './judge-core.js';
 
 const app = document.getElementById('app');
@@ -507,11 +507,12 @@ async function renderProblem(courseId, problemId) {
         continue;
       }
       if (d.kind === 'ERROR') marks.push(d.line);
+      const col = fixDiagnosticCol(d, userFile);
       const src = d.file === userFile ? editor.lineText(d.line) : '';
-      const caret = src && d.col > 0 ? ' '.repeat(Math.max(0, d.col - 1)) + '^' : '';
+      const caret = src && col > 0 ? ' '.repeat(Math.max(0, col - 1)) + '^' : '';
       items.push(h('li', { class: 'diag ' + (d.kind === 'ERROR' ? 'error' : 'warning') },
-        h('button', { class: 'diag-head link', onclick: () => editor.goto(d.line, d.col) },
-          `${d.kind === 'ERROR' ? 'エラー' : '警告'}  ${d.file} の ${d.line} 行目 ${d.col} 文字目`),
+        h('button', { class: 'diag-head link', onclick: () => editor.goto(d.line, col) },
+          `${d.kind === 'ERROR' ? 'エラー' : '警告'}  ${d.file} の ${d.line} 行目 ${col} 文字目`),
         h('pre', { class: 'diag-msg' }, d.message),
         src ? h('pre', { class: 'diag-src' }, `${String(d.line).padStart(4)} | ${src}\n     | ${caret}`) : null));
     }

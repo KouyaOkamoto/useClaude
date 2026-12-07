@@ -153,9 +153,26 @@ javac の内部エラーになった（判定1回で2〜3回コンパイルす�
   順番が決まらない `HashMap` などは、式の側で `new TreeMap<>(…)` に包む
 - `body` … 文を並べて `return` した値を `expected` と比べる（変数を使う準備が要るとき。検査例外も投げてよい）
 - `run` … 文を実行し、その間の標準出力を `expected` と比べる（行末の空白と最後の改行は無視）
-- 隠しテストでは `java.util.*`・`java.util.function.*`・`java.util.stream.*`・`java.util.concurrent.*`・`java.util.concurrent.atomic.*` が import 済み
+- 隠しテストも、下の「自動 import」と同じパッケージを import 済み
 - 補助: `dojo.Gen.ints(n, seed, bound)` / `sorted(n, seed, maxGap)` / `list(...)` / `string(n, seed, alphabet)` で、種が同じなら毎回同じ大きな入力を作れる。
   `dojo.Inspect.immutable(C.class)`（`"ok"` か問題点の一覧）/ `equalsHashCode(C.class)`（`"both"` / `"equals only"` / …）で構造を検査できる
+
+### 自動 import
+
+ユーザーのコード（判定・実行・HTTP パネル・コンパイル可否予測のコード）をコンパイルするときは、よく使うパッケージの import を
+1行目の前に付ける（`js/judge-core.js` の `AUTO_IMPORT_PACKAGES`）。エディタには出さないので、`Objects` や `List`・`Collectors`・
+`LocalDate`・`BigDecimal`・`Method` などは import を書かなくても使える（書いてもよい）。
+
+```
+java.util  java.util.function  java.util.stream  java.util.concurrent  java.util.concurrent.atomic  java.util.concurrent.locks
+java.util.regex  java.time  java.time.format  java.time.temporal  java.math  java.io  java.nio.file  java.nio.charset
+java.lang.reflect  java.lang.annotation
+```
+
+- 改行せずに1行目の前に付けるので、エラーの行番号は変わらない。1行目のエラーの文字位置は画面で付けた分を引いて見せる
+- どれも `パッケージ.*` の形なので、自分で同じ名前のクラスを作ったり、別のクラスを `import` したりすれば、そちらが優先される
+- 公開クラスの名前がぶつかるパッケージ（`java.awt` と `java.util` の `List`、`java.net` と `java.lang.reflect` の `Proxy`、`java.sql` の `Date` など）は入れていない
+- 問題文の決まり（`rules`）は、エディタのコード（自動 import なし）で調べる
 
 ### コンパイル可否予測（`compile`）
 
