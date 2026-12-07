@@ -550,11 +550,19 @@ export class Quickdraw implements HostGame {
   // ---------------------------------------------------------------- 切断・復帰
 
   onPlayerLeave(p: GamePlayer, reason: "disconnected" | "left"): void {
-    this.stage?.round.setInactive(p.id);
-    if (this.mode === "tournament" && this.tour?.started && reason === "left") {
-      const m = this.tour.current();
-      if (m && (m.a === p.id || m.b === p.id)) this.decideMatch(m, m.a === p.id ? m.b! : m.a!, "forfeit");
-    }
+    const m = this.mode === "tournament" && this.tour?.started ? this.tour.current() : null;
+    if (m && (m.a === p.id || m.b === p.id)) {
+      // トーナメント：試合中の人が抜けたら、その回は無かったことにして一時停止（戻れば同じ回からやり直す）
+      if (reason === "left") return this.decideMatch(m, m.a === p.id ? m.b! : m.a!, "forfeit");
+      if (this.phase === "live" || this.phase === "prep") {
+        this.stage = null;
+        this.setScene("none");
+        this.hitterEl.replaceChildren();
+        const other = this.ctx.player(m.a === p.id ? m.b! : m.a!);
+        if (other) this.ctx.setUi(other, waitScreen("相手の復帰を待っています"));
+        this.pause(this.ctx.now());
+      }
+    } else this.stage?.round.setInactive(p.id);
     this.renderHead();
     this.renderSide();
   }
@@ -562,6 +570,7 @@ export class Quickdraw implements HostGame {
   onPlayerReturn(p: GamePlayer): void {
     // この回は不参加。次の回から
     if (this.phase === "live" && this.stage?.shooters.includes(p.id)) this.ctx.setUi(p, waitScreen("この回は不参加です。次の回から参加できます"));
+    else if (this.phase === "paused") this.ctx.setUi(p, waitScreen("試合を再開します"));
     else if (this.phase === "setup" || this.phase === "bracket") this.ctx.setUi(p, waitScreen("親機で準備中です"));
     this.renderHead();
     this.renderSide();

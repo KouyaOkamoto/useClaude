@@ -456,6 +456,26 @@ async function quickdraw(browser) {
   check(winText.includes((await page(m2.a).textContent("[data-testid=me]")).trim()), "トーナメント：決勝の勝者が優勝");
   check((await host.textContent("[data-testid=ranking]")).includes("準優勝"), "トーナメント：最終結果（優勝・準優勝）");
   await shot(host, "qd-tournament-final");
+
+  // ---- トーナメントで試合中の人が切断 → 一時停止 → 戻らなければ不戦敗
+  await host.click("[data-testid=to-lobby]");
+  await host.click("[data-testid=start]");
+  await host.waitForSelector("[data-testid=qd-mode-tournament]");
+  await host.evaluate(() => Object.assign(window.asobiQuickdraw.settings, { rounds: 3, forfeitMs: 10000, waitMinMs: 5000, waitMaxMs: 6000 }));
+  await host.click("[data-testid=qd-mode-tournament]");
+  await host.click("[data-testid=qd-start-tournament]");
+  const m3 = await host.evaluate(() => { const m = window.asobiQuickdraw.tour.current(); return { a: m.a, b: m.b }; });
+  await waitPhase("live", 15000);
+  await page(m3.a).close();
+  await waitPhase("paused", 15000);
+  check(await host.waitForFunction(() => document.querySelector("[data-testid=qd-stage]").textContent.includes("不戦敗"), null, { timeout: 3000 }).then(() => true, () => false), "トーナメント：試合中の人が切断すると一時停止し、不戦敗までの残りを出す");
+  await shot(host, "qd-paused");
+  await host.waitForFunction((a) => window.asobiQuickdraw.tour.rounds[0].some((m) => m.decidedBy === "forfeit" && m.winner !== a), m3.a, { timeout: 20000 });
+  check(true, "トーナメント：一定時間内に戻らなければ不戦敗");
+  host.once("dialog", (d) => d.accept());
+  await host.click("text=終了して結果へ");
+  await host.waitForSelector("[data-testid=ranking]", { timeout: 10000 });
+  check(true, "トーナメント：途中で終えて結果へ進める");
   await ctx.close();
 }
 
