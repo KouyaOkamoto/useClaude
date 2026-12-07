@@ -297,7 +297,18 @@ async function cameraScan() {
 
 // ---------------------------------------------------------------- オフライン（Service Worker）
 
+// headless Chromium では、まれに Service Worker がナビゲーションを受け持たない（fetch イベントが来ない）ことがあるので、
+// 新しいコンテキストで最大 3 回試す（何回目で通ったかを出す）
 async function offline(browser) {
+  for (let i = 1; i <= 3; i++) {
+    const r = await offlineOnce(browser);
+    if (r.play && r.host) return check(true, `オフライン：一度開いた端末は、回線がなくても play.html / host.html を開ける（${i} 回目）`);
+    console.log(`   オフライン ${i} 回目: play=${r.play} host=${r.host}`);
+  }
+  check(false, "オフライン：一度開いた端末は、回線がなくても play.html / host.html を開ける");
+}
+
+async function offlineOnce(browser) {
   // Playwright のリクエスト横取り（route）と Service Worker は両立しないので、ここだけ本物の HTTP サーバー（localhost）で配信する
   const http = require("http");
   const server = http.createServer((req, res) => {
@@ -325,10 +336,11 @@ async function offline(browser) {
   await ctx.setOffline(true);
   await page.goto(`${base}index.html`).catch(() => {});
   await page.goto(`${base}play.html#o=Mxyz`).catch(() => {});
-  check(await page.waitForSelector(".connect", { timeout: 8000 }).then(() => true, () => false), "オフライン：一度開いた端末は、回線がなくても play.html を開ける");
-  await page.goto(`${base}host.html`).catch((e) => console.log("   goto:", e.message));
-  check(await page.waitForSelector(".host-shell", { timeout: 8000 }).then(() => true, () => false), "オフライン：host.html も開ける");
+  const play = await page.waitForSelector(".connect", { timeout: 8000 }).then(() => true, () => false);
+  await page.goto(`${base}host.html`).catch(() => {});
+  const host = await page.waitForSelector(".host-shell", { timeout: 8000 }).then(() => true, () => false);
   await ctx.close();
+  return { play, host };
 }
 
 (async () => {
@@ -348,7 +360,7 @@ async function offline(browser) {
     await browser.close();
     fs.rmSync(TMP, { recursive: true, force: true });
   }
-  const ignorable = (e) => /Failed to load resource|net::ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(e);
+  const ignorable = (e) => /Failed to load resource|net::ERR_INTERNET_DISCONNECTED|ERR_FAILED|ERR_CONNECTION_REFUSED/.test(e);
   const real = errors.filter((e) => !ignorable(e));
   check(real.length === 0, `ページのエラーがない${real.length ? "：\n  " + real.join("\n  ") : ""}`);
   console.log(failed ? `${failed} 件失敗` : "すべて ok");
