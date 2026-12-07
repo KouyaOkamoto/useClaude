@@ -1,5 +1,6 @@
 // 親機とコントローラで共有するメッセージの型（ここが唯一の定義）。
 // 封筒 { v, t, seq, ts, p } の t で判別する判別共用体。
+import type { AvatarData } from "../avatar/schema";
 import type { UiScreen } from "../ui/types";
 
 /** プロトコルの版。互換性のない変更をしたら上げる（hello で照合し、違えば再読み込みを促す） */
@@ -15,7 +16,10 @@ export interface PlayerView {
   id: PlayerId;
   name: string;
   color: string;
+  /** 文字しか使えない場所（通知・ログ）用の絵文字。見た目の表示は avatar を使う */
   icon: string;
+  /** 親機で正規化済みのアバター（描くときに color を渡す） */
+  avatar: AvatarData;
   order: number;
   status: PlayerStatus;
 }
@@ -38,12 +42,14 @@ export type DpadDir = "up" | "down" | "left" | "right" | "none";
 /** コントローラ → 親機 */
 export interface ToHost {
   /** 接続直後に必ず送る。token があれば同じプレイヤーとして復帰する */
-  hello: { token: string | null; name: string; build: string; protocol: number };
+  hello: { token: string | null; name: string; build: string; protocol: number; avatar?: AvatarData };
   pong: { id: number; h: number; c: number };
   /** 部品の操作。ボタン等は ctrl、スティックは input チャネルで送る */
   control: ControlEvent;
   /** ロビーでの名前などの変更 */
   profile: { name?: string; color?: string; icon?: string };
+  /** アバターの変更（ロビーにいる間だけ有効。ゲーム中・結果画面の間に届いたものは親機が無視する） */
+  avatar: AvatarData;
   /** カスタムコントローラ画面からのデータ */
   custom: { game: string; data: unknown };
   /** 自分から抜ける（枠を空ける） */
@@ -73,7 +79,7 @@ export type HostBound = Envelope<ToHost>;
 export type ControllerBound = Envelope<ToController>;
 export type AnyEnvelope = HostBound | ControllerBound;
 
-const HOST_TYPES: ReadonlySet<string> = new Set<keyof ToHost>(["hello", "pong", "control", "profile", "custom", "leave"]);
+const HOST_TYPES: ReadonlySet<string> = new Set<keyof ToHost>(["hello", "pong", "control", "profile", "avatar", "custom", "leave"]);
 const CTRL_TYPES: ReadonlySet<string> = new Set<keyof ToController>(["welcome", "reject", "ping", "ui", "roster", "vibrate", "sound", "custom", "bye"]);
 
 export function isHostBound(e: { t: string }): e is HostBound {

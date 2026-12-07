@@ -1,4 +1,5 @@
 // コントローラのセッション：hello → welcome、ping への pong、親機の沈黙の検知、受信の振り分け。
+import { avatarEquals, type AvatarData } from "../avatar/schema";
 import { controllerLink, type ControllerLink } from "../protocol/link";
 import { PROTOCOL_VERSION, type Channel, type ControlEvent, type PlayerId, type PlayerView, type ToController, type ToHost } from "../protocol/messages";
 import type { Serializer } from "../protocol/serializer";
@@ -51,7 +52,8 @@ export class ControllerSession {
   }
 
   start(): void {
-    this.link.send("hello", { token: this.opts.store.token, name: this.opts.store.name, build: this.opts.build, protocol: PROTOCOL_VERSION });
+    const avatar = this.opts.store.avatar ?? undefined;
+    this.link.send("hello", { token: this.opts.store.token, name: this.opts.store.name, build: this.opts.build, protocol: PROTOCOL_VERSION, avatar });
   }
 
   /** テスト用に外から呼べる */
@@ -80,6 +82,8 @@ export class ControllerSession {
         this.link.send("pong", { id: e.p.id, h: e.p.h, c: this.now() });
         return;
       case "ui":
+        // ロビーに戻ったとき、ゲーム開始と同時に変えた分などで親機とずれていたら送り直す
+        if (e.p.screen === null) this.syncAvatar();
         this.ui.emit(e.p.screen);
         return;
       case "roster":
@@ -119,6 +123,17 @@ export class ControllerSession {
   setName(name: string): void {
     this.opts.store.name = name;
     this.link.send("profile", { name });
+  }
+
+  /** アバターを保存して親機に送る（ロビーにいる間だけ親機に反映される） */
+  setAvatar(a: AvatarData): void {
+    this.opts.store.avatar = a;
+    this.link.send("avatar", a);
+  }
+
+  private syncAvatar(): void {
+    const mine = this.opts.store.avatar;
+    if (mine && this.me && !avatarEquals(mine, this.me.avatar)) this.link.send("avatar", mine);
   }
 
   /** 自分から抜ける（枠を空ける）。token も消す */

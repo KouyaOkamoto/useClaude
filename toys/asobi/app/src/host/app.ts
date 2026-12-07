@@ -14,6 +14,7 @@ import { GAMES, findGame } from "../games/registry";
 import { GameRunner } from "./game-runner";
 import { JoinPanel } from "./join-panel";
 import { playerCard } from "./player-card";
+import { renderAvatar } from "../core/avatar/render";
 import { HostDiagnostics } from "./diagnostics";
 
 type Screen = "home" | "lobby" | "game" | "result";
@@ -232,12 +233,14 @@ export class HostApp {
   private renderResult(): void {
     const r = this.result!;
     const list = h("ol", { class: "ranking", "data-testid": "ranking" });
-    for (const x of r.ranking ?? []) {
+    (r.ranking ?? []).forEach((x, i) => {
       const p = this.session.players.get(x.player);
+      // 1 位は喜び顔
+      const face = p ? renderAvatar(p.avatar, { size: 44, color: p.color, expression: i === 0 ? "joy" : "normal", title: p.name }) : "👤";
       list.append(
-        h("li", { style: p ? `--pc:${p.color}` : null }, h("span", { class: "rk-icon" }, p?.icon ?? "👤"), h("span", { class: "rk-name" }, p?.name ?? "（退室）"), x.score != null ? h("span", { class: "rk-score" }, String(x.score)) : null, x.note ? h("span", { class: "muted" }, x.note) : null),
+        h("li", { style: p ? `--pc:${p.color}` : null }, h("span", { class: "rk-icon" }, face), h("span", { class: "rk-name" }, p?.name ?? "（退室）"), x.score != null ? h("span", { class: "rk-score" }, String(x.score)) : null, x.note ? h("span", { class: "muted" }, x.note) : null),
       );
-    }
+    });
     add(
       this.main,
       h(
@@ -265,7 +268,7 @@ export class HostApp {
     if (!list.length) this.playersEl.append(h("div", { class: "empty-slot" }, "まだ誰もいません"));
     // ゲーム中の上部バー：状態だけの小さな表示
     clear(this.chips);
-    for (const p of list) this.chips.append(h("span", { class: `chip ${p.status}`, style: `--pc:${p.color}`, title: `${p.name}：${p.status}` }, p.icon));
+    for (const p of list) this.chips.append(h("span", { class: `chip ${p.status}`, style: `--pc:${p.color}`, title: `${p.name}：${p.status}` }, renderAvatar(p.avatar, { size: 30, color: p.color })));
     if (this.screen === "lobby") this.updateStart?.();
   }
 

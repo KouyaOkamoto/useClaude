@@ -1,6 +1,7 @@
 // 親機のプレイヤー枠カード
 import type { HostPlayer } from "../core/session/host-session";
 import { h } from "../core/ui/dom";
+import { renderAvatar } from "../core/avatar/render";
 
 const STATUS_TEXT = { connecting: "接続中", connected: "接続", disconnected: "切断中", left: "退室" } as const;
 
@@ -16,7 +17,7 @@ export function playerCard(p: HostPlayer, opts: { holdMs: number; now: number; o
   return h(
     "div",
     { class: `player-card ${p.status}`, style: `--pc:${p.color}`, "data-player": p.id },
-    h("div", { class: "pc-icon" }, p.icon),
+    h("div", { class: "pc-icon" }, renderAvatar(p.avatar, { size: 56, color: p.color, title: p.name })),
     h(
       "div",
       { class: "pc-body" },

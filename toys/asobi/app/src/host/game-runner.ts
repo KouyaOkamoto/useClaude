@@ -5,6 +5,7 @@ import type { UiScreen } from "../core/ui/types";
 import type { Unsubscribe } from "../core/util/emitter";
 import { sound } from "../core/util/sound";
 import { clear } from "../core/ui/dom";
+import { avatarImage, renderAvatar } from "../core/avatar/render";
 
 export class GameRunner {
   private game: HostGame | null = null;
@@ -55,6 +56,8 @@ export class GameRunner {
         if (!t) sound.play(name);
         else for (const p of this.resolve(t)) s.send(p, "sound", { name });
       },
+      avatar: (p, o) => renderAvatar(p.avatar, { ...o, color: p.color, title: p.name }),
+      avatarImage: (p, o) => avatarImage(p.avatar, { ...o, color: p.color }),
       now: () => performance.now(),
       rtt: (p) => s.players.get(p.id)?.clock.rtt ?? null,
       clock: (p) => {

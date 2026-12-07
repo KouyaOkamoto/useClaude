@@ -5,6 +5,8 @@
 //
 // ディレクトリを足すだけで自動で登録される（src/games/registry.ts）。
 import type { Channel, ControlEvent, PlayerId, PlayerStatus, PlayerView } from "../protocol/messages";
+import type { AvatarData } from "../avatar/schema";
+import type { Expression } from "../avatar/parts";
 import type { TransportStats } from "../transport/types";
 import type { UiScreen } from "../ui/types";
 
@@ -28,9 +30,21 @@ export interface GamePlayer {
   readonly id: PlayerId;
   readonly name: string;
   readonly color: string;
+  /** 文字しか使えない場所用の絵文字。見た目には avatar / ctx.avatar() を使う */
   readonly icon: string;
+  /** 正規化済みのアバターのデータ（描くときは ctx.avatar を使うとプレイヤー色も付く） */
+  readonly avatar: AvatarData;
   readonly order: number;
   readonly status: PlayerStatus;
+}
+
+export interface AvatarDrawOptions {
+  /** px。既定 64 */
+  size?: number;
+  /** 既定 "normal"。勝った人を "joy" に、など */
+  expression?: Expression;
+  /** 丸い背景と枠（既定）か、なし */
+  frame?: "circle" | "none";
 }
 
 export interface GameInput {
@@ -66,6 +80,10 @@ export interface HostGameContext {
   vibrate(target: UiTarget, pattern: number | number[]): void;
   /** 効果音。target を省くと親機で鳴らす */
   sound(name: string, target?: UiTarget): void;
+  /** プレイヤーのアバター（プレイヤー色つき）の <svg>。DOM に置く */
+  avatar(p: GamePlayer, opts?: AvatarDrawOptions): SVGSVGElement;
+  /** canvas に描く用の画像。初回は読み込み中（img.complete が false）なので、tick で毎回描き直すときに使う */
+  avatarImage(p: GamePlayer, opts?: AvatarDrawOptions): HTMLImageElement;
   /** 親機の時計（performance.now と同じ） */
   now(): number;
   /** heartbeat で測った RTT（ms） */

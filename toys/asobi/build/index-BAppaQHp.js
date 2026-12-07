@@ -1,1 +1,0 @@
-import{t as e}from"./sw-D9ZV07WC.js";e(),document.getElementById(`open-dev`)?.addEventListener(`click`,()=>{window.open(`host.html?t=bc`,`_blank`);for(let e=0;e<3;e++)window.open(`play.html?t=bc`,`_blank`,`width=420,height=760`)});

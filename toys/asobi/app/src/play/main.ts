@@ -1,5 +1,6 @@
 import "../style/base.css";
 import "../style/app.css";
+import "../style/avatar.css";
 import { readConfig } from "../core/config";
 import { $ } from "../core/ui/dom";
 import { ControllerApp } from "./app";

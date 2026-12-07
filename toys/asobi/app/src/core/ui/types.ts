@@ -1,5 +1,6 @@
 // 汎用コントローラの宣言的 UI 定義。親機がこの JSON を送り、スマホが描画する。
 // 部品の id は ControlEvent.id として返ってくる。
+import type { Expression } from "../avatar/parts";
 
 export type Tone = "normal" | "primary" | "danger" | "success";
 
@@ -17,6 +18,8 @@ export type UiNode =
   | { type: "message"; text: string; size?: "s" | "m" | "l" | "xl"; tone?: Tone }
   /** 待機画面（くるくる＋文言） */
   | { type: "wait"; text?: string }
+  /** プレイヤーのアバター。player を省くと自分。label で名前を添える（勝った人を喜び顔で見せる、など） */
+  | { type: "avatar"; player?: string; expression?: Expression; size?: "s" | "m" | "l" | "xl"; label?: boolean }
   | { type: "row"; children: UiNode[] }
   | { type: "column"; children: UiNode[] }
   /** 宣言的 UI で足りないときの逃げ道。games/<game>/controller.ts の mount を呼ぶ */
@@ -34,4 +37,4 @@ export interface UiScreen {
 }
 
 /** 部品の種類の一覧（検証とテスト用） */
-export const UI_NODE_TYPES = ["button", "dpad", "stick", "choices", "text", "number", "message", "wait", "row", "column", "custom"] as const;
+export const UI_NODE_TYPES = ["button", "dpad", "stick", "choices", "text", "number", "message", "wait", "avatar", "row", "column", "custom"] as const;
