@@ -50,6 +50,7 @@ export class JoinPanel {
     this.signaling.offerShown.on((o) => this.showOffer(o));
     this.acceptor.pendingChanged.on((p) => this.showPending(p));
     this.acceptor.errors.on((m) => this.flash(m, "bad"));
+    this.acceptor.onConnection(() => this.flash("つながりました", "ok"));
 
     const camButtons = h(
       "div",

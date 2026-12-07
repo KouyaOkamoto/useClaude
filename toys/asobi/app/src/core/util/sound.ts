@@ -1,0 +1,118 @@
+// 効果音。Web Audio API で鳴らす（素材ファイルなしで合成音を用意し、ファイルも登録できる）。
+// iOS / Chrome の自動再生制限：最初のユーザー操作（タップ・キー）で AudioContext を resume する必要がある。
+// unlockOnFirstGesture() を起動時に呼んでおけば、最初のタップで解除される。
+
+type Synth = (ctx: AudioContext, out: AudioNode, t: number) => void;
+
+const tone =
+  (freq: number, dur: number, type: OscillatorType = "sine", vol = 0.25, slide?: number): Synth =>
+  (ctx, out, t) => {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  };
+
+const seq =
+  (...parts: [Synth, number][]): Synth =>
+  (ctx, out, t) => {
+    for (const [s, dt] of parts) s(ctx, out, t + dt);
+  };
+
+/** 組み込みの合成音 */
+const BUILTIN: Record<string, Synth> = {
+  click: tone(880, 0.05, "square", 0.08),
+  join: seq([tone(660, 0.1, "triangle"), 0], [tone(990, 0.15, "triangle"), 0.1]),
+  leave: seq([tone(660, 0.1, "triangle"), 0], [tone(440, 0.15, "triangle"), 0.1]),
+  buzz: tone(220, 0.35, "sawtooth", 0.2),
+  ok: seq([tone(784, 0.1, "sine"), 0], [tone(1047, 0.2, "sine"), 0.1]),
+  ng: tone(160, 0.3, "square", 0.15),
+  go: tone(1200, 0.25, "square", 0.15),
+  tick: tone(1500, 0.03, "square", 0.06),
+  win: seq([tone(523, 0.12, "triangle"), 0], [tone(659, 0.12, "triangle"), 0.12], [tone(784, 0.12, "triangle"), 0.24], [tone(1047, 0.35, "triangle"), 0.36]),
+};
+
+export class SoundPlayer {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private buffers = new Map<string, AudioBuffer>();
+  private pendingUrls = new Map<string, string>();
+  enabled = true;
+  volume = 0.8;
+
+  private ensure(): AudioContext | null {
+    if (this.ctx) return this.ctx;
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return null;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.volume;
+    this.master.connect(this.ctx.destination);
+    for (const [name, url] of this.pendingUrls) void this.load(name, url);
+    this.pendingUrls.clear();
+    return this.ctx;
+  }
+
+  get unlocked(): boolean {
+    return this.ctx?.state === "running";
+  }
+
+  /** ユーザー操作の中で呼ぶ（iOS は無音を1回鳴らすと確実に解除される） */
+  unlock(): void {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    void ctx.resume();
+    const b = ctx.createBuffer(1, 1, 22050);
+    const s = ctx.createBufferSource();
+    s.buffer = b;
+    s.connect(ctx.destination);
+    s.start(0);
+  }
+
+  /** 最初のタップ・キーで unlock する */
+  unlockOnFirstGesture(): void {
+    const h = () => {
+      this.unlock();
+      if (this.unlocked) for (const ev of ["pointerdown", "keydown", "touchend"]) removeEventListener(ev, h, true);
+    };
+    for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, h, true);
+  }
+
+  /** 音声ファイルを登録する（unlock 前なら後で読み込む） */
+  async load(name: string, url: string): Promise<void> {
+    if (!this.ctx) {
+      this.pendingUrls.set(name, url);
+      return;
+    }
+    const data = await (await fetch(url)).arrayBuffer();
+    this.buffers.set(name, await this.ctx.decodeAudioData(data));
+  }
+
+  play(name: string): void {
+    if (!this.enabled) return;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running" || !this.master) return; // 解除前は鳴らせない（黙って捨てる）
+    this.master.gain.value = this.volume;
+    const buf = this.buffers.get(name);
+    if (buf) {
+      const s = ctx.createBufferSource();
+      s.buffer = buf;
+      s.connect(this.master);
+      s.start();
+      return;
+    }
+    BUILTIN[name]?.(ctx, this.master, ctx.currentTime + 0.01);
+  }
+
+  static get builtinNames(): string[] {
+    return Object.keys(BUILTIN);
+  }
+}
+
+export const sound = new SoundPlayer();

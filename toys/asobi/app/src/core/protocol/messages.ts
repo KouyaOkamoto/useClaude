@@ -55,8 +55,8 @@ export interface ToController {
   welcome: { player: PlayerView; token: string; resumed: boolean; build: string };
   reject: { reason: RejectReason; message: string };
   ping: { id: number; h: number; rtt: number | null };
-  /** このプレイヤーに表示する画面（宣言的 UI） */
-  ui: { screen: UiScreen };
+  /** このプレイヤーに表示する画面（宣言的 UI）。null なら基盤のロビー画面（名前の変更など）を出す */
+  ui: { screen: UiScreen | null };
   /** 全員の一覧（ロビーや結果の表示用） */
   roster: { players: PlayerView[]; you: PlayerId };
   vibrate: { pattern: number | number[] };

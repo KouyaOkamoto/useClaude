@@ -36,3 +36,8 @@ export function $(sel: string, root: ParentNode = document): HTMLElement {
   if (!el) throw new Error(`要素がない: ${sel}`);
   return el;
 }
+
+/** null や false を飛ばして子を足す */
+export function add(el: Element, ...children: Child[]): void {
+  append(el, children);
+}
