@@ -1,6 +1,7 @@
 // 親機のセッション：プレイヤー枠の管理・hello の処理・再接続・heartbeat・クロック補正。
 // Transport の種類（WebRTC / BroadcastChannel / Loopback）には依存しない。
 import type { AsobiConfig } from "../config";
+import { avatarEquals, normalizeAvatar, type AvatarData } from "../avatar/schema";
 import { hostLink, type HostLink } from "../protocol/link";
 import { PROTOCOL_VERSION, type Channel, type ControlEvent, type Envelope, type PlayerId, type PlayerStatus, type PlayerView, type RejectReason, type ToController, type ToHost } from "../protocol/messages";
 import type { Serializer } from "../protocol/serializer";
@@ -20,6 +21,8 @@ export interface HostPlayer {
   name: string;
   color: string;
   icon: string;
+  /** 正規化済みのアバター */
+  avatar: AvatarData;
   /** 入室順（1 始まり、退室しても詰めない） */
   readonly order: number;
   status: PlayerStatus;
@@ -85,7 +88,7 @@ export class HostSession {
   readonly statusChanged = new Emitter<[HostPlayer, PlayerStatus]>();
   /** 枠を離れた（left） */
   readonly left = new Emitter<[HostPlayer, LeaveReason]>();
-  /** 一覧（名前・色・状態）が変わった */
+  /** 一覧（名前・色・アバター・状態）が変わった */
   readonly rosterChanged = new Emitter<[]>();
   readonly control = new Emitter<[ControlInput]>();
   readonly custom = new Emitter<[HostPlayer, string, unknown]>();
@@ -184,6 +187,8 @@ export class HostSession {
       existing.link = link;
       old?.close("replaced by new connection");
       existing.buildMismatch = hello.build !== this.opts.build;
+      // 再接続：スマホが持っているアバターを使う（載っていなければ親機が覚えているもの）
+      if (hello.avatar !== undefined) existing.avatar = normalizeAvatar(hello.avatar);
       existing.lastHeard = this.now();
       existing.disconnectedAt = null;
       existing.clock.reset();
@@ -212,6 +217,7 @@ export class HostSession {
       name: cleanName(hello.name) || `プレイヤー${order}`,
       color,
       icon,
+      avatar: normalizeAvatar(hello.avatar),
       order,
       status: "connecting",
       link,
@@ -248,6 +254,15 @@ export class HostSession {
         if (e.p.name != null) p.name = cleanName(e.p.name) || p.name;
         if (e.p.icon != null && [...e.p.icon].length <= 2) p.icon = e.p.icon;
         if (e.p.color != null && PLAYER_COLORS.includes(e.p.color) && !this.list().some((o) => o !== p && o.color === e.p.color)) p.color = e.p.color;
+        this.queueRoster();
+        return;
+      }
+      case "avatar": {
+        // ロビーにいる間（画面が null）だけ受け付ける
+        if (p.ui !== null) return;
+        const a = normalizeAvatar(e.p);
+        if (avatarEquals(a, p.avatar)) return;
+        p.avatar = a;
         this.queueRoster();
         return;
       }
@@ -336,7 +351,7 @@ export class HostSession {
   }
 
   view(p: HostPlayer): PlayerView {
-    return { id: p.id, name: p.name, color: p.color, icon: p.icon, order: p.order, status: p.status };
+    return { id: p.id, name: p.name, color: p.color, icon: p.icon, avatar: p.avatar, order: p.order, status: p.status };
   }
 
   /** 一覧の送信をまとめる（同じフレームで何度変わっても1回） */

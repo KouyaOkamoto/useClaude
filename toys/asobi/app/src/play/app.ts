@@ -1,4 +1,4 @@
-// コントローラアプリの枠組み：接続 → ロビー（名前の変更など）→ 親機から送られた画面。切断されたら再接続へ。
+// コントローラアプリの枠組み：接続 → ロビー（アバターと名前の編集）→ 親機から送られた画面。切断されたら再接続へ。
 import { BUILD_ID, type AsobiConfig } from "../core/config";
 import { ControllerSession } from "../core/session/controller-session";
 import { createTokenStore, type TokenStore } from "../core/session/token-store";
@@ -11,6 +11,8 @@ import { wakeLock } from "../core/util/wakelock";
 import { toggleFullscreen, vibrate } from "../core/util/device";
 import { ConnectView, takeOfferFromUrl } from "./connect-view";
 import { GenericController } from "./generic-controller";
+import { AvatarEditor } from "./avatar-editor";
+import { randomAvatar, renderAvatar } from "../core/avatar";
 import { openControllerDiagnostics } from "./diagnostics";
 
 export class ControllerApp {
@@ -24,10 +26,18 @@ export class ControllerApp {
   private screen: UiScreen | null = null;
   private netTimer: ReturnType<typeof setInterval> | null = null;
   private gc: GenericController | null = null;
+  /** ロビーでアバターを編集中 */
+  private editor: AvatarEditor | null = null;
+  /** 初めての人：アバターを自動で作ったので、参加したら編集画面を開く */
+  private wantEditor = false;
 
   constructor(readonly cfg: AsobiConfig) {
     this.store = createTokenStore(cfg.transport === "bc" ? "session" : "local", cfg.transport === "bc" ? cfg.room : "rtc");
     this.el.append(this.bar, this.banner, this.main);
+    if (!this.store.avatar) {
+      this.store.avatar = randomAvatar();
+      this.wantEditor = true;
+    }
     sound.unlockOnFirstGesture();
     document.addEventListener("visibilitychange", () => {
       // 戻ってきたとき、黙って死んでいる通信路をすぐ見つける
@@ -49,6 +59,8 @@ export class ControllerApp {
     const view = new ConnectView(this.cfg, {
       title: reconnect ? "接続が切れました" : hasToken ? "遊び大全に再接続" : "遊び大全に参加",
       note: reconnect || hasToken ? "親機の QR をもう一度読むと、同じプレイヤーとして戻れます" : undefined,
+      avatar: () => this.store.avatar,
+      onEditAvatar: () => this.openPrejoinEditor(),
       onConnected: (t) => {
         view.releaseCamera();
         this.connectView = null;
@@ -63,7 +75,9 @@ export class ControllerApp {
 
   private async connectBc(): Promise<void> {
     clear(this.main);
-    this.main.append(h("section", { class: "connect" }, h("h2", null, "親機（タブ）を探しています…"), h("div", { class: "spinner" })));
+    this.main.append(
+      h("section", { class: "connect" }, h("h2", null, "親機（タブ）を探しています…"), h("div", { class: "spinner" }), h("button", { onclick: () => this.openPrejoinEditor() }, "アバターを作る")),
+    );
     for (;;) {
       try {
         this.onTransport(await connectBroadcast(this.cfg.room, { timeoutMs: 10_000 }));
@@ -77,6 +91,7 @@ export class ControllerApp {
   private onTransport(t: Transport): void {
     this.gc?.dispose();
     this.gc = null;
+    this.editor = null;
     const s = new ControllerSession(t, { build: BUILD_ID, store: this.store, timeoutMs: this.cfg.heartbeatTimeoutMs });
     this.session = s;
     s.welcomed.on((w) => {
@@ -93,6 +108,8 @@ export class ControllerApp {
     });
     s.ui.on((screen) => {
       this.screen = screen;
+      // ゲームが始まったら編集はおしまい（ゲーム中は編集できない）
+      if (screen) this.editor = null;
       this.render();
     });
     s.vibrate.on((p) => vibrate(p));
@@ -107,6 +124,7 @@ export class ControllerApp {
       this.session = null;
       this.gc?.dispose();
       this.gc = null;
+      this.editor = null;
       if (this.netTimer) clearInterval(this.netTimer);
       // 断られたときは「参加できませんでした」の表示を残す
       if (reason === "left" || rejected) return;
@@ -132,7 +150,7 @@ export class ControllerApp {
     this.el.style.setProperty("--pc", me.color);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", me.color);
     this.bar.append(
-      h("span", { class: "me", "data-testid": "me" }, h("span", null, me.icon), h("span", null, me.name)),
+      h("span", { class: "me", "data-testid": "me" }, renderAvatar(me.avatar, { size: 30, color: me.color }), h("span", null, me.name)),
       h("span", { class: "spacer" }),
       this.netEl,
       h("button", { onclick: () => this.openMenu(), "aria-label": "メニュー" }, "☰"),
@@ -156,24 +174,74 @@ export class ControllerApp {
     const s = this.session;
     const me = s?.me;
     if (!s || !me) return;
+    if (this.editor) {
+      this.editor.setColor(me.color);
+      return;
+    }
+    if (this.wantEditor) {
+      this.wantEditor = false;
+      return this.openLobbyEditor();
+    }
     this.gc?.dispose();
+    this.gc = null;
     clear(this.main);
-    const input = h("input", { value: me.name, maxLength: 12, enterKeyHint: "done", "aria-label": "名前" });
-    const save = () => input.value.trim() && input.value.trim() !== me.name && s.setName(input.value.trim());
-    input.addEventListener("change", save);
     const roster = h("div", { class: "mini-roster" });
-    for (const p of s.players) roster.append(h("span", { class: p.status, style: `--c:${p.color}` }, `${p.icon} ${p.name}`));
+    for (const p of s.players) roster.append(h("span", { class: p.status, style: `--c:${p.color}` }, renderAvatar(p.avatar, { size: 28, color: p.color }), p.name));
     this.main.append(
       h(
         "section",
         { class: "ctl-lobby", "data-testid": "lobby" },
-        h("div", { class: "big-icon" }, me.icon),
+        h("div", { class: "lobby-avatar" }, renderAvatar(me.avatar, { size: 168, color: me.color, title: me.name })),
+        h("div", { class: "lobby-name" }, me.name),
         h("div", null, h("b", null, `${me.order} 番`), " で参加中"),
-        h("div", { class: "name-row" }, input, h("button", { onclick: save }, "変更")),
+        h("button", { class: "big", "data-testid": "edit-avatar", onclick: () => this.openLobbyEditor() }, "アバターと名前を変える"),
         h("p", { class: "muted" }, "親機の画面でゲームが始まるのを待っています"),
         roster,
       ),
     );
+  }
+
+  /** ロビーでの編集：変えるたびに親機へ送る（親機の一覧にすぐ出る） */
+  private openLobbyEditor(): void {
+    const s = this.session;
+    const me = s?.me;
+    if (!s || !me || this.screen) return;
+    this.gc?.dispose();
+    this.gc = null;
+    const ed = new AvatarEditor({
+      avatar: this.store.avatar ?? me.avatar,
+      name: me.name,
+      color: me.color,
+      title: "アバターと名前",
+      onChange: (a) => s.setAvatar(a),
+      onName: (n) => n !== me.name && s.setName(n),
+      onDone: () => {
+        this.editor = null;
+        this.renderLobby();
+      },
+    });
+    this.editor = ed;
+    clear(this.main);
+    this.main.append(ed.el);
+  }
+
+  /** 参加前の編集：保存だけする（参加するときに hello で送る） */
+  private openPrejoinEditor(): void {
+    this.wantEditor = false;
+    const overlay = h("div", { class: "av-overlay" });
+    const ed = new AvatarEditor({
+      avatar: this.store.avatar ?? randomAvatar(),
+      name: this.store.name,
+      title: "アバターを作る",
+      onChange: (a) => (this.store.avatar = a),
+      onName: (n) => (this.store.name = n),
+      onDone: () => {
+        overlay.remove();
+        this.connectView?.refreshAvatar();
+      },
+    });
+    overlay.append(ed.el);
+    document.body.append(overlay);
   }
 
   private showRejected(message: string, reason: string): void {
@@ -199,7 +267,7 @@ export class ControllerApp {
         "div",
         { class: "sheet" },
         h("button", { onclick: () => (close(), toggleFullscreen()) }, "全画面 切り替え"),
-        h("button", { onclick: () => (close(), this.renderLobby()) }, "名前を変える（ロビー画面）"),
+        this.session && !this.screen ? h("button", { onclick: () => (close(), this.openLobbyEditor()) }, "アバターと名前を変える") : null,
         h("button", { onclick: () => (close(), openControllerDiagnostics(this.session)) }, "診断"),
         h(
           "button",

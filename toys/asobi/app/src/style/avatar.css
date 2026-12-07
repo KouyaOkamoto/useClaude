@@ -1,0 +1,57 @@
+/* アバター（確認用ページ・編集画面・一覧で共通） */
+svg.avatar { display: block; flex: none; }
+
+/* ---- 確認用ページ ---- */
+.avatar-gallery main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+.ag-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; position: sticky; top: 0; z-index: 2; }
+.ag-colors { display: flex; gap: 4px; }
+.swatch { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid rgba(0,0,0,.15); display: inline-block; }
+.swatch.on { outline: 3px solid var(--fg); outline-offset: 1px; }
+.ag-section { margin-top: 16px; overflow-x: auto; }
+.ag-table { border-collapse: collapse; }
+.ag-table th, .ag-table td { padding: 4px 8px; text-align: center; vertical-align: middle; }
+.ag-table th:first-child { text-align: left; white-space: nowrap; }
+.ag-table tr:nth-child(even) { background: rgba(127,127,127,.06); }
+.ag-table tr.hidden-part { opacity: .5; }
+.ag-cell { display: inline-flex; }
+.ag-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.ag-grid.small { gap: 6px; }
+
+/* ---- スマホの編集画面 ---- */
+.av-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; max-width: 520px; width: 100%; margin: 0 auto; }
+/* 編集中は画面の高さに収める（「できた」まで親指が届くように、選択肢の欄だけスクロール） */
+.ctl-shell:has(.av-editor) { height: 100dvh; min-height: 0; }
+.ctl-shell:has(.av-editor) .ctl-main { min-height: 0; }
+.av-head h2 { margin: 8px 16px 0; font-size: 1.05rem; }
+.av-top { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 16px; flex: none; }
+.av-preview svg { width: min(200px, 24dvh); height: auto; }
+.av-exprs { display: flex; gap: 4px; }
+.av-expr { padding: 3px 10px; font-size: .8rem; border-radius: 999px; }
+.av-expr.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.av-name-row { width: 100%; max-width: 320px; }
+.av-name { width: 100%; font-size: 1.15rem; text-align: center; padding: 8px 10px; }
+/* 下半分：親指の届くところ */
+.av-bottom { margin-top: auto; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; }
+.av-tools { display: flex; gap: 8px; }
+.av-tool { flex: 1; padding: 10px; font-size: 1rem; }
+.av-tabs { display: flex; gap: 4px; flex: none; }
+.av-tab { flex: 1 1 0; min-width: 0; padding: 10px 2px; font-size: 1rem; font-weight: 700; border-radius: 10px; white-space: nowrap; }
+.av-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.av-options { flex: 1 1 auto; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 6px 4px; }
+.av-colors { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.av-colors .swatch { width: 38px; height: 38px; }
+.av-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.av-opt { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border-radius: 12px; font-size: .72rem; }
+.av-opt svg { width: 56px; height: 56px; }
+.av-opt.on { border: 3px solid var(--accent); padding: 2px; background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.av-done { width: 100%; flex: none; }
+.av-tools { flex: none; }
+.av-overlay { position: fixed; inset: 0; z-index: 40; background: var(--bg); display: flex; flex-direction: column; }
+
+/* ---- 接続画面のアバター ---- */
+.connect-avatar { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.connect-avatar:empty { display: none; }
+
+/* ---- 汎用コントローラの avatar 部品 ---- */
+.gc-avatar { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.gc-avatar-name { font-weight: 700; }

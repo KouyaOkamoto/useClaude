@@ -1,7 +1,7 @@
 // 自動生成（app/sw-plugin.ts）。編集しない
-const VERSION = "202612071104";
+const VERSION = "202612071508";
 const CACHE = "asobi-" + VERSION;
-const FILES = ["./","build/controller-CtPviS54.js","build/diagnostics-BTxvooU2.js","build/diagnostics-CZNRhW1d.css","build/host-CtzxEw7V.js","build/index-BAppaQHp.js","build/jsQR-D0Zg7Bl1.js","build/play-BP1IpXrf.js","build/sw-BgWPJUCd.css","build/sw-D9ZV07WC.js","host.html","index.html","play.html"];
+const FILES = ["./","avatar.html","build/avatar-C6zbFFVL.js","build/avatar-CaBcg0m1.js","build/base-BgWPJUCd.css","build/base-u_2Se0Xm.js","build/controller-CtPviS54.js","build/diagnostics-Dwg4I38_.css","build/diagnostics-dOe3qk-_.js","build/host-DajjLXhi.js","build/host-session-BBRbmMgt.js","build/index-yeL6T0LQ.js","build/jsQR-DttNPGXw.js","build/play-EYRTErrs.js","build/render-BfwiQA1V.js","build/render-BouMjv93.css","build/sw-CctjXXjO.js","host.html","index.html","play.html"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

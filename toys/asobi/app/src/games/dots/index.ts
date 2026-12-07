@@ -100,7 +100,7 @@ class Dots implements HostGame {
     }
     const r = Math.max(10, Math.min(W, H) * 0.03);
     // 点が端で欠けないよう、半径ぶん内側に写す
-    const X = (v: number) => r + v * (W - 2 * r), Y = (v: number) => r * 2.4 + v * (H - r * 3.4);
+    const X = (v: number) => r + v * (W - 2 * r), Y = (v: number) => r * 4.2 + v * (H - r * 5.2);
     for (const p of this.ctx.players()) {
       const d = this.dots.get(p.id);
       if (!d) continue;
@@ -117,10 +117,10 @@ class Dots implements HostGame {
       g.beginPath();
       g.arc(X(d.x), Y(d.y), r, 0, Math.PI * 2);
       g.fill();
-      g.font = `${r * 1.2}px system-ui`;
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.fillText(p.icon, X(d.x), Y(d.y) - r * 1.8);
+      // 点の上にアバター（読み込みが終わるまでは描かない。毎フレーム描き直すので次で出る）
+      const img = this.ctx.avatarImage(p, { size: 64 });
+      const s = r * 2.6;
+      if (img.complete) g.drawImage(img, X(d.x) - s / 2, Y(d.y) - r * 1.3 - s, s, s);
     }
     g.globalAlpha = 1;
   }
@@ -133,7 +133,7 @@ class Dots implements HostGame {
       if (!d) continue;
       while (d.times.length && now - d.times[0] > 1000) d.times.shift();
       const rtt = this.ctx.rtt(p);
-      t.append(h("tr", null, h("td", { style: `color:${p.color}` }, `${p.icon} ${p.name}`), h("td", null, String(d.times.length)), h("td", null, d.maxGap ? `${Math.round(d.maxGap)}ms` : "—"), h("td", null, String(d.reordered)), h("td", null, rtt == null ? "—" : `${Math.round(rtt)}ms`)));
+      t.append(h("tr", null, h("td", { style: `color:${p.color}` }, h("span", { class: "bz-player" }, this.ctx.avatar(p, { size: 28 }), p.name)), h("td", null, String(d.times.length)), h("td", null, d.maxGap ? `${Math.round(d.maxGap)}ms` : "—"), h("td", null, String(d.reordered)), h("td", null, rtt == null ? "—" : `${Math.round(rtt)}ms`)));
     }
     this.stats.replaceChildren(t, h("p", { class: "muted small" }, "スティックは input チャネル（ordered:false, maxRetransmits:0）。動かしている間は約 30 回/秒。止めたときの 0,0 だけは ctrl チャネルで確実に送る。"));
   }

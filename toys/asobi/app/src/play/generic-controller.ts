@@ -4,6 +4,7 @@ import type { ControllerSession } from "../core/session/controller-session";
 import type { CustomControllerInstance } from "../core/game/types";
 import type { UiNode, UiScreen } from "../core/ui/types";
 import { clear, h } from "../core/ui/dom";
+import { renderAvatar } from "../core/avatar/render";
 import { orientationGuard, vibrate } from "../core/util/device";
 import { loadCustomController } from "../games/controllers";
 
@@ -67,9 +68,19 @@ export class GenericController {
         return this.textInput(n);
       case "number":
         return this.numberInput(n);
+      case "avatar":
+        return this.avatar(n);
       case "custom":
         return this.custom(n.game, n.props);
     }
+  }
+
+  private avatar(n: Extract<UiNode, { type: "avatar" }>): HTMLElement {
+    const id = n.player ?? this.session.id;
+    const p = this.session.players.find((x) => x.id === id) ?? (id === this.session.id ? this.session.me : null);
+    const px = { s: 48, m: 96, l: 160, xl: 240 }[n.size ?? "m"];
+    if (!p) return h("div", { class: "gc-avatar" });
+    return h("div", { class: "gc-avatar" }, renderAvatar(p.avatar, { size: px, expression: n.expression, color: p.color, title: p.name }), n.label ? h("div", { class: "gc-avatar-name" }, p.name) : null);
   }
 
   private buzz(): void {

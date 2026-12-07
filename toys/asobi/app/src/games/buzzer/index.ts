@@ -112,7 +112,9 @@ class Buzzer implements HostGame {
       const i = ranked.findIndex((r) => r.player.id === pl.id);
       const pr = ranked[i];
       const s = pr ? this.score(pr) : null;
-      const body: UiScreen["body"] = [];
+      // 自分の顔を表情つきで（1着は喜び・フライングは驚き・押さなかったら悲しみ）
+      const expression = !pr ? "sad" : s != null && s < 0 ? "surprised" : pr === winner ? "joy" : "normal";
+      const body: UiScreen["body"] = [{ type: "avatar", expression, size: "s" }];
       if (!pr) body.push({ type: "message", text: "押しませんでした", size: "l" });
       else if (s == null) body.push({ type: "message", text: "時刻を補正できませんでした", size: "m" });
       else if (s < 0) body.push({ type: "message", text: "フライング！", size: "xl", tone: "danger" });
@@ -161,7 +163,7 @@ class Buzzer implements HostGame {
           "tr",
           { style: `--pc:${p.color}` },
           h("td", null, this.phase === "judged" && rank ? `${rank}` : pr ? "✔" : ""),
-          h("td", null, `${p.icon} ${p.name}`),
+          h("td", null, h("span", { class: "bz-player" }, this.ctx.avatar(p, { size: 32, expression: this.phase === "judged" && rank === 1 ? "joy" : "normal" }), p.name)),
           h("td", { class: this.useCorrection ? "bz-used" : "" }, pr ? this.fmt(pr.corrected) : ""),
           h("td", { class: this.useCorrection ? "" : "bz-used" }, pr ? this.fmt(pr.raw) : ""),
           h("td", null, rtt == null ? "—" : `${Math.round(rtt)}ms`),

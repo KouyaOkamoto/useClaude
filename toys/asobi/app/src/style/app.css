@@ -53,7 +53,7 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .players { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .player-card { position: relative; display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 2px solid var(--pc); }
 .player-card.disconnected { opacity: .6; border-style: dashed; }
-.pc-icon { width: 48px; height: 48px; flex: none; border-radius: 50%; background: var(--pc); display: grid; place-items: center; font-size: 28px; }
+.pc-icon { width: 56px; height: 56px; flex: none; display: grid; place-items: center; }
 .pc-body { min-width: 0; }
 .pc-name { font-weight: 700; font-size: 1.1rem; overflow-wrap: anywhere; }
 .pc-order { display: inline-block; min-width: 1.4em; margin-right: 6px; padding: 0 4px; border-radius: 6px; background: var(--pc); color: #fff; font-size: .8rem; text-align: center; }
@@ -72,11 +72,10 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .ctl-bar button { background: rgba(255,255,255,.2); border: none; color: #fff; padding: 4px 10px; }
 .ctl-main { flex: 1; display: flex; flex-direction: column; }
 .ctl-lobby { display: flex; flex-direction: column; gap: 16px; padding: 20px 16px; text-align: center; max-width: 480px; width: 100%; margin: 0 auto; }
-.ctl-lobby .big-icon { font-size: 72px; width: 120px; height: 120px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center; background: var(--pc); }
-.ctl-lobby .name-row { display: flex; gap: 8px; }
-.ctl-lobby .name-row input { flex: 1; min-width: 0; font-size: 1.1rem; }
+.ctl-lobby .lobby-avatar { display: grid; place-items: center; }
+.ctl-lobby .lobby-name { font-size: 1.5rem; font-weight: 800; overflow-wrap: anywhere; }
 .mini-roster { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
-.mini-roster span { padding: 2px 8px; border-radius: 999px; border: 2px solid var(--c); font-size: .85rem; }
+.mini-roster span { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px 2px 2px; border-radius: 999px; border: 2px solid var(--c); font-size: .85rem; }
 .mini-roster span.disconnected { opacity: .5; border-style: dashed; }
 .ctl-menu { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: end center; z-index: 20; }
 .ctl-menu .sheet { width: 100%; max-width: 480px; background: var(--card); border-radius: 16px 16px 0 0; padding: 16px; display: flex; flex-direction: column; gap: 8px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -146,14 +145,14 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .lobby-game .lg-name { font-size: 1.4rem; font-weight: 700; }
 .lobby-game button.big { margin-top: 8px; }
 .chips { display: flex; gap: 4px; }
-.chip { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--pc); font-size: 18px; }
+.chip { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; }
 .chip.disconnected { opacity: .35; outline: 2px dashed var(--bad); }
 .game-root { flex: 1; position: relative; min-height: 60vh; }
 .result { max-width: 640px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 12px; }
 .ranking { margin: 0; padding-left: 1.6em; font-size: 1.3rem; }
 .ranking li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .ranking li::marker { font-weight: 800; color: var(--pc); }
-.ranking .rk-icon { margin-right: 6px; }
+.ranking .rk-icon { margin-right: 10px; display: inline-flex; vertical-align: middle; }
 .ranking .rk-name { font-weight: 700; margin-right: 12px; }
 .ranking .rk-score { font-variant-numeric: tabular-nums; margin-right: 8px; }
 .result-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -180,3 +179,4 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .diag-table td { white-space: nowrap; font-size: .82rem; }
 .diag th { white-space: nowrap; }
 .diag td { overflow-wrap: anywhere; }
+.bz-player { display: inline-flex; align-items: center; gap: 6px; }

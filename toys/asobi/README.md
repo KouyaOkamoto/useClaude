@@ -87,10 +87,11 @@ WebRTC の DataChannel で直接つながります。接続情報（SDP）は **
 
 ```
 toys/asobi/
-  index.html host.html play.html build/ sw.js   ビルド結果（GitHub Pages はこれを配信するだけ。コミットする）
+  index.html host.html play.html avatar.html build/ sw.js   ビルド結果（GitHub Pages はこれを配信するだけ。コミットする）
   README.md
   app/                                          ソース（Vite + TypeScript）
     index.html host.html play.html              各ページの入口
+    avatar.html                                 アバターの確認用ページ（全パーツ × 全表情・32px の見え方）
     sw-plugin.ts                                ビルド結果の一覧から sw.js を作る
     src/
       core/
@@ -99,12 +100,13 @@ toys/asobi/
         transport/ types.ts base.ts webrtc.ts broadcast.ts loopback.ts
         signaling/ types.ts sdp.ts rtc.ts manual.ts host-acceptor.ts
         session/   host-session.ts controller-session.ts player-state.ts clock.ts token-store.ts
+        avatar/    parts.ts（パーツと色） schema.ts（データと正規化） render.ts（SVG）
         game/      types.ts                     ゲームモジュール API
         ui/        types.ts（宣言的 UI） qr.ts dom.ts
         util/      wakelock.ts device.ts（振動・全画面・向き） sound.ts sw.ts emitter.ts
         diagnostics.ts
       host/        親機アプリ（app.ts 画面遷移、join-panel.ts 参加受付、game-runner.ts、diagnostics.ts）
-      play/        コントローラアプリ（app.ts、connect-view.ts、generic-controller.ts、diagnostics.ts）
+      play/        コントローラアプリ（app.ts、connect-view.ts、generic-controller.ts、avatar-editor.ts、diagnostics.ts）
       games/       registry.ts controllers.ts と、ゲーム1つにつき1ディレクトリ
         buzzer/ dots/ ui-gallery/
     test/          vitest（*.test.ts）と e2e.cjs（Playwright）
@@ -180,16 +182,61 @@ export default mod;
 | `choices` | 選択肢。`multi` で複数選択 | `submit`（単一）/ `change`（複数、値は配列） |
 | `text` / `number` | テキスト / 数値の入力 | `submit` |
 | `message` / `wait` | 文字 / 待機中のくるくる | — |
+| `avatar` | プレイヤーのアバター。`player`（省くと自分）・`expression`・`size` s / m / l / xl・`label` | — |
 | `row` / `column` | 並べる | — |
 | `custom` | カスタムコントローラ画面（逃げ道） | 自由 |
 
 `UiScreen` には `key`（同じ key の再送では入力中の値を残す）・`title`・`orientation`（合わないと回転の案内）・`accent`（色）を付けられる。
+
+### アバターを使う
+
+```ts
+ctx.root.append(ctx.avatar(p, { size: 96, expression: "joy" }));     // 親機の DOM に（プレイヤー色つき）
+const img = ctx.avatarImage(p, { size: 64 });                         // canvas 用（tick で描き直す）
+if (img.complete) g.drawImage(img, x, y, 48, 48);
+ctx.setUi(p, { body: [{ type: "avatar", expression: "sad", size: "l" }] });  // スマホに表情つきで
+```
+
+表情は `normal`（ふつう）/ `joy`（よろこび）/ `sad`（かなしみ）/ `surprised`（おどろき）。`p.avatar` はデータ（正規化済み）。
+例：`games/buzzer`（1着を喜び顔に）、`games/dots`（canvas に描く）。結果画面の 1 位は基盤が喜び顔にする。
 
 ### 共通ユーティリティ
 
 `core/util/` に、振動（`vibrate`）・全画面（`toggleFullscreen`）・向きの固定と案内（`orientationGuard`）・
 Screen Wake Lock（`wakeLock`、親機とスマホの両方で自動）・効果音（`sound.play("ok")`。合成音つき。
 iOS の自動再生制限は最初のタップで解除）がある。どれも非対応の環境では黙って何もしない。
+
+## アバター
+
+コントローラで作る、パーツを選んで組み合わせる似顔絵。絵柄はすべてこのリポジトリ用の単純な図形（円・弧・角丸など）。
+
+- **データ**：パーツの ID と色の番号だけの小さな JSON（画像は持たない）。プレイヤー色は含めず、描くときに渡す（服・背景・枠の色）
+  `{"v":1,"face":2,"skin":1,"hair":5,"hairColor":3,"eyes":4,"brows":1,"mouth":2,"acc":0,"accColor":0}`
+- **正規化**（`normalizeAvatar`）：どんな入力でも表示できるアバターにする。壊れた JSON・オブジェクトでない → 既定のアバター。
+  欠けた項目・範囲外や整数でない ID → その項目だけ既定値。知らない項目は捨てる。版のないものは版 1、新しすぎる版は知っている項目だけ使う。
+  親機は受け取ったアバターを必ずこれに通し、スマホも保存したものを読むときに通す
+- **描画**：`renderAvatar(data, { size, expression, color })`（`core/avatar/render.ts`）。親機・スマホ・確認用ページで共通
+- **流れ**：スマホの localStorage（`asobi.avatar`。保存スロットは 1 つ。タブ分割モードでは sessionStorage）→
+  参加時に `hello.avatar` で送る → 親機が正規化して `PlayerView.avatar` として全員に配る（`roster`）。
+  ロビーで変えるたびに `avatar` メッセージで送り、親機の一覧にすぐ出る。ゲーム中・結果画面の間に届いた変更は親機が無視し、
+  ロビーに戻ったときにスマホが送り直す。再接続では、スマホのアバター（無ければ親機が覚えているもの）を使う
+- **編集できるとき**：参加前（接続画面の「アバターと名前を変える」）と、ロビーにいる間（「アバターと名前を変える」・メニュー）。
+  初めての人はランダムなアバターですぐ参加し、参加するとロビーで編集画面が開く（QR の受付を止めないため）
+- 3D 化はデータの形を変えずに描画だけ差し替えられるようにしてある（`renderAvatar` の口は同じまま）
+
+### 新しいパーツを足す手順
+
+1. `app/src/core/avatar/parts.ts` の該当する配列（`FACES` / `HAIRS` / `EYES` / `BROWS` / `MOUTHS` / `ACCESSORIES`、色は `SKIN_COLORS` / `HAIR_COLORS` / `ACC_COLORS`）の**末尾に**追記する。
+   配列の位置がそのまま保存データの ID なので、途中に挟む・並べ替える・消すのは禁止（保存済みのアバターの見た目が変わる）。
+   使わなくなったパーツは `hidden: true` にして選択肢から隠す
+2. 座標は viewBox `0 0 100 100`。頭の中心 (50, 46)・目 y=48（x=40 / 60）・眉 y=39・口 y=62。
+   丸い枠（半径 50）からはみ出さないように描く。色は `c.hair` / `c.hairShade` / `c.acc` などを使う（直接の色はなるべく使わない）
+3. 表情はレンダラが目・眉・口を共通のやり方で変える（よろこび：目を ^ に・口を開く、かなしみ：眉の内側を上げる・涙、おどろき：目を大きく・口を o に）。
+   新しい目や眉もそのまま表情に対応する
+4. `npm test`（全パーツ × 全表情で SVG が壊れないか・種類の数）と、`npm run dev` で `avatar.html` を開いて
+   全表情・32px での見え方を確かめる
+5. 項目そのもの（例：鼻）を足すときは、`schema.ts` の `AvatarData` と `AVATAR_FIELDS`・`DEFAULT_AVATAR` に足し、`render.ts` で描く。
+   足すだけなら古いデータは既定値で埋まる。項目の意味を変えるときは `AVATAR_VERSION` を上げて `MIGRATIONS` に変換を書く
 
 ## 開発
 
@@ -277,6 +324,19 @@ node test/e2e.cjs    # ビルド結果をブラウザで確かめる（--dist �
 - [ ] 部品見本の「手番」：手番の人だけボタンが出て、押すと次の人に移る
 - [ ] 振動（Android）、効果音（最初のタップの後に鳴る。iOS も）
 - [ ] 全画面・画面の向きの案内
+
+### アバター
+
+- [ ] 初めての端末：QR を読むとすぐ参加でき、ロビーで編集画面が開く
+- [ ] 片手・縦画面で、タブの切り替え・パーツ選び・色選び・「できた」まで親指が届く（小さい画面の iPhone SE などでも）
+- [ ] 「ランダム」「元に戻す」（何回か続けて戻せる）
+- [ ] 名前の入力（日本語入力の確定・キーボードを閉じたとき）
+- [ ] ロビーで変えると、親機の一覧にすぐ（1 秒以内に）出る。ほかのスマホのロビーの一覧にも出る
+- [ ] ゲーム中は編集できない（メニューに出ない）。結果 → ロビーに戻ると、また編集できる
+- [ ] スマホのスリープ・再読み込み → 再接続後も同じアバター。次に開いたときも保存したアバター
+- [ ] 参加前に接続画面で作ったアバターで参加できる
+- [ ] 親機の 32px 前後の表示（ゲーム中の上部バー）で、誰か見分けられる
+- [ ] 早押しで 1 着の人のスマホに喜び顔、結果画面で 1 位が喜び顔
 
 ### オフライン
 

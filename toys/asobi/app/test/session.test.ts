@@ -6,6 +6,7 @@ import { ControllerSession } from "../src/core/session/controller-session";
 import { createLoopbackPair } from "../src/core/transport/loopback";
 import type { TokenStore } from "../src/core/session/token-store";
 import type { PlayerStatus } from "../src/core/protocol/messages";
+import { DEFAULT_AVATAR } from "../src/core/avatar/schema";
 
 describe("状態遷移", () => {
   it("正常な流れ", () => {
@@ -61,8 +62,8 @@ describe("クロック推定", () => {
   });
 });
 
-function memStore(token: string | null = null, name = ""): TokenStore {
-  return { token, name, clear() { this.token = null; } };
+function memStore(token: string | null = null, name = "", avatar: TokenStore["avatar"] = null): TokenStore {
+  return { token, name, avatar, clear() { this.token = null; } };
 }
 
 const CFG = { maxPlayers: 3, holdMs: 10_000, heartbeatMs: 1000, heartbeatTimeoutMs: 3000 };
@@ -266,6 +267,79 @@ describe("HostSession / ControllerSession", () => {
     expect(host.list()[0].name).toBe("じろう");
     expect(b.ctl.players[0].name).toBe("じろう");
     expect(a.store.name).toBe("  じろう\n  ");
+  });
+
+  describe("アバター", () => {
+    const A1 = { v: 1, face: 1, skin: 2, hair: 3, hairColor: 4, eyes: 5, brows: 2, mouth: 3, acc: 1, accColor: 2 } as const;
+    const A2 = { ...A1, hair: 7, acc: 4 };
+
+    it("参加時に hello でアバターが届き、一覧に載る", async () => {
+      const a = join(memStore(null, "", { ...A1 }));
+      const b = join();
+      await flush();
+      expect(host.list()[0].avatar).toEqual(A1);
+      expect(b.ctl.players[0].avatar).toEqual(A1);
+      expect(a.ctl.me?.avatar).toEqual(A1);
+      // アバターを持っていない人は既定のアバター
+      expect(host.list()[1].avatar).toEqual(DEFAULT_AVATAR);
+    });
+
+    it("不正なアバターは親機で正規化される（落ちない）", async () => {
+      const store = memStore(null, "", { ...A1, face: 999, hair: "x" } as never);
+      join(store);
+      await flush();
+      expect(host.list()[0].avatar).toEqual({ ...A1, face: DEFAULT_AVATAR.face, hair: DEFAULT_AVATAR.hair });
+      // 直接おかしな値を送っても
+      const [h, c] = createLoopbackPair();
+      host.attach(h);
+      c.send("ctrl", JSON.stringify({ v: 1, t: "hello", seq: 1, ts: 0, p: { token: null, name: "x", build: "b1", protocol: 1, avatar: "壊れた" } }));
+      await flush();
+      expect(host.list()[1].avatar).toEqual(DEFAULT_AVATAR);
+    });
+
+    it("ロビーで変えるとすぐ一覧に反映される。保存もされる", async () => {
+      const a = join(memStore(null, "", { ...A1 }));
+      const b = join();
+      await flush();
+      const changes: number[] = [];
+      host.rosterChanged.on(() => changes.push(1));
+      a.ctl.setAvatar({ ...A2 });
+      await flush();
+      expect(host.list()[0].avatar).toEqual(A2);
+      expect(b.ctl.players[0].avatar).toEqual(A2);
+      expect(a.store.avatar).toEqual(A2);
+      expect(changes.length).toBe(1);
+    });
+
+    it("ゲーム中（画面が出ている間）の変更は無視し、ロビーに戻ったら送り直す", async () => {
+      const a = join(memStore(null, "", { ...A1 }));
+      await flush();
+      const p = host.list()[0];
+      host.setUi(p, { body: [{ type: "wait" }] });
+      await flush();
+      a.ctl.setAvatar({ ...A2 });
+      await flush();
+      expect(p.avatar).toEqual(A1);
+      host.setUi(p, null);
+      await flush();
+      await flush();
+      expect(p.avatar).toEqual(A2);
+    });
+
+    it("再接続しても同じアバター（hello に無ければ親機が覚えているもの）", async () => {
+      const { store, c } = join(memStore(null, "", { ...A1 }));
+      await flush();
+      const p = host.list()[0];
+      c.drop();
+      now += 4000;
+      host.heartbeat();
+      expect(p.status).toBe("disconnected");
+      // 保存が消えた端末で戻っても、親機が覚えているアバターのまま
+      const again = join({ ...store, avatar: null, clear() {} });
+      await flush();
+      expect(p.status).toBe("connected");
+      expect(again.ctl.me?.avatar).toEqual(A1);
+    });
   });
 
   it("名前の整形", () => {

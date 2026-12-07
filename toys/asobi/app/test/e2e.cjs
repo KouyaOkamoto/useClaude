@@ -74,6 +74,13 @@ function watch(page, label) {
 
 const PHONE = { width: 390, height: 760 };
 const press = (page, id) => page.dispatchEvent(`[data-control="${id}"]`, "pointerdown", { pointerId: 1 });
+// 初めて参加するとアバターの編集画面が開くので、「できた」でロビーへ
+async function toLobby(page, timeout = 20000) {
+  await page.waitForSelector("[data-testid=lobby], [data-testid=avatar-editor], [data-testid=gc]", { timeout });
+  if (await page.$("[data-testid=avatar-editor]")) await page.click("[data-testid=avatar-done]");
+  await page.waitForSelector("[data-testid=lobby], [data-testid=gc]", { timeout });
+}
+const PREVIEW = "[data-testid=avatar-preview] svg";
 
 // ---------------------------------------------------------------- 開発モード（タブ間）とサンプル
 
@@ -86,18 +93,54 @@ async function devModeAndSamples(browser) {
     const c = watch(await ctx.newPage(), `ctl${i}(bc)`);
     await c.setViewportSize(PHONE);
     await c.goto(`${BASE}play.html?t=bc&room=e2e`);
-    await c.waitForSelector("[data-testid=lobby]");
+    // 初めての人はアバターの編集画面が開く（1台目は開いたままにして、下で操作する）
+    await c.waitForSelector("[data-testid=avatar-editor]");
+    if (i === 1) await toLobby(c);
     ctls.push(c);
   }
   await host.waitForFunction(() => document.querySelector("[data-testid=player-count]").textContent.startsWith("2 /"));
   check(true, "開発モード：親機と2つのタブがつながる");
+  check(true, "アバター：初めて参加すると編集画面が開く");
   await shot(host, "home");
+
+  // アバター：ロビーで変えると、親機の一覧にすぐ出る
+  await host.click("[data-game=buzzer]");
+  const c0 = ctls[0];
+  await c0.click("[data-tab=hair]");
+  const curHair = await c0.evaluate(() => Number(document.querySelector(".av-opt.on[data-field=hair]").dataset.id));
+  const hair = curHair === 4 ? 6 : 4;
+  await c0.click(`.av-opt[data-field=hair][data-id="${hair}"]`);
+  const key0 = await c0.getAttribute(PREVIEW, "data-avatar");
+  check(key0.split(".")[3] === String(hair), `アバター：プレビューが変わる（${key0}）`);
+  const reflected = await host.waitForFunction((k) => document.querySelector(".player-card[data-player=p1] svg.avatar")?.dataset.avatar === k, key0, { timeout: 3000 }).then(() => true, () => false);
+  check(reflected, "アバター：スマホで髪型を変えると、親機のロビーの一覧にすぐ出る");
+  await c0.click("[data-testid=avatar-random]");
+  const randKey = await c0.getAttribute(PREVIEW, "data-avatar");
+  await c0.click("[data-testid=avatar-undo]");
+  check(randKey !== key0 && (await c0.getAttribute(PREVIEW, "data-avatar")) === key0, "アバター：ランダムの後「元に戻す」で戻る");
+  await c0.click("[data-tab=acc]");
+  await c0.click('.av-opt[data-field=acc][data-id="1"]');
+  await c0.click('.swatch[data-field=accColor][data-id="2"]');
+  await c0.fill("[data-testid=avatar-name]", "あいこ");
+  await shot(c0, "ctl-avatar-editor");
+  await c0.click("[data-testid=avatar-done]");
+  await c0.waitForSelector("[data-testid=lobby]");
+  await host.waitForFunction(() => window.asobiHost.session.list()[0].name === "あいこ" && window.asobiHost.session.list()[0].avatar.acc === 1, null, { timeout: 3000 });
+  const saved = await c0.evaluate(() => JSON.parse(sessionStorage.getItem("asobi.avatar")));
+  check(saved.hair === hair && saved.acc === 1 && saved.accColor === 2, "アバター：名前と小物も親機に届き、端末に保存される");
+  await shot(c0, "ctl-lobby-avatar");
+  await shot(host, "lobby-avatar");
+  await host.click("text=← ゲーム選択");
 
   // 早押し
   await host.click("[data-game=buzzer]");
   await host.click("[data-testid=start]");
   await host.click("[data-testid=bz-start]");
   await ctls[0].waitForSelector('[data-control="buzz"]');
+  // ゲーム中はアバターを編集できない（メニューに出ない）
+  await ctls[0].click(".ctl-bar button");
+  check((await ctls[0].locator("text=アバターと名前を変える").count()) === 0, "アバター：ゲーム中は編集の入口が出ない");
+  await ctls[0].click("text=閉じる");
   await host.waitForFunction(() => document.querySelector("[data-testid=bz-signal]").classList.contains("open"), null, { timeout: 8000 });
   await press(ctls[1], "buzz");
   await host.waitForTimeout(80);
@@ -106,6 +149,8 @@ async function devModeAndSamples(browser) {
   const firstRow = await host.textContent("[data-testid=bz-table] tr:nth-child(2)");
   check(firstRow.includes("プレイヤー2") && /0\.\d{3} 秒/.test(firstRow), `早押し：先に押した人が1着（${firstRow.trim().slice(0, 40)}…）`);
   check((await ctls[1].textContent("[data-testid=gc]")).includes("1着"), "早押し：コントローラに着順が出る");
+  check((await ctls[1].getAttribute("[data-testid=gc] svg.avatar", "data-expression")) === "joy", "アバター：1着のスマホに喜び顔が出る（宣言的 UI の avatar 部品）");
+  check((await host.getAttribute("[data-testid=bz-table] tr:nth-child(2) svg.avatar", "data-expression")) === "joy", "アバター：親機の表でも1着が喜び顔（ctx.avatar）");
   await shot(host, "buzzer");
   // フライング
   await host.click("[data-testid=bz-start]");
@@ -140,21 +185,24 @@ async function devModeAndSamples(browser) {
   check(p1 > 10, `点：親機が input チャネルで受信（累計 ${p1}）`);
   await host.click("text=終了して結果へ");
   await host.waitForSelector("[data-testid=ranking]");
-  check((await host.textContent("[data-testid=ranking] li:first-child")).includes("プレイヤー1"), "点：一番動かした人が1位");
+  check((await host.textContent("[data-testid=ranking] li:first-child")).includes("あいこ"), "点：一番動かした人が1位");
+  check((await host.getAttribute("[data-testid=ranking] li:first-child svg.avatar", "data-expression")) === "joy", "結果画面：1位のアバターは喜び顔");
 
   // タブを再読み込みしても同じプレイヤーに戻る（sessionStorage の token）
   const before = await ctls[1].textContent("[data-testid=me]");
+  const avBefore = await host.evaluate(() => JSON.stringify(window.asobiHost.session.list()[1].avatar));
   await ctls[1].reload();
   await ctls[1].waitForSelector("[data-testid=me]");
   await host.waitForTimeout(300);
   check((await ctls[1].textContent("[data-testid=me]")) === before && (await host.evaluate(() => window.asobiHost.session.list().length)) === 2, "開発モード：タブを再読み込みしても同じプレイヤー");
+  check((await host.evaluate(() => JSON.stringify(window.asobiHost.session.list()[1].avatar))) === avBefore && !(await ctls[1].$("[data-testid=avatar-editor]")), "アバター：再読み込み（再接続）しても同じアバターで、編集画面は開かない");
 
   // 満員（?max=1）
   const h2 = watch(await ctx.newPage(), "host(full)");
   await h2.goto(`${BASE}host.html?t=bc&room=full&max=1`);
   const a = await ctx.newPage();
   await a.goto(`${BASE}play.html?t=bc&room=full`);
-  await a.waitForSelector("[data-testid=lobby]");
+  await toLobby(a);
   const z = await ctx.newPage();
   await z.goto(`${BASE}play.html?t=bc&room=full`);
   await z.waitForSelector("text=参加できませんでした");
@@ -182,7 +230,7 @@ async function webrtc(browser) {
     await c.waitForSelector("[data-testid=answer-text]", { state: "attached", timeout: 15000 });
     const answer = await c.inputValue("[data-testid=answer-text]");
     await host.evaluate((a) => window.asobiHost.joinPanel.submitAnswer(a), answer);
-    await c.waitForSelector("[data-testid=lobby], [data-testid=gc]", { timeout: 20000 });
+    await toLobby(c);
     return { url, answer };
   };
 
@@ -234,6 +282,7 @@ async function webrtc(browser) {
 
   // 再接続：1台目がスリープで切れた（ページを離れた）→ 枠が保持される → 新しい QR で同じプレイヤーに戻る
   const token = await ctls[0].evaluate(() => localStorage.getItem("asobi.token.rtc"));
+  const av0 = await host.evaluate(() => JSON.stringify(window.asobiHost.session.list()[0].avatar));
   await ctls[0].goto("about:blank");
   await host.waitForFunction(() => window.asobiHost.session.list()[0].status === "disconnected", null, { timeout: 15000 });
   check(true, "切断：heartbeat が途絶えて disconnected、枠は残る");
@@ -242,6 +291,7 @@ async function webrtc(browser) {
   await ctls[0].waitForSelector("[data-testid=gc]");
   check((await ctls[0].evaluate(() => localStorage.getItem("asobi.token.rtc"))) === token && (await host.evaluate(() => window.asobiHost.session.list().length)) === 2, "再接続：同じ token で同じプレイヤーに戻り、ゲーム画面が送り直される");
   check((await host.evaluate(() => window.asobiHost.session.list()[0].status)) === "connected", "再接続後は connected");
+  check((await host.evaluate(() => JSON.stringify(window.asobiHost.session.list()[0].avatar))) === av0, "再接続：アバターも同じ（localStorage から）");
   await host.click(".modal-head button");
 
   // 退出
@@ -275,6 +325,13 @@ async function cameraScan() {
   const cctx = await newContext(cb, { viewport: PHONE, camera: true });
   const c = watch(await cctx.newPage(), "ctl(cam)");
   await c.goto(`${BASE}play.html`);
+  // 参加前にアバターを作る（目を変えて保存 → hello で親機に届く）
+  await c.click("[data-testid=prejoin-avatar]");
+  await c.click("[data-tab=eyes]");
+  await c.click('.av-opt[data-field=eyes][data-id="7"]');
+  await c.fill("[data-testid=avatar-name]", "かめら");
+  await c.click("[data-testid=avatar-done]");
+  check((await c.getAttribute(".connect-avatar svg", "data-avatar")).split(".")[5] === "7", "アバター：参加前に作れる（接続画面に出る）");
   await c.click("text=QR を読む");
   await c.waitForSelector("[data-testid=answer-qr]", { timeout: 20000 });
   check(true, "スマホのページ内カメラで親機の QR を読める（jsQR）");
@@ -287,6 +344,8 @@ async function cameraScan() {
   await host.click("text=カメラ オン/オフ");
   await c.waitForSelector("[data-testid=lobby]", { timeout: 20000 });
   check(true, "親機のカメラでスマホの QR を読んで接続できる");
+  const hp = await host.evaluate(() => window.asobiHost.session.list()[0]);
+  check(hp.avatar.eyes === 7 && hp.name === "かめら", "アバター：参加前に作ったアバターと名前で参加する（編集画面は開かない）");
   await host.click("[data-testid=open-diag]");
   await host.waitForSelector("[data-testid=diag-table] tr[data-player]");
   const remote = await host.textContent("[data-testid=diag-table] tr[data-player] .cand-remote");

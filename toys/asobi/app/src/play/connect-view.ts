@@ -10,6 +10,7 @@ import { clear, h } from "../core/ui/dom";
 import { hasCameraApi, holdCameraPermission, QrScanner, renderQr } from "../core/ui/qr";
 import { AbortedError } from "../core/signaling/types";
 import { openControllerDiagnostics } from "./diagnostics";
+import { renderAvatar, type AvatarData } from "../core/avatar";
 
 const CAM_FIRST_KEY = "asobi.camFirst";
 
@@ -29,8 +30,19 @@ export class ConnectView {
 
   constructor(
     private readonly cfg: AsobiConfig,
-    private readonly opts: { title: string; note?: string; onConnected: (t: Transport) => void },
+    private readonly opts: { title: string; note?: string; onConnected: (t: Transport) => void; avatar?: () => AvatarData | null; onEditAvatar?: () => void },
   ) {}
+
+  /** 自分のアバターと「作る / 変える」ボタン（参加前の編集） */
+  private readonly avatarBox = h("div", { class: "connect-avatar" });
+
+  refreshAvatar(): void {
+    clear(this.avatarBox);
+    if (!this.opts.onEditAvatar) return;
+    const a = this.opts.avatar?.();
+    if (a) this.avatarBox.append(renderAvatar(a, { size: 56 }));
+    this.avatarBox.append(h("button", { "data-testid": "prejoin-avatar", onclick: () => this.opts.onEditAvatar!() }, "アバターと名前を変える"));
+  }
 
   /** offer があればすぐ答える。無ければ読み取り画面を出す */
   start(offer: string | null): void {
@@ -49,6 +61,7 @@ export class ConnectView {
     const camFirst = h("input", { type: "checkbox", checked: this.camFirst, onchange: (e: Event) => localStorage.setItem(CAM_FIRST_KEY, (e.target as HTMLInputElement).checked ? "1" : "0") });
     this.render(
       h("h2", null, this.opts.title),
+      this.avatarBox,
       this.opts.note ? h("p", { class: "muted" }, this.opts.note) : null,
       error ? h("p", { class: "error" }, error) : null,
       h("p", null, "親機の画面に出ている QR を読んでください。スマホの標準カメラで読んでも、下のボタンでも大丈夫です。"),
@@ -128,6 +141,7 @@ export class ConnectView {
       h("h2", null, "この画面を親機のカメラに向けてください"),
       canvas,
       h("p", { class: "muted" }, "読み取られると自動でつながります"),
+      this.avatarBox,
       h(
         "details",
         { class: "paste" },
@@ -141,6 +155,7 @@ export class ConnectView {
 
   private render(...children: (Node | string | null)[]): void {
     clear(this.el);
+    this.refreshAvatar();
     for (const c of children) if (c) this.el.append(c);
   }
 

@@ -8,7 +8,7 @@ export function serviceWorker(buildId: string): Plugin {
     apply: "build",
     enforce: "post",
     generateBundle(_, bundle) {
-      const files = [...new Set(["./", "index.html", "host.html", "play.html", ...Object.keys(bundle).filter((f) => !f.endsWith(".map"))])].sort();
+      const files = [...new Set(["./", "index.html", "host.html", "play.html", "avatar.html", ...Object.keys(bundle).filter((f) => !f.endsWith(".map"))])].sort();
       this.emitFile({ type: "asset", fileName: "sw.js", source: swSource(buildId, files) });
     },
   };
