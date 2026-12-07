@@ -1,0 +1,37 @@
+// 汎用コントローラの宣言的 UI 定義。親機がこの JSON を送り、スマホが描画する。
+// 部品の id は ControlEvent.id として返ってくる。
+
+export type Tone = "normal" | "primary" | "danger" | "success";
+
+export type UiNode =
+  /** ボタン。hold:true なら press と release を両方送る（押しっぱなしの判定用） */
+  | { type: "button"; id: string; label: string; tone?: Tone; color?: string; size?: "m" | "l" | "xl"; disabled?: boolean; hold?: boolean }
+  /** 十字キー。押した方向と、離したとき none を送る */
+  | { type: "dpad"; id: string }
+  /** アナログスティック。input チャネルで rate Hz（既定 30）まで送る。x,y は -1〜1 */
+  | { type: "stick"; id: string; rate?: number }
+  /** 選択肢。multi なら submit で配列を送る */
+  | { type: "choices"; id: string; options: { value: string; label: string; disabled?: boolean }[]; multi?: boolean; submitLabel?: string }
+  | { type: "text"; id: string; label?: string; placeholder?: string; value?: string; maxLength?: number; submitLabel?: string }
+  | { type: "number"; id: string; label?: string; min?: number; max?: number; step?: number; value?: number; submitLabel?: string }
+  | { type: "message"; text: string; size?: "s" | "m" | "l" | "xl"; tone?: Tone }
+  /** 待機画面（くるくる＋文言） */
+  | { type: "wait"; text?: string }
+  | { type: "row"; children: UiNode[] }
+  | { type: "column"; children: UiNode[] }
+  /** 宣言的 UI で足りないときの逃げ道。games/<game>/controller.ts の mount を呼ぶ */
+  | { type: "custom"; game: string; props?: unknown };
+
+export interface UiScreen {
+  /** 同じ key の画面を再送したときは、入力中の値を残したまま差し替える */
+  key?: string;
+  title?: string;
+  /** 推奨の向き。合わないときは回転の案内を出す */
+  orientation?: "portrait" | "landscape" | "any";
+  /** 画面の色（プレイヤー色などを渡す） */
+  accent?: string;
+  body: UiNode[];
+}
+
+/** 部品の種類の一覧（検証とテスト用） */
+export const UI_NODE_TYPES = ["button", "dpad", "stick", "choices", "text", "number", "message", "wait", "row", "column", "custom"] as const;
