@@ -25,13 +25,33 @@ export function timeLimits(problem) {
   return { perTestMs, totalMs: Math.max(6000, perTestMs * 3) };
 }
 
+/**
+ * 自動 import。ユーザーのコードをコンパイルするとき、1行目の前に（改行せずに）付ける。エディタには出さない。
+ * 行番号が変わらないよう1行にまとめ、1行目のエラーの文字位置は fixDiagnosticCol で戻す。
+ * どれも「パッケージ.*」なので、ユーザーが同じ名前のクラスを作ったり import したりすれば、そちらが優先される。
+ * 公開クラスの名前がぶつかるパッケージの組（java.awt と java.util の List など）は入れない。
+ */
+export const AUTO_IMPORT_PACKAGES = [
+  'java.util', 'java.util.function', 'java.util.stream', 'java.util.concurrent', 'java.util.concurrent.atomic',
+  'java.util.concurrent.locks', 'java.util.regex', 'java.time', 'java.time.format', 'java.time.temporal',
+  'java.math', 'java.io', 'java.nio.file', 'java.nio.charset', 'java.lang.reflect', 'java.lang.annotation',
+];
+export const AUTO_IMPORTS = AUTO_IMPORT_PACKAGES.map((p) => `import ${p}.*;`).join(' ') + ' ';
+
+/** ユーザーのコードに自動 import を付ける（コンパイル用。行番号は変わらない） */
+export function withAutoImports(code) {
+  return AUTO_IMPORTS + code;
+}
+
+/** 自動 import でずれた、ユーザーのファイル1行目の文字位置を戻す */
+export function fixDiagnosticCol(d, userFile) {
+  if (d.file !== userFile || d.line !== 1 || !(d.col > 0)) return d.col;
+  return Math.max(1, d.col - AUTO_IMPORTS.length);
+}
+
 export const HARNESS_CLASS = '__DojoTest';
 const HARNESS_HEADER = [
-  'import java.util.*;',
-  'import java.util.function.*;',
-  'import java.util.stream.*;',
-  'import java.util.concurrent.*;',
-  'import java.util.concurrent.atomic.*;',
+  AUTO_IMPORTS.trim(),
   `public class ${HARNESS_CLASS} {`,
   '  public static void main(String[] args) {',
 ];
@@ -158,13 +178,13 @@ export function testIndexOfHarnessLine(line) {
  */
 export function buildJob(problem, code, mode) {
   const lib = problem.libFiles ?? [];
-  const files = [[fileNameFor(code), code], ...lib];
+  const files = [[fileNameFor(code), withAutoImports(code)], ...lib];
   if (mode === 'judge') {
     const tests = problem.type === 'httpPredict' ? httpPredictTests(problem) : problem.tests ?? [];
     files.push([HARNESS_CLASS + '.java', buildHarness(tests, problem)]);
     return { files, mainClass: HARNESS_CLASS };
   }
-  if (mode === 'compile') return { files: [[fileNameFor(code, 'Main'), code], ...lib], mainClass: '' };
+  if (mode === 'compile') return { files: [[fileNameFor(code, 'Main'), withAutoImports(code)], ...lib], mainClass: '' };
   if (mode === 'panel') return buildPanelJob(problem, code, [sampleRequests(problem)[0]]);
   return { files, mainClass: mainClassOf(code) ?? '' };
 }
@@ -413,7 +433,7 @@ export function buildPanelJob(problem, code, requests) {
     '  }',
     '}',
   ].join('\n');
-  return { files: [[fileNameFor(code), code], ...(problem.libFiles ?? []), [PANEL_CLASS + '.java', main]], mainClass: PANEL_CLASS };
+  return { files: [[fileNameFor(code), withAutoImports(code)], ...(problem.libFiles ?? []), [PANEL_CLASS + '.java', main]], mainClass: PANEL_CLASS };
 }
 
 /** パネルのヘッダー欄（"名前: 値" の行）を読む */

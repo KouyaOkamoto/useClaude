@@ -1,7 +1,7 @@
 {
   "level": 2,
   "title": "コレクション",
-  "summary": "List / Map / Set / Deque の使い分け、集計、頻度カウント。import も自分で書く。",
+  "summary": "List / Map / Set / Deque の使い分け、集計、頻度カウント。よく使う import は自動で付く。",
   "problems": [
     {
       "id": "n2-01",

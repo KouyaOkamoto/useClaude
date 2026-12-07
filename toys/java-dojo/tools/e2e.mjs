@@ -149,6 +149,14 @@ await open('#/normal/n2-03');
 await pasteCode(text(problems['n2-03'].solution));
 await judge();
 check((await summary()).includes('クリア'), 'Lv2: Deque の問題もクリア');
+// 自動 import: import を消しても通る。1行目のエラーの文字位置は自動 import の分を引いて見せる
+await pasteCode(text(problems['n2-03'].solution).replace(/^import [\w.*]+;\n/gm, '') + '\nclass UsesObjects { boolean f(Object o) { return Objects.isNull(o); } }\n');
+await judge();
+check((await summary()).includes('クリア'), '自動 import: import を書かなくてもクリア');
+await pasteCode('public class Solution { int x = "a"; }\n');
+await judge();
+const diagHead = await page.locator('.diag.error .diag-head').first().textContent();
+check(diagHead.includes('1 行目 33 文字目'), '自動 import: 1行目のエラー位置がずれない（' + diagHead + '）');
 
 // 11. AI断ち: 補完なし・貼り付け禁止・タイマー・自己ベスト
 await open('#/normal/n2-01');
