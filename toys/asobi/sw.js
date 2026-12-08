@@ -1,7 +1,7 @@
 // 自動生成（app/sw-plugin.ts）。編集しない
-const VERSION = "202612071657";
+const VERSION = "202612081141";
 const CACHE = "asobi-" + VERSION;
-const FILES = ["./","avatar.html","build/avatar-C6zbFFVL.js","build/avatar-CaBcg0m1.js","build/base-BgWPJUCd.css","build/base-u_2Se0Xm.js","build/controller-CtPviS54.js","build/diagnostics-CVYuzmj7.css","build/diagnostics-CjFDgWKU.js","build/host-BzERaIrC.js","build/host-CpLUHwiC.css","build/host-session-BBRbmMgt.js","build/index-yeL6T0LQ.js","build/jsQR-Cu24zRue.js","build/play-BISRkTM6.js","build/render-BfwiQA1V.js","build/render-BouMjv93.css","build/sw-CctjXXjO.js","host.html","index.html","play.html"];
+const FILES = ["./","avatar.html","build/avatar-C6zbFFVL.js","build/avatar-CaBcg0m1.js","build/base-BgWPJUCd.css","build/base-u_2Se0Xm.js","build/controller-CtPviS54.js","build/diagnostics-BJKqyX5a.css","build/diagnostics-wCKUmFKZ.js","build/host-Bvl7zRc0.js","build/host-CkR7ebMW.css","build/host-session-BBRbmMgt.js","build/index-yeL6T0LQ.js","build/jsQR-qOApXLx5.js","build/play-Dc7QRMd1.js","build/render-BfwiQA1V.js","build/render-BouMjv93.css","build/sw-CctjXXjO.js","host.html","index.html","play.html"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

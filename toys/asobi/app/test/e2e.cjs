@@ -481,6 +481,145 @@ async function quickdraw(browser) {
 
 // ---------------------------------------------------------------- QR をカメラで読む経路（偽カメラに QR の映像を流す）
 
+// ---------------------------------------------------------------- ホッケー（開発モードで通し）
+
+async function hockey(browser) {
+  const ctx = await newContext(browser);
+  const host = watch(await ctx.newPage(), "host(hk)");
+  await host.goto(`${BASE}host.html?t=bc&room=hk`);
+  const LAND = { width: 760, height: 390 };
+  const ctls = [];
+  for (let i = 0; i < 2; i++) {
+    const c = watch(await ctx.newPage(), `hk${i}`);
+    await c.setViewportSize(LAND);
+    await c.goto(`${BASE}play.html?t=bc&room=hk`);
+    await toLobby(c);
+    ctls.push(c);
+  }
+  await host.waitForFunction(() => window.asobiHost.session.list().filter((p) => p.status === "connected").length === 2);
+  const ids = await host.evaluate(() => window.asobiHost.session.list().map((p) => p.id));
+  await host.click("[data-game=hockey]");
+  await host.click("[data-testid=start]");
+  await host.waitForSelector("[data-testid=hk-start]");
+  check((await host.$$("[data-member]")).length === 2 && (await host.$$('[data-team="0"] [data-member]')).length === 1, "ホッケー：2 人なら 1 対 1 に分かれる");
+  // 入れ替え
+  const t0 = await host.evaluate(() => window.asobiHockey.teams.map((t) => [...t]));
+  await host.click(`[data-member="${t0[0][0]}"]`);
+  await host.click(`[data-member="${t0[1][0]}"]`);
+  const t1 = await host.evaluate(() => window.asobiHockey.teams.map((t) => [...t]));
+  check(t1[0][0] === t0[1][0] && t1[1][0] === t0[0][0], "ホッケー：名前を 2 つタップしてチームを入れ替えられる");
+  await shot(host, "hk-setup");
+  await host.evaluate(() => (window.asobiHockey.settings.goalsToWin = 2));
+  await host.click("[data-testid=hk-start]");
+  const L = t1[0][0];
+  const R = t1[1][0];
+  const page = (id) => ctls[ids.indexOf(id)];
+  const mallet = (id) => host.evaluate((id) => { const m = window.asobiHockey.world.mallets.get(id); return { x: m.x, y: m.y }; }, id);
+  const phase = (p, timeout = 8000) => host.waitForFunction((p) => window.asobiHockey?.phase === p, p, { timeout });
+  const settle = () => host.waitForTimeout(350);
+  const cl = page(L);
+  await cl.waitForSelector('[data-control="move"]');
+  const box = await cl.evaluate(() => { const r = document.querySelector('[data-control="move"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  check(box.h / LAND.height > 0.6 && box.w / LAND.width > 0.9, `ホッケー：横持ちのスマホの画面の大部分がタッチパッド（${Math.round((box.w * box.h * 100) / (LAND.width * LAND.height))}%）`);
+  const gain = await host.evaluate(() => window.asobiHockey.trackers.values().next().value.opts.gain);
+
+  // 指を置いた位置から相対的に動く
+  await phase("play");
+  const m0 = await mallet(L);
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  await cl.mouse.move(cx + 120, cy - 60);
+  await cl.mouse.down();
+  await settle();
+  const m1 = await mallet(L);
+  check(Math.hypot(m1.x - m0.x, m1.y - m0.y) < 0.005, "ホッケー：指を置いただけでは動かない（置いた位置と結び付ける）");
+  await cl.mouse.move(cx + 120, cy, { steps: 6 });
+  await settle();
+  const m2 = await mallet(L);
+  check(Math.abs(m2.y - (m0.y + 60 * gain)) < 0.01 && Math.abs(m2.x - m0.x) < 0.01, `ホッケー：なぞった分だけ動く（下へ 60px → ${(m2.y - m0.y).toFixed(3)}）`);
+  await shot(cl, "hk-ctl-pad");
+  await cl.mouse.up();
+  // 離して別の場所に置く → 飛ばない。そこから動かすと、その位置から動く
+  await cl.mouse.move(box.x + 40, box.y + 100);
+  await cl.mouse.down();
+  await settle();
+  const m3 = await mallet(L);
+  check(Math.hypot(m3.x - m2.x, m3.y - m2.y) < 0.005, "ホッケー：指を離して別の場所に置いても、マレットは飛ばない");
+  await cl.mouse.move(box.x + 40, box.y + 40, { steps: 6 });
+  await settle();
+  const m4 = await mallet(L);
+  check(Math.abs(m4.y - (m3.y - 60 * gain)) < 0.01, "ホッケー：置き直した位置から、また相対的に動く");
+  // 陣地の端で行き過ぎた分は捨てる
+  await cl.mouse.move(box.x + 40, box.y + 340, { steps: 6 });
+  await settle();
+  const m5 = await mallet(L);
+  await cl.mouse.move(box.x + 40, box.y + 310, { steps: 3 });
+  await settle();
+  const m6 = await mallet(L);
+  check(m5.y > 0.93 && Math.abs(m6.y - (m5.y - 30 * gain)) < 0.01, `ホッケー：壁で止まった後、指を戻すとすぐ戻る（行き過ぎた分は捨てる。${m5.y.toFixed(3)} → ${m6.y.toFixed(3)}）`);
+  await cl.mouse.up();
+
+  // 打つ：パックを左の人のマレットの前に置き、なぞって打つ
+  await host.evaluate((L) => {
+    const w = window.asobiHockey.world;
+    const m = w.mallets.get(L);
+    w.puck.x = m.x + 0.25;
+    w.puck.y = m.y;
+    w.puck.vx = 0;
+    w.puck.vy = 0;
+  }, L);
+  await cl.mouse.move(cx, cy);
+  await cl.mouse.down();
+  await cl.mouse.move(cx + 150, cy, { steps: 4 });
+  await cl.mouse.up();
+  const hit = await host.waitForFunction((L) => window.asobiHockey.stats.get(L).hits > 0, L, { timeout: 3000 }).then(() => true, () => false);
+  check(hit, "ホッケー：なぞってパックを打てる（打った回数を数える）");
+  await host.waitForTimeout(120);
+  await shot(host, "hk-play");
+
+  // ゴール：右の人が最後に触ったパックが左のゴールへ
+  const goal = async (by) => {
+    await phase("play");
+    await host.evaluate((by) => {
+      const q = window.asobiHockey;
+      const w = q.world;
+      for (const m of w.mallets.values()) {
+        m.y = 0.12;
+        m.ty = 0.12;
+      }
+      w.puck.x = 0.5;
+      w.puck.y = 0.5;
+      w.puck.vx = -2.5;
+      w.puck.vy = 0;
+      w.lastTouch = { id: by, team: q.teams[0].includes(by) ? 0 : 1 };
+    }, by);
+  };
+  await goal(R);
+  await phase("goal");
+  check((await host.evaluate(() => window.asobiHockey.score.join("-"))) === "0-1" && (await host.textContent("[data-testid=hk-banner]")).includes("GOAL"), "ホッケー：ゴールに入ると相手チームに 1 点、GOAL! が出る");
+  await host.waitForTimeout(400);
+  await shot(host, "hk-goal");
+
+  // 切断 → 一時停止 → このまま続ける
+  await phase("play", 8000);
+  await page(L).close();
+  await phase("paused");
+  check((await host.textContent("[data-testid=hk-banner]")).includes("一時停止"), "ホッケー：切断すると一時停止する");
+  await shot(host, "hk-paused");
+  await host.click("[data-testid=hk-continue]");
+  await phase("play", 8000);
+  check(true, "ホッケー：「このまま続ける」で再開できる");
+
+  // 2 点目で終わり
+  await goal(R);
+  await host.waitForSelector("[data-testid=ranking]", { timeout: 10000 });
+  const faces = await host.$$eval("[data-testid=ranking] svg.avatar", (els) => els.map((e) => e.dataset.expression));
+  const rName = (await page(R).textContent("[data-testid=me]")).trim();
+  check((await host.textContent("[data-testid=result-winner]")).includes(rName) && faces[0] === "joy" && faces[1] === "sad", "ホッケー：先取で勝ち。勝った人が喜び、負けた人が悲しみ");
+  await shot(host, "hk-final");
+  await ctx.close();
+}
+
 async function cameraScan() {
   const hostVideo = path.join(TMP, "host-cam.y4m");
   const ctlVideo = path.join(TMP, "ctl-cam.y4m");
@@ -585,6 +724,7 @@ async function offlineOnce(browser) {
   try {
     if (run("dev")) await devModeAndSamples(browser);
     if (run("quickdraw")) await quickdraw(browser);
+    if (run("hockey")) await hockey(browser);
     if (run("webrtc")) await webrtc(browser);
     if (run("camera")) await cameraScan();
     if (run("offline")) await offline(browser);

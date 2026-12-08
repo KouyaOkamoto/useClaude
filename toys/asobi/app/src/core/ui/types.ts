@@ -15,6 +15,12 @@ export type UiNode =
   | { type: "dpad"; id: string }
   /** アナログスティック。input チャネルで rate Hz（既定 30）まで送る。x,y は -1〜1 */
   | { type: "stick"; id: string; rate?: number }
+  /**
+   * タッチパッド（画面の残りいっぱい）。指を置いてからの移動量（CSS px、置いた点からの合計）を送る。
+   * 置いた・離したは ctrl、動かしている間は input チャネルで rate Hz（既定 60）まで。
+   * 指を置いた瞬間の操作対象の位置と結び付ける「相対操作」は親機側の PadTracker（core/game/pad.ts）で行う
+   */
+  | { type: "pad"; id: string; rate?: number; label?: string }
   /** 選択肢。multi なら submit で配列を送る */
   | { type: "choices"; id: string; options: { value: string; label: string; disabled?: boolean }[]; multi?: boolean; submitLabel?: string }
   | { type: "text"; id: string; label?: string; placeholder?: string; value?: string; maxLength?: number; submitLabel?: string }
@@ -41,4 +47,4 @@ export interface UiScreen {
 }
 
 /** 部品の種類の一覧（検証とテスト用） */
-export const UI_NODE_TYPES = ["button", "dpad", "stick", "choices", "text", "number", "message", "wait", "avatar", "row", "column", "custom"] as const;
+export const UI_NODE_TYPES = ["button", "dpad", "stick", "pad", "choices", "text", "number", "message", "wait", "avatar", "row", "column", "custom"] as const;

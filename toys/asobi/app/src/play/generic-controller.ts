@@ -62,6 +62,8 @@ export class GenericController {
         return this.dpad(n.id);
       case "stick":
         return this.stick(n.id, n.rate ?? 30);
+      case "pad":
+        return this.pad(n);
       case "choices":
         return this.choices(n);
       case "text":
@@ -210,6 +212,75 @@ export class GenericController {
     return base;
   }
 
+  /** パッドの指の番号（指を置くたびに増える。再読み込みしても前の番号と重ならないよう時刻から始める） */
+  private stroke = Date.now() % 1_000_000_000;
+
+  private pad(n: Extract<UiNode, { type: "pad" }>): HTMLElement {
+    const dot = h("div", { class: "gc-pad-dot" });
+    const origin = h("div", { class: "gc-pad-origin" });
+    const el = h("div", { class: "gc-pad", "data-control": n.id }, h("div", { class: "gc-pad-label" }, n.label ?? "指を置いてなぞる"), origin, dot);
+    const minGap = 1000 / Math.max(1, Math.min(120, n.rate ?? 60));
+    let pointer: number | null = null, stroke = 0, ox = 0, oy = 0, dx = 0, dy = 0, lastSent = 0, timer: ReturnType<typeof setTimeout> | null = null;
+    const ev = (phase: "start" | "move" | "end", at: number) => ({ kind: "pad" as const, id: n.id, phase, stroke, dx: round1(dx), dy: round1(dy), at });
+    const sendMove = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (pointer == null) return;
+      lastSent = performance.now();
+      this.send(ev("move", lastSent));
+    };
+    const place = (x: number, y: number, el2: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      el2.style.transform = `translate(${x - r.left}px, ${y - r.top}px)`;
+    };
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      if (pointer != null) return; // 2 本目の指は数えない
+      pointer = e.pointerId;
+      stroke = ++this.stroke;
+      ox = e.clientX;
+      oy = e.clientY;
+      dx = dy = 0;
+      el.setPointerCapture?.(e.pointerId);
+      el.classList.add("on");
+      place(ox, oy, origin);
+      place(ox, oy, dot);
+      lastSent = performance.now();
+      this.send(ev("start", eventTime(e)));
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== pointer) return;
+      dx = e.clientX - ox;
+      dy = e.clientY - oy;
+      place(e.clientX, e.clientY, dot);
+      const wait = minGap - (performance.now() - lastSent);
+      if (wait <= 0) sendMove();
+      else if (!timer) timer = setTimeout(sendMove, wait);
+    });
+    const end = (e?: PointerEvent) => {
+      if (pointer == null || (e && e.pointerId !== pointer)) return;
+      if (e) {
+        dx = e.clientX - ox;
+        dy = e.clientY - oy;
+      }
+      if (timer) clearTimeout(timer);
+      timer = null;
+      this.send(ev("end", e ? eventTime(e) : performance.now()));
+      pointer = null;
+      el.classList.remove("on");
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    // input チャネルは落ちることがあるので、指を止めている間も時々送り直す（合計の移動量なので何度届いても同じ）
+    const keep = setInterval(() => pointer != null && performance.now() - lastSent > 120 && sendMove(), 120);
+    this.cleanups.push(() => {
+      clearInterval(keep);
+      end();
+    });
+    return el;
+  }
+
   private choices(n: Extract<UiNode, { type: "choices" }>): HTMLElement {
     const box = h("div", { class: "gc-choices", "data-control": n.id });
     const picked = new Set<string>();
@@ -313,6 +384,10 @@ export class GenericController {
     this.unguard?.();
     this.unguard = null;
   }
+}
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
 }
 
 function round(v: number): number {

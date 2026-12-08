@@ -35,7 +35,14 @@ export type ControlEvent =
   | { kind: "change"; id: string; value: string | number | string[]; at: number }
   | { kind: "submit"; id: string; value: string | number; at: number }
   | { kind: "dpad"; id: string; dir: DpadDir; at: number }
-  | { kind: "stick"; id: string; x: number; y: number; at: number };
+  | { kind: "stick"; id: string; x: number; y: number; at: number }
+  /**
+   * タッチパッド。stroke は指を置くたびに増える番号。dx,dy は指を置いた点からの合計の移動量（CSS px）。
+   * move は input チャネル（落ちても次の値で取り戻せるよう、差分ではなく合計を送る）
+   */
+  | { kind: "pad"; id: string; phase: PadPhase; stroke: number; dx: number; dy: number; at: number };
+
+export type PadPhase = "start" | "move" | "end";
 
 export type DpadDir = "up" | "down" | "left" | "right" | "none";
 
