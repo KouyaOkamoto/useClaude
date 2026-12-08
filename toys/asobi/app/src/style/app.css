@@ -185,3 +185,15 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .gc-btn.size-fill { flex: 1 1 auto; min-height: 55dvh; font-size: clamp(2.4rem, 12vw, 4rem); border-radius: 32px; letter-spacing: .1em; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .result-winner { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px; border-radius: 16px; background: color-mix(in srgb, var(--pc) 14%, var(--card)); }
 .result-winner .rw-name { font-size: 2rem; font-weight: 900; }
+
+/* タッチパッド（画面の残りいっぱい。相対操作） */
+.gc:has(> .gc-pad) { justify-content: stretch; padding: 8px; }
+.gc-pad { position: relative; flex: 1 1 auto; min-height: 50dvh; border-radius: 24px; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--pc, var(--accent)) 10%, var(--card)), var(--card)); border: 3px solid color-mix(in srgb, var(--pc, var(--accent)) 55%, var(--border)); }
+.gc-pad-label { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 1.2rem; pointer-events: none; transition: opacity .2s; }
+.gc-pad.on .gc-pad-label { opacity: .25; }
+.gc-pad-dot, .gc-pad-origin { position: absolute; left: 0; top: 0; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; pointer-events: none; opacity: 0; }
+.gc-pad-dot { background: var(--pc, var(--accent)); box-shadow: 0 0 0 6px color-mix(in srgb, var(--pc, var(--accent)) 30%, transparent); }
+.gc-pad-origin { border: 3px dashed color-mix(in srgb, var(--pc, var(--accent)) 60%, transparent); }
+.gc-pad.on .gc-pad-dot { opacity: .9; }
+.gc-pad.on .gc-pad-origin { opacity: .6; }

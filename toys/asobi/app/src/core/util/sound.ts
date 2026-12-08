@@ -38,6 +38,10 @@ const BUILTIN: Record<string, Synth> = {
   // 命中（パルスガンのビリビリ）・誤射・フライング
   zap: seq(...Array.from({ length: 7 }, (_, i): [Synth, number] => [tone(i % 2 ? 1900 : 1300, 0.045, "sawtooth", 0.12, i % 2 ? 900 : 2400), i * 0.045]), [tone(300, 0.25, "square", 0.08, 90), 0.3]),
   miss: tone(520, 0.45, "triangle", 0.22, 130),
+  // ホッケー：パックを打った音・壁に当たった音・ゴール
+  puck: seq([tone(1800, 0.03, "square", 0.12, 700), 0], [tone(320, 0.06, "triangle", 0.2, 160), 0]),
+  wall: tone(420, 0.05, "triangle", 0.12, 220),
+  goal: seq([tone(392, 0.12, "square", 0.14), 0], [tone(523, 0.12, "square", 0.14), 0.12], [tone(659, 0.12, "square", 0.14), 0.24], [tone(784, 0.4, "square", 0.16), 0.36], [tone(1568, 0.3, "triangle", 0.08), 0.36]),
   foul: seq([tone(240, 0.14, "square", 0.14), 0], [tone(240, 0.22, "square", 0.14), 0.18]),
   win: seq([tone(523, 0.12, "triangle"), 0], [tone(659, 0.12, "triangle"), 0.12], [tone(784, 0.12, "triangle"), 0.24], [tone(1047, 0.35, "triangle"), 0.36]),
 };
