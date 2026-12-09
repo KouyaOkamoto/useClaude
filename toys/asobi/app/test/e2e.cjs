@@ -62,6 +62,7 @@ async function newContext(browser, opts = {}) {
   const ctx = await browser.newContext({ viewport: opts.viewport || { width: 1280, height: 860 }, ...(opts.serviceWorkers ? {} : { serviceWorkers: "block" }) });
   await ctx.route(`${ORIGIN}/**`, serve);
   if (opts.camera) await ctx.grantPermissions(["camera"], { origin: ORIGIN });
+  if (opts.sensors) await ctx.grantPermissions(["accelerometer", "gyroscope", "magnetometer"], { origin: ORIGIN });
   return ctx;
 }
 
@@ -620,6 +621,146 @@ async function hockey(browser) {
   await ctx.close();
 }
 
+// ---------------------------------------------------------------- チャンバラ
+
+async function chanbara(browser) {
+  const ctx = await newContext(browser, { sensors: true });
+  const host = watch(await ctx.newPage(), "host(cb)");
+  await host.goto(`${BASE}host.html?t=bc&room=cb`);
+  const ctls = [];
+  for (let i = 0; i < 2; i++) {
+    const c = watch(await ctx.newPage(), `cb${i}`);
+    await c.setViewportSize(PHONE);
+    await c.goto(`${BASE}play.html?t=bc&room=cb`);
+    await toLobby(c);
+    ctls.push(c);
+  }
+  await host.waitForFunction(() => window.asobiHost.session.list().filter((p) => p.status === "connected").length === 2);
+  const ids = await host.evaluate(() => window.asobiHost.session.list().map((p) => p.id));
+  await host.click("[data-game=chanbara]");
+  await host.click("[data-testid=start]");
+  await host.waitForSelector("[data-testid=cb-start]");
+  check((await host.$$("[data-slot]")).length === 2, "チャンバラ：2 人なら 1 試合の対戦");
+  await host.selectOption("[data-setting=wins]", "2");
+  await host.selectOption("[data-setting=timeLimit]", "60");
+  await shot(host, "cb-setup");
+  await host.click("[data-testid=cb-start]");
+  const phase = (p, timeout = 10000) => host.waitForFunction((p) => window.asobiChanbara?.phase === p, p, { timeout });
+  const sides = await host.waitForFunction(() => window.asobiChanbara?.sides).then((h) => h.jsonValue());
+  const page = (s) => ctls[ids.indexOf(sides[s])];
+  // スマホの向き：縦に立てて画面を自分に向けた向き（beta 90）から、前に倒すと beta が減る
+  const orient = (pg, beta, gamma = 0) => pg.evaluate(([b, g]) => window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta: b, gamma: g })), [beta, gamma]);
+  const swing = (pg) =>
+    pg.evaluate(async () => {
+      for (let i = 0; i <= 10; i++) {
+        window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta: 90 - i * 9, gamma: 0 }));
+        await new Promise((r) => setTimeout(r, 18));
+      }
+      for (let i = 0; i <= 10; i++) {
+        window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta: i * 9, gamma: 0 }));
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    });
+  const calibrate = async (pg) => {
+    await pg.waitForSelector('[data-control="sword-allow"], [data-control="sword-base"]', { timeout: 10000 });
+    if (await pg.$('[data-control="sword-allow"]')) await pg.click('[data-control="sword-allow"]');
+    await pg.waitForSelector('[data-control="sword-base"]');
+    await orient(pg, 90);
+    await pg.waitForTimeout(50);
+    await press(pg, "sword-base");
+  };
+
+  // 構え：2 人が「構えた！」を押すとカウントダウン
+  await phase("calib");
+  await page(0).waitForSelector('[data-control="sword-allow"], [data-control="sword-base"]');
+  await shot(page(0), "cb-ctl-calib");
+  check((await host.textContent("[data-testid=cb-banner]")).includes("構えて"), "チャンバラ：本の始めは 2 人の構えを待つ");
+  await calibrate(page(0));
+  await host.waitForFunction(() => window.asobiChanbara.calibrated[0]);
+  check((await host.evaluate(() => window.asobiChanbara.phase)) === "calib", "チャンバラ：1 人だけ構えてもまだ始まらない");
+  await calibrate(page(1));
+  await phase("fight");
+  check(true, "チャンバラ：2 人が構えたらカウントダウンして始まる");
+  await page(0).waitForSelector('[data-control="guard"]');
+  const box = await page(0).evaluate(() => { const r = document.querySelector('[data-control="guard"]').getBoundingClientRect(); return r.width * r.height; });
+  check(box / (PHONE.width * PHONE.height) > 0.45, `チャンバラ：構えた後は、画面の大部分が防御の領域（${Math.round((box * 100) / (PHONE.width * PHONE.height))}%）`);
+  await shot(page(0), "cb-ctl-fight");
+
+  // スマホを前に倒すと、竹刀が前に倒れる
+  await orient(page(0), 30);
+  await host.waitForFunction(() => window.asobiChanbara.fight.fighters[0].dir[2] < -0.8);
+  check(true, "チャンバラ：スマホを前に倒すと竹刀も前に倒れる");
+  await orient(page(0), 90);
+  await host.waitForFunction(() => window.asobiChanbara.fight.fighters[0].dir[1] > 0.95);
+
+  // 振って当てる → 相手が下がり、自分は前へ
+  const before = await host.evaluate(() => window.asobiChanbara.fight.fighters.map((f) => f.target));
+  await swing(page(0));
+  const hit = await host.waitForFunction(() => window.asobiChanbara.fight.fighters[0].hits > 0, null, { timeout: 3000 }).then(() => true, () => false);
+  const after = await host.evaluate(() => window.asobiChanbara.fight.fighters.map((f) => f.target));
+  check(hit && after[1] > before[1] + 0.5 && after[0] < before[0] - 0.5, `チャンバラ：振り下ろして当てると、相手が下がり自分は前へ（${before.map((x) => x.toFixed(2))} → ${after.map((x) => x.toFixed(2))}）`);
+  await host.waitForTimeout(150);
+  await shot(host, "cb-hit");
+
+  // 画面を押している間は防御
+  await page(1).dispatchEvent('[data-control="guard"]', "pointerdown", { pointerId: 1 });
+  await host.waitForFunction(() => window.asobiChanbara.fight.fighters[1].guard);
+  await orient(page(1), 60); // 前に倒しても…
+  await host.waitForTimeout(150);
+  const gdir = await host.evaluate(() => window.asobiChanbara.fight.fighters[1].dir);
+  check(Math.abs(gdir[2]) < 1e-6, "チャンバラ：画面を押している間は防御。竹刀は前後に倒れない");
+  await page(1).dispatchEvent('[data-control="guard"]', "pointerup", { pointerId: 1 });
+  await host.waitForFunction(() => !window.asobiChanbara.fight.fighters[1].guard);
+  await orient(page(1), 90);
+
+  // 完璧な受け：横に寝かせた竹刀で縦の振りを受ける → 攻めた側がよろめく（親機で向きを入れる）
+  await host.evaluate(() => {
+    const f = window.asobiChanbara.fight;
+    const s = Math.SQRT1_2;
+    f.setGuard(1, true);
+    f.setMotion(1, [0, 0, -s, s], 1e9, performance.now()); // 刀の先を右へ（横に寝かせる）
+    f.fighters[0].cooldown = 0;
+  });
+  await host.waitForTimeout(300);
+  await host.evaluate(async () => {
+    const f = window.asobiChanbara.fight;
+    let at = 2e9;
+    for (let i = 0; i <= 10; i++) {
+      const a = ((i * 9) / 2) * (Math.PI / 180);
+      f.setMotion(0, [-Math.sin(a), 0, 0, Math.cos(a)], (at += 16), performance.now());
+      await new Promise((r) => setTimeout(r, 16));
+    }
+  });
+  const perfect = await host.waitForFunction(() => window.asobiChanbara.fight.fighters[0].stagger > 0, null, { timeout: 2000 }).then(() => true, () => false);
+  check(perfect, "チャンバラ：縦の振りを横の竹刀で受けると、攻めた側がよろめく");
+  await host.waitForTimeout(120);
+  await shot(host, "cb-perfect");
+  await host.evaluate(() => window.asobiChanbara.fight.setGuard(1, false));
+
+  // 押し出す → 落ちて一本
+  await host.evaluate(() => (window.asobiChanbara.fight.fighters[1].target += 20));
+  await phase("bout");
+  await host.waitForTimeout(900);
+  check((await host.textContent("[data-testid=cb-banner]")).includes("一本"), "チャンバラ：水に落ちたら一本");
+  check((await host.evaluate(() => [window.asobiChanbara.match.scoreA, window.asobiChanbara.match.scoreB].join("-"))) === "1-0", "チャンバラ：一本取った人に 1 点");
+  await shot(host, "cb-ippon");
+
+  // 次の一本はもう一度構えから
+  await phase("calib", 8000);
+  await page(0).waitForSelector('[data-control="sword-base"]');
+  check(true, "チャンバラ：次の一本はもう一度構えから");
+  await calibrate(page(0));
+  await calibrate(page(1));
+  await phase("fight");
+  await host.evaluate(() => (window.asobiChanbara.fight.fighters[1].target += 20));
+  await host.waitForSelector("[data-testid=ranking]", { timeout: 15000 });
+  const wName = (await page(0).textContent("[data-testid=me]")).trim();
+  const faces = await host.$$eval("[data-testid=ranking] svg.avatar", (els) => els.map((e) => e.dataset.expression));
+  check((await host.textContent("[data-testid=result-winner]")).includes(wName) && faces[0] === "joy", "チャンバラ：2 本先取で勝ち、結果画面へ");
+  await shot(host, "cb-final");
+  await ctx.close();
+}
+
 async function cameraScan() {
   const hostVideo = path.join(TMP, "host-cam.y4m");
   const ctlVideo = path.join(TMP, "ctl-cam.y4m");
@@ -725,6 +866,7 @@ async function offlineOnce(browser) {
     if (run("dev")) await devModeAndSamples(browser);
     if (run("quickdraw")) await quickdraw(browser);
     if (run("hockey")) await hockey(browser);
+    if (run("chanbara")) await chanbara(browser);
     if (run("webrtc")) await webrtc(browser);
     if (run("camera")) await cameraScan();
     if (run("offline")) await offline(browser);

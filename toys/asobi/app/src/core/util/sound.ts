@@ -25,6 +25,28 @@ const seq =
     for (const [s, dt] of parts) s(ctx, out, t + dt);
   };
 
+/** 雑音（フィルタの周波数を from → to へ動かす）。打撃・水しぶき */
+const noise =
+  (dur: number, vol: number, from: number, to: number): Synth =>
+  (ctx, out, t) => {
+    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(out);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+  };
+
 /** 組み込みの合成音 */
 const BUILTIN: Record<string, Synth> = {
   click: tone(880, 0.05, "square", 0.08),
@@ -43,6 +65,12 @@ const BUILTIN: Record<string, Synth> = {
   wall: tone(420, 0.05, "triangle", 0.12, 220),
   goal: seq([tone(392, 0.12, "square", 0.14), 0], [tone(523, 0.12, "square", 0.14), 0.12], [tone(659, 0.12, "square", 0.14), 0.24], [tone(784, 0.4, "square", 0.16), 0.36], [tone(1568, 0.3, "triangle", 0.08), 0.36]),
   foul: seq([tone(240, 0.14, "square", 0.14), 0], [tone(240, 0.22, "square", 0.14), 0.18]),
+  // チャンバラ：打った・受けた・完璧な受け・竹刀どうし・水に落ちた
+  strike: seq([noise(0.12, 0.55, 3500, 500), 0], [tone(190, 0.12, "triangle", 0.3, 90), 0]),
+  guard: seq([tone(520, 0.08, "triangle", 0.22, 300), 0], [noise(0.06, 0.2, 2500, 900), 0]),
+  parry: seq([noise(0.08, 0.3, 6000, 2000), 0], [tone(1568, 0.08, "square", 0.1), 0], [tone(2093, 0.3, "triangle", 0.14), 0.07]),
+  clack: seq([tone(1100, 0.05, "square", 0.1, 700), 0], [tone(680, 0.1, "triangle", 0.2, 480), 0.01]),
+  splash: seq([noise(0.9, 0.55, 2600, 250), 0], [noise(0.5, 0.3, 900, 200), 0.18]),
   win: seq([tone(523, 0.12, "triangle"), 0], [tone(659, 0.12, "triangle"), 0.12], [tone(784, 0.12, "triangle"), 0.24], [tone(1047, 0.35, "triangle"), 0.36]),
 };
 

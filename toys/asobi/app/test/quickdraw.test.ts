@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Round, graceFor } from "../src/games/quickdraw/round";
 import { FreeForAll } from "../src/games/quickdraw/free-for-all";
-import { Tournament, bracketSize, randomSlots, seedOrder, slotsFromSeeds, validSlots } from "../src/games/quickdraw/tournament";
+import { Tournament, bracketSize, randomSlots, seedOrder, slotsFromSeeds, validSlots } from "../src/core/game/tournament";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../src/games/quickdraw/settings";
 
 const OPTS = { graceMs: 100, suspectTimeoutMs: 3000 };

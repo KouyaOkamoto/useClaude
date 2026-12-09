@@ -4,7 +4,7 @@
 サーバーは一切使いません（GitHub Pages の静的ファイルだけ）。端末どうしは同じローカルネットワーク（親機のテザリングなど）で、
 WebRTC の DataChannel で直接つながります。接続情報（SDP）は **QR コードを読み合って** 交換します。
 
-入っているゲームは **早撃ち勝負** と **ホッケー**（下の説明）。ほかに、動作確認用のサンプル（早押しボタン・みんなで動かす点・部品見本）と診断画面があります。
+入っているゲームは **早撃ち勝負**・**ホッケー**・**チャンバラ**（下の説明）。ほかに、動作確認用のサンプル（早押しボタン・みんなで動かす点・部品見本）と診断画面があります。
 
 ## 遊び方
 
@@ -100,17 +100,19 @@ toys/asobi/
         transport/ types.ts base.ts webrtc.ts broadcast.ts loopback.ts
         signaling/ types.ts sdp.ts rtc.ts manual.ts host-acceptor.ts
         session/   host-session.ts controller-session.ts player-state.ts clock.ts token-store.ts
-        avatar/    parts.ts（パーツと色） schema.ts（データと正規化） render.ts（SVG）
+        avatar/    parts.ts（パーツと色） schema.ts（データと正規化） render.ts（SVG） model3d.ts（three.js の 3D。2D と同じデータから）
         game/      types.ts                     ゲームモジュール API
+                   pad.ts（タッチパッドの相対操作） tournament.ts（1 対 1 のトーナメント）
         ui/        types.ts（宣言的 UI） qr.ts dom.ts
-        util/      wakelock.ts device.ts（振動・全画面・向き） sound.ts sw.ts emitter.ts
+        util/      wakelock.ts device.ts（振動・全画面・向き） sound.ts sw.ts emitter.ts motion.ts（ジャイロ・四元数）
         diagnostics.ts
       host/        親機アプリ（app.ts 画面遷移、join-panel.ts 参加受付、game-runner.ts、diagnostics.ts）
       play/        コントローラアプリ（app.ts、connect-view.ts、generic-controller.ts、avatar-editor.ts、diagnostics.ts）
       games/       registry.ts controllers.ts と、ゲーム1つにつき1ディレクトリ
         buzzer/ dots/ ui-gallery/                 動作確認用のサンプル
+        chanbara/   チャンバラ（index.ts 画面と進行、fight.ts 1 本の計算、view.ts 3D の左右分割、settings.ts）
         hockey/     ホッケー（index.ts 画面と進行、physics.ts 物理、teams.ts チーム分け、settings.ts）
-        quickdraw/  早撃ち勝負（index.ts 画面と進行、round.ts 1 回の判定、free-for-all.ts、tournament.ts、figures.ts 人影の SVG、settings.ts）
+        quickdraw/  早撃ち勝負（index.ts 画面と進行、round.ts 1 回の判定、free-for-all.ts、figures.ts 人影の SVG、settings.ts）
     test/          vitest（*.test.ts）と e2e.cjs（Playwright）
 ```
 
@@ -180,6 +182,7 @@ export default mod;
 | --- | --- | --- |
 | `button` | ボタン。`size` m / l / xl / fill（画面いっぱい）、`tone`、`disabled`、`hold`、`haptic`（押したときの振動 ms か配列。0 で振動なし。既定 12） | `press`（`hold` なら `release` も）。pointerdown で送る（振動より先に送る） |
 | `pad` | タッチパッド（画面の残りいっぱい）。`rate` Hz（既定 60）・`label` | `pad`（`phase` start / move / end、指の番号 `stroke`、指を置いた点からの合計の移動量 `dx`・`dy`（CSS px）。move は input チャネル、start / end は ctrl） |
+| `motion` | スマホの向き（ジャイロ）。センサーの許可（iOS はタップ）→「構えた！」で基底を取る → 基底からの回転を送る。`rate` Hz（既定 60）・`calibrate`（値を変えた画面を送ると構えからやり直し）・`prompt`・`hold`（`{ id, label }`：画面の残りいっぱいを「押している間」の領域にする）。「向きを直す」でいつでも基底を取り直せる | `motion`（基底からの回転の四元数 `q`。input チャネル）・基底を取ったとき `submit`（値は `calibrate`）・`hold` の `press` / `release` |
 | `dpad` | 十字キー | `dpad`（up / down / left / right / none） |
 | `stick` | アナログスティック（-1〜1）。`rate` Hz（既定 30） | `stick`（input チャネル。離したときの 0,0 は ctrl） |
 | `choices` | 選択肢。`multi` で複数選択 | `submit`（単一）/ `change`（複数、値は配列） |
@@ -224,7 +227,7 @@ ctx.setUi(p, { body: [{ type: "avatar", expression: "sad", size: "l" }] });  // 
 
 `core/util/` に、振動（`vibrate`）・全画面（`toggleFullscreen`）・向きの固定と案内（`orientationGuard`）・
 Screen Wake Lock（`wakeLock`、親機とスマホの両方で自動）・効果音（`sound.play("ok")`。合成音つき。
-iOS の自動再生制限は最初のタップで解除。`ok` / `ng` / `buzz` / `go` / `tick` / `win` / `join` / `leave` / `click` と、命中の電撃 `zap`・誤射 `miss`・反則 `foul`、ホッケーの `puck`・`wall`・`goal`）がある。どれも非対応の環境では黙って何もしない。
+iOS の自動再生制限は最初のタップで解除。`ok` / `ng` / `buzz` / `go` / `tick` / `win` / `join` / `leave` / `click` と、命中の電撃 `zap`・誤射 `miss`・反則 `foul`、ホッケーの `puck`・`wall`・`goal`、チャンバラの `strike`・`guard`・`parry`・`clack`・`splash`）がある。どれも非対応の環境では黙って何もしない。
 
 ## 早撃ち勝負
 
@@ -268,6 +271,27 @@ iOS の自動再生制限は最初のタップで解除。`ok` / `ng` / `buzz` /
 - 打ったときはその人のスマホが短く振動し、点が入ると取ったチームは短く 3 回、取られたチームは長く振動する。親機で打った音・壁の音・ゴールの音
 - **切断**：一時停止して戻るのを待つ（戻れば再開）。親機の「このまま続ける」で、その人のマレットを止めたまま続けられる。退出してチームが 0 人になったら相手チームの勝ち
 - 設定（親機のゲームの最初の画面。端末に保存）：勝ちになる点数 7、操作の感度 1 倍（約 280px の指の動きでリンクの幅）、パックの最高速度
+
+## チャンバラ
+
+スマホを竹刀にして 1 対 1。水の上に架けた細長い足場で打ち合い、相手を水に落としたら一本。既定は 2 本先取。
+3 人以上はトーナメント（対戦表はランダム。親機で枠を 2 つタップして入れ替え。人数が 2 の累乗でなければシード）。
+舞台・竹刀・効果はこのゲームのために作ったもの（夕方の池に架けた板の足場）。
+
+- **親機の画面**：左右に二分割。左が一方の人、右がもう一方の人の一人称の視点で、相手のアバター（2D のアバターから作った 3D）と、
+  自分の竹刀が透けて見える。上に名前と一本の数、まん中に残り時間、下に足場の上の 2 人の位置
+- **構え**：一本ごとに、スマホを縦に立てて画面を自分に向け「構えた！」（その向きが基底）。2 人そろうと 3・2・1・はじめ！
+  ジャイロは時間がたつと向きがずれるので、一本ごとに取り直す。試合中も「向きを直す」で取り直せる
+- **竹刀**：基底からの回転をそのまま竹刀の向きにする（前に倒す・横に倒す・ひねる。四元数なので縦に立てた向きでも暴れない）
+- **攻め**：振りの速さ（スマホの時刻で測った角速度。約 230°/秒以上）で竹刀が相手の頭・胴に当たると、相手が下がり自分はその分前へ出る（間合いは同じ）。
+  移動は自動（間合いが空くと 2 人とも前へ歩く）。1 回の振りで当たるのは 1 回
+- **受け**：スマホの画面を押している間。竹刀は前後に倒れず、横にだけ倒れる。攻撃はできない。
+  相手の振りの面に直角に近い（60° 以上）受けは **完璧な受け** で、攻めた側が 1.6 秒よろめく（攻撃できず、受けも効かない）。
+  よろめいている人が打たれると大きくのけぞる（ふつうの約 2.75 倍下がる）。振りと平行に近い（25° 以下）受けは抜かれる。その間はふつうの受け
+- 竹刀どうしがぶつかると、2 人とも少し下がる。時間切れ（既定 60 秒）は前に出ている方の一本、同じ位置なら引き分けでもう一本
+- 打った・打たれた・受けたでスマホが振動し、親機で音が鳴る
+- **切断**：一時停止して戻るのを待つ（戻ればその一本をやり直す）。親機で残った人の不戦勝にもできる。手動で勝敗も決められる
+- 設定（親機の最初の画面。端末に保存）：1 本勝負 / 2 本先取 / 3 本先取、1 本の時間、足場の長さ
 
 ## アバター
 
@@ -422,6 +446,16 @@ node test/e2e.cjs    # ビルド結果をブラウザで確かめる（--dist �
 - [ ] 2 対 2：4 台同時に動かして、受信が詰まらない（診断画面の受信レート）。味方どうしでぶつかる
 - [ ] 打ったときの振動（Android）、ゴールの振動と音
 - [ ] スマホをスリープ → 一時停止 → 戻ると再開 /「このまま続ける」
+
+### チャンバラ
+
+- [ ] iOS（Safari）と Android（Chrome）で「センサーを使う」→ 許可 →「構えた！」→ 竹刀が動く
+- [ ] 縦に立てたまま 1 分ほど遊んで、竹刀の向きがずれていかないか（ずれたら「向きを直す」で戻るか）
+- [ ] 振り下ろし・横に払うが当たり判定にちゃんとなるか（軽く傾けただけでは当たらないか）。振りの速さのしきい値は妥当か
+- [ ] 縦の振りを横の受けで、横の払いを縦の受けで受けるとよろめくか。受けの角度の遊び（60°）は厳しすぎないか
+- [ ] 画面を押しながら振るのが持ちにくくないか（片手で縦持ち・親指で押す）
+- [ ] 親機から 3〜4m 離れて、左右の画面で相手の竹刀の動きと自分の竹刀が見えるか
+- [ ] 3〜4 人でトーナメント：観戦中のスマホに「次の試合まで」、試合ごとに構えからやり直し
 
 ### オフライン
 

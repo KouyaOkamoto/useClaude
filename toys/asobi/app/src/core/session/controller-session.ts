@@ -112,7 +112,7 @@ export class ControllerSession {
 
   /** 部品の操作を送る。スティックとパッドの移動は input チャネル、それ以外は ctrl */
   sendControl(ev: ControlEvent): void {
-    const ch: Channel = ev.kind === "stick" || (ev.kind === "pad" && ev.phase === "move") ? "input" : "ctrl";
+    const ch: Channel = ev.kind === "stick" || ev.kind === "motion" || (ev.kind === "pad" && ev.phase === "move") ? "input" : "ctrl";
     this.link.send("control", ev, ch);
   }
 
