@@ -70,8 +70,6 @@ export class Chanbara implements HostGame {
   private readonly mapDots = [h("i", { class: "cb-dot" }), h("i", { class: "cb-dot" })];
   private readonly halves = [0, 1].map((s) => ({
     el: h("div", { class: `cb-half s${s}`, "data-side": s }),
-    status: h("div", { class: "cb-status" }),
-    callout: h("div", { class: "cb-callout" }),
   }));
   private readonly sideEl = h("div", { class: "cb-side" });
   private readonly stageEl = h("div", { class: "cb-stage", "data-testid": "cb-stage" });
@@ -444,8 +442,6 @@ export class Chanbara implements HostGame {
         vib(e.by, 40);
         this.stat(sides[e.by]).hits++;
         this.face(e.to, "surprised", now, 700);
-        this.callout(e.by, e.staggered ? "大きくのけぞらせた！" : e.through ? "受けを抜いた！" : "当たり！", "good");
-        this.callout(e.to, e.staggered ? "よろめいたところを打たれた" : e.through ? "受けが振りと平行…" : "打たれた", "bad");
         break;
       }
       case "block":
@@ -456,9 +452,7 @@ export class Chanbara implements HostGame {
         if (e.perfect) {
           this.stat(sides[e.by]).perfects++;
           this.face(e.from, "surprised", now, 1500);
-          this.callout(e.by, "完璧な受け！", "good");
-          this.callout(e.from, "よろめき…", "bad");
-        } else this.callout(e.by, "受けた", "normal");
+        }
         break;
       case "clash":
         this.ctx.sound("clack");
@@ -488,15 +482,6 @@ export class Chanbara implements HostGame {
     let st = this.stats.get(id);
     if (!st) this.stats.set(id, (st = { hits: 0, perfects: 0, bouts: 0 }));
     return st;
-  }
-
-  private callout(s: Side, text: string, tone: "good" | "bad" | "normal"): void {
-    const c = this.halves[s].callout;
-    c.textContent = text;
-    c.className = `cb-callout show ${tone}`;
-    c.dataset.at = String(this.ctx.now());
-    const at = c.dataset.at;
-    setTimeout(() => c.dataset.at === at && c.classList.remove("show"), 1100);
   }
 
   // ---------------------------------------------------------------- 一本・試合の終わり
@@ -664,22 +649,13 @@ export class Chanbara implements HostGame {
     for (const s of [0, 1] as Side[]) {
       const id = this.sides[s];
       const x = this.halves[s];
-      x.el.replaceChildren(h("div", { class: `cb-tag${this.connected(id) ? "" : " away"}`, style: `--pc:${this.color(id)}` }, this.avatar(id, 36), h("b", null, this.name(id)), this.connected(id) ? null : h("small", null, "切断中")), x.status, x.callout);
+      x.el.replaceChildren(h("div", { class: `cb-tag${this.connected(id) ? "" : " away"}`, style: `--pc:${this.color(id)}` }, this.avatar(id, 36), h("b", null, this.name(id)), this.connected(id) ? null : h("small", null, "切断中")));
     }
     this.mapDots.forEach((d, s) => d.style.setProperty("--pc", this.color(this.sides![s])));
   }
 
-  /** 毎フレーム：状態（防御・よろめき）・時間・足場の地図 */
+  /** 毎フレーム：時間・足場の地図 */
   private updateHud(f: Fight): void {
-    for (const s of [0, 1] as Side[]) {
-      const ft = f.fighters[s];
-      const text = ft.falling != null ? "落ちた！" : ft.stagger > 0 ? "よろめき中" : ft.guard ? "防御" : "";
-      const st = this.halves[s].status;
-      if (st.textContent !== text) {
-        st.textContent = text;
-        st.className = `cb-status${text ? " show" : ""}${ft.stagger > 0 ? " stagger" : ft.guard ? " guard" : ""}`;
-      }
-    }
     const left = this.phase === "fight" || this.phase === "bout" ? Math.ceil(f.timeLeft) : this.settings.timeLimit;
     const tt = String(left);
     if (this.timerEl.textContent !== tt) this.timerEl.textContent = tt;
