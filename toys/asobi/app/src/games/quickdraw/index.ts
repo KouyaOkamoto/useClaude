@@ -13,7 +13,7 @@ import { FreeForAll } from "./free-for-all";
 import { POSES, figureSvg, starsSvg, zapSvg } from "./figures";
 import { Round, graceFor, type Identity, type PlayerId, type RoundResult, type ShotRecord } from "./round";
 import { SETTING_LIMITS, loadSettings, normalizeSettings, saveSettings, type QuickdrawSettings } from "./settings";
-import { Tournament, randomSlots, type Match } from "./tournament";
+import { Tournament, randomSlots, roundName, type Match } from "../../core/game/tournament";
 import "./quickdraw.css";
 
 type Mode = "ffa" | "tournament";
@@ -762,11 +762,6 @@ function lockedScreen(p: GamePlayer, title: string, sub: string): UiScreen {
 
 function waitScreen(text: string): UiScreen {
   return { key: "wait", body: [{ type: "avatar", size: "s" }, ...text.split("\n").map((t, i): UiNode => ({ type: "message", text: t, size: i === 0 ? "l" : "m" })), { type: "wait", text: "親機の画面を見てください" }] };
-}
-
-function roundName(r: number, count: number): string {
-  const fromEnd = count - 1 - r;
-  return fromEnd === 0 ? "決勝" : fromEnd === 1 ? "準決勝" : fromEnd === 2 ? "準々決勝" : `${r + 1} 回戦`;
 }
 
 const mod: GameModule = {

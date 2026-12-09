@@ -197,3 +197,18 @@ button.big { font-size: 1.2rem; padding: 16px; border-radius: 14px; }
 .gc-pad-origin { border: 3px dashed color-mix(in srgb, var(--pc, var(--accent)) 60%, transparent); }
 .gc-pad.on .gc-pad-dot { opacity: .9; }
 .gc-pad.on .gc-pad-origin { opacity: .6; }
+
+/* スマホの向き（motion）と「押している間」の領域 */
+.gc:has(> .gc-motion) { justify-content: stretch; padding: 8px; }
+.gc-motion { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.gc-motion .gc-btn.size-fill { min-height: 45dvh; font-size: clamp(1.8rem, 9vw, 3rem); letter-spacing: .04em; }
+.gc-motion-prompt { font-weight: 700; }
+.gc-motion-bar { justify-content: space-between; align-items: center; flex-wrap: nowrap; }
+.gc-motion-hint { color: var(--muted); font-size: .85rem; }
+.gc-motion-note { color: var(--bad); font-size: .9rem; min-height: 0; }
+.gc-motion-note:empty { display: none; }
+.gc-hold { position: relative; flex: 1 1 auto; min-height: 45dvh; border-radius: 28px; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--pc, var(--accent)) 8%, var(--card)); border: 3px dashed color-mix(in srgb, var(--pc, var(--accent)) 55%, var(--border)); transition: background .08s; }
+.gc-hold-label { font-size: clamp(1.4rem, 7vw, 2.2rem); font-weight: 800; color: var(--muted); pointer-events: none; text-align: center; white-space: pre-line; }
+.gc-hold.on { background: color-mix(in srgb, var(--pc, var(--accent)) 55%, var(--card)); border-style: solid; }
+.gc-hold.on .gc-hold-label { color: #fff; }

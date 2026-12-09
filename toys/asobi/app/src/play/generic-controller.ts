@@ -7,6 +7,7 @@ import { clear, h } from "../core/ui/dom";
 import { renderAvatar } from "../core/avatar/render";
 import { orientationGuard, vibrate } from "../core/util/device";
 import { loadCustomController } from "../games/controllers";
+import { relativeQuat, requestMotionPermission, watchOrientation, type MotionPermission, type Quat } from "../core/util/motion";
 
 /** イベントの時刻（performance.now と同じ時間軸）。event.timeStamp の方が実際の操作に近い */
 function eventTime(ev?: Event): number {
@@ -64,6 +65,8 @@ export class GenericController {
         return this.stick(n.id, n.rate ?? 30);
       case "pad":
         return this.pad(n);
+      case "motion":
+        return this.motion(n);
       case "choices":
         return this.choices(n);
       case "text":
@@ -281,6 +284,134 @@ export class GenericController {
     return el;
   }
 
+  // ---------------------------------------------------------------- スマホの向き（ジャイロ）
+
+  /** センサーの許可（画面を描き直しても覚えておく） */
+  private motionPerm: MotionPermission | null = null;
+  /** 部品の id ごとの基底（calibrate の値が変わったら取り直す） */
+  private readonly motionBase = new Map<string, { token: string; q: Quat }>();
+  /** 基底を取った回数（motion の b） */
+  private motionBaseCount = Date.now() % 1_000_000;
+  /** 最後に届いた向き（端末→地面） */
+  private motionLatest: Quat | null = null;
+
+  private motion(n: Extract<UiNode, { type: "motion" }>): HTMLElement {
+    const token = n.calibrate ?? "base";
+    const el = h("div", { class: "gc-motion", "data-control": n.id });
+    const minGap = 1000 / Math.max(1, Math.min(120, n.rate ?? 60));
+    let stop: (() => void) | null = null;
+    let lastSent = 0, lastRel: Quat | null = null, lastAt = 0, startedAt = 0;
+    const base = () => {
+      const b = this.motionBase.get(n.id);
+      return b && b.token === token ? b.q : null;
+    };
+    const sendRel = (rel: Quat, at: number) => {
+      lastSent = performance.now();
+      this.send({ kind: "motion", id: n.id, q: [r4(rel[0]), r4(rel[1]), r4(rel[2]), r4(rel[3])], at, b: this.motionBaseCount });
+    };
+    const start = () => {
+      if (stop) return;
+      startedAt = performance.now();
+      stop = watchOrientation((sm) => {
+        this.motionLatest = sm.q;
+        const b = base();
+        if (!b) return;
+        lastRel = relativeQuat(b, sm.q);
+        lastAt = sm.at;
+        if (performance.now() - lastSent >= minGap - 1) sendRel(lastRel, lastAt);
+      });
+    };
+    // 基底を取る（縦に立てて画面を自分に向けた向き）
+    const calibrate = (ev: Event): boolean => {
+      const q = this.motionLatest;
+      if (!q) return false;
+      this.motionBase.set(n.id, { token, q });
+      this.motionBaseCount++;
+      lastRel = [0, 0, 0, 1];
+      sendRel(lastRel, eventTime(ev));
+      this.send({ kind: "submit", id: n.id, value: token, at: eventTime(ev) });
+      this.buzz(30);
+      return true;
+    };
+    const note = h("div", { class: "gc-motion-note", "data-testid": "motion-note" });
+    const draw = () => {
+      clear(el);
+      const needsTap = this.motionPerm !== "granted" && this.motionPerm !== "not-needed" && hasPermissionApi();
+      if (this.motionPerm === "denied" || this.motionPerm === "unsupported") {
+        el.append(h("div", { class: "gc-msg size-m tone-danger" }, this.motionPerm === "denied" ? "センサーの使用が許可されませんでした。ページを再読み込みして「許可」を選んでください" : "このブラウザではセンサーが使えません（HTTPS で開いてください）"));
+        return;
+      }
+      if (needsTap) {
+        const b = h("button", { class: "gc-btn size-fill tone-primary", "data-control": `${n.id}-allow` }, "センサーを使う");
+        b.addEventListener("click", () => {
+          // iOS：タップの中で、await より前に呼ぶ
+          void requestMotionPermission().then((r) => {
+            this.motionPerm = r;
+            if (r === "granted" || r === "not-needed") start();
+            draw();
+          });
+        });
+        el.append(h("div", { class: "gc-msg size-m" }, "スマホの傾きで操作します。ボタンを押して、センサーの使用を許可してください"), b);
+        return;
+      }
+      start();
+      if (!base()) {
+        const b = h("button", { class: "gc-btn size-fill tone-primary gc-motion-ready", "data-control": `${n.id}-base` }, "構えた！");
+        b.addEventListener("pointerdown", (ev) => {
+          ev.preventDefault();
+          if (calibrate(ev)) draw();
+          else note.textContent = "センサーの値がまだ届いていません。少し待ってからもう一度";
+        });
+        el.append(h("div", { class: "gc-msg size-m gc-motion-prompt" }, n.prompt ?? "スマホを縦に立てて、画面を自分に向けて構えたら押す"), b, note);
+        return;
+      }
+      const recal = h("button", { class: "gc-btn size-m", "data-control": `${n.id}-recal` }, "向きを直す");
+      recal.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        calibrate(ev);
+      });
+      el.append(h("div", { class: "gc-row gc-motion-bar" }, h("span", { class: "gc-motion-hint" }, "縦に立てて押すと、まっすぐに戻る"), recal), note);
+      if (n.hold) el.append(this.holdArea(n.hold.id, n.hold.label));
+    };
+    draw();
+    // input チャネルは落ちることがあるので、動かしていなくても時々送り直す。センサーが動いていなければ知らせる
+    const keep = setInterval(() => {
+      if (lastRel && base() && performance.now() - lastSent > 100) sendRel(lastRel, lastAt);
+      if (stop && !this.motionLatest && performance.now() - startedAt > 2500) note.textContent = "センサーの値が届きません。HTTPS で開いているか、センサーの許可を確かめてください";
+    }, 100);
+    this.cleanups.push(() => {
+      clearInterval(keep);
+      stop?.();
+    });
+    return el;
+  }
+
+  /** 押している間（画面の残りいっぱい）。press / release を送る */
+  private holdArea(id: string, label: string): HTMLElement {
+    const el = h("div", { class: "gc-hold", "data-control": id }, h("div", { class: "gc-hold-label" }, label));
+    let pointer: number | null = null;
+    el.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      if (pointer != null) return;
+      pointer = ev.pointerId;
+      el.setPointerCapture?.(ev.pointerId);
+      el.classList.add("on");
+      this.send({ kind: "press", id, at: eventTime(ev) });
+      this.buzz(15);
+    });
+    const up = (ev?: PointerEvent) => {
+      if (pointer == null || (ev && ev.pointerId !== pointer)) return;
+      pointer = null;
+      el.classList.remove("on");
+      this.send({ kind: "release", id, at: ev ? eventTime(ev) : performance.now() });
+    };
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    this.cleanups.push(() => up());
+    return el;
+  }
+
   private choices(n: Extract<UiNode, { type: "choices" }>): HTMLElement {
     const box = h("div", { class: "gc-choices", "data-control": n.id });
     const picked = new Set<string>();
@@ -384,6 +515,16 @@ export class GenericController {
     this.unguard?.();
     this.unguard = null;
   }
+}
+
+function r4(v: number): number {
+  return Math.round(v * 10000) / 10000;
+}
+
+/** iOS など、センサーの使用に許可（タップ）が要るブラウザか */
+function hasPermissionApi(): boolean {
+  const O = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: unknown } }).DeviceOrientationEvent;
+  return typeof O?.requestPermission === "function";
 }
 
 function round1(v: number): number {

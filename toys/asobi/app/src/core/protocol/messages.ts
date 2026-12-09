@@ -40,7 +40,13 @@ export type ControlEvent =
    * タッチパッド。stroke は指を置くたびに増える番号。dx,dy は指を置いた点からの合計の移動量（CSS px）。
    * move は input チャネル（落ちても次の値で取り戻せるよう、差分ではなく合計を送る）
    */
-  | { kind: "pad"; id: string; phase: PadPhase; stroke: number; dx: number; dy: number; at: number };
+  | { kind: "pad"; id: string; phase: PadPhase; stroke: number; dx: number; dy: number; at: number }
+  /**
+   * スマホの向き（UI 部品 "motion"）。q は基底（構えたときの向き）からの回転の四元数 [x, y, z, w]（core/util/motion.ts の relativeQuat）。
+   * 座標は基底を取ったときの端末の座標（x 右・y 上・z 手前）。input チャネルで送る（落ちても次の値で取り戻せる）。
+   * b は基底を取った回数（変わったら前の向きとは比べられない：取り直しの前後で向きが飛ぶ）
+   */
+  | { kind: "motion"; id: string; q: [number, number, number, number]; at: number; b?: number };
 
 export type PadPhase = "start" | "move" | "end";
 

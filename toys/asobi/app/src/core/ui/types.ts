@@ -21,6 +21,13 @@ export type UiNode =
    * 指を置いた瞬間の操作対象の位置と結び付ける「相対操作」は親機側の PadTracker（core/game/pad.ts）で行う
    */
   | { type: "pad"; id: string; rate?: number; label?: string }
+  /**
+   * スマホの向き（ジャイロ）。センサーの許可（iOS はタップが要る）→「構えた！」で基底を取る → 基底からの回転を
+   * ControlEvent "motion" で input チャネルに rate Hz（既定 60）まで送る。
+   * 基底を取ると submit（value は calibrate の値か "base"）を送る。calibrate を変えた画面を送ると、もう一度構えから。
+   * hold を付けると、画面の残りいっぱいが「押している間」の領域になる（press / release を hold.id で送る）
+   */
+  | { type: "motion"; id: string; rate?: number; calibrate?: string; prompt?: string; hold?: { id: string; label: string } }
   /** 選択肢。multi なら submit で配列を送る */
   | { type: "choices"; id: string; options: { value: string; label: string; disabled?: boolean }[]; multi?: boolean; submitLabel?: string }
   | { type: "text"; id: string; label?: string; placeholder?: string; value?: string; maxLength?: number; submitLabel?: string }
@@ -47,4 +54,4 @@ export interface UiScreen {
 }
 
 /** 部品の種類の一覧（検証とテスト用） */
-export const UI_NODE_TYPES = ["button", "dpad", "stick", "pad", "choices", "text", "number", "message", "wait", "avatar", "row", "column", "custom"] as const;
+export const UI_NODE_TYPES = ["button", "dpad", "stick", "pad", "motion", "choices", "text", "number", "message", "wait", "avatar", "row", "column", "custom"] as const;

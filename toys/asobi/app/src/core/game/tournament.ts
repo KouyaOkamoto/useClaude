@@ -1,8 +1,9 @@
-// トーナメント（1 対 1）の対戦表と試合の進行（DOM を使わない）。
+// トーナメント（1 対 1）の対戦表と試合の進行（DOM を使わない）。早撃ち・チャンバラで使う。
 //   対戦表：枠の数は人数以上の 2 の累乗。足りない分はシード（不戦勝）で、上位の枠に当てる（シード同士は当たらない）
-//   1 試合：N 回勝負でスコアの多いほうの勝ち。同点ならサドンデス（1 回勝負）を、決着がつくまで繰り返す
+//   1 試合：apply … N 回勝負でスコアの多いほうの勝ち。同点ならサドンデス（1 回勝負）を、決着がつくまで繰り返す
+//           takePoint … N 本先取（1 本ごとにどちらかに 1 点）
 //   3 位決定戦はしない。順位は優勝・準優勝、その後は負けた回戦の順（同じ回戦で負けた人は同順位）
-import type { PlayerId } from "./round";
+import type { PlayerId } from "../protocol/messages";
 
 export interface Match {
   /** 何回戦か（0 始まり） */
@@ -140,6 +141,16 @@ export class Tournament {
     return m.winner;
   }
 
+  /** N 本先取：1 本取った人に 1 点。matchRounds 本取ったら決着。決着したら勝者を返す */
+  takePoint(m: Match, scorer: PlayerId): PlayerId | null {
+    if (m.winner || !m.a || !m.b || (scorer !== m.a && scorer !== m.b)) return m.winner;
+    if (scorer === m.a) m.scoreA++;
+    else m.scoreB++;
+    m.played++;
+    if (Math.max(m.scoreA, m.scoreB) >= this.matchRounds) this.decide(m, m.scoreA > m.scoreB ? m.a : m.b, "play");
+    return m.winner;
+  }
+
   /** 不戦敗（切断して戻らなかった） */
   forfeit(m: Match, loser: PlayerId): void {
     if (m.winner || (m.a !== loser && m.b !== loser)) return;
@@ -194,4 +205,10 @@ export class Tournament {
     }
     return out.sort((a, b) => a.rank - b.rank);
   }
+}
+
+/** 回戦の名前（決勝・準決勝・準々決勝・N 回戦） */
+export function roundName(r: number, count: number): string {
+  const fromEnd = count - 1 - r;
+  return fromEnd === 0 ? "決勝" : fromEnd === 1 ? "準決勝" : fromEnd === 2 ? "準々決勝" : `${r + 1} 回戦`;
 }
