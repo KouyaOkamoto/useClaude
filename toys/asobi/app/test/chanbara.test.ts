@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Fight, GAP, KNOCK, KNOCK_STAGGER, STAGGER_S, bladeDir, blockAngle, segSeg, type FightEvent, type Side, type Vec3 } from "../src/games/chanbara/fight";
+import { Fight, GAP, KNOCK, KNOCK_STAGGER, STAGGER_S, SWING_MIN, bladeDir, blockAngle, segSeg, type FightEvent, type Side, type Vec3 } from "../src/games/chanbara/fight";
 import { shortestArc, type Quat } from "../src/core/util/motion";
 import { Tournament } from "../src/core/game/tournament";
 import { normalizeSettings } from "../src/games/chanbara/settings";
@@ -304,5 +304,89 @@ describe("チャンバラ：CPU", () => {
       f.step(1 / 60, t);
     }
     expect(f.winner).not.toBeNull();
+  });
+});
+
+describe("チャンバラ：CPU 鬼つよ", () => {
+  const seeded = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+  /**
+   * 人のような受け手（攻めない）：CPU の振りかぶりを 0.25 秒で見て、その振りに直角の受けを構える。
+   * フェイントで振りかぶりの向きが変わったら、また 0.25 秒で受けを合わせ直す。位置は動かさない
+   */
+  const vsReader = (level: CpuLevel, seed: number) => {
+    const f = new Fight({ halfLength: 30, timeLimit: 120 });
+    f.active = true;
+    const cpu = new Cpu(1, level, seeded(seed));
+    const ev = { hit: 0, perfect: 0 };
+    let t = 0, at = 0, seen: string | null = null, seenAt = 0, guardFor: string | null = null;
+    for (let i = 0; i < 60 * 60; i++) {
+      t += 1000 / 60;
+      const a = cpu.action;
+      const target = a.kind === "windup" ? a.swing : null;
+      if (target !== seen) (seen = target), (seenAt = t);
+      if (target && t - seenAt >= 250) guardFor = target;
+      if (a.kind === "idle") guardFor = null;
+      f.setGuard(0, guardFor != null);
+      f.setMotion(0, shortestArc([0, 1, 0], guardFor === "down" ? [1, 0, 0] : [0, 1, 0]), (at += 16), t);
+      cpu.update(f, 1 / 60, t);
+      for (const e of f.step(1 / 60, t)) {
+        if (e.type === "hit") ev.hit++;
+        if (e.type === "block" && e.perfect) ev.perfect++;
+      }
+      for (const x of f.fighters) x.pos = x.target = GAP / 2;
+    }
+    return ev;
+  };
+
+  it("最初の振りかぶりは、攻撃になる速さを超えない（見て受けられる）", () => {
+    const f = new Fight({ halfLength: 30, timeLimit: 120 });
+    f.active = true;
+    const cpu = new Cpu(1, "oni", seeded(5));
+    let t = 0, fast = 0, feints = 0, prev = false;
+    for (let i = 0; i < 40 * 60; i++) {
+      t += 1000 / 60;
+      cpu.update(f, 1 / 60, t);
+      f.step(1 / 60, t);
+      const a = cpu.action;
+      const feinted = a.kind === "windup" && a.feinted;
+      if (feinted && !prev) feints++;
+      prev = feinted;
+      if (a.kind === "windup" && !a.feinted && a.t > 0.02 && f.fighters[1].swing >= SWING_MIN) fast++;
+    }
+    expect(fast).toBe(0);
+    expect(feints).toBeGreaterThan(2);
+  });
+
+  it("振りかぶりを見て受けを合わせる相手に、鬼つよだけは打ち込める（ほかの強さは全部受けられる）", () => {
+    const total = (lv: CpuLevel) => [1, 2, 3, 4].map((sd) => vsReader(lv, sd)).reduce((a, b) => ({ hit: a.hit + b.hit, perfect: a.perfect + b.perfect }));
+    const hard = total("hard"), oni = total("oni");
+    expect(hard.hit).toBe(0);
+    expect(oni.hit).toBeGreaterThan(40);
+    // それでも完璧に受けられることはある（勝ち目は残す）
+    expect(oni.perfect).toBeGreaterThan(10);
+  });
+
+  it("鬼つよの受け：ほぼ必ず直角に受ける", () => {
+    let perfect = 0;
+    for (let sd = 1; sd <= 20; sd++) {
+      const s = new Sim();
+      const cpu = new Cpu(1, "oni", seeded(sd));
+      const step = s.step.bind(s);
+      s.step = (n = 1, dt = 0.015) => {
+        for (let i = 0; i < n; i++) {
+          cpu.update(s.f, dt, s.t + dt * 1000);
+          step(1, dt);
+        }
+      };
+      (cpu as unknown as { nextAttack: number }).nextAttack = 99; // 攻めさせない
+      s.wait(0.2);
+      s.strike(0, sd % 2 ? undefined : (k) => {
+        const a = (60 - k * 120) * D;
+        return [Math.sin(a), 0.15, -Math.cos(a)];
+      });
+      if (s.of("block")[0]?.perfect) perfect++;
+    }
+    expect(perfect).toBeGreaterThanOrEqual(18);
   });
 });

@@ -19,7 +19,7 @@ export const STAGE_LABEL: Record<StageSize, string> = { short: "短い", normal:
 
 const KEY = "asobi.chanbara.settings";
 const DEFAULTS: ChanbaraSettings = { wins: 2, timeLimit: 60, stage: "normal", cpu: "off" };
-const CPU_VALUES = ["off", "easy", "normal", "hard"] as const;
+const CPU_VALUES = ["off", "easy", "normal", "hard", "oni"] as const;
 
 export function normalizeSettings(v: Partial<ChanbaraSettings> | null | undefined): ChanbaraSettings {
   const n = (x: unknown, min: number, max: number, d: number) => (typeof x === "number" && Number.isFinite(x) ? Math.round(Math.min(max, Math.max(min, x))) : d);
