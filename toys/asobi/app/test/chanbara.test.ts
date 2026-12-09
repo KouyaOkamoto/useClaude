@@ -3,6 +3,7 @@ import { Fight, GAP, KNOCK, KNOCK_STAGGER, STAGGER_S, bladeDir, blockAngle, segS
 import { shortestArc, type Quat } from "../src/core/util/motion";
 import { Tournament } from "../src/core/game/tournament";
 import { normalizeSettings } from "../src/games/chanbara/settings";
+import { Cpu, type CpuLevel } from "../src/games/chanbara/cpu";
 
 const D = Math.PI / 180;
 /** 刀の先を d に向けるスマホの向き（基底から） */
@@ -233,5 +234,75 @@ describe("チャンバラ：構え直し", () => {
     expect(f.fighters[0].swing).toBe(0);
     f.setMotion(0, q(40), 132, 0, 2); // 同じ基底のまま 40° を 16ms → 振り
     expect(f.fighters[0].swing).toBeGreaterThan(30);
+  });
+});
+
+describe("チャンバラ：CPU", () => {
+  /** 1 の人が CPU。0 の人は Sim で動かす（strike など） */
+  const withCpu = (level: CpuLevel, rand: () => number) => {
+    const s = new Sim();
+    const cpu = new Cpu(1, level, rand);
+    const step = s.step.bind(s);
+    s.step = (n = 1, dt = 0.015) => {
+      for (let i = 0; i < n; i++) {
+        cpu.update(s.f, dt, s.t + dt * 1000);
+        step(1, dt);
+      }
+    };
+    return { s, cpu };
+  };
+  const seeded = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+  it("構えたまま動かない相手に、CPU が振って当てる（振りかぶりの間は当たらない）", () => {
+    const { s, cpu } = withCpu("normal", seeded(7));
+    let windupHit = false;
+    for (let i = 0; i < 700 && s.f.winner == null; i++) {
+      const before = s.of("hit").length;
+      const kind = cpu.action.kind;
+      s.step();
+      if (s.of("hit").length > before && kind === "windup") windupHit = true;
+    }
+    expect(s.of("hit").filter((e) => e.by === 1).length).toBeGreaterThan(0);
+    expect(windupHit).toBe(false);
+  });
+
+  it("つよい CPU は、縦の振り下ろしを横の受けで受けてよろめかせる", () => {
+    const { s } = withCpu("hard", () => 0.5);
+    s.wait(0.2);
+    s.strike(0);
+    expect(s.of("hit").filter((e) => e.by === 0)).toHaveLength(0);
+    const b = s.of("block");
+    expect(b[0]).toMatchObject({ by: 1, from: 0, perfect: true });
+  });
+
+  it("つよい CPU は、横の払いを縦の受けで受ける", () => {
+    const { s } = withCpu("hard", () => 0.5);
+    s.wait(0.2);
+    s.strike(0, (k) => {
+      const a = (60 - k * 120) * D;
+      return [Math.sin(a), 0.15, -Math.cos(a)];
+    });
+    expect(s.of("block")[0]?.perfect).toBe(true);
+  });
+
+  it("よわい CPU は反応しないこともある（当たる）", () => {
+    const { s } = withCpu("easy", () => 0.9);
+    s.wait(0.2);
+    s.strike(0);
+    expect(s.of("hit").filter((e) => e.by === 0)).toHaveLength(1);
+  });
+
+  it("CPU どうしで戦わせても、いずれ決着がつく", () => {
+    const f = new Fight({ halfLength: 4.5, timeLimit: 120 });
+    f.active = true;
+    const a = new Cpu(0, "normal", seeded(1)), b = new Cpu(1, "normal", seeded(2));
+    let t = 0;
+    for (let i = 0; i < 120 * 60 && f.winner == null; i++) {
+      t += 1000 / 60;
+      a.update(f, 1 / 60, t);
+      b.update(f, 1 / 60, t);
+      f.step(1 / 60, t);
+    }
+    expect(f.winner).not.toBeNull();
   });
 });

@@ -37,6 +37,9 @@
 .cb-half { position: absolute; top: 0; bottom: 0; width: 50%; pointer-events: none; z-index: 1; }
 .cb-half.s0 { left: 0; }
 .cb-half.s1 { right: 0; }
+/* CPU と対戦：人の視点だけを画面いっぱいに */
+.cb-stage.solo .cb-divider, .cb-half.hidden-half { display: none; }
+.cb-stage.solo .cb-half { width: 100%; }
 .cb-tag { position: absolute; top: 10px; display: inline-flex; align-items: center; gap: 8px; padding: 3px 14px 3px 3px; border-radius: 999px; background: rgba(255,255,255,.88); border: 3px solid var(--pc); font-size: 1.05rem; color: #1b2433; }
 .cb-half.s0 .cb-tag { left: 10px; }
 .cb-half.s1 .cb-tag { right: 10px; }
