@@ -153,6 +153,11 @@ export class Fight {
     this.fighters[s].guard = on;
   }
 
+  /** 受けの構えをすぐに完成させる（CPU 用。人はスマホの画面を押してから 0.06 秒ほどかかる） */
+  snapGuard(s: Side): void {
+    this.fighters[s].guardBlend = 1;
+  }
+
   /** 構え直し（基底を取り直した）：振りの速さを測り直す */
   resetMotion(s: Side): void {
     const f = this.fighters[s];
@@ -391,7 +396,8 @@ export function toWorld(f: Pick<Fighter, "side" | "pos" | "y">, v: Vec3): Vec3 {
   return [s * v[0], v[1] + f.y, s * (v[2] + f.pos)];
 }
 
-function dirToWorld(f: Pick<Fighter, "side">, v: Vec3): Vec3 {
+/** 向き（位置を足さない）を自分の座標 → 世界の座標へ。y 軸まわりの 180° なので、世界 → 自分の座標も同じ式 */
+export function dirToWorld(f: Pick<Fighter, "side">, v: Vec3): Vec3 {
   const s = f.side === 0 ? 1 : -1;
   return [s * v[0], v[1], s * v[2]];
 }
@@ -423,20 +429,20 @@ function sub(a: Vec3, b: Vec3): Vec3 {
 function scale(a: Vec3, k: number): Vec3 {
   return [a[0] * k, a[1] * k, a[2] * k];
 }
-function cross(a: Vec3, b: Vec3): Vec3 {
+export function cross(a: Vec3, b: Vec3): Vec3 {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 function dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
-function norm(a: Vec3): Vec3 {
+export function norm(a: Vec3): Vec3 {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 }
 export function lerp(a: Vec3, b: Vec3, t: number): Vec3 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
-function nlerp(a: Vec3, b: Vec3, t: number): Vec3 {
+export function nlerp(a: Vec3, b: Vec3, t: number): Vec3 {
   return norm(lerp(a, b, t));
 }
 function angle(a: Vec3, b: Vec3): number {

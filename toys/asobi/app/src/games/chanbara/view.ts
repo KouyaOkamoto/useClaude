@@ -129,7 +129,8 @@ export class ChanbaraView {
 
   // ---------------------------------------------------------------- 毎フレーム
 
-  render(fight: Fight, now: number): void {
+  /** 描く。solo を渡すとその人の視点だけを全体に（CPU と対戦するとき） */
+  render(fight: Fight, now: number, solo: Side | null = null): void {
     const t = now / 1000;
     for (const s of [0, 1] as Side[]) this.placeFighter(fight.fighters[s], now);
     // 水面のゆらぎ
@@ -149,10 +150,10 @@ export class ChanbaraView {
     const w = el.clientWidth, h = el.clientHeight;
     const dpr = this.renderer.getPixelRatio();
     if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) this.renderer.setSize(w, h, false);
-    const half = Math.floor(w / 2);
-    for (const s of [0, 1] as Side[]) {
+    const half = solo == null ? Math.floor(w / 2) : w;
+    for (const s of solo == null ? ([0, 1] as Side[]) : [solo]) {
       const cam = this.cameras[s];
-      const x = s === 0 ? 0 : w - half;
+      const x = solo != null || s === 0 ? 0 : w - half;
       cam.aspect = half / Math.max(1, h);
       cam.updateProjectionMatrix();
       this.renderer.setViewport(x, 0, half, h);

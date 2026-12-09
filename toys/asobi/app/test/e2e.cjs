@@ -761,6 +761,52 @@ async function chanbara(browser) {
   await ctx.close();
 }
 
+// コントローラが 1 台だけ：CPU と対戦
+async function chanbaraCpu(browser) {
+  const ctx = await newContext(browser, { sensors: true });
+  const host = watch(await ctx.newPage(), "host(cbcpu)");
+  await host.goto(`${BASE}host.html?t=bc&room=cbcpu`);
+  const c = watch(await ctx.newPage(), "cbcpu0");
+  await c.setViewportSize(PHONE);
+  await c.goto(`${BASE}play.html?t=bc&room=cbcpu`);
+  await toLobby(c);
+  await host.waitForFunction(() => window.asobiHost.session.list().filter((p) => p.status === "connected").length === 1);
+  await host.click("[data-game=chanbara]");
+  await host.click("[data-testid=start]");
+  await host.waitForSelector("[data-testid=cb-start]");
+  const slots = await host.$$eval("[data-slot]", (els) => els.map((e) => e.textContent));
+  check(slots.length === 2 && slots.some((t) => t.includes("CPU")), `チャンバラ：1 人なら CPU と対戦（${slots.join(" vs ")}）`);
+  check(await host.$eval('[data-setting=cpu] option[value="off"]', (o) => o.disabled), "チャンバラ：1 人のときは CPU を外せない");
+  await host.selectOption("[data-setting=cpu]", "hard");
+  await host.selectOption("[data-setting=wins]", "1");
+  check((await host.$$eval("[data-slot]", (els) => els.map((e) => e.textContent))).some((t) => t.includes("つよい")), "チャンバラ：CPU の強さを選べる");
+  await host.click("[data-testid=cb-start]");
+  const phase = (p, timeout = 10000) => host.waitForFunction((p) => window.asobiChanbara?.phase === p, p, { timeout });
+  await phase("calib");
+  check(await host.evaluate(() => window.asobiChanbara.calibrated.filter(Boolean).length === 1), "チャンバラ：CPU は構えを待たない");
+  await c.waitForSelector('[data-control="sword-allow"], [data-control="sword-base"]');
+  if (await c.$('[data-control="sword-allow"]')) await c.click('[data-control="sword-allow"]');
+  await c.waitForSelector('[data-control="sword-base"]');
+  await c.evaluate(() => window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta: 90, gamma: 0 })));
+  await c.waitForTimeout(50);
+  await press(c, "sword-base");
+  await phase("fight");
+  // CPU が振りかぶって打ってくる
+  const cpuSide = await host.evaluate(() => window.asobiChanbara.cpu.side);
+  const attacked = await host.waitForFunction((s) => window.asobiChanbara.fight.fighters[s].hits > 0, cpuSide, { timeout: 12000 }).then(() => true, () => false);
+  check(attacked, "チャンバラ：CPU が打ってくる");
+  await host.waitForFunction((s) => window.asobiChanbara.cpu.action.kind === "windup", cpuSide, { timeout: 8000 }).catch(() => {});
+  await host.waitForTimeout(200);
+  await shot(host, "cb-cpu");
+  // CPU を押し出して勝つ
+  await host.evaluate((s) => (window.asobiChanbara.fight.fighters[s].target += 20), cpuSide);
+  await host.waitForSelector("[data-testid=ranking]", { timeout: 15000 });
+  const result = await host.textContent(".result");
+  const rows = await host.$$("[data-testid=ranking] li");
+  check(rows.length === 1 && result.includes("CPU（つよい）に勝ちました"), "チャンバラ：CPU に勝つと結果画面（一覧は人だけ）");
+  await ctx.close();
+}
+
 async function cameraScan() {
   const hostVideo = path.join(TMP, "host-cam.y4m");
   const ctlVideo = path.join(TMP, "ctl-cam.y4m");
@@ -867,6 +913,7 @@ async function offlineOnce(browser) {
     if (run("quickdraw")) await quickdraw(browser);
     if (run("hockey")) await hockey(browser);
     if (run("chanbara")) await chanbara(browser);
+    if (run("chanbara-cpu")) await chanbaraCpu(browser);
     if (run("webrtc")) await webrtc(browser);
     if (run("camera")) await cameraScan();
     if (run("offline")) await offline(browser);

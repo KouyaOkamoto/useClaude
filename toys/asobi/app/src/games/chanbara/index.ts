@@ -12,6 +12,9 @@ import type { UiNode, UiScreen } from "../../core/ui/types";
 import { Tournament, randomSlots, roundName, type Match } from "../../core/game/tournament";
 import { clear, h } from "../../core/ui/dom";
 import { Fight, type FightEvent, type Side } from "./fight";
+import { CPU_LEVEL_LABEL, Cpu, type CpuLevel } from "./cpu";
+import { randomAvatar, type AvatarData } from "../../core/avatar/schema";
+import { renderAvatar } from "../../core/avatar/render";
 import { STAGE_HALF, STAGE_LABEL, loadSettings, normalizeSettings, saveSettings, type ChanbaraSettings, type StageSize } from "./settings";
 import type { ChanbaraView } from "./view";
 import "./chanbara.css";
@@ -22,6 +25,9 @@ const INTRO_MS = 3200;
 const COUNT_MS = 2400;
 const BOUT_MS = 3400;
 const MATCH_MS = 3600;
+/** CPU の id（プレイヤーの id とは重ならない） */
+export const CPU_ID = "cpu";
+const CPU_COLOR = "#6b7280";
 
 interface Stat {
   hits: number;
@@ -43,6 +49,10 @@ export class Chanbara implements HostGame {
   calibrated: [boolean, boolean] = [false, false];
   readonly stats = new Map<PlayerId, Stat>();
   view: ChanbaraView | null = null;
+  /** いまの一本の CPU（試合に CPU がいなければ null） */
+  cpu: Cpu | null = null;
+  /** CPU のアバター（毎回同じ顔） */
+  private readonly cpuAvatar: AvatarData = randomAvatar(seeded(20251209));
   private phaseUntil = 0;
   private bout = 0;
   /** 一本の結果を試合に足した後、試合が決まったか */
@@ -64,6 +74,7 @@ export class Chanbara implements HostGame {
     callout: h("div", { class: "cb-callout" }),
   }));
   private readonly sideEl = h("div", { class: "cb-side" });
+  private readonly stageEl = h("div", { class: "cb-stage", "data-testid": "cb-stage" });
 
   // ---------------------------------------------------------------- ライフサイクル
 
@@ -81,21 +92,44 @@ export class Chanbara implements HostGame {
     delete (window as unknown as { asobiChanbara?: Chanbara }).asobiChanbara;
   }
 
+  /** 対戦表に入る人（CPU を入れるなら最後に足す） */
   private ids(): PlayerId[] {
-    return this.ctx.players().map((p) => p.id);
+    const ids = this.ctx.players().map((p) => p.id);
+    return this.cpuOn() ? [...ids, CPU_ID] : ids;
+  }
+
+  /** CPU を入れるか（1 人なら必ず） */
+  cpuOn(): boolean {
+    return this.settings.cpu !== "off" || this.ctx.players().length < 2;
+  }
+
+  get cpuLevel(): CpuLevel {
+    return this.settings.cpu === "off" ? "normal" : this.settings.cpu;
   }
 
   private name(id: PlayerId | null | undefined): string {
+    if (id === CPU_ID) return `CPU（${CPU_LEVEL_LABEL[this.cpuLevel]}）`;
     return (id && this.ctx.player(id)?.name) || "（退室）";
   }
 
+  private color(id: PlayerId | null | undefined): string {
+    if (id === CPU_ID) return CPU_COLOR;
+    return (id && this.ctx.player(id)?.color) || "#999";
+  }
+
   private connected(id: PlayerId): boolean {
-    return this.ctx.player(id)?.status === "connected";
+    return id === CPU_ID || this.ctx.player(id)?.status === "connected";
   }
 
   private avatar(id: PlayerId, size: number, expression: Expression = "normal"): Node {
+    if (id === CPU_ID) return renderAvatar(this.cpuAvatar, { size, expression, color: CPU_COLOR, title: this.name(id) });
     const p = this.ctx.player(id);
     return p ? this.ctx.avatar(p, { size, expression }) : h("span", null, "👤");
+  }
+
+  /** スマホを持っている（画面を送れる）プレイヤー */
+  private human(id: PlayerId): GamePlayer | undefined {
+    return id === CPU_ID ? undefined : this.ctx.player(id);
   }
 
   private sideOf(id: PlayerId): Side | null {
@@ -181,6 +215,7 @@ export class Chanbara implements HostGame {
           select("wins", "勝ち", [[1, "1 本勝負"], [2, "2 本先取"], [3, "3 本先取"]]),
           select("timeLimit", "1 本の時間", [[30, "30 秒"], [60, "60 秒"], [90, "90 秒"], [120, "120 秒"]]),
           select("stage", "足場の長さ", (Object.keys(STAGE_LABEL) as StageSize[]).map((k) => [k, STAGE_LABEL[k]])),
+          this.cpuSelect(),
         ),
         h(
           "div",
@@ -190,6 +225,21 @@ export class Chanbara implements HostGame {
         ),
       ),
     );
+  }
+
+  /** CPU を入れるか・強さ。変えたら対戦表を組み直す */
+  private cpuSelect(): HTMLElement {
+    const alone = this.ctx.players().length < 2;
+    const opts: ["off" | CpuLevel, string][] = [["off", "入れない"], ["easy", "よわい"], ["normal", "ふつう"], ["hard", "つよい"]];
+    const cur = alone && this.settings.cpu === "off" ? "normal" : this.settings.cpu;
+    const sel = h("select", { "data-setting": "cpu" }, ...opts.map(([v, l]) => h("option", { value: v, selected: cur === v, disabled: alone && v === "off" }, l)));
+    sel.addEventListener("change", () => {
+      this.settings = normalizeSettings({ ...this.settings, cpu: sel.value as "off" | CpuLevel });
+      saveSettings(this.settings);
+      this.selectedSlot = null;
+      this.showSetup(randomSlots(this.ids(), this.rand));
+    });
+    return h("label", null, h("span", null, alone ? "CPU の強さ" : "CPU"), sel);
   }
 
   private note(text: string): void {
@@ -216,7 +266,8 @@ export class Chanbara implements HostGame {
 
   private buildPlayScreen(): void {
     clear(this.el);
-    const stage = h("div", { class: "cb-stage" }, this.canvas, ...this.halves.map((x) => x.el), h("div", { class: "cb-divider" }), this.timerEl, this.mapEl, this.bannerEl);
+    const stage = this.stageEl;
+    stage.replaceChildren(this.canvas, ...this.halves.map((x) => x.el), h("div", { class: "cb-divider" }), this.timerEl, this.mapEl, this.bannerEl);
     this.mapEl.replaceChildren(h("div", { class: "cb-bridge" }), ...this.mapDots);
     this.el.append(this.headEl, stage, this.sideEl);
   }
@@ -231,10 +282,7 @@ export class Chanbara implements HostGame {
     this.sides = [m.a!, m.b!];
     this.bout = 0;
     this.fight = this.newFight();
-    void this.view?.setFighters(this.sides.map((id) => {
-      const p = this.ctx.player(id);
-      return { avatar: p!.avatar, color: p!.color };
-    }) as [{ avatar: GamePlayer["avatar"]; color: string }, { avatar: GamePlayer["avatar"]; color: string }]);
+    void this.view?.setFighters(this.sides.map((id) => ({ avatar: id === CPU_ID ? this.cpuAvatar : this.ctx.player(id)!.avatar, color: this.color(id) })) as [{ avatar: AvatarData; color: string }, { avatar: AvatarData; color: string }]);
     this.phase = "intro";
     this.phaseUntil = this.ctx.now() + INTRO_MS;
     this.renderHalves();
@@ -245,12 +293,11 @@ export class Chanbara implements HostGame {
       h("div", { class: "cb-vsline" }, this.avatar(m.a!, 84), h("b", null, this.name(m.a)), h("span", null, "vs"), h("b", null, this.name(m.b)), this.avatar(m.b!, 84)),
       h("div", { class: "cb-sub" }, this.settings.wins === 1 ? "1 本勝負" : `${this.settings.wins} 本先取`),
     );
-    for (const id of this.sides) this.ctx.setUi(this.gp(id), waitScreen("次はあなたの試合です", `${this.name(m.a)} vs ${this.name(m.b)}`));
+    for (const id of this.sides) {
+      const p = this.human(id);
+      if (p) this.ctx.setUi(p, waitScreen("次はあなたの試合です", `${this.name(m.a)} vs ${this.name(m.b)}`));
+    }
     this.sendSpectators();
-  }
-
-  private gp(id: PlayerId): GamePlayer {
-    return this.ctx.player(id)!;
   }
 
   private newFight(): Fight {
@@ -263,11 +310,14 @@ export class Chanbara implements HostGame {
     this.bout++;
     this.fight = this.newFight();
     this.token = `${this.match!.round}-${this.match!.index}-${this.bout}-${Math.floor(this.rand() * 1e6)}`;
-    this.calibrated = [false, false];
+    // CPU は構えなくてよい
+    this.calibrated = [this.sides[0] === CPU_ID, this.sides[1] === CPU_ID];
+    const cs = this.sideOf(CPU_ID);
+    this.cpu = cs == null ? null : new Cpu(cs, this.cpuLevel, this.rand);
     this.phase = "calib";
     for (const s of [0, 1] as Side[]) {
       this.view?.setExpression(s, "normal");
-      const p = this.ctx.player(this.sides[s]);
+      const p = this.human(this.sides[s]);
       if (p) this.ctx.setUi(p, this.fightScreen(p));
     }
     this.renderHead();
@@ -369,11 +419,12 @@ export class Chanbara implements HostGame {
         break;
     }
     if (f) {
+      this.cpu?.update(f, dt, now);
       for (const e of f.step(dt, now)) this.onFightEvent(e, now);
       if (this.phase === "fight" && f.winner != null) this.endBout(now);
       for (const s of [0, 1] as Side[]) if (this.exprUntil[s] && now > this.exprUntil[s]) (this.exprUntil[s] = 0), this.view?.setExpression(s, "normal");
       this.updateHud(f);
-      this.view?.render(f, now);
+      this.view?.render(f, now, this.soloSide());
     }
   }
 
@@ -388,7 +439,7 @@ export class Chanbara implements HostGame {
     switch (e.type) {
       case "hit": {
         this.ctx.sound("strike");
-        v?.spark(e.at, "hit", p(e.by)?.color ?? "#fff", now);
+        v?.spark(e.at, "hit", this.color(sides[e.by]), now);
         vib(e.to, e.staggered ? [80, 40, 160] : 120);
         vib(e.by, 40);
         this.stat(sides[e.by]).hits++;
@@ -459,7 +510,10 @@ export class Chanbara implements HostGame {
     this.matchWinner = null;
     if (f.winner === "draw") {
       this.banner(h("div", { class: "cb-big small" }, "時間切れ"), h("div", { class: "cb-sub" }, "引き分け。もう一本"));
-      for (const id of sides) this.ctx.setUi(this.gp(id), waitScreen("時間切れ・引き分け", "もう一本"));
+      for (const id of sides) {
+        const p = this.human(id);
+        if (p) this.ctx.setUi(p, waitScreen("時間切れ・引き分け", "もう一本"));
+      }
       return;
     }
     const w = f.winner as Side;
@@ -543,7 +597,10 @@ export class Chanbara implements HostGame {
     if (this.fight) this.fight.active = false;
     const away = this.sides!.filter((id) => !this.connected(id));
     const here = this.sides!.filter((id) => this.connected(id));
-    for (const id of here) this.ctx.setUi(this.gp(id), waitScreen("相手の復帰を待っています", ""));
+    for (const id of here) {
+      const p = this.human(id);
+      if (p) this.ctx.setUi(p, waitScreen("相手の復帰を待っています", ""));
+    }
     this.banner(
       h("div", { class: "cb-big small" }, "一時停止"),
       h("div", { class: "cb-sub" }, `${away.map((id) => this.name(id)).join("・")} さんの復帰を待っています（戻ったらこの一本をやり直します）`),
@@ -585,7 +642,7 @@ export class Chanbara implements HostGame {
     if (!t || !m) return this.headEl.replaceChildren();
     const dots = (n: number) => h("span", { class: "cb-dots" }, ...Array.from({ length: this.settings.wins }, (_, i) => h("i", { class: i < n ? "on" : "" })));
     const side = (id: PlayerId, sc: number, s: Side) =>
-      h("div", { class: `cb-score s${s}${this.connected(id) ? "" : " away"}`, style: `--pc:${this.ctx.player(id)?.color ?? "#999"}`, "data-player": id }, this.avatar(id, 40), h("span", null, this.name(id)), dots(sc));
+      h("div", { class: `cb-score s${s}${this.connected(id) ? "" : " away"}`, style: `--pc:${this.color(id)}`, "data-player": id }, this.avatar(id, 40), h("span", null, this.name(id)), dots(sc));
     this.headEl.replaceChildren(
       side(m.a!, m.scoreA, 0),
       h("div", { class: "cb-label" }, t.slots.length === 2 ? "勝負" : roundName(m.round, t.roundCount), h("small", null, this.bout ? `${this.bout} 本目` : "")),
@@ -593,14 +650,23 @@ export class Chanbara implements HostGame {
     );
   }
 
+  /** CPU と対戦しているときは、人の視点だけを画面いっぱいに出す */
+  private soloSide(): Side | null {
+    const c = this.sideOf(CPU_ID);
+    return c == null ? null : ((1 - c) as Side);
+  }
+
   private renderHalves(): void {
     if (!this.sides) return;
+    const solo = this.soloSide();
+    this.stageEl.classList.toggle("solo", solo != null);
+    this.halves.forEach((x, s) => x.el.classList.toggle("hidden-half", solo != null && s !== solo));
     for (const s of [0, 1] as Side[]) {
       const id = this.sides[s];
       const x = this.halves[s];
-      x.el.replaceChildren(h("div", { class: `cb-tag${this.connected(id) ? "" : " away"}`, style: `--pc:${this.ctx.player(id)?.color ?? "#999"}` }, this.avatar(id, 36), h("b", null, this.name(id)), this.connected(id) ? null : h("small", null, "切断中")), x.status, x.callout);
+      x.el.replaceChildren(h("div", { class: `cb-tag${this.connected(id) ? "" : " away"}`, style: `--pc:${this.color(id)}` }, this.avatar(id, 36), h("b", null, this.name(id)), this.connected(id) ? null : h("small", null, "切断中")), x.status, x.callout);
     }
-    this.mapDots.forEach((d, s) => d.style.setProperty("--pc", this.ctx.player(this.sides![s])?.color ?? "#999"));
+    this.mapDots.forEach((d, s) => d.style.setProperty("--pc", this.color(this.sides![s])));
   }
 
   /** 毎フレーム：状態（防御・よろめき）・時間・足場の地図 */
@@ -688,20 +754,35 @@ export class Chanbara implements HostGame {
     if (this.phase === "final") return;
     this.phase = "final";
     const t = this.tour!;
+    const two = t.slots.length === 2;
+    // CPU は結果の一覧に入れない（プレイヤーではないので）。CPU が勝ったら文で伝える
     const ranking: ResultEntry[] = t.started
-      ? t.standings().map((x) => {
-          const st = this.stat(x.player);
-          return {
-            player: x.player,
-            rank: x.rank,
-            score: t.champion === x.player ? "優勝" : x.rank === 2 && t.slots.length > 2 ? "準優勝" : `${x.rank} 位`,
-            note: `一本 ${st.bouts}・当てた ${st.hits}・完璧な受け ${st.perfects}`,
-            expression: x.player === t.champion ? "joy" : "sad",
-          };
-        })
+      ? t
+          .standings()
+          .filter((x) => x.player !== CPU_ID)
+          .map((x) => {
+            const st = this.stat(x.player);
+            const won = t.champion === x.player;
+            return {
+              player: x.player,
+              rank: x.rank,
+              score: two ? (won ? "勝ち" : "負け") : won ? "優勝" : x.rank === 2 ? "準優勝" : `${x.rank} 位`,
+              note: `一本 ${st.bouts}・当てた ${st.hits}・完璧な受け ${st.perfects}`,
+              expression: won ? "joy" : "sad",
+            };
+          })
       : [];
-    this.ctx.end({ title: "⚔️ チャンバラ", winner: t.champion ?? undefined, ranking, message: t.champion ? undefined : "途中で終わりました" });
+    const champ = t.champion;
+    const m = t.rounds.at(-1)?.[0];
+    const score = m && m.a && m.b ? `（${m.scoreA} - ${m.scoreB}）` : "";
+    const message = !champ ? "途中で終わりました" : champ === CPU_ID ? `${this.name(CPU_ID)}の${two ? "勝ち" : "優勝"}${score}` : two && this.sides?.includes(CPU_ID) ? `${this.name(CPU_ID)}に勝ちました${score}` : undefined;
+    this.ctx.end({ title: "⚔️ チャンバラ", winner: champ && champ !== CPU_ID ? champ : undefined, ranking, message });
   }
+}
+
+/** 決まった乱数（CPU の顔を毎回同じにする） */
+function seeded(seed: number): () => number {
+  return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 }
 
 function waitScreen(title: string, sub: string): UiScreen {
@@ -717,8 +798,8 @@ const mod: GameModule = {
     id: "chanbara",
     name: "チャンバラ",
     icon: "⚔️",
-    description: "スマホを竹刀にして 1 対 1。傾けて振り、画面を押して受ける。相手を水に落としたら一本（トーナメントも）",
-    minPlayers: 2,
+    description: "スマホを竹刀にして 1 対 1。傾けて振り、画面を押して受ける。相手を水に落としたら一本（トーナメント・CPU 戦も）",
+    minPlayers: 1,
     maxPlayers: 8,
   },
   create: () => new Chanbara(),
