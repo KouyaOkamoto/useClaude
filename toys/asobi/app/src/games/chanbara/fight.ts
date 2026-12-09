@@ -4,7 +4,8 @@
 // 竹刀の向き：スマホの向き（基底からの回転 q）で、刀の先 = q で (0,1,0) を回した向き。
 //   座標は各自の「自分の座標」F：x 右・y 上・-z 前（相手の方）。スマホの座標と同じなので、q をそのまま使える。
 // 当たり：前の計算から今までに刀が通った範囲を細かく区切って、相手の頭（球）・胴（カプセル）と当たるかを見る。
-//   振りの速さ（スマホの時刻で測った角速度）が SWING_MIN 以上のときだけ攻撃になる。
+//   振りの速さ（スマホの時刻で測った角速度）が SWING_MIN 以上で、その速さのまま同じ向きへ SWING_ARC_DEG 以上
+//   回したときだけ攻撃になる（相手に向けたまま小刻みに揺らすのは攻撃にならない）。
 //   当たったら相手を KNOCK だけ後ろへ押し、自分はその分前へ出る（間合いは変わらない）。
 // 防御：スマホの画面を押している間。竹刀を前後に倒せなくなる（向きの前後の成分を捨てる）。攻撃はできない。
 //   攻めの竹刀が通る面（振りの面）と受けの竹刀の角度が
@@ -47,6 +48,8 @@ const BODY_R = 0.7;
 
 /** 攻撃になる振りの速さ（刀の向きの角速度、ラジアン/秒。約 230°/秒） */
 export const SWING_MIN = 4;
+/** 攻撃になるのに要る、速く回し始めてから（向きを返したらそこから）の角度 */
+export const SWING_ARC_DEG = 40;
 export const KNOCK = 0.8;
 export const KNOCK_STAGGER = 2.2;
 export const STAGGER_S = 1.6;
@@ -79,6 +82,9 @@ export interface Fighter {
   guardBlend: number;
   /** 振りの速さ（ラジアン/秒）と、それを測ったスマホの時刻 */
   swing: number;
+  /** 速く回し始めた（または回す向きを返した）ときの刀の向きと、回している軸。遅くなったら null */
+  swingFrom: Vec3 | null;
+  swingAxis: Vec3 | null;
   lastSampleAt: number | null;
   /** 基底を取った回数（スマホから。変わったら前の向きとは比べない） */
   base: number | null;
@@ -144,7 +150,14 @@ export class Fight {
       // 100ms 以上あいた・1 回で 75° 以上飛んだ（構え直した）なら、速さは測れない（止まっていたとみなす）
       f.swing = at - f.lastSampleAt > 100 || a > 75 * (Math.PI / 180) ? 0 : a / dt;
       f.swingAt = now;
+      if (f.swing >= SWING_MIN) {
+        const axis = cross(prev, raw);
+        // 速くなり始めた・回す向きを返した（揺らした）なら、そこから測り直す
+        if (!f.swingFrom || !f.swingAxis || dot(axis, f.swingAxis) < 0) f.swingFrom = prev;
+        f.swingAxis = axis;
+      }
     }
+    if (f.swing < SWING_MIN) f.swingFrom = f.swingAxis = null;
     f.q = q;
     f.lastSampleAt = at;
   }
@@ -163,6 +176,7 @@ export class Fight {
     const f = this.fighters[s];
     f.lastSampleAt = null;
     f.swing = 0;
+    f.swingFrom = f.swingAxis = null;
   }
 
   /** dt 秒進める。now は親機の時刻（ms） */
@@ -188,7 +202,10 @@ export class Fight {
     f.cooldown = Math.max(0, f.cooldown - dt);
     f.hitstun = Math.max(0, f.hitstun - dt);
     f.stagger = Math.max(0, f.stagger - dt);
-    if (now - f.swingAt > 120) f.swing = 0;
+    if (now - f.swingAt > 120) {
+      f.swing = 0;
+      f.swingFrom = f.swingAxis = null;
+    }
     const g = f.guard && f.falling == null;
     f.guardBlend += (g ? 1 : -1) * dt * 8;
     f.guardBlend = Math.min(1, Math.max(0, f.guardBlend));
@@ -347,6 +364,8 @@ function newFighter(side: Side): Fighter {
     guard: false,
     guardBlend: 0,
     swing: 0,
+    swingFrom: null,
+    swingAxis: null,
     lastSampleAt: null,
     base: null,
     swingAt: -Infinity,
@@ -362,8 +381,15 @@ function newFighter(side: Side): Fighter {
   };
 }
 
-function canSwing(f: Fighter): boolean {
-  return f.swing >= SWING_MIN;
+/** 速く回し始めて（向きを返してから）今までに回した角度（度）。速くなければ 0 */
+export function swingArcDeg(f: Pick<Fighter, "swing" | "swingFrom" | "q">): number {
+  if (f.swing < SWING_MIN || f.swingFrom == null) return 0;
+  return (angle(f.swingFrom, bladeDir(f.q, false, null)) * 180) / Math.PI;
+}
+
+/** 攻撃になる振りをしている（速く、同じ向きへ SWING_ARC_DEG 以上回した） */
+export function canSwing(f: Pick<Fighter, "swing" | "swingFrom" | "q">): boolean {
+  return swingArcDeg(f) >= SWING_ARC_DEG;
 }
 
 function canAttack(f: Fighter): boolean {

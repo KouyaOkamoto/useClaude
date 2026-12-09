@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Fight, GAP, KNOCK, KNOCK_STAGGER, STAGGER_S, SWING_MIN, bladeDir, blockAngle, segSeg, type FightEvent, type Side, type Vec3 } from "../src/games/chanbara/fight";
+import { Fight, GAP, SWING_ARC_DEG, KNOCK, KNOCK_STAGGER, STAGGER_S, SWING_MIN, bladeDir, blockAngle, segSeg, type FightEvent, type Side, type Vec3 } from "../src/games/chanbara/fight";
 import { shortestArc, type Quat } from "../src/core/util/motion";
 import { Tournament } from "../src/core/game/tournament";
 import { normalizeSettings } from "../src/games/chanbara/settings";
@@ -388,5 +388,70 @@ describe("チャンバラ：CPU 鬼つよ", () => {
       if (s.of("block")[0]?.perfect) perfect++;
     }
     expect(perfect).toBeGreaterThanOrEqual(18);
+  });
+});
+
+describe("チャンバラ：小刻みに揺らす", () => {
+  const seeded = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  /** 竹刀を相手の顔へ向けたまま、hz で ±amp 度揺らす（vert は上下、それ以外は左右） */
+  const wiggle = (hz: number, amp: number, vert: boolean) => (i: number): Vec3 => {
+    const w = Math.sin((2 * Math.PI * hz * i) / 60) * amp * D;
+    const p = 75 * D + (vert ? w : 0), y = vert ? 0 : w;
+    return [Math.sin(y) * Math.sin(p), Math.cos(p), -Math.cos(y) * Math.sin(p)];
+  };
+
+  it("速くても、同じ向きへ大きく回さない揺らしは当たらない", () => {
+    for (const vert of [true, false]) {
+      for (const amp of [3, 8, 15]) {
+        const f = new Fight({ halfLength: 6, timeLimit: 60 });
+        f.active = true;
+        let hits = 0, at = 0, t = 0;
+        for (let i = 0; i < 600; i++) {
+          t += 1000 / 60;
+          f.setMotion(0, toward(wiggle(8, amp, vert)(i)), (at += 16), t);
+          hits += f.step(1 / 60, t).filter((e) => e.type === "hit").length;
+        }
+        expect(hits, `${vert ? "上下" : "左右"} ±${amp}°`).toBe(0);
+      }
+    }
+    expect(SWING_ARC_DEG).toBeGreaterThan(30);
+  });
+
+  it("鬼つよ相手に揺らし続けても勝てない（受けたまま止まらず、攻めてくる）", () => {
+    for (const vert of [true, false]) {
+      for (const [hz, amp] of [[3, 5], [6, 15], [3, 20], [10, 30]]) {
+        const f = new Fight({ halfLength: 6, timeLimit: 60 });
+        f.active = true;
+        const cpu = new Cpu(1, "oni", seeded(3));
+        let at = 0, t = 0;
+        for (let i = 0; i < 60 * 60 && f.winner == null; i++) {
+          t += 1000 / 60;
+          f.setMotion(0, toward(wiggle(hz, amp, vert)(i)), (at += 16), t);
+          cpu.update(f, 1 / 60, t);
+          f.step(1 / 60, t);
+        }
+        expect(f.winner, `${vert ? "上下" : "左右"} ${hz}Hz ±${amp}°`).toBe(1);
+      }
+    }
+  });
+
+  it("CPU は、1 フレームの動きが小さい横の払いにも縦で受ける", () => {
+    const s = new Sim();
+    const cpu = new Cpu(1, "hard", () => 0.5);
+    const step = s.step.bind(s);
+    s.step = (n = 1, dt = 0.015) => {
+      for (let i = 0; i < n; i++) {
+        cpu.update(s.f, dt, s.t + dt * 1000);
+        step(1, dt);
+      }
+    };
+    s.wait(0.2);
+    // 左から右へ 60° を 0.2 秒（1 フレーム 4.5°）
+    for (let i = 0; i <= 13; i++) {
+      const a = (30 - (i / 13) * 60) * D;
+      s.aim(0, [Math.sin(a), 0.26, -Math.cos(a)]);
+      s.step();
+    }
+    expect(Math.abs(cpu.dir[1])).toBeGreaterThan(0.9);
   });
 });

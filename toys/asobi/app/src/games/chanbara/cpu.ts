@@ -5,7 +5,7 @@
 //         つよい CPU は、相手が受けていると、その受けを抜ける向き（受けと平行）で振る。
 //         鬼つよ は、振りかぶった向きと違う向きから振る（フェイント）こともある
 //   受け：相手の振りを見て、その振りの面に直角に竹刀を構える（反応の確率・遅れ・角度のぶれは強さで変える）
-import { SWING_MIN, cross, dirToWorld, nlerp, norm, type Fight, type Fighter, type Side, type Vec3 } from "./fight";
+import { cross, swingArcDeg, dirToWorld, nlerp, norm, type Fight, type Fighter, type Side, type Vec3 } from "./fight";
 import { shortestArc } from "../../core/util/motion";
 
 export type CpuLevel = "easy" | "normal" | "hard" | "oni";
@@ -61,6 +61,9 @@ type Action =
   | { kind: "recover"; from: Vec3; t: number; dur: number }
   | { kind: "guard"; dir: Vec3; release: number | null };
 
+/** 相手の振りとみなす、速く回した角度（度）。小刻みに揺らしているだけなら受けない */
+const WATCH_ARC = 20;
+
 export class Cpu {
   readonly spec: LevelSpec;
   dir: Vec3 = STANCE;
@@ -72,6 +75,8 @@ export class Cpu {
   /** 相手の振りを見ているフレームの数（振りの向きは 2 フレーム目から分かる） */
   private seen = 0;
   private punishDecided = false;
+  /** 受けを解いて攻めに出た（この振りが終わるまで受けない） */
+  private commit = false;
   private lastAt = 0;
   /** 試合の時間（秒） */
   private t = 0;
@@ -117,12 +122,12 @@ export class Cpu {
   private watch(fight: Fight): void {
     const me = fight.fighters[this.side];
     const opp = fight.fighters[1 - this.side];
-    const swinging = opp.swing >= SWING_MIN && opp.guardBlend < 0.5 && opp.stagger <= 0 && opp.hitstun <= 0;
+    const swinging = swingArcDeg(opp) >= WATCH_ARC && opp.guardBlend < 0.5 && opp.stagger <= 0 && opp.hitstun <= 0;
     this.seen = swinging ? this.seen + 1 : 0;
     if (swinging && !this.watching) {
       this.watching = true;
       // 自分が振っている途中・よろめき中は受けられない
-      const busy = this.action.kind === "swing" || me.stagger > 0;
+      const busy = this.action.kind === "swing" || this.commit || me.stagger > 0;
       this.guardAt = !busy && this.rand() < this.spec.react ? this.t + this.spec.delay : null;
     }
     if (!swinging && this.watching) {
@@ -134,7 +139,7 @@ export class Cpu {
       this.guardAt = null;
       if (me.stagger > 0) return;
       // 相手の振りの面の法線を自分の座標で見て、その向きに竹刀を構える（前後は使わない）
-      const n = dirToWorld(me, dirToWorld(opp, cross(opp.prevDir, opp.dir)));
+      const n = norm(dirToWorld(me, dirToWorld(opp, cross(opp.prevDir, opp.dir))));
       let x = n[0], y = n[1];
       if (Math.hypot(x, y) < 0.2) (x = 1), (y = 0);
       if (y < 0 || (Math.abs(y) < 0.1 && x < 0)) (x = -x), (y = -y);
@@ -156,9 +161,16 @@ export class Cpu {
       if (a.release != null && this.t >= a.release) {
         fight.setGuard(this.side, false);
         this.action = { kind: "recover", from: this.dir, t: 0, dur: 0.25 };
+        return;
       }
-      return;
+      // 攻める時間を過ぎても、相手が小刻みに揺らしているだけなら、受けを解いて攻める（受けたまま止まらない）
+      const overdue = this.nextAttack != null && this.t >= this.nextAttack + 0.6;
+      if (!overdue || swingArcDeg(opp) >= WATCH_ARC) return;
+      fight.setGuard(this.side, false);
+      this.action = { kind: "idle" };
+      this.commit = true;
     }
+    if (a.kind === "recover") this.commit = false;
     if (a.kind !== "idle" || me.stagger > 0 || me.hitstun > 0) return;
     // 相手がよろめいたら（よろめきごとに 1 回だけ決める）打ちに行く
     if (opp.stagger <= 0) this.punishDecided = false;
