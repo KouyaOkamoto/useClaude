@@ -11,9 +11,11 @@
   },
   "dependencies": {
     "jsqr": "1.4.0",
-    "qrcode-generator": "2.0.4"
+    "qrcode-generator": "2.0.4",
+    "three": "0.187.0"
   },
   "devDependencies": {
+    "@types/three": "0.187.0",
     "@vitejs/plugin-basic-ssl": "2.3.0",
     "typescript": "5.9.3",
     "vite": "8.4.1",
