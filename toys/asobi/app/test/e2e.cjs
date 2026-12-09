@@ -777,6 +777,8 @@ async function chanbaraCpu(browser) {
   const slots = await host.$$eval("[data-slot]", (els) => els.map((e) => e.textContent));
   check(slots.length === 2 && slots.some((t) => t.includes("CPU")), `チャンバラ：1 人なら CPU と対戦（${slots.join(" vs ")}）`);
   check(await host.$eval('[data-setting=cpu] option[value="off"]', (o) => o.disabled), "チャンバラ：1 人のときは CPU を外せない");
+  await host.selectOption("[data-setting=cpu]", "oni");
+  check((await host.$$eval("[data-slot]", (els) => els.map((e) => e.textContent))).some((t) => t.includes("鬼つよ")), "チャンバラ：CPU に鬼つよがある");
   await host.selectOption("[data-setting=cpu]", "hard");
   await host.selectOption("[data-setting=wins]", "1");
   check((await host.$$eval("[data-slot]", (els) => els.map((e) => e.textContent))).some((t) => t.includes("つよい")), "チャンバラ：CPU の強さを選べる");

@@ -2,14 +2,16 @@
 //
 //   攻め：少し間をあけて、振りかぶって（ゆっくり。見て受けられるように）→ 速く振る → 構えに戻る。
 //         縦の振り下ろし・右から・左からの払いをまぜる。相手がよろめいたら打ちに行く。
-//         つよい CPU は、相手が受けていると、その受けを抜ける向き（受けと平行）で振る
+//         つよい CPU は、相手が受けていると、その受けを抜ける向き（受けと平行）で振る。
+//         鬼つよ は、振りかぶった向きと違う向きから振る（フェイント）こともある
 //   受け：相手の振りを見て、その振りの面に直角に竹刀を構える（反応の確率・遅れ・角度のぶれは強さで変える）
-import { SWING_MIN, cross, dirToWorld, nlerp, norm, type Fight, type Side, type Vec3 } from "./fight";
+import { SWING_MIN, cross, dirToWorld, nlerp, norm, type Fight, type Fighter, type Side, type Vec3 } from "./fight";
 import { shortestArc } from "../../core/util/motion";
 
-export type CpuLevel = "easy" | "normal" | "hard";
+export type CpuLevel = "easy" | "normal" | "hard" | "oni";
 
-export const CPU_LEVEL_LABEL: Record<CpuLevel, string> = { easy: "よわい", normal: "ふつう", hard: "つよい" };
+export const CPU_LEVELS: readonly CpuLevel[] = ["easy", "normal", "hard", "oni"];
+export const CPU_LEVEL_LABEL: Record<CpuLevel, string> = { easy: "よわい", normal: "ふつう", hard: "つよい", oni: "鬼つよ" };
 
 interface LevelSpec {
   /** 相手の振りに受けで反応する確率と、反応までの秒数 */
@@ -19,9 +21,19 @@ interface LevelSpec {
   aimNoise: number;
   /** 攻めの間隔（秒） */
   gap: [number, number];
-  /** 振りかぶる時間（秒）と、振りの速さ（度/秒） */
+  /** 振りかぶる時間（秒）と、振りかぶりの最高速（度/秒。攻撃になる SWING_MIN ≒ 229 より少し下）、振りの速さ（度/秒） */
   windup: number;
+  windupSpeed: number;
   speed: number;
+  /** 振った後に構えへ戻る時間・受けを解くまでの時間（秒） */
+  recover: number;
+  release: number;
+  /** 振りかぶった後、別の向きから振り直す（フェイント）確率 */
+  feint: number;
+  /** 振りかぶりの終わりに相手の受けを見直し、受けを抜ける向きへ振り直す */
+  adapt: boolean;
+  /** フェイント・振り直しで構えを移す速さ（最高速、度/秒）。横へ逃がすので、相手には当たらない */
+  switchSpeed: number;
   /** 相手がよろめいたら打ちに行く確率 */
   punish: number;
   /** 相手の受けを抜ける向きで振る確率 */
@@ -29,9 +41,11 @@ interface LevelSpec {
 }
 
 const LEVELS: Record<CpuLevel, LevelSpec> = {
-  easy: { react: 0.25, delay: 0.12, aimNoise: 45, gap: [1.8, 3.4], windup: 0.6, speed: 480, punish: 0.25, exploit: 0 },
-  normal: { react: 0.55, delay: 0.04, aimNoise: 25, gap: [1.1, 2.4], windup: 0.45, speed: 620, punish: 0.6, exploit: 0.35 },
-  hard: { react: 0.85, delay: 0, aimNoise: 10, gap: [0.7, 1.6], windup: 0.32, speed: 780, punish: 0.95, exploit: 0.8 },
+  easy: { react: 0.25, delay: 0.12, aimNoise: 45, gap: [1.8, 3.4], windup: 0.6, windupSpeed: 210, speed: 480, recover: 0.4, release: 0.35, feint: 0, adapt: false, switchSpeed: 210, punish: 0.25, exploit: 0 },
+  normal: { react: 0.55, delay: 0.04, aimNoise: 25, gap: [1.1, 2.4], windup: 0.45, windupSpeed: 210, speed: 620, recover: 0.4, release: 0.35, feint: 0, adapt: false, switchSpeed: 210, punish: 0.6, exploit: 0.35 },
+  hard: { react: 0.85, delay: 0, aimNoise: 10, gap: [0.7, 1.6], windup: 0.32, windupSpeed: 210, speed: 780, recover: 0.4, release: 0.35, feint: 0, adapt: false, switchSpeed: 210, punish: 0.95, exploit: 0.8 },
+  // 鬼つよ：ほぼ必ず直角に受け、振りかぶりは攻撃にならない限界の速さ、フェイントあり、受けは必ず抜きに来る
+  oni: { react: 0.97, delay: 0, aimNoise: 4, gap: [0.35, 0.9], windup: 0.16, windupSpeed: 210, speed: 950, recover: 0.18, release: 0.2, feint: 0.35, adapt: true, switchSpeed: 650, punish: 1, exploit: 1 },
 };
 
 const D = Math.PI / 180;
@@ -42,7 +56,7 @@ type Swing = "down" | "fromRight" | "fromLeft";
 
 type Action =
   | { kind: "idle" }
-  | { kind: "windup"; from: Vec3; to: Vec3; t: number; dur: number; swing: Swing }
+  | { kind: "windup"; from: Vec3; to: Vec3; t: number; dur: number; swing: Swing; feinted: boolean }
   | { kind: "swing"; path: (k: number) => Vec3; t: number; dur: number }
   | { kind: "recover"; from: Vec3; t: number; dur: number }
   | { kind: "guard"; dir: Vec3; release: number | null };
@@ -70,9 +84,13 @@ export class Cpu {
     this.spec = LEVELS[level];
   }
 
+  /** 相手（振りかぶりの終わりに受けを見るため） */
+  private opp: Fighter | null = null;
+
   /** 毎フレーム、fight.step の前に呼ぶ。now は親機の時刻（ms） */
   update(fight: Fight, dt: number, now: number): void {
     this.t += dt;
+    this.opp = fight.fighters[1 - this.side];
     const me = fight.fighters[this.side];
     const live = fight.active && fight.winner == null && me.falling == null;
     if (!live) {
@@ -110,7 +128,7 @@ export class Cpu {
     if (!swinging && this.watching) {
       this.watching = false;
       this.guardAt = null;
-      if (this.action.kind === "guard") this.action.release = this.t + 0.35;
+      if (this.action.kind === "guard") this.action.release = this.t + this.spec.release;
     }
     if (this.guardAt != null && this.t >= this.guardAt && this.seen >= 2) {
       this.guardAt = null;
@@ -153,16 +171,19 @@ export class Cpu {
     this.nextAttack = this.t + this.between();
     const swing = this.chooseSwing(fight);
     const start = swingPath(swing)(0);
-    // 振りかぶりは攻撃にならない速さ（150°/秒以下）で
-    const slow = angleDeg(this.dir, start) / 150;
-    this.action = { kind: "windup", from: this.dir, to: start, t: 0, dur: Math.max(slow, punish ? this.spec.windup * 0.5 : this.spec.windup), swing };
+    this.action = { kind: "windup", from: this.dir, to: start, t: 0, dur: this.windupTime(start, punish ? this.spec.windup * 0.5 : this.spec.windup), swing, feinted: false };
+  }
+
+  /** 振りかぶりの時間：攻撃にならない速さ（いちばん速い所で windupSpeed 以下。ease の最高速は平均の 1.5 倍）で */
+  private windupTime(to: Vec3, min: number): number {
+    return Math.max(min, (angleDeg(this.dir, to) * 1.5) / this.spec.windupSpeed);
   }
 
   private chooseSwing(fight: Fight): Swing {
     const opp = fight.fighters[1 - this.side];
-    const side: Swing = this.rand() < 0.5 ? "fromRight" : "fromLeft";
     // 受けている相手には、受けと平行な振り（抜ける）。横の受けには横の払い、縦の受けには振り下ろし
-    if (opp.guard && this.rand() < this.spec.exploit) return Math.abs(opp.dir[0]) > Math.abs(opp.dir[1]) ? side : "down";
+    if (opp.guard && this.rand() < this.spec.exploit) return parallelTo(opp.dir, this.rand);
+    const side: Swing = this.rand() < 0.5 ? "fromRight" : "fromLeft";
     return this.rand() < 0.5 ? "down" : side;
   }
 
@@ -177,8 +198,18 @@ export class Cpu {
       }
       case "windup":
         a.t += dt;
-        this.dir = nlerp(a.from, a.to, ease(Math.min(1, a.t / a.dur)));
+        this.dir = slerp(a.from, a.to, ease(Math.min(1, a.t / a.dur)));
         if (a.t >= a.dur) {
+          // 振りかぶりを見て受けを合わせてきたら、その受けを抜ける向き（受けと平行）へ振り直す
+          const read = this.spec.adapt && !a.feinted && this.opp?.guard ? parallelTo(this.opp.dir, this.rand) : null;
+          // フェイント：別の向きの振りかぶりへ移ってから振る
+          if ((read && read !== a.swing && !sameAxis(read, a.swing)) || (!read && !a.feinted && this.spec.feint > 0 && this.rand() < this.spec.feint)) {
+            const others = (["down", "fromRight", "fromLeft"] as Swing[]).filter((s) => s !== a.swing);
+            const swing = read ?? others[Math.floor(this.rand() * others.length)];
+            const to = swingPath(swing)(0);
+            this.action = { kind: "windup", from: this.dir, to, t: 0, dur: Math.max(0.1, (angleDeg(this.dir, to) * 1.5) / this.spec.switchSpeed), swing, feinted: true };
+            return;
+          }
           const path = swingPath(a.swing);
           const deg = a.swing === "down" ? 110 : 140;
           this.action = { kind: "swing", path, t: 0, dur: deg / this.spec.speed };
@@ -187,7 +218,7 @@ export class Cpu {
       case "swing":
         a.t += dt;
         this.dir = a.path(Math.min(1, a.t / a.dur));
-        if (a.t >= a.dur) this.action = { kind: "recover", from: this.dir, t: 0, dur: 0.4 };
+        if (a.t >= a.dur) this.action = { kind: "recover", from: this.dir, t: 0, dur: this.spec.recover };
         return;
       case "recover":
         a.t += dt;
@@ -216,6 +247,26 @@ function swingPath(s: Swing): (k: number) => Vec3 {
     const a = from * (75 - k * 150) * D;
     return norm([Math.sin(a), 0.25, -Math.cos(a)]);
   };
+}
+
+/** 受けの竹刀（相手の座標。前後は 0）と平行になる振り＝受けを抜ける振り */
+function parallelTo(guard: Vec3, rand: () => number): Swing {
+  if (Math.abs(guard[0]) > Math.abs(guard[1])) return rand() < 0.5 ? "fromRight" : "fromLeft";
+  return "down";
+}
+
+/** どちらも横の払い（向きが違うだけ）なら、振り直さなくても受けを抜ける */
+function sameAxis(a: Swing, b: Swing): boolean {
+  return a !== "down" && b !== "down";
+}
+
+/** 一定の角速度で回す補間（nlerp は大きな角度だと中ほどで速くなる） */
+function slerp(a: Vec3, b: Vec3, t: number): Vec3 {
+  const c = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+  const th = Math.acos(c);
+  if (th < 1e-4 || th > Math.PI - 1e-3) return nlerp(a, b, t);
+  const s = Math.sin(th), ka = Math.sin((1 - t) * th) / s, kb = Math.sin(t * th) / s;
+  return norm([a[0] * ka + b[0] * kb, a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb]);
 }
 
 function angleDeg(a: Vec3, b: Vec3): number {

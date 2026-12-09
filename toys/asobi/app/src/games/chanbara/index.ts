@@ -12,7 +12,7 @@ import type { UiNode, UiScreen } from "../../core/ui/types";
 import { Tournament, randomSlots, roundName, type Match } from "../../core/game/tournament";
 import { clear, h } from "../../core/ui/dom";
 import { Fight, type FightEvent, type Side } from "./fight";
-import { CPU_LEVEL_LABEL, Cpu, type CpuLevel } from "./cpu";
+import { CPU_LEVELS, CPU_LEVEL_LABEL, Cpu, type CpuLevel } from "./cpu";
 import { randomAvatar, type AvatarData } from "../../core/avatar/schema";
 import { renderAvatar } from "../../core/avatar/render";
 import { STAGE_HALF, STAGE_LABEL, loadSettings, normalizeSettings, saveSettings, type ChanbaraSettings, type StageSize } from "./settings";
@@ -230,7 +230,7 @@ export class Chanbara implements HostGame {
   /** CPU を入れるか・強さ。変えたら対戦表を組み直す */
   private cpuSelect(): HTMLElement {
     const alone = this.ctx.players().length < 2;
-    const opts: ["off" | CpuLevel, string][] = [["off", "入れない"], ["easy", "よわい"], ["normal", "ふつう"], ["hard", "つよい"]];
+    const opts: ["off" | CpuLevel, string][] = [["off", "入れない"], ...CPU_LEVELS.map((l): [CpuLevel, string] => [l, CPU_LEVEL_LABEL[l]])];
     const cur = alone && this.settings.cpu === "off" ? "normal" : this.settings.cpu;
     const sel = h("select", { "data-setting": "cpu" }, ...opts.map(([v, l]) => h("option", { value: v, selected: cur === v, disabled: alone && v === "off" }, l)));
     sel.addEventListener("change", () => {
