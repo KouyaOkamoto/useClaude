@@ -55,6 +55,8 @@ export interface MouthPart extends Part {
 export interface AccPart extends Part {
   /** いちばん手前に描く */
   draw?: (c: DrawCtx) => string;
+  /** 顔に貼る小物（メガネなど）。3D では顔の絵に含め、ほかの小物は立体で作る */
+  onFace?: boolean;
 }
 
 // ---------------------------------------------------------------- 色
@@ -183,9 +185,9 @@ const glasses = (kind: "round" | "square" | "sun") => (c: DrawCtx) =>
 
 export const ACCESSORIES: readonly AccPart[] = [
   { label: "なし" },
-  { label: "まるメガネ", draw: glasses("round") },
-  { label: "しかくメガネ", draw: glasses("square") },
-  { label: "サングラス", draw: glasses("sun") },
+  { label: "まるメガネ", draw: glasses("round"), onFace: true },
+  { label: "しかくメガネ", draw: glasses("square"), onFace: true },
+  { label: "サングラス", draw: glasses("sun"), onFace: true },
   { label: "キャップ", draw: (c) => pathF("M23 36C23 18 37 11 50 11C63 11 77 18 77 36Z", c.acc) + ellipse(50, 36, 31, 4.6, c.accShade) + circle(50, 11.5, 2.2, c.accShade) },
   { label: "ニット帽", draw: (c) => pathF("M23 38C23 16 36 10 50 10C64 10 77 16 77 38Z", c.acc) + `<rect x="21" y="31" width="58" height="9" rx="4.5" fill="${c.accShade}"/>` + circle(50, 9, 5, c.accShade) },
   { label: "リボン", draw: (c) => pathF("M66 22L56 15L57 29Z", c.acc) + pathF("M66 22L76 15L75 29Z", c.acc) + circle(66, 22, 3.2, c.accShade) },

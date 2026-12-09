@@ -18,6 +18,11 @@ export interface AvatarRenderOptions {
   frame?: "circle" | "none";
   /** 読み上げ用の名前 */
   title?: string;
+  /**
+   * "face" は顔の中身だけ（目・眉・口・ほお・涙・メガネ）を透明な背景に描く。3D の頭に貼る絵に使う。
+   * 座標は同じ（viewBox 0 0 100 100、頭の中心はおよそ (50, 47)）
+   */
+  layer?: "full" | "face";
 }
 
 const NEUTRAL = "#9aa3ad";
@@ -29,7 +34,8 @@ export function avatarSvg(input: AvatarData, opts: AvatarRenderOptions = {}): st
   const size = opts.size ?? 64;
   const expr = opts.expression ?? "normal";
   const color = opts.color && /^#[0-9a-fA-F]{6}$/.test(opts.color) ? opts.color : NEUTRAL;
-  const frame = opts.frame ?? "circle";
+  const faceOnly = opts.layer === "face";
+  const frame = faceOnly ? "none" : (opts.frame ?? "circle");
   const skin = SKIN_COLORS[a.skin];
   const hair = HAIR_COLORS[a.hairColor];
   const acc = ACC_COLORS[a.accColor];
@@ -39,22 +45,26 @@ export function avatarSvg(input: AvatarData, opts: AvatarRenderOptions = {}): st
   const out: string[] = [];
 
   // 背景と服（プレイヤー色）
-  if (frame === "circle") {
+  if (faceOnly) {
+    // 顔の中身だけ
+  } else if (frame === "circle") {
     out.push(`<circle cx="50" cy="50" r="50" fill="${mix(color, "#ffffff", 0.78)}"/>`);
   }
-  out.push(hairPart.back?.(c) ?? "");
-  out.push(`<rect x="43" y="66" width="14" height="16" fill="${c.skinShade}"/>`);
-  out.push(
+  if (!faceOnly) out.push(hairPart.back?.(c) ?? "");
+  if (!faceOnly) out.push(`<rect x="43" y="66" width="14" height="16" fill="${c.skinShade}"/>`);
+  if (!faceOnly) out.push(
     frame === "circle"
       ? `<path d="M15.3 86C20 80 32 78 50 78C68 78 80 80 84.7 86A50 50 0 0 1 15.3 86Z" fill="${color}"/>`
       : `<path d="M14 100C14 84 30 79 50 79C70 79 86 84 86 100Z" fill="${color}"/>`,
   );
-  out.push(`<path d="M43 78.6L50 86L57 78.6Z" fill="${mix(color, "#ffffff", 0.55)}"/>`);
+  if (!faceOnly) out.push(`<path d="M43 78.6L50 86L57 78.6Z" fill="${mix(color, "#ffffff", 0.55)}"/>`);
 
   // 頭
   const faceStroke = `stroke="${c.skinShade}" stroke-width="1.2"`;
-  out.push(`<circle cx="${face.earX}" cy="50" r="5" fill="${skin}" ${faceStroke}/><circle cx="${100 - face.earX}" cy="50" r="5" fill="${skin}" ${faceStroke}/>`);
-  out.push(`<g fill="${skin}" ${faceStroke}>${face.shape}</g>`);
+  if (!faceOnly) {
+    out.push(`<circle cx="${face.earX}" cy="50" r="5" fill="${skin}" ${faceStroke}/><circle cx="${100 - face.earX}" cy="50" r="5" fill="${skin}" ${faceStroke}/>`);
+    out.push(`<g fill="${skin}" ${faceStroke}>${face.shape}</g>`);
+  }
   if (expr === "joy") out.push(`<circle cx="35" cy="57" r="4" fill="#ff7a8a" opacity="0.45"/><circle cx="65" cy="57" r="4" fill="#ff7a8a" opacity="0.45"/>`);
 
   // 目・眉・口（表情で変える）
@@ -67,8 +77,8 @@ export function avatarSvg(input: AvatarData, opts: AvatarRenderOptions = {}): st
   if (expr === "sad") out.push(`<path d="M61.5 53Q59 57.5 61.5 59Q64 57.5 61.5 53Z" fill="#6cc3ff"/>`);
 
   // 前髪・小物
-  out.push(hairPart.front?.(c) ?? "");
-  out.push(ACCESSORIES[a.acc].draw?.(c) ?? "");
+  if (!faceOnly) out.push(hairPart.front?.(c) ?? "");
+  if (!faceOnly || ACCESSORIES[a.acc].onFace) out.push(ACCESSORIES[a.acc].draw?.(c) ?? "");
 
   if (frame === "circle") out.push(`<circle cx="50" cy="50" r="48" fill="none" stroke="${color}" stroke-width="4"/>`);
 
@@ -111,7 +121,7 @@ function drawMouth(id: number, c: DrawCtx): string {
 
 const svgCache = new Map<string, string>();
 function cachedSvg(a: AvatarData, o: AvatarRenderOptions): string {
-  const key = `${avatarKey(normalizeAvatar(a))}|${o.size ?? 64}|${o.expression ?? "normal"}|${o.color ?? ""}|${o.frame ?? "circle"}|${o.title ?? ""}`;
+  const key = `${avatarKey(normalizeAvatar(a))}|${o.size ?? 64}|${o.expression ?? "normal"}|${o.color ?? ""}|${o.frame ?? "circle"}|${o.title ?? ""}|${o.layer ?? "full"}`;
   let s = svgCache.get(key);
   if (s == null) {
     s = avatarSvg(a, o);
