@@ -188,7 +188,7 @@ export function createDust(parent, count = 70, color = "#8d8a84") {
  * 浮いて滑る移動。位置・速度・向きを持ち、加速度から機体の傾きを出す。
  * 座標はモデルの root（親）の座標。
  */
-export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, arena = 24 } = {}) {
+export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, arena = 24, dashPower = 1.15 } = {}) {
   const d = {
     pos: new THREE.Vector3(),
     vel: new THREE.Vector3(),
@@ -209,7 +209,7 @@ export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, ar
     tmp.set(x, 0, z);
     if (tmp.lengthSq() < 1e-6) tmp.set(Math.sin(d.yaw), 0, Math.cos(d.yaw));
     tmp.normalize();
-    d.vel.addScaledVector(tmp, maxSpeed * 1.15);
+    d.vel.addScaledVector(tmp, maxSpeed * dashPower);
     d.dash = 0.45;
     d.dashDir.copy(tmp);
   };
@@ -253,4 +253,126 @@ export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, ar
     return out.set(v.x * c + v.z * s, 0, -v.x * s + v.z * c);
   };
   return d;
+}
+
+// ---------------- 露出した配線 ----------------
+
+/**
+ * 2 つの部品をつなぐケーブル。両端は部品に張り付き、間はたるんだ曲線になる。
+ * 部品が動くたびに updateCables() で形を作り直す。メッシュは root に置く。
+ *   a / b = { obj, pos: [x, y, z], dir: [x, y, z] }  … 部品のローカル座標での端の位置と、出ていく向き
+ */
+export function makeCable(M, list, root, a, b, { r = 0.04, sag = 0.3, tension = 0.4, mat = M.rubber, segs = 20, radial = 7, plug = true } = {}) {
+  const rings = segs + 1;
+  const pos = new Float32Array(rings * radial * 3);
+  const nor = new Float32Array(rings * radial * 3);
+  const idx = [];
+  for (let i = 0; i < segs; i++) for (let k = 0; k < radial; k++) {
+    const a0 = i * radial + k, a1 = i * radial + (k + 1) % radial;
+    const b0 = a0 + radial, b1 = a1 + radial;
+    idx.push(a0, b0, a1, a1, b0, b1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+  mesh.name = "cable";
+  root.add(mesh);
+  // 端の差し込み口
+  if (plug) for (const e of [a, b]) {
+    const d = new THREE.Vector3(...e.dir).normalize();
+    const g = new THREE.Group();
+    g.position.set(...e.pos);
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+    e.obj.add(g);
+    part(g, cyl(r * 1.7, r * 1.7, r * 2.5, 10), M.metal, [0, r * 0.6, 0]);
+    part(g, cyl(r * 1.3, r * 1.3, r * 2, 10), M.frame, [0, r * 2.4, 0]);
+  }
+  list.push({ a, b, r, sag, tension, segs, radial, geo, root });
+}
+
+const cA = new THREE.Vector3(), cB = new THREE.Vector3(), cA2 = new THREE.Vector3(), cB2 = new THREE.Vector3();
+const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), p2 = new THREE.Vector3(), p3 = new THREE.Vector3();
+const cP = new THREE.Vector3(), cT = new THREE.Vector3(), cN = new THREE.Vector3(), cBn = new THREE.Vector3(), cV = new THREE.Vector3();
+export function updateCables(list) {
+  for (const c of list) {
+    const ends = [[c.a, cA, cA2], [c.b, cB, cB2]];
+    for (const [e, p, q] of ends) {
+      p.set(...e.pos);
+      q.set(...e.dir).normalize().multiplyScalar(c.r * 4).add(p);
+      e.obj.localToWorld(p);
+      e.obj.localToWorld(q);
+      c.root.worldToLocal(p);
+      c.root.worldToLocal(q);
+    }
+    // 差し込み口の先から曲線を始める
+    const dist = cA2.distanceTo(cB2);
+    const hl = dist * c.tension;
+    p0.copy(cA2);
+    p1.copy(cA2).sub(cA).normalize().multiplyScalar(hl).add(cA2);
+    p2.copy(cB2).sub(cB).normalize().multiplyScalar(hl).add(cB2);
+    p3.copy(cB2);
+    p1.y -= c.sag * dist * 0.5;
+    p2.y -= c.sag * dist * 0.5;
+    const pos = c.geo.attributes.position.array, nor = c.geo.attributes.normal.array;
+    cN.set(0, 1, 0);
+    for (let i = 0; i <= c.segs; i++) {
+      const t = i / c.segs, u = 1 - t;
+      cP.set(0, 0, 0)
+        .addScaledVector(p0, u * u * u).addScaledVector(p1, 3 * u * u * t)
+        .addScaledVector(p2, 3 * u * t * t).addScaledVector(p3, t * t * t);
+      cT.set(0, 0, 0)
+        .addScaledVector(p0, -3 * u * u).addScaledVector(p1, 3 * u * u - 6 * u * t)
+        .addScaledVector(p2, 6 * u * t - 3 * t * t).addScaledVector(p3, 3 * t * t).normalize();
+      // 向きを少しずつ受け継いで、輪がねじれないようにする
+      cBn.crossVectors(cT, cN);
+      if (cBn.lengthSq() < 1e-6) cBn.set(1, 0, 0).cross(cT);
+      cBn.normalize();
+      cN.crossVectors(cBn, cT).normalize();
+      for (let k = 0; k < c.radial; k++) {
+        const ang = k / c.radial * Math.PI * 2;
+        cV.copy(cN).multiplyScalar(Math.cos(ang)).addScaledVector(cBn, Math.sin(ang));
+        const o = (i * c.radial + k) * 3;
+        nor[o] = cV.x; nor[o + 1] = cV.y; nor[o + 2] = cV.z;
+        pos[o] = cP.x + cV.x * c.r; pos[o + 1] = cP.y + cV.y * c.r; pos[o + 2] = cP.z + cV.z * c.r;
+      }
+    }
+    c.geo.attributes.position.needsUpdate = true;
+    c.geo.attributes.normal.needsUpdate = true;
+  }
+}
+
+// ---------------- 腕を目標へ伸ばす IK ----------------
+
+const ikP = new THREE.Vector3(), ikE = new THREE.Vector3(), ikA = new THREE.Vector3(), ikB = new THREE.Vector3();
+const ikQ = new THREE.Quaternion(), ikW = new THREE.Quaternion(), ikPW = new THREE.Quaternion();
+const ikEuler = new THREE.Euler();
+/**
+ * 関節を先から順に少しずつ回して、effector（手のひらなど）を target（ワールド座標）へ近づける。
+ *   chain = [{ j: 肘, hinge: "x", min, max }, { j: 肩 }]（先の関節から）
+ * hinge を付けた関節は x 軸まわりにしか曲がらない。
+ */
+export function reachIK(chain, effector, target, iterations = 10) {
+  for (let it = 0; it < iterations; it++) {
+    for (const link of chain) {
+      const j = link.j;
+      j.getWorldPosition(ikP);
+      effector.getWorldPosition(ikE);
+      ikA.subVectors(ikE, ikP);
+      ikB.subVectors(target, ikP);
+      if (ikA.lengthSq() < 1e-6 || ikB.lengthSq() < 1e-6) continue;
+      ikQ.setFromUnitVectors(ikA.normalize(), ikB.normalize());
+      j.getWorldQuaternion(ikW);
+      j.parent.getWorldQuaternion(ikPW);
+      j.quaternion.copy(ikPW.invert().multiply(ikQ.multiply(ikW)));
+      if (link.hinge === "x") {
+        ikEuler.setFromQuaternion(j.quaternion, "XYZ");
+        j.rotation.set(Math.max(link.min ?? -Math.PI, Math.min(link.max ?? Math.PI, ikEuler.x)), 0, 0);
+      }
+      j.updateMatrixWorld(true);
+    }
+  }
 }
