@@ -641,15 +641,20 @@ export function createKestrel({ palette = "falcon" } = {}) {
       if (h > 0.001) {
         // ホバー中: 膝を曲げてつま先を下げる。左右で少し違う形にして、速いほど脚を後ろへ流す
         const pose = side === "L" ? { hip: -0.48, knee: 0.95, ankle: 0.42 } : { hip: -0.22, knee: 0.62, ankle: 0.36 };
-        const trail = Math.min(0.25, sp * 0.25) - Math.max(0, -lv.z) * 0.02;
+        // 前へ進むほど脚を後ろへ流す。後ろへ進むときは脚を前へ振らず、膝を曲げてたたむ（速さで上限）
+        const fwd = Math.max(0, lv.z) / drive.maxSpeed, back = Math.min(1, Math.max(0, -lv.z) / drive.maxSpeed);
+        const trail = Math.min(0.25, fwd * 0.25);
         const sway = Math.sin(time * 1.7 + s) * 0.04;
-        hip.rotation.x = mix(hip.rotation.x, pose.hip + trail + sway, h);
-        knee.rotation.x = mix(knee.rotation.x, pose.knee + trail * 0.6, h);
-        ankle.rotation.x = mix(ankle.rotation.x, pose.ankle + trail * 0.3, h);
-        hip.rotation.z = mix(hip.rotation.z, hip.userData.base.z + s * 0.08 + lv.x * 0.012, h);
-        hip.rotation.x += state.legLag.x * h * (side === "L" ? 1 : 0.8);
+        hip.rotation.x = mix(hip.rotation.x, pose.hip + trail - back * 0.08 + sway, h);
+        knee.rotation.x = mix(knee.rotation.x, pose.knee + trail * 0.6 + back * 0.3, h);
+        ankle.rotation.x = mix(ankle.rotation.x, pose.ankle + trail * 0.3 + back * 0.1, h);
+        hip.rotation.z = mix(hip.rotation.z, hip.userData.base.z + s * 0.08 + THREE.MathUtils.clamp(lv.x * 0.012, -0.3, 0.3), h);
+        // 脚の遅れ: 前へ飛ぶときは脚が後ろへ流れる。後ろへ飛ぶときは脚を前へ振り上げず、膝を軽く曲げて受ける
+        const lagF = Math.max(0, state.legLag.x), lagB = Math.max(0, -state.legLag.x);
+        hip.rotation.x += (lagF - lagB * 0.15) * h * (side === "L" ? 1 : 0.8);
         hip.rotation.z += state.legLag.y * h;
-        knee.rotation.x += Math.abs(state.legLag.x) * 0.5 * h;
+        knee.rotation.x += (lagF * 0.5 + lagB * 0.45) * h;
+        ankle.rotation.x -= lagB * 0.2 * h;
       } else hip.rotation.z = hip.userData.base.z;
       setRot(J[`skirt${side}`], Math.min(0, hip.rotation.x + 0.22) * 0.5, 0, s * 0.12 * h);
       J[`skirt${side}`].rotation.z += s * Math.max(0, s * la.x) * 0.01 * h;
