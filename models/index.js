@@ -2,4 +2,5 @@
 // 新しいモデルを足したら1行追加する。
 export const MODELS = [
   { id: "strider", load: () => import("./strider.js").then(m => ({ meta: m.meta, palettes: m.PALETTES, create: m.createStrider })) },
+  { id: "strider-mk2", load: () => import("./strider-mk2.js").then(m => ({ meta: m.meta, palettes: m.PALETTES, create: m.createStriderMk2 })) },
 ];

@@ -17,13 +17,15 @@ export function cbox(w, h, d, o = {}) {
   const hw = w / 2, hh = h / 2, hd = d / 2;
   const c = Math.max(0.003, Math.min(o.c ?? Math.min(w, h, d) * 0.14, Math.min(hw, hh, hd) * 0.9));
   const t = o.t || {}, b = o.b || {}, f = o.f || {}, k = o.k || {}, r = o.r || {}, l = o.l || {};
-  const pts = [];
+  const pts = [], types = [];
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
     pts.push(
       [sx * hw, sy * (hh - c), sz * (hd - c)],
       [sx * (hw - c), sy * hh, sz * (hd - c)],
       [sx * (hw - c), sy * (hh - c), sz * hd],
     );
+    // どの面に属する点か（x+, y+, z+ ... を 0..5 で）
+    types.push(sx > 0 ? 0 : 1, sy > 0 ? 2 : 3, sz > 0 ? 4 : 5);
   }
   const out = pts.map(([x, y, z]) => {
     const ty = (y / hh + 1) / 2, tz = (z / hd + 1) / 2, tx = (x / hw + 1) / 2;
@@ -35,7 +37,28 @@ export function cbox(w, h, d, o = {}) {
     const oz = lerp(b.dz ?? 0, t.dz ?? 0, ty) + lerp(l.dz ?? 0, r.dz ?? 0, tx);
     return new THREE.Vector3(x * sx + ox, y * sy + oy, z * sz + oz);
   });
-  return new ConvexGeometry(out);
+  return markEdges(new ConvexGeometry(out), out, types);
+}
+
+// 面取りの面に edge = 1 を付ける（paint.js の塗装シェーダーが角の塗装ハゲに使う）。
+// 6 つの面それぞれの向きを 4 隅の点から求め、どの面とも向きが違う三角形を面取りとみなす。
+function markEdges(geo, points, types) {
+  const normals = [];
+  for (let t = 0; t < 6; t++) {
+    const p = points.filter((_, i) => types[i] === t);
+    const d1 = p[3].clone().sub(p[0]), d2 = p[2].clone().sub(p[1]);
+    normals.push(d1.cross(d2).normalize());
+  }
+  const nor = geo.attributes.normal;
+  const edge = new Float32Array(nor.count);
+  const n = new THREE.Vector3();
+  for (let i = 0; i < nor.count; i += 3) {
+    n.fromBufferAttribute(nor, i);
+    const main = normals.some(m => Math.abs(m.dot(n)) > 0.995);
+    edge[i] = edge[i + 1] = edge[i + 2] = main ? 0 : 1;
+  }
+  geo.setAttribute("edge", new THREE.BufferAttribute(edge, 1));
+  return geo;
 }
 
 /** 点の集まりを包む凸多面体。 */
