@@ -75,17 +75,21 @@ const robot = createKestrel({ palette: "falcon" }); // falcon / navy / graphite 
 scene.add(robot.object);
 robot.setHover(true);        // 浮く（足裏・背中のノズルが噴き、地面が照らされ砂ぼこりが舞う）
 robot.steer(x, z);           // 進みたい向き（object の座標、長さ 0..1 で速さの割合）。毎フレーム呼ぶ
-robot.quickBoost(x, z);      // その向きへ瞬間的に加速（噴く向きのノズルだけ強く光る）
+robot.quickBoost(x, z);      // その向きへ一瞬で飛ぶ（噴く向きのノズルだけ強く光り、背中から光の軌跡が伸びる）
 robot.position;              // 今の位置（object の座標）。カメラを追従させるときに使う
 robot.velocity; robot.heading;
 robot.reload();              // 左手で銃のバッテリーを抜いて捨て、腰の予備を差し込む（約 2 秒）
 robot.ammo; robot.clip;      // 残り弾数 / 1 本のバッテリーで撃てる数（撃ち切ると自動でリロード）
-robot.shake;                 // クイックブースト直後に 1 → 0。カメラを揺らすのに使う
+robot.shake;                 // クイックブースト直後に大きく、すぐ 0 へ。カメラを揺らすのに使う
+robot.dash;                  // クイックブーストの残り (1 → 0)。画角を広げるなどカメラの演出に使う
+robot.arena;                 // 動き回れる広さ（中心からの半径 70 m）
 ```
 
 機体は `robot.object` の中で動く（`object` 自体は動かない）。加速すると前のめりに、横へ曲がると内側へ傾く。
-広場から出ないよう、中心から 24 m で押し戻す。歩行（`setWalk`）と射撃（`setFire`、光弾）もある。
-クイックブーストではばねで体が大きく傾き、脚が遅れてついてきて、衝撃波の輪と砂ぼこりが出る。
+ふだんは最高 26 m/s。広場から出ないよう、中心から 70 m で押し戻す。歩行（`setWalk`）と射撃（`setFire`、光弾）もある。
+クイックブーストは 0.16 秒だけ 80 m/s で一直線に飛び、その後 0.4 秒ほど操作がほとんど効かないまま滑って減速する。
+ばねで体が大きく傾いてひねられ、脚が遅れてついてきて、衝撃波の輪・砂ぼこり・背中の噴射の軌跡が出る。
+速さや飛び方は `createHoverDrive({ maxSpeed, accel, arena, dashSpeed })` で決める。軌跡は `mech.js` の `createTrail`。
 
 銃は背中の発電機からケーブルで電気をもらう設定で、首・腰・股・膝・肘の配線も外に出している。
 ケーブルは `mech.js` の `makeCable(M, list, root, a, b, opts)` で2点をつなぎ、毎フレーム `updateCables(list)` で
