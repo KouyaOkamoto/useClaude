@@ -149,6 +149,7 @@
     <button class="pill" id="boost" type="button" aria-pressed="false">ブースト</button>
     <button class="pill" id="blade" type="button" aria-pressed="false">ブレード</button>
     <button class="pill" id="human" type="button" aria-pressed="false">人と比べる</button>
+    <button class="pill" id="sparks" type="button" aria-pressed="true">火花</button>
     <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
     <button class="pill" id="export" type="button">GLB で保存</button>
   </div>
@@ -409,6 +410,7 @@
       current.setIdle?.(toggles.idle);
       current.setBoost?.(toggles.boost);
       current.setBlade?.(toggles.blade);
+      current.setSparks?.(toggles.sparks);
       current.setWalk?.(toggles.walk);
       current.setFire?.(toggles.fire);
       current.setHover?.(toggles.hover);
@@ -421,6 +423,7 @@
       setWire(toggles.wire);
       $("boost").hidden = !current.setBoost;
       $("blade").hidden = !current.setBlade;
+      $("sparks").hidden = !current.setSparks;
       document.documentElement.style.setProperty("--ctrl-h", `${$("controls").offsetHeight}px`);
     }
     function setWire(on) {
@@ -442,6 +445,7 @@
     toggle("fire", v => current.setFire?.(v));
     toggle("human", v => { human.visible = v; });
     toggle("wire", setWire);
+    toggle("sparks", v => current.setSparks?.(v));
     controls.addEventListener("start", () => {
       // 触ったら自動回転を止める
       if (toggles.rotate) $("rotate").click();

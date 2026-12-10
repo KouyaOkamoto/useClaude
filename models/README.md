@@ -80,6 +80,7 @@ robot.position;              // 今の位置（object の座標）。カメラ�
 robot.velocity; robot.heading;
 robot.setLift(rise, hold);   // 上下: rise = 上昇、hold = 高度を保つ（押している間 true）。どちらも false なら降りる
 robot.altitude; robot.climbRate; // 地面からの高さ (m) と上下の速さ (m/s)
+robot.setSparks(false);      // 噴射の火花を止める（光る粒は出たまま）。損傷の演出に火花を取っておきたいとき用
 robot.reload();              // 左手で銃のバッテリーを抜いて捨て、腰の予備を差し込む（約 2 秒）
 robot.ammo; robot.clip;      // 残り弾数 / 1 本のバッテリーで撃てる数（撃ち切ると自動でリロード）
 robot.shake;                 // クイックブースト直後に大きく、すぐ 0 へ。カメラを揺らすのに使う
