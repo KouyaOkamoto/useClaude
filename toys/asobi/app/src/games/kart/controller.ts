@@ -1,16 +1,28 @@
 // ニトロカートのコントローラ（スマホ。横持ち）。
 //
-//   傾き操作（既定）：スマホをハンドルのように横に持ち、左右に傾けて曲がる（画面の向きの中での重力の向きから角度を出す。
-//     構えは要らない）。左にブレーキ、右にドリフト・ニトロ。
-//   ボタン操作：左に ◀ ▶（押している間曲がる。押し始めはなめらかに強くなる）、右にドリフト・ニトロ、まん中の下にブレーキ。
-//   どちらの操作かはスマホに保存する。ハンドルは stick "steer"（-1〜1）を input チャネルで 30Hz まで送る。
-//   ボタンは press / release（ctrl チャネル）。親機からは順位・周回・燃料などが届く（KartStatus）。
+//   準備（親機が設定画面の間）：操作をえらぶ画面。「傾けて曲がる」をえらぶとその場でセンサーを許可し（iOS はタップが要る）、
+//     ハンドルの絵が動くので試せる。感度もここで決める。「ボタンで曲がる」も選べる。えらんだ方はスマホに保存し、親機にも知らせる。
+//   レース中：えらんだ操作だけ。切り替えのボタンは出さない（押し間違えないように）。
+//     傾き操作：スマホをハンドルのように横に持ち、左右に傾けて曲がる（画面の向きの中での重力の向きから角度を出す）。
+//       左にブレーキ、右にドリフト・ニトロ。
+//     ボタン操作：左に ◀ ▶（押している間曲がる。押し始めはなめらかに強くなる）、右にドリフト・ニトロ、まん中の下にブレーキ。
+//   ハンドルは stick "steer"（-1〜1）を input チャネルで 30Hz まで送る。ボタンは press / release（ctrl チャネル）。
+//   親機からは順位・周回・燃料などが届く（KartStatus）。
 import type { CustomController, CustomControllerApi } from "../../core/game/types";
-import { conj, requestMotionPermission, rotate, watchOrientation, type MotionPermission } from "../../core/util/motion";
+import { conj, requestMotionPermission, rotate, watchOrientation } from "../../core/util/motion";
 import type { KartStatus } from "./index";
 import "./controller.css";
 
-type Mode = "tilt" | "buttons";
+export type KartMode = "tilt" | "buttons";
+/** コントローラ → 親機（api.send） */
+export interface KartChoice {
+  mode: KartMode;
+}
+interface Props {
+  color?: string;
+  setup?: boolean;
+  mode?: KartMode;
+}
 const MODE_KEY = "asobi.kart.mode";
 const SENS_KEY = "asobi.kart.tilt";
 /** この角度（度）まで傾けるといっぱいに切る */
@@ -18,17 +30,20 @@ const TILT_FULL = [25, 35, 45];
 const DEAD = 2.5;
 const SPARK = ["", "#4fb6ff", "#ff9a2e", "#d86bff"];
 
+/** このページでセンサーを許可済みか（許可はページを開いている間つづくので、画面を作り直しても聞き直さない） */
+let motionOk = !hasPermissionApi();
+
 const ctl: CustomController = {
   mount(el, props, api) {
-    return new KartController(el, props as { color?: string }, api);
+    return new KartController(el, props as Props, api);
   },
 };
 export default ctl;
 
 class KartController {
-  private mode: Mode = (localStorage.getItem(MODE_KEY) as Mode) === "buttons" ? "buttons" : "tilt";
+  private mode: KartMode = localStorage.getItem(MODE_KEY) === "buttons" ? "buttons" : "tilt";
   private sens = Math.max(0, Math.min(2, Number(localStorage.getItem(SENS_KEY) ?? 1) || 1));
-  private perm: MotionPermission | null = null;
+  private readonly setup: boolean;
   private steer = 0;
   private tiltAngle = 0;
   private hasTilt = false;
@@ -50,10 +65,13 @@ class KartController {
 
   constructor(
     el: HTMLElement,
-    props: { color?: string },
+    props: Props,
     private readonly api: CustomControllerApi,
   ) {
     el.innerHTML = "";
+    this.setup = !!props.setup;
+    // レース中は、準備でえらんで親機に知らせた操作を使う（親機の画面に出ているのと同じ）
+    if (props.mode === "tilt" || props.mode === "buttons") this.mode = props.mode;
     this.root = div("kc", el);
     this.root.style.setProperty("--pc", props.color ?? "#e94a3f");
     const top = div("kc-top", this.root);
@@ -61,21 +79,16 @@ class KartController {
     const gauge = div("kc-gauge", top);
     div("kc-gauge-label", gauge).textContent = "NITRO";
     this.fuel = div("kc-fuel", div("kc-gauge-bar", gauge));
-    const modeBtn = document.createElement("button");
-    modeBtn.className = "kc-mode";
-    modeBtn.dataset.control = "kart-mode";
-    modeBtn.addEventListener("click", () => {
-      this.mode = this.mode === "tilt" ? "buttons" : "tilt";
-      localStorage.setItem(MODE_KEY, this.mode);
-      this.build();
-    });
-    top.append(modeBtn);
     this.body = div("kc-body", this.root);
     this.wheel = div("kc-wheel");
     this.note = div("kc-note");
     this.countEl = div("kc-count", this.root);
     this.offMsg = api.onMessage((d) => this.onStatus(d as KartStatus));
-    this.build();
+    if (this.setup) {
+      gauge.style.display = "none";
+      this.buildChoose();
+      this.tellHost();
+    } else this.buildRace();
     this.loop();
   }
 
@@ -86,28 +99,89 @@ class KartController {
     this.stopOrient?.();
     this.offMsg();
     // 押しっぱなしのまま画面が変わったら離す
-    for (const id of ["drift", "nitro", "brake"]) this.api.sendControl({ kind: "release", id, at: performance.now() });
+    if (!this.setup) for (const id of ["drift", "nitro", "brake"]) this.api.sendControl({ kind: "release", id, at: performance.now() });
   }
 
-  // ---------------------------------------------------------------- 画面
+  private tellHost(): void {
+    const c: KartChoice = { mode: this.mode };
+    this.api.send(c);
+  }
 
-  private build(): void {
-    const modeBtn = this.root.querySelector(".kc-mode") as HTMLButtonElement;
-    modeBtn.textContent = this.mode === "tilt" ? "🎮 ボタン操作にする" : "📱 傾き操作にする";
-    this.body.replaceChildren();
-    this.body.className = `kc-body ${this.mode}`;
-    this.held.left = this.held.right = false;
-    if (this.mode === "tilt") {
-      this.startTilt();
-      const left = div("kc-side left", this.body);
-      left.append(this.hold("brake", "ブレーキ", "kc-brake"));
-      const mid = div("kc-mid", this.body);
-      mid.append(this.wheel, this.note, this.sensRow());
-      const right = div("kc-side right", this.body);
-      right.append(this.hold("nitro", "ニトロ", "kc-nitro"), this.hold("drift", "ドリフト", "kc-drift"));
+  // ---------------------------------------------------------------- 準備：操作をえらぶ
+
+  private buildChoose(): void {
+    this.info.textContent = "操作をえらんでね";
+    this.body.className = "kc-body choose";
+    const list = div("kc-choices", this.body);
+    const preview = div("kc-preview", this.body);
+    const card = (mode: KartMode, icon: string, title: string, sub: string) => {
+      const b = document.createElement("button");
+      b.className = "kc-choice";
+      b.dataset.control = `mode-${mode}`;
+      b.innerHTML = `<span class="kc-choice-icon">${icon}</span><span><b>${title}</b><small>${sub}</small></span>`;
+      b.addEventListener("click", () => this.choose(mode));
+      list.append(b);
+      return b;
+    };
+    card("tilt", "📱", "傾けて曲がる", "横に持ってハンドルのように");
+    card("buttons", "🎮", "ボタンで曲がる", "◀ ▶ を押して曲がる");
+    const wait = div("kc-wait", list);
+    wait.textContent = "親機でレースが始まるのを待っています";
+    const render = () => {
+      list.querySelectorAll<HTMLElement>(".kc-choice").forEach((b) => b.classList.toggle("on", b.dataset.control === `mode-${this.mode}`));
+      preview.replaceChildren();
+      if (this.mode === "tilt") {
+        preview.append(this.wheel, this.note, this.sensRow());
+        if (!motionOk) this.note.textContent = "「傾けて曲がる」をタップしてセンサーを許可してね";
+        else if (!this.hasTilt) this.note.textContent = "スマホを横に持って、左右に傾けてみよう";
+      } else {
+        const p = div("kc-preview-buttons", preview);
+        p.innerHTML = "<div><b>◀ ▶</b>左手で曲がる</div><div><b>ニトロ・ドリフト</b>右手</div><div><b>ブレーキ</b>まん中の下</div>";
+      }
+    };
+    this.renderChoose = render;
+    render();
+    if (this.mode === "tilt" && motionOk) this.listen();
+  }
+
+  private renderChoose: () => void = () => {};
+
+  private choose(mode: KartMode): void {
+    this.mode = mode;
+    localStorage.setItem(MODE_KEY, mode);
+    this.tellHost();
+    if (mode === "tilt") {
+      if (motionOk) this.listen();
+      else {
+        // iOS：タップの中で許可を求める
+        void requestMotionPermission().then((r) => {
+          motionOk = r === "granted" || r === "not-needed";
+          if (motionOk) this.listen();
+          else this.note.textContent = "センサーが使えません。「ボタンで曲がる」をえらんでください";
+          if (motionOk) this.renderChoose();
+        });
+      }
     } else {
       this.stopOrient?.();
       this.stopOrient = null;
+      this.tiltAngle = 0;
+    }
+    this.renderChoose();
+  }
+
+  // ---------------------------------------------------------------- レース中
+
+  private buildRace(): void {
+    this.body.className = `kc-body ${this.mode}`;
+    if (this.mode === "tilt") {
+      const left = div("kc-side left", this.body);
+      left.append(this.hold("brake", "ブレーキ", "kc-brake"));
+      const mid = div("kc-mid", this.body);
+      mid.append(this.wheel, this.note);
+      const right = div("kc-side right", this.body);
+      right.append(this.hold("nitro", "ニトロ", "kc-nitro"), this.hold("drift", "ドリフト", "kc-drift"));
+      this.startTilt();
+    } else {
       const left = div("kc-side left", this.body);
       const row = div("kc-arrows", left);
       row.append(this.steerBtn("left", "◀"), this.steerBtn("right", "▶"));
@@ -168,6 +242,7 @@ class KartController {
 
   private sensRow(): HTMLElement {
     const row = div("kc-sens");
+    div("kc-sens-label", row).textContent = "感度";
     const labels = ["敏感", "ふつう", "ゆったり"];
     labels.forEach((l, i) => {
       const b = document.createElement("button");
@@ -186,33 +261,32 @@ class KartController {
 
   // ---------------------------------------------------------------- 傾き
 
+  /** レース中：許可済みならそのまま。許可が無いとき（途中から入ったなど）だけ、ハンドルの下に許可のボタンを出す */
   private startTilt(): void {
-    if (this.stopOrient) return;
-    const need = this.perm !== "granted" && this.perm !== "not-needed" && hasPermissionApi();
-    if (need) {
-      this.note.replaceChildren();
-      const b = document.createElement("button");
-      b.className = "kc-btn kc-allow";
-      b.dataset.control = "kart-allow";
-      b.textContent = "傾きを使う（タップ）";
-      b.addEventListener("click", () => {
-        void requestMotionPermission().then((r) => {
-          this.perm = r;
-          if (r === "granted" || r === "not-needed") {
-            this.note.replaceChildren();
-            this.listen();
-          } else this.note.textContent = "センサーが使えません。ボタン操作に切り替えてください";
-        });
-      });
-      this.note.append(b);
+    if (motionOk) {
+      this.listen();
       return;
     }
-    this.listen();
+    const b = document.createElement("button");
+    b.className = "kc-btn kc-allow";
+    b.dataset.control = "kart-allow";
+    b.textContent = "傾きを使う（タップ）";
+    b.addEventListener("click", () => {
+      void requestMotionPermission().then((r) => {
+        motionOk = r === "granted" || r === "not-needed";
+        if (motionOk) {
+          this.note.replaceChildren();
+          this.listen();
+        } else this.note.textContent = "センサーが使えません";
+      });
+    });
+    this.note.append(b);
   }
 
   private listen(): void {
     if (this.stopOrient) return;
     this.stopOrient = watchOrientation((s) => {
+      if (!this.hasTilt && this.setup) this.note.textContent = "その調子！ 傾けた分だけハンドルが回ります";
       this.hasTilt = true;
       // 端末の座標での重力 → 画面の座標（横向きの角度で回す）での重力 → ハンドルの角度
       const g = rotate(conj(s.q), [0, 0, -1]);
@@ -222,7 +296,7 @@ class KartController {
       this.tiltAngle = (Math.atan2(gx, -gy) * 180) / Math.PI;
     });
     setTimeout(() => {
-      if (!this.hasTilt && this.mode === "tilt") this.note.textContent = "傾きが届きません。HTTPS で開いているか確かめるか、ボタン操作に切り替えてください";
+      if (!this.hasTilt && this.mode === "tilt" && this.stopOrient) this.note.textContent = "傾きが届きません。HTTPS で開いているか確かめるか、ボタン操作をえらんでください";
     }, 2500);
   }
 
@@ -245,6 +319,7 @@ class KartController {
       this.steer = this.btnSteer;
     }
     this.wheel.style.transform = `rotate(${this.steer * 90}deg)`;
+    if (this.setup) return; // えらぶ画面ではハンドルの絵だけ動かす
     const v = Math.round(this.steer * 100) / 100;
     if ((v !== this.sentSteer && now - this.sentAt > 33) || now - this.sentAt > 250) {
       this.sentSteer = v;
@@ -254,12 +329,12 @@ class KartController {
   };
 
   private onStatus(s: KartStatus): void {
+    if (this.setup) return;
     this.root.style.setProperty("--pc", s.color);
     this.fuel.style.width = `${Math.round(s.fuel * 100)}%`;
     this.root.classList.toggle("drift", s.drift > 0);
     this.root.style.setProperty("--spark", SPARK[s.drift] || "transparent");
-    if (s.phase === "setup") this.info.textContent = "親機でレースが始まるのを待っています";
-    else if (s.finished) this.info.innerHTML = `<b>${s.place}</b><small>位</small> ゴール！`;
+    if (s.finished) this.info.innerHTML = `<b>${s.place}</b><small>位</small> ゴール！`;
     else if (s.place) this.info.innerHTML = `<b>${s.place}</b><small>/${s.count}位</small>　LAP ${s.lap}/${s.laps}`;
     this.countEl.textContent = s.countdown != null && s.countdown > 0 && s.countdown <= 3 ? String(s.countdown) : "";
     this.countEl.classList.toggle("show", !!this.countEl.textContent);
