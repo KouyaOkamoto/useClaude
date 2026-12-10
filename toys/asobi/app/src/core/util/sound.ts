@@ -71,6 +71,12 @@ const BUILTIN: Record<string, Synth> = {
   parry: seq([noise(0.08, 0.3, 6000, 2000), 0], [tone(1568, 0.08, "square", 0.1), 0], [tone(2093, 0.3, "triangle", 0.14), 0.07]),
   clack: seq([tone(1100, 0.05, "square", 0.1, 700), 0], [tone(680, 0.1, "triangle", 0.2, 480), 0.01]),
   splash: seq([noise(0.9, 0.55, 2600, 250), 0], [noise(0.5, 0.3, 900, 200), 0.18]),
+  // カート
+  boost: seq([noise(0.35, 0.35, 1800, 300), 0], [tone(300, 0.35, "sawtooth", 0.1, 900), 0]),
+  nitro: seq([noise(0.6, 0.4, 3000, 400), 0], [tone(220, 0.5, "sawtooth", 0.08, 700), 0]),
+  pickup: seq([tone(880, 0.06, "square", 0.1), 0], [tone(1320, 0.12, "square", 0.1), 0.06]),
+  bump: seq([noise(0.08, 0.4, 1200, 200), 0], [tone(140, 0.1, "triangle", 0.25, 80), 0]),
+  lap: seq([tone(988, 0.1, "square", 0.1), 0], [tone(1319, 0.18, "square", 0.1), 0.1]),
   win: seq([tone(523, 0.12, "triangle"), 0], [tone(659, 0.12, "triangle"), 0.12], [tone(784, 0.12, "triangle"), 0.24], [tone(1047, 0.35, "triangle"), 0.36]),
 };
 

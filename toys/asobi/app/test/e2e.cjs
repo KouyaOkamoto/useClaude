@@ -809,6 +809,94 @@ async function chanbaraCpu(browser) {
   await ctx.close();
 }
 
+// ---------------------------------------------------------------- ニトロカート
+
+async function kart(browser) {
+  const ctx = await newContext(browser, { sensors: true });
+  const host = watch(await ctx.newPage(), "host(kart)");
+  await host.goto(`${BASE}host.html?t=bc&room=kart`);
+  const ctls = [];
+  for (let i = 0; i < 2; i++) {
+    const c = watch(await ctx.newPage(), `kart${i}`);
+    await c.setViewportSize({ width: 780, height: 380 });
+    await c.goto(`${BASE}play.html?t=bc&room=kart`);
+    await toLobby(c);
+    ctls.push(c);
+  }
+  await host.waitForFunction(() => window.asobiHost.session.list().filter((p) => p.status === "connected").length === 2);
+  await host.click("[data-game=kart]");
+  await host.click("[data-testid=start]");
+  await host.waitForSelector("[data-testid=kt-start]");
+  await host.selectOption("[data-setting=laps]", "1");
+  await host.selectOption("[data-setting=cpu]", "hard");
+  await shot(host, "kart-setup");
+  await host.click("[data-testid=kt-start]");
+  const phase = (p, timeout = 15000) => host.waitForFunction((p) => window.asobiKart?.phase === p, p, { timeout });
+  await phase("count");
+  const info = await host.evaluate(() => ({ karts: window.asobiKart.race.karts.length, humans: window.asobiKart.slots.filter((s) => s.player).length }));
+  check(info.karts === 8 && info.humans === 2, `ニトロカート：2 人 + CPU で 8 台（${info.karts} 台）`);
+  // 1 台目：傾き（既定）。2 台目：ボタン操作に切り替える
+  const c0 = ctls[0], c1 = ctls[1];
+  await c0.waitForSelector('[data-control="kart-allow"], [data-control="drift"]');
+  if (await c0.$('[data-control="kart-allow"]')) await c0.click('[data-control="kart-allow"]');
+  await c1.click('[data-control="kart-mode"]');
+  await c1.waitForSelector('[data-control="steer-right"]');
+  await shot(c0, "kart-ctl-tilt");
+  await shot(c1, "kart-ctl-buttons");
+  await phase("race");
+  const steerOf = (i) => host.evaluate((i) => {
+    const g = window.asobiKart, id = g.slots.filter((s) => s.player)[i].player;
+    return g.race.karts[g.slots.findIndex((s) => s.player === id)].input.steer;
+  }, i);
+  const tilt = async (gamma) => {
+    for (let n = 0; n < 4; n++) {
+      await c0.evaluate((gamma) => window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta: 60, gamma })), gamma);
+      await c0.waitForTimeout(60);
+    }
+    await host.waitForTimeout(150);
+    return steerOf(0);
+  };
+  const right = await tilt(60), left = await tilt(-60), flat = await tilt(0);
+  check(Math.abs(right) > 0.3 && Math.sign(right) === -Math.sign(left) && Math.abs(flat) < 0.05, `ニトロカート：傾けると曲がる（${right.toFixed(2)} / ${left.toFixed(2)} / ${flat.toFixed(2)}）`);
+  await c1.dispatchEvent('[data-control="steer-right"]', "pointerdown", { pointerId: 1 });
+  await host.waitForTimeout(600);
+  const btn = await steerOf(1);
+  await c1.dispatchEvent('[data-control="steer-right"]', "pointerup", { pointerId: 1 });
+  check(btn > 0.5, `ニトロカート：ボタンで右に曲がる（${btn.toFixed(2)}）`);
+  await press(c1, "nitro");
+  const nitro = await host.waitForFunction(() => {
+    const g = window.asobiKart, id = g.slots.filter((s) => s.player)[1].player;
+    return g.race.karts[g.slots.findIndex((s) => s.player === id)].nitroOn;
+  }, null, { timeout: 3000 }).then(() => true, () => false);
+  check(nitro, "ニトロカート：ニトロのボタンで加速する");
+  await host.waitForTimeout(800);
+  await shot(host, "kart-race");
+  const gauge = await c1.$eval(".kc-fuel", (e) => parseFloat(e.style.width));
+  check(gauge < 50, `ニトロカート：スマホの燃料の表示が減る（${gauge}%）`);
+  await c1.dispatchEvent('[data-control="nitro"]', "pointerup", { pointerId: 1 });
+  // ゴールの手前まで飛ばして、走りきる（傾き 0 = まっすぐ）
+  await host.evaluate(() => {
+    const g = window.asobiKart, r = g.race;
+    g.slots.forEach((s, i) => {
+      if (!s.player) return;
+      const k = r.karts[i];
+      const at = r.track.length - 30 - (i % 4) * 3;
+      const tp = r.track.at(at);
+      k.p = r.track.pos(at, (i % 2 ? 1 : -1) * 3);
+      k.heading = Math.atan2(tp.t[1], tp.t[0]);
+      k.idx = r.track.locate(k.p, null).i;
+      k.progress = at;
+      k.speed = 20;
+    });
+  });
+  await host.waitForSelector("[data-testid=ranking]", { timeout: 30000 });
+  const rows = await host.$$("[data-testid=ranking] li");
+  const msg = await host.textContent(".result");
+  check(rows.length === 2, `ニトロカート：結果は人の順位（${rows.length} 人）：${msg.replace(/\s+/g, " ").slice(0, 80)}`);
+  await shot(host, "kart-result");
+  await ctx.close();
+}
+
 async function cameraScan() {
   const hostVideo = path.join(TMP, "host-cam.y4m");
   const ctlVideo = path.join(TMP, "ctl-cam.y4m");
@@ -916,6 +1004,7 @@ async function offlineOnce(browser) {
     if (run("hockey")) await hockey(browser);
     if (run("chanbara")) await chanbara(browser);
     if (run("chanbara-cpu")) await chanbaraCpu(browser);
+    if (run("kart")) await kart(browser);
     if (run("webrtc")) await webrtc(browser);
     if (run("camera")) await cameraScan();
     if (run("offline")) await offline(browser);
