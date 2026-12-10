@@ -65,6 +65,7 @@ export function updateNozzles(store, levels) {
  */
 export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9fd4ff" } = {}) {
   const glow = new THREE.Color(color);
+  let sparksOn = true;
   // --- 光る粒（Points） ---
   const hot = pool(count);
   const hGeo = new THREE.BufferGeometry();
@@ -129,8 +130,15 @@ export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9f
     points,
     lines,
     setColor(c) { glow.set(c); },
+    /** 火花を出すかどうか（消すと、もう飛んでいる火花もすぐ消える） */
+    setSparks(v) {
+      sparksOn = !!v;
+      lines.visible = sparksOn;
+      if (!sparksOn) spk.life.fill(0);
+    },
     /** opts: speed [min, max] (m/s), spread (rad), life [min, max] (s), size (m), inherit (足す速度), jitter (出す位置を後ろへばらす量) */
     emit(p, dir, n, kind = "hot", { speed = [10, 16], spread = 0.12, life: L = [0.18, 0.35], size: S = 0.3, inherit = null, jitter = null } = {}) {
+      if (kind === "spark" && !sparksOn) return;
       const P = kind === "spark" ? spk : hot;
       side.set(1, 0, 0);
       if (Math.abs(dir.x) > 0.9) side.set(0, 1, 0);

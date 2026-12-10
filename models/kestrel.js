@@ -879,6 +879,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
     update,
     setPalette,
     setBoost(v) { state.boostTarget = v ? 1 : 0; },
+    /** 噴射の火花を出すかどうか（ゲームでは損傷の演出に取っておけるように） */
+    setSparks: exhaust.setSparks,
     setIdle(v) { state.idle = !!v; },
     setWalk(v) { state.walkTarget = v ? 1 : 0; },
     setFire(v) { state.fire = !!v; },
