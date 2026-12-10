@@ -125,13 +125,14 @@
     <button class="pill" id="hover" type="button" aria-pressed="false">ホバー移動</button>
     <button class="pill" id="walk" type="button" aria-pressed="false">歩く</button>
     <button class="pill" id="fire" type="button" aria-pressed="false">撃つ</button>
+    <button class="pill" id="reload" type="button">リロード</button>
     <button class="pill" id="boost" type="button" aria-pressed="false">ブースト</button>
     <button class="pill" id="blade" type="button" aria-pressed="false">ブレード</button>
     <button class="pill" id="human" type="button" aria-pressed="false">人と比べる</button>
     <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
     <button class="pill" id="export" type="button">GLB で保存</button>
   </div>
-  <div id="hint" class="pill" hidden>床をタップでそこへ移動 ・ PC は WASD で操作、Shift でクイックブースト</div>
+  <div id="hint" class="pill" hidden>床をタップでそこへ移動（2 回でクイックブースト）・ PC は WASD で操作、Shift でクイックブースト、R でリロード</div>
   <div id="message">読み込み中…</div>
 
   <script type="module">
@@ -258,6 +259,7 @@
     // --- モデルの切り替え ---
     let current = null;
     const lastPos = new THREE.Vector3();   // カメラ追従用: 前のフレームの機体の位置
+    const shakeOffset = new THREE.Vector3();
 
     function frame(obj, resetAngle = true) {
       const box = new THREE.Box3().setFromObject(obj);
@@ -336,6 +338,7 @@
       $("hint").hidden = !(current.setHover && toggles.hover);
       $("walk").hidden = !current.setWalk;
       $("fire").hidden = !current.setFire;
+      $("reload").hidden = !current.reload;
       setWire(toggles.wire);
       $("boost").hidden = !current.setBoost;
       $("blade").hidden = !current.setBlade;
@@ -362,6 +365,7 @@
       // 触ったら自動回転を止める
       if (toggles.rotate) $("rotate").click();
     });
+    $("reload").addEventListener("click", () => current.reload?.());
     $("palette").addEventListener("change", e => current.setPalette?.(e.target.value));
     $("model").addEventListener("change", e => loadModel(e.target.value));
 
@@ -414,6 +418,7 @@
         goal = null;
         e.preventDefault();
       }
+      if (k === "r") current?.reload?.();
       if (k === "shift" && current?.hovering) {
         const dir = keyDir();
         const v = current.velocity;
@@ -518,11 +523,16 @@
     const clock = new THREE.Clock();
     renderer.setAnimationLoop(() => {
       const dt = Math.min(clock.getDelta(), 0.05);
+      camera.position.sub(shakeOffset);
       controls.update();
       driveHover(dt);
       current?.update?.(clock.elapsedTime, dt);
       follow();
       marker.material.opacity *= Math.exp(-dt * 1.5);
+      // クイックブーストでカメラを揺らす
+      const sh = (current?.shake ?? 0) * 0.35;
+      shakeOffset.set((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh);
+      camera.position.add(shakeOffset);
       // 歩くモデルの足元で床を後ろへ流す（床のタイル1枚は 6 m）
       const speed = current?.speed ?? 0;
       floorTex.offset.y -= speed * dt / 6;

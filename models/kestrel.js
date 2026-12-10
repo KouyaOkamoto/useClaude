@@ -8,19 +8,20 @@
 //   robot.setHover(true);             // 浮く
 //   robot.steer(x, z);                // 進みたい向きと強さ（object の親の座標、長さ 0..1）
 //   robot.quickBoost(x, z);           // その向きへ瞬間的に加速
+//   robot.reload();                   // パルスガンのバッテリーを差し替える（撃ち切ると自動で）
 //   robot.position / robot.velocity  // 今の位置と速度（object の座標）
 //
 // 機体は object の中で動く（object 自体は動かさない）。砂ぼこりや光弾も object の中に出る。
 import * as THREE from "three";
 import { cbox, hull, cyl, part, joint, decal, vents, bolts, drawStripes, drawText } from "./kit.js";
 import { paint, flameMaterial } from "./paint.js";
-import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive } from "./mech.js";
+import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive, makeCable, updateCables, reachIK } from "./mech.js";
 
 export const meta = {
   id: "kestrel",
   name: "KESTREL",
   subtitle: "軽量二脚・高機動型",
-  description: "推進器を背中・脚・足裏・肩に集めた細身の機体。浮いて地面を滑るように動き、クイックブーストで瞬間的に横へ跳ぶ。右手にエネルギーライフル、左腕に小型の盾。",
+  description: "推進器を背中・脚・足裏・肩に集めた細身の機体。浮いて地面を滑るように動き、クイックブーストで瞬間的に跳ぶ。右手にバッテリー式のパルスガン（背中の発電機とケーブルでつながる）、左腕に小型の盾。",
   height: 9,
 };
 
@@ -48,13 +49,15 @@ function makeMaterials(p) {
     glass: std("#0b1418", 0.9, 0.05, { emissive: new THREE.Color(p.eye), emissiveIntensity: 0.1 }),
     eye: std("#000000", 0, 0.3, { emissive: new THREE.Color(p.eye), emissiveIntensity: 6 }),
     lamp: std("#000000", 0, 0.3, { emissive: new THREE.Color(p.accent), emissiveIntensity: 2 }),
-    coil: std("#000000", 0, 0.4, { emissive: new THREE.Color(p.glow), emissiveIntensity: 0.6 }),
+    cable: std("#3a3226", 0.1, 0.7),
+    hazard: std("#c9a227", 0.2, 0.55),
     heat: std("#000000", 0, 0.5, { emissive: new THREE.Color(p.glow), emissiveIntensity: 0.4 }),
     nozzle: std("#3a3b3d", 0.95, 0.38, { side: THREE.DoubleSide }),
     flameOuter: flameMaterial(p.glow, "#ffffff", 2.2),
     flameInner: flameMaterial("#ffffff", "#ffffff", 3.0),
     bolt: new THREE.MeshBasicMaterial({ color: p.glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
     boltCore: new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+    shock: new THREE.MeshBasicMaterial({ color: p.glow, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
     groundGlow: new THREE.MeshBasicMaterial({ map: glowTexture(), color: p.glow, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
   };
 }
@@ -71,8 +74,28 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const nz = { flames: [], heats: [] };
   const addNozzle = nozzleFactory(M, nz);
   const pistons = [];
+  const cables = [];
   const decals = [];
   const deco = (...a) => { const d = decal(...a); decals.push(d); return d; };
+
+  // 大型バッテリー（長さ方向が z、端子が上）
+  function makeBattery() {
+    const g = new THREE.Group();
+    g.name = "batteryPack";
+    part(g, cbox(0.34, 0.34, 0.74, { c: 0.035 }), M.sub, [0, 0, 0]);
+    for (let i = 0; i < 4; i++) part(g, cbox(0.37, 0.37, 0.045, { c: 0.01 }), M.frame, [0, 0, -0.27 + i * 0.18]);
+    for (const z of [-0.38, 0.38]) part(g, cbox(0.3, 0.3, 0.04, { c: 0.01 }), M.frame, [0, 0, z]);
+    part(g, cbox(0.2, 0.05, 0.5), M.metal, [0, 0.19, 0]);
+    // 持ち手
+    part(g, cbox(0.04, 0.1, 0.04), M.frame, [0, -0.21, -0.18]);
+    part(g, cbox(0.04, 0.1, 0.04), M.frame, [0, -0.21, 0.18]);
+    part(g, cbox(0.05, 0.04, 0.42), M.frame, [0, -0.26, 0]);
+    const label = part(g, cbox(0.02, 0.2, 0.3), M.hazard, [0.175, 0, 0.05]);
+    const d = decal(label, drawText("HIGH VOLTAGE", "#151515", { sub: "PULSE CELL 4.8MJ" }), 0.28, 0.13, [0.011, 0, 0], [0, Math.PI / 2, 0]);
+    d.name = "decal";
+    part(g, cbox(0.02, 0.06, 0.06), M.hazard, [-0.175, 0.08, -0.25]);
+    return g;
+  }
 
   // root（動かない）→ rig（ホバー移動で位置と向きが変わる）→ body（足の裏を地面に合わせる）→ pelvis
   const rig = J.rig = joint(root, "rig");
@@ -94,6 +117,14 @@ export function createKestrel({ palette = "falcon" } = {}) {
     part(skirt, cbox(0.07, 0.5, 0.5, { b: { z: 0.7 }, c: 0.02 }), M.sub, [s * 0.2, -0.32, -0.04]);
     // 横へ跳ぶためのクイックブースト（噴く向きと逆へ動く）
     addNozzle(skirt, [s * 0.2, -0.2, 0.25], [0, 0, s * Math.PI / 2], 0.07, 0.16, { group: s > 0 ? "qbPx" : "qbNx" });
+    if (s > 0) {
+      // 予備バッテリーの架台（左の腰）
+      part(skirt, cbox(0.08, 0.2, 0.8, { c: 0.02 }), M.frame, [s * 0.23, -0.62, -0.2]);
+      part(skirt, cbox(0.1, 0.5, 0.06), M.frame, [s * 0.26, -0.42, -0.52]);
+      part(skirt, cbox(0.1, 0.5, 0.06), M.frame, [s * 0.26, -0.42, 0.12]);
+      const spare = J.spare = joint(skirt, "spare", [s * 0.42, -0.4, -0.2]);
+      spare.add(makeBattery());
+    }
   }
 
   // ================= 脚（長く細い）=================
@@ -234,7 +265,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     if (rifle) {
       const gun = J.rifle = joint(wrist, "rifle", [-s * 0.05, -0.27, 0.02], [Math.PI / 2 - 0.08, 0, 0]);
       J.gunBody = joint(gun, "gunBody");
-      buildRifle(J.gunBody);
+      buildPulseGun(J.gunBody);
     }
   }
 
@@ -261,14 +292,14 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
   // ===== 演出: 光弾・発射炎・地面の照り返し・砂ぼこり =====
   const muzzle = new THREE.Group();
-  muzzle.position.set(0, 0.3, 3.0);
+  muzzle.position.set(0, 0.33, 3.0);
   J.gunBody.add(muzzle);
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 8), M.boltCore);
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), M.boltCore);
   flash.visible = false;
   muzzle.add(flash);
   const flashLight = new THREE.PointLight(new THREE.Color(pal.glow), 0, 16, 2);
   muzzle.add(flashLight);
-  const bolts = [];
+  const shots = [];
   for (let i = 0; i < 8; i++) {
     const g = new THREE.Group();
     const outer = new THREE.Mesh(cyl(0.1, 0.1, 2.6, 10, "z"), M.bolt);
@@ -278,7 +309,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     g.userData = { v: new THREE.Vector3(), life: 0 };
     g.name = "bolt";
     root.add(g);
-    bolts.push(g);
+    shots.push(g);
   }
   let boltNext = 0;
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), M.groundGlow);
@@ -287,7 +318,48 @@ export function createKestrel({ palette = "falcon" } = {}) {
   glow.renderOrder = 1;
   glow.name = "groundGlow";
   root.add(glow);
-  const dust = createDust(root, 80);
+  const dust = createDust(root, 110);
+  // クイックブーストの衝撃波（地面に広がる輪）
+  const shock = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), M.shock);
+  shock.rotation.x = -Math.PI / 2;
+  shock.visible = false;
+  shock.name = "shock";
+  root.add(shock);
+  // リロード: 捨てたバッテリーと、左手で運ぶバッテリー（どちらも root の座標で動かす）
+  const dropped = [];
+  for (let i = 0; i < 3; i++) {
+    const g = makeBattery();
+    g.visible = false;
+    g.userData = { v: new THREE.Vector3(), w: new THREE.Vector3(), life: 0 };
+    root.add(g);
+    dropped.push(g);
+  }
+  let dropNext = 0;
+  const carried = makeBattery();
+  carried.visible = false;
+  root.add(carried);
+  const palm = new THREE.Object3D();
+  palm.position.set(0, -0.42, 0);
+  J.wristL.add(palm);
+
+  // 露出した配線
+  const cab = (a, b, o) => makeCable(M, cables, root, a, b, o);
+  // パルスガン → 背中の発電機（太い電源ケーブル）と右の前腕
+  cab({ obj: J.gunBody, pos: [0.25, 0.42, -0.2], dir: [1, 0.2, -0.4] }, { obj: back, pos: [-0.5, -0.62, 0.05], dir: [-0.6, -0.8, 0.4] }, { r: 0.065, sag: 0.45, tension: 0.35, segs: 28 });
+  cab({ obj: J.gunBody, pos: [0.19, 0.25, 0.55], dir: [1, -0.3, 0] }, { obj: J.elbowR, pos: [0.3, -1.2, 0.2], dir: [0.6, -0.4, 0.4] }, { r: 0.035, sag: 0.2, mat: M.cable });
+  for (const s of [-1, 1]) {
+    const side = s > 0 ? "L" : "R";
+    // 首
+    cab({ obj: chest, pos: [s * 0.16, 1.3, -0.3], dir: [0, 1, -0.3] }, { obj: J.head, pos: [s * 0.12, -0.02, -0.42], dir: [0, -1, -0.3] }, { r: 0.03, sag: 0.15, plug: true });
+    // 腰
+    cab({ obj: chest, pos: [s * 0.4, 0.18, -0.6], dir: [s * 0.2, -1, -0.3] }, { obj: pelvis, pos: [s * 0.3, 0.3, -0.42], dir: [0, 1, -0.4] }, { r: 0.04, sag: 0.25, mat: s > 0 ? M.rubber : M.cable });
+    // 股関節
+    cab({ obj: pelvis, pos: [s * 0.38, -0.05, -0.36], dir: [s * 0.3, -1, -0.4] }, { obj: J[`hip${side}`], pos: [s * 0.12, -0.55, -0.24], dir: [0, 1, -0.5] }, { r: 0.032, sag: 0.2 });
+    // 膝の裏
+    cab({ obj: J[`hip${side}`], pos: [s * 0.18, -1.75, -0.22], dir: [0, -1, -0.4] }, { obj: J[`knee${side}`], pos: [s * 0.18, -0.4, -0.3], dir: [0, 1, -0.4] }, { r: 0.034, sag: 0.2, mat: M.cable });
+    // 肘の裏
+    cab({ obj: J[`upperArm${side}`], pos: [0, -1.05, -0.2], dir: [0, -1, -0.4] }, { obj: J[`elbow${side}`], pos: [0, -0.3, -0.3], dir: [0, 1, -0.4] }, { r: 0.028, sag: 0.18 });
+  }
 
   // ===== 足の裏を y = 0 に =====
   root.updateMatrixWorld(true);
@@ -298,36 +370,57 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const restAnkle = {};
   for (const side of ["L", "R"]) restAnkle[side] = body.worldToLocal(J[`ankle${side}`].getWorldPosition(new THREE.Vector3()));
 
-  function buildRifle(g) {
-    // 細長いエネルギーライフル。銃身に光るコイル
-    part(g, cbox(0.14, 0.38, 0.18, { b: { dz: -0.06 }, c: 0.025 }), M.frame, [0, -0.05, 0]);
-    part(g, cbox(0.28, 0.4, 1.5, { f: { y: 0.75 }, c: 0.04 }), M.sub, [0, 0.3, 0.3]);
-    part(g, cbox(0.3, 0.16, 1.1, { c: 0.035 }), M.main, [0, 0.54, 0.3]);
-    part(g, cbox(0.31, 0.03, 0.5), M.accent, [0, 0.36, 0.6]);
-    part(g, cbox(0.22, 0.22, 1.5, { c: 0.03 }), M.frame, [0, 0.3, 1.75]);
-    for (let i = 0; i < 5; i++) {
-      part(g, cyl(0.17, 0.17, 0.08, 12, "z"), M.frame, [0, 0.3, 1.15 + i * 0.3]);
-      part(g, cyl(0.15, 0.15, 0.1, 12, "z"), M.coil, [0, 0.3, 1.28 + i * 0.3]);
+  // バッテリー式のパルスガン。光る部品は使わず、放熱板・配線・注意書きで見せる
+  function buildPulseGun(g) {
+    // 銃の座標系: 銃身が +z、上が +y、握る位置が原点
+    part(g, cbox(0.14, 0.4, 0.2, { b: { dz: -0.07 }, c: 0.025 }), M.frame, [0, -0.06, 0]);
+    part(g, cbox(0.18, 0.06, 0.34), M.frame, [0, -0.04, 0.2]);
+    // 機関部
+    part(g, cbox(0.36, 0.46, 1.35, { f: { y: 0.8 }, k: { y: 0.9 }, c: 0.04 }), M.sub, [0, 0.33, 0.25]);
+    part(g, cbox(0.38, 0.15, 0.95, { c: 0.03 }), M.main, [0, 0.6, 0.2]);
+    for (const t of [-1, 1]) {
+      part(g, cbox(0.04, 0.3, 0.8, { c: 0.012 }), M.main, [t * 0.19, 0.34, 0.35]);
+      bolts(g, M.metal, [[t * 0.215, 0.46, 0.02], [t * 0.215, 0.46, 0.68], [t * 0.215, 0.22, 0.02], [t * 0.215, 0.22, 0.68]], 0.018, "x");
     }
-    part(g, cyl(0.1, 0.13, 0.35, 12, "z"), M.metal, [0, 0.3, 2.68]);
-    part(g, cyl(0.07, 0.07, 0.04, 12, "z"), M.coil, [0, 0.3, 2.86]);
-    part(g, cbox(0.22, 0.45, 0.3, { b: { dz: -0.1 }, c: 0.025 }), M.main, [0, -0.06, 0.55], [0.12, 0, 0]);
-    part(g, cbox(0.14, 0.15, 0.4, { c: 0.025 }), M.frame, [0, 0.69, 0.3]);
-    part(g, cyl(0.05, 0.05, 0.04, 12, "z"), M.glass, [0, 0.69, 0.51]);
-    part(g, cbox(0.2, 0.32, 0.5, { k: { y: 0.65 }, c: 0.035 }), M.sub, [0, 0.3, -0.65]);
+    part(g, cbox(0.39, 0.025, 0.4), M.accent, [0, 0.44, 0.7]);
+    // 放熱板つきの銃身
+    part(g, cbox(0.24, 0.24, 1.45, { c: 0.03 }), M.frame, [0, 0.33, 1.6]);
+    for (let i = 0; i < 7; i++) part(g, cbox(0.4, 0.4, 0.035, { c: 0.008 }), M.frame, [0, 0.33, 1.05 + i * 0.13]);
+    part(g, cbox(0.3, 0.1, 0.9, { c: 0.02 }), M.sub, [0, 0.52, 1.45]);
+    // 銃口: 四角い放射器と 4 本の電極
+    part(g, cbox(0.34, 0.34, 0.32, { f: { x: 0.85, y: 0.85 }, c: 0.03 }), M.sub, [0, 0.33, 2.45]);
+    part(g, cbox(0.22, 0.22, 0.05), M.dark, [0, 0.33, 2.62]);
+    for (const [x, y] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) part(g, cbox(0.05, 0.05, 0.45, { c: 0.01 }), M.metal, [x * 0.12, 0.33 + y * 0.12, 2.75]);
+    // 照準器
+    part(g, cbox(0.16, 0.16, 0.42, { c: 0.025 }), M.frame, [0, 0.76, 0.25]);
+    part(g, cyl(0.05, 0.05, 0.04, 12, "z"), M.lens, [0, 0.76, 0.47]);
+    // バッテリーの差し込み口（後ろの下）
+    part(g, cbox(0.42, 0.12, 0.82, { c: 0.02 }), M.frame, [0, 0.07, -0.48]);
+    part(g, cbox(0.44, 0.06, 0.1), M.metal, [0, 0.02, -0.06]);
+    const bat = J.battery = joint(g, "battery", [0, -0.17, -0.48]);
+    bat.add(makeBattery());
+    // 骨組みだけの銃床
+    for (const t of [-1, 1]) part(g, cbox(0.04, 0.06, 0.62), M.frame, [t * 0.1, 0.42, -0.65]);
+    part(g, cbox(0.24, 0.42, 0.08, { c: 0.02 }), M.rubber, [0, 0.33, -0.98]);
+    part(g, cbox(0.04, 0.32, 0.04), M.frame, [0, 0.28, -0.92]);
+    // 配線の差し込み口の台
+    part(g, cbox(0.1, 0.16, 0.26, { c: 0.02 }), M.frame, [0.2, 0.42, -0.2]);
   }
 
-  // ---------------- 動き ----------------
-  const drive = createHoverDrive({ maxSpeed: 14, accel: 18, turnRate: 3.4, arena: 24 });
+    // ---------------- 動き ----------------
+  const drive = createHoverDrive({ maxSpeed: 14, accel: 18, turnRate: 3.4, arena: 24, dashPower: 1.5 });
   const state = {
     boost: 0, boostTarget: 0, idle: true,
     hover: 0, hoverTarget: 0,
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
-    lean: new THREE.Vector2(), dustAcc: 0,
+    lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
+    bounce: 0, bounceV: 0, shockT: 0, dustAcc: 0,
+    ammo: 10, reloadT: -1,
   };
+  const CLIP = 10, RELOAD = 2.5;
   const STRIDE = 2.2, CYCLE = 1.5, DUTY = 0.6, LIFT = 0.5, CROUCH = 0.3;
-  const api = { speed: 0, position: drive.pos, velocity: drive.vel };
+  const api = { speed: 0, position: drive.pos, velocity: drive.vel, shake: 0 };
   const setRot = (j, dx = 0, dy = 0, dz = 0) => {
     const b = j.userData.base;
     j.rotation.set(b.x + dx, b.y + dy, b.z + dz);
@@ -345,12 +438,13 @@ export function createKestrel({ palette = "falcon" } = {}) {
   }
 
   function fireShot() {
+    state.ammo--;
     state.recoil = 1;
     state.flashT = 0.07;
     state.charge = 0;
     root.updateMatrixWorld(true);
-    const b = bolts[boltNext];
-    boltNext = (boltNext + 1) % bolts.length;
+    const b = shots[boltNext];
+    boltNext = (boltNext + 1) % shots.length;
     const from = muzzle.getWorldPosition(new THREE.Vector3());
     const ahead = J.gunBody.localToWorld(new THREE.Vector3(0, 0.3, 10)).sub(from).normalize();
     root.worldToLocal(from);
@@ -360,6 +454,112 @@ export function createKestrel({ palette = "falcon" } = {}) {
     b.userData.v.copy(ahead).multiplyScalar(140).add(drive.vel);
     b.userData.life = 0.45;
     b.visible = true;
+  }
+
+  // クイックブースト: 速さを一気に足し、体をバネのようにしならせ、地面に衝撃波を出す
+  const qbDir = new THREE.Vector3();
+  function quickBoost(x, z) {
+    if (state.hover < 0.5) return;
+    drive.quickBoost(x, z);
+    drive.local(drive.dashDir, qbDir);
+    state.leanV.x += qbDir.z * 6.5;
+    state.leanV.y += -qbDir.x * 6.5;
+    state.legLagV.x += qbDir.z * 9;
+    state.legLagV.y += -qbDir.x * 9;
+    state.bounceV -= 2.2;
+    state.shockT = 0.45;
+    api.shake = 1;
+    shock.position.set(drive.pos.x, 0.06, drive.pos.z);
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(7 + Math.random() * 7);
+      out.addScaledVector(drive.dashDir, -6);
+      dust.spawn(new THREE.Vector3(drive.pos.x + Math.cos(a) * 1.2, 0.3, drive.pos.z + Math.sin(a) * 1.2), out, 2.2, 1.3);
+    }
+  }
+
+  function reload() {
+    if (state.reloadT < 0) state.reloadT = 0;
+  }
+
+  // リロードの流れ（秒）: 捨てる → 左手で腰の予備を取る → 銃の下から差し込む → 腕を戻す
+  const rackPos = new THREE.Vector3(), sockPos = new THREE.Vector3(), handTarget = new THREE.Vector3();
+  const rackQ = new THREE.Quaternion(), sockQ = new THREE.Quaternion(), rootQ = new THREE.Quaternion();
+  const up = new THREE.Vector3(), saved = [new THREE.Quaternion(), new THREE.Quaternion()];
+  const ease = q => q <= 0 ? 0 : q >= 1 ? 1 : q * q * (3 - 2 * q);
+  function updateReload(dt) {
+    if (state.reloadT < 0) return 0;
+    const r0 = state.reloadT;
+    state.reloadT += dt;
+    const r = state.reloadT;
+    // 0.05 秒: 空のバッテリーを落とす
+    if (r0 < 0.05 && r >= 0.05) {
+      const d = dropped[dropNext];
+      dropNext = (dropNext + 1) % dropped.length;
+      J.battery.updateMatrixWorld(true);
+      J.battery.matrixWorld.decompose(d.position, d.quaternion, d.scale);
+      root.updateMatrixWorld(true);
+      root.worldToLocal(d.position);
+      d.quaternion.premultiply(root.getWorldQuaternion(rootQ).invert());
+      d.scale.setScalar(1);
+      d.userData.v.copy(drive.vel).multiplyScalar(0.6).add(new THREE.Vector3(Math.random() - 0.5, -1.5, Math.random() - 0.5));
+      d.userData.w.set(Math.random() * 6 - 3, Math.random() * 4 - 2, Math.random() * 6 - 3);
+      d.userData.life = 10;
+      d.visible = true;
+      J.battery.visible = false;
+    }
+    // 0.8 秒: 予備をつかむ
+    if (r0 < 0.8 && r >= 0.8) {
+      J.spare.visible = false;
+      carried.visible = true;
+    }
+    // 1.9 秒: 差し込み完了。腰の架台に次の予備が出てくる
+    if (r0 < 1.9 && r >= 1.9) {
+      carried.visible = false;
+      J.battery.visible = true;
+      J.spare.visible = true;
+      state.ammo = CLIP;
+    }
+    if (r >= RELOAD) {
+      state.reloadT = -1;
+      J.spare.position.y = -0.4;
+      return 0;
+    }
+    // 予備が下から押し上げられて出てくる
+    J.spare.position.y = -0.4 - (r > 1.9 ? 0.25 * (1 - ease((r - 1.9) / 0.4)) : 0);
+    // 左腕の IK
+    const w = r < 1.9 ? ease((r - 0.1) / 0.55) : 1 - ease((r - 1.9) / 0.55);
+    root.updateMatrixWorld(true);
+    J.spare.getWorldPosition(rackPos);
+    J.spare.getWorldQuaternion(rackQ);
+    J.battery.getWorldPosition(sockPos);
+    J.battery.getWorldQuaternion(sockQ);
+    const toSock = ease((r - 0.85) / 0.7);          // 腰 → 銃の下
+    const insert = 1 - ease((r - 1.55) / 0.3);       // 下から差し込む
+    const upR = up.set(0, 1, 0).applyQuaternion(rackQ).clone();
+    const upS = up.set(0, 1, 0).applyQuaternion(sockQ).clone();
+    const atRack = rackPos.clone().addScaledVector(upR, 0.32);
+    const atSock = sockPos.clone().addScaledVector(upS, -0.3 - 0.45 * insert);
+    handTarget.lerpVectors(atRack, atSock, toSock);
+    const chain = [{ j: J.elbowL, hinge: "x", min: -2.4, max: 0 }, { j: J.shoulderL }];
+    saved[0].copy(J.elbowL.quaternion);
+    saved[1].copy(J.shoulderL.quaternion);
+    reachIK(chain, palm, handTarget, 10);
+    J.elbowL.quaternion.slerpQuaternions(saved[0], J.elbowL.quaternion, w);
+    J.shoulderL.quaternion.slerpQuaternions(saved[1], J.shoulderL.quaternion, w);
+    // 運んでいるバッテリーは手のひらに付いていき、向きを腰から銃へ変えていく
+    if (carried.visible) {
+      root.updateMatrixWorld(true);
+      const hand = palm.getWorldPosition(new THREE.Vector3());
+      const q = rackQ.clone().slerp(sockQ, toSock);
+      const offs = up.set(0, 1, 0).applyQuaternion(q).multiplyScalar(-0.3 + 0.55 * toSock);
+      carried.position.copy(hand).add(offs);
+      carried.quaternion.copy(q);
+      root.worldToLocal(carried.position);
+      carried.quaternion.premultiply(root.getWorldQuaternion(rootQ).invert());
+    }
+    // 右腕: 銃を少し下げて左へ傾け、差し込み口を見せる
+    return Math.sin(Math.PI * Math.min(1, r / RELOAD));
   }
 
   function update(time, dt = 1 / 60) {
@@ -383,8 +583,18 @@ export function createKestrel({ palette = "falcon" } = {}) {
     // 前後の加速で前のめり / のけぞり、横の加速で内側へ傾く
     const leanX = THREE.MathUtils.clamp(lv.z * 0.01 + la.z * 0.012, -0.25, 0.32) * h;
     const leanZ = THREE.MathUtils.clamp(-(lv.x * 0.008 + la.x * 0.014), -0.3, 0.3) * h;
-    state.lean.x += (leanX - state.lean.x) * k(5);
-    state.lean.y += (leanZ - state.lean.y) * k(5);
+    // バネ: 目標の傾きへ引っぱられ、行き過ぎて揺り戻す
+    state.leanV.x += ((leanX - state.lean.x) * 90 - state.leanV.x * 9) * dt;
+    state.leanV.y += ((leanZ - state.lean.y) * 90 - state.leanV.y * 9) * dt;
+    state.lean.x += state.leanV.x * dt;
+    state.lean.y += state.leanV.y * dt;
+    state.legLagV.x += (-state.legLag.x * 70 - state.legLagV.x * 7) * dt;
+    state.legLagV.y += (-state.legLag.y * 70 - state.legLagV.y * 7) * dt;
+    state.legLag.x += state.legLagV.x * dt;
+    state.legLag.y += state.legLagV.y * dt;
+    state.bounceV += (-state.bounce * 60 - state.bounceV * 8) * dt;
+    state.bounce += state.bounceV * dt;
+    api.shake *= Math.exp(-dt * 5);
 
     // --- 歩行の位相 ---
     if (w > 0.001) state.phase = (state.phase + dt / CYCLE) % 1;
@@ -394,7 +604,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
     // 浮いている高さ（ゆっくり上下にゆらぐ）
     const float = h * (0.55 + Math.sin(time * 2.1) * 0.06 + Math.sin(time * 5.3) * 0.02);
-    body.position.y = bodyY + float;
+    body.position.y = bodyY + float + state.bounce * 0.12 * h;
     pelvis.position.set(Math.sin(gait) * 0.1 * w, PELVIS_Y + breathe * 0.02 + b * 0.04 - w * (CROUCH + bob), 0);
     pelvis.rotation.set(state.lean.x, Math.sin(gait) * 0.08 * w, state.lean.y - Math.sin(gait) * 0.03 * w);
 
@@ -427,6 +637,9 @@ export function createKestrel({ palette = "falcon" } = {}) {
         knee.rotation.x = mix(knee.rotation.x, pose.knee + trail * 0.6, h);
         ankle.rotation.x = mix(ankle.rotation.x, pose.ankle + trail * 0.3, h);
         hip.rotation.z = mix(hip.rotation.z, hip.userData.base.z + s * 0.08 + lv.x * 0.012, h);
+        hip.rotation.x += state.legLag.x * h * (side === "L" ? 1 : 0.8);
+        hip.rotation.z += state.legLag.y * h;
+        knee.rotation.x += Math.abs(state.legLag.x) * 0.5 * h;
       } else hip.rotation.z = hip.userData.base.z;
       setRot(J[`skirt${side}`], Math.min(0, hip.rotation.x + 0.22) * 0.5, 0, s * 0.12 * h);
       J[`skirt${side}`].rotation.z += s * Math.max(0, s * la.x) * 0.01 * h;
@@ -438,6 +651,15 @@ export function createKestrel({ palette = "falcon" } = {}) {
     setRot(J.elbowL, -Math.max(0, armSwing) * 0.25 - h * 0.25);
     setRot(J.shoulderR, -breathe * 0.015 + bob * 0.2 * w - state.lean.x * 0.6, 0, -b * 0.1);
     setRot(J.elbowR, state.recoil * 0.12);
+    // リロード中は撃たない
+    if (state.fire && state.ammo <= 0) reload();
+    root.updateMatrixWorld(true);
+    const rl = updateReload(dt);
+    if (rl > 0) {
+      J.elbowR.rotation.x += rl * 0.3;
+      J.shoulderR.rotation.y += rl * 0.25;
+      J.rifle.rotation.z = rl * 0.5;
+    } else J.rifle.rotation.z = 0;
     setRot(J.waist, breathe * 0.012 - b * 0.06 + w * 0.05 - state.lean.x * 0.3, Math.sin(t * 0.37) * 0.04 * (1 - w) * (1 - h) - Math.sin(gait) * 0.1 * w);
     setRot(J.chest, -b * 0.04 - state.recoil * 0.015);
     const look = state.fire || w > 0.5 || h > 0.5 ? 0 : 1;
@@ -455,13 +677,14 @@ export function createKestrel({ palette = "falcon" } = {}) {
     const fwdThrust = Math.max(0, la.z) / drive.accel;
     const dashL = drive.dash / 0.45;
     const dashLocal = drive.local(drive.dashDir, tmp);
+    const spike = dashL > 0.75 ? 1.6 : dashL * 1.6;
     const levels = {
       main: Math.max(b, h * (0.25 + sp * 0.7 + fwdThrust * 0.6) + dashL * Math.max(0, dashLocal.z) * 1.4),
       lift: Math.max(b * 0.4, h * (0.75 + Math.sin(time * 9) * 0.05)),
       calf: Math.max(b * 0.7, h * (0.35 + sp * 0.5)),
-      qbPx: dashL * Math.max(0, -dashLocal.x) * 1.5 + h * Math.max(0, -la.x) * 0.05,
-      qbNx: dashL * Math.max(0, dashLocal.x) * 1.5 + h * Math.max(0, la.x) * 0.05,
-      qbPz: dashL * Math.max(0, -dashLocal.z) * 1.5 + h * Math.max(0, -la.z) / drive.accel * 0.8,
+      qbPx: spike * Math.max(0, -dashLocal.x) + h * Math.max(0, -la.x) * 0.05,
+      qbNx: spike * Math.max(0, dashLocal.x) + h * Math.max(0, la.x) * 0.05,
+      qbPz: spike * Math.max(0, -dashLocal.z) + h * Math.max(0, -la.z) / drive.accel * 0.8,
     };
     updateNozzles(nz, levels);
     M.flameOuter.uniforms.uOpacity.value = 0.85;
@@ -469,7 +692,15 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
     // 地面の照り返しと砂ぼこり
     glow.position.set(rig.position.x, 0.03, rig.position.z);
-    M.groundGlow.opacity = h * 0.55 * (0.9 + Math.random() * 0.2);
+    M.groundGlow.opacity = h * 0.55 * (0.9 + Math.random() * 0.2) + dashL * 0.6;
+    // 衝撃波の輪が広がって消える
+    state.shockT = Math.max(0, state.shockT - dt);
+    shock.visible = state.shockT > 0;
+    if (shock.visible) {
+      const q = 1 - state.shockT / 0.45;
+      shock.scale.setScalar(1 + q * 9);
+      M.shock.opacity = (1 - q) * 0.8;
+    }
     state.dustAcc += dt * h * (10 + sp * 26 + dashL * 40);
     root.updateMatrixWorld(true);
     while (state.dustAcc > 1) {
@@ -485,7 +716,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     dust.update(dt);
 
     // --- 射撃 ---
-    if (state.fire) {
+    if (state.fire && state.reloadT < 0 && state.ammo > 0) {
       state.fireTimer -= dt;
       state.charge = Math.min(1, state.charge + dt * 3);
       if (state.fireTimer <= 0) {
@@ -496,14 +727,13 @@ export function createKestrel({ palette = "falcon" } = {}) {
       state.fireTimer = 0;
       state.charge *= Math.exp(-dt * 3);
     }
-    M.coil.emissiveIntensity = 0.6 + state.charge * 4 + state.recoil * 6;
     state.recoil *= Math.exp(-dt * 12);
     J.gunBody.position.z = -0.18 * state.recoil;
     state.flashT -= dt;
     flash.visible = state.flashT > 0;
     flash.scale.setScalar(0.8 + Math.random() * 0.6);
     flashLight.intensity = flash.visible ? 35 : 0;
-    for (const bl of bolts) {
+    for (const bl of shots) {
       const u = bl.userData;
       if (u.life <= 0) continue;
       u.life -= dt;
@@ -511,8 +741,32 @@ export function createKestrel({ palette = "falcon" } = {}) {
       if (u.life <= 0) bl.visible = false;
     }
 
+    for (const d of dropped) {
+      const u = d.userData;
+      if (u.life <= 0) continue;
+      u.life -= dt;
+      u.v.y -= 9.8 * dt;
+      d.position.addScaledVector(u.v, dt);
+      d.rotation.x += u.w.x * dt;
+      d.rotation.y += u.w.y * dt;
+      d.rotation.z += u.w.z * dt;
+      if (d.position.y < 0.2) {
+        d.position.y = 0.2;
+        u.v.y *= -0.25;
+        u.v.x *= 0.5;
+        u.v.z *= 0.5;
+        u.w.multiplyScalar(0.4);
+        // 倒れて横になる
+        d.rotation.x *= 0.8;
+        d.rotation.z *= 0.8;
+      }
+      if (u.life < 1) d.scale.setScalar(Math.max(0.01, u.life));
+      if (u.life <= 0) d.visible = false;
+    }
+
     root.updateMatrixWorld(true);
     aimPistons(pistons);
+    updateCables(cables);
   }
 
   function setPalette(name) {
@@ -524,7 +778,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     M.eye.emissive.set(pal.eye);
     M.glass.emissive.set(pal.eye);
     M.lamp.emissive.set(pal.accent);
-    M.coil.emissive.set(pal.glow);
+    M.shock.color.set(pal.glow);
     for (const h of nz.heats) h.mesh.material.emissive.set(pal.glow);
     M.flameOuter.uniforms.uColor.value.set(pal.glow);
     M.bolt.color.set(pal.glow);
@@ -549,11 +803,15 @@ export function createKestrel({ palette = "falcon" } = {}) {
     setHover(v) { state.hoverTarget = v ? 1 : 0; if (!v) drive.steer(0, 0); },
     get hovering() { return state.hover > 0.5; },
     steer: drive.steer,
-    quickBoost(x, z) { if (state.hover > 0.5) drive.quickBoost(x, z); },
+    quickBoost,
+    reload,
+    /** 残りの弾数と、1 本のバッテリーで撃てる数 */
+    get ammo() { return state.ammo; },
+    clip: CLIP,
     /** 機体の向き（y 軸まわりの角度） */
     get heading() { return drive.yaw; },
     /** 演出用のメッシュ（書き出し時に外したいもの） */
-    effects: [...nz.flames.map(f => f.fl), flash, ...bolts, glow, ...dust.sprites],
+    effects: [...nz.flames.map(f => f.fl), flash, ...shots, glow, shock, carried, ...dropped, ...dust.sprites],
   });
 }
 
