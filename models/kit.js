@@ -1,0 +1,174 @@
+// 3D モデルを手続き的に組み立てるための小道具。
+// three.js は import map の "three" / "three/addons/" から読み込む（各おもちゃのページで定義する）。
+import * as THREE from "three";
+import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/**
+ * 面取りした箱。各面を絞ったりずらしたりして、角ばった装甲板を作る。
+ *   w, h, d : 幅(x)・高さ(y)・奥行き(z)
+ *   o.c     : 面取りの大きさ
+ *   o.t/o.b : 上面/下面の { x, z } 倍率と { dx, dz } ずらし
+ *   o.f/o.k : 前面(+z)/背面(-z) の { x, y } 倍率と { dy } ずらし
+ *   o.r/o.l : 右面(+x)/左面(-x) の { y, z } 倍率と { dy, dz } ずらし
+ */
+export function cbox(w, h, d, o = {}) {
+  const hw = w / 2, hh = h / 2, hd = d / 2;
+  const c = Math.max(0.003, Math.min(o.c ?? Math.min(w, h, d) * 0.14, Math.min(hw, hh, hd) * 0.9));
+  const t = o.t || {}, b = o.b || {}, f = o.f || {}, k = o.k || {}, r = o.r || {}, l = o.l || {};
+  const pts = [];
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    pts.push(
+      [sx * hw, sy * (hh - c), sz * (hd - c)],
+      [sx * (hw - c), sy * hh, sz * (hd - c)],
+      [sx * (hw - c), sy * (hh - c), sz * hd],
+    );
+  }
+  const out = pts.map(([x, y, z]) => {
+    const ty = (y / hh + 1) / 2, tz = (z / hd + 1) / 2, tx = (x / hw + 1) / 2;
+    const sx = lerp(b.x ?? 1, t.x ?? 1, ty) * lerp(k.x ?? 1, f.x ?? 1, tz);
+    const sy = lerp(k.y ?? 1, f.y ?? 1, tz) * lerp(l.y ?? 1, r.y ?? 1, tx);
+    const sz = lerp(b.z ?? 1, t.z ?? 1, ty) * lerp(l.z ?? 1, r.z ?? 1, tx);
+    const ox = lerp(b.dx ?? 0, t.dx ?? 0, ty);
+    const oy = lerp(k.dy ?? 0, f.dy ?? 0, tz) + lerp(l.dy ?? 0, r.dy ?? 0, tx);
+    const oz = lerp(b.dz ?? 0, t.dz ?? 0, ty) + lerp(l.dz ?? 0, r.dz ?? 0, tx);
+    return new THREE.Vector3(x * sx + ox, y * sy + oy, z * sz + oz);
+  });
+  return new ConvexGeometry(out);
+}
+
+/** 点の集まりを包む凸多面体。 */
+export function hull(points) {
+  return new ConvexGeometry(points.map(p => new THREE.Vector3(...p)));
+}
+
+/** 軸を x / y / z に向けた円柱。 */
+export function cyl(r1, r2, len, seg = 16, axis = "y", open = false) {
+  const g = new THREE.CylinderGeometry(r1, r2, len, seg, 1, open);
+  if (axis === "x") g.rotateZ(-Math.PI / 2);
+  if (axis === "z") g.rotateX(Math.PI / 2);
+  return g;
+}
+
+/** 回転体（ノズルなど）。profile は [半径, 高さ] の列。開口は -y 側。 */
+export function lathe(profile, seg = 24) {
+  return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+}
+
+/** メッシュを作って親に付ける。 */
+export function part(parent, geo, mat, pos = [0, 0, 0], rot = null, name = "") {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(...pos);
+  if (rot) m.rotation.set(...rot);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  if (name) m.name = name;
+  parent.add(m);
+  return m;
+}
+
+/** 関節（回転の中心）。base に既定の姿勢を覚えておき、動きはそこからの差分で付ける。 */
+export function joint(parent, name, pos = [0, 0, 0], rot = [0, 0, 0]) {
+  const g = new THREE.Group();
+  g.name = name;
+  g.position.set(...pos);
+  g.rotation.set(...rot);
+  g.userData.base = new THREE.Euler(...rot);
+  parent.add(g);
+  return g;
+}
+
+/** Canvas に描いたマーキング（番号・注意書き・エンブレム）を貼る板。 */
+export function decal(parent, draw, w, h, pos, rot = null, px = 256) {
+  const cv = document.createElement("canvas");
+  cv.width = px;
+  cv.height = Math.round(px * h / w);
+  const ctx = cv.getContext("2d");
+  draw(ctx, cv.width, cv.height);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex, transparent: true, alphaTest: 0.35, roughness: 0.55, metalness: 0.25,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  m.position.set(...pos);
+  if (rot) m.rotation.set(...rot);
+  m.receiveShadow = true;
+  m.name = "decal";
+  parent.add(m);
+  return m;
+}
+
+/** 放熱スリット。凹んだ黒い枠の中に斜めの羽板を並べる。 */
+export function vents(parent, mats, w, h, n, pos, rot = null, axis = "y") {
+  const g = new THREE.Group();
+  g.position.set(...pos);
+  if (rot) g.rotation.set(...rot);
+  parent.add(g);
+  part(g, cbox(w, h, 0.04, { c: 0.008 }), mats.dark, [0, 0, 0]);
+  for (let i = 0; i < n; i++) {
+    const u = (i + 0.5) / n - 0.5;
+    if (axis === "y") part(g, cbox(w * 0.9, h / n * 0.45, 0.035, { c: 0.005 }), mats.frame, [0, u * h, 0.025], [-0.5, 0, 0]);
+    else part(g, cbox(w / n * 0.45, h * 0.9, 0.035, { c: 0.005 }), mats.frame, [u * w, 0, 0.025], [0, 0.5, 0]);
+  }
+  return g;
+}
+
+/** ボルトの列。 */
+export function bolts(parent, mat, list, r = 0.025, axis = "z") {
+  const geo = cyl(r, r, r * 0.8, 6, axis);
+  for (const p of list) part(parent, geo, mat, p);
+}
+
+// --- マーキングの描き方 ---
+
+export function drawStripes(colorA, colorB, n = 6) {
+  return (ctx, w, h) => {
+    ctx.fillStyle = colorA;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = colorB;
+    const step = w / n;
+    for (let i = -n; i < n * 2; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * step, h);
+      ctx.lineTo(i * step + step / 2, h);
+      ctx.lineTo(i * step + step / 2 + h, 0);
+      ctx.lineTo(i * step + h, 0);
+      ctx.fill();
+    }
+  };
+}
+
+export function drawText(text, color, { font = "bold", align = "center", sub = "", subColor = color, frame = false } = {}) {
+  return (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    if (frame) {
+      ctx.lineWidth = Math.max(2, h * 0.06);
+      ctx.strokeRect(ctx.lineWidth, ctx.lineWidth, w - ctx.lineWidth * 2, h - ctx.lineWidth * 2);
+    }
+    let size = sub ? h * 0.55 : h * 0.78;
+    const setFont = () => { ctx.font = `${font} ${size}px "DIN Alternate", "Arial Narrow", "Helvetica Neue", Arial, sans-serif`; };
+    setFont();
+    // 枠からはみ出さないよう文字を縮める
+    const room = w * (frame ? 0.82 : 0.92);
+    const tw = ctx.measureText(text).width;
+    if (tw > room) { size *= room / tw; setFont(); }
+    ctx.textAlign = align;
+    ctx.textBaseline = "middle";
+    const x = align === "center" ? w / 2 : w * 0.06;
+    ctx.fillText(text, x, sub ? h * 0.38 : h * 0.54);
+    if (sub) {
+      ctx.fillStyle = subColor;
+      let ss = h * 0.22;
+      ctx.font = `bold ${ss}px "Arial Narrow", Arial, sans-serif`;
+      const sw = ctx.measureText(sub).width;
+      if (sw > w * 0.82) { ss *= w * 0.82 / sw; ctx.font = `bold ${ss}px "Arial Narrow", Arial, sans-serif`; }
+      ctx.fillText(sub, x, h * 0.8);
+    }
+  };
+}

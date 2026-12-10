@@ -8,6 +8,7 @@ Claude Code で小さな Web おもちゃ（静的サイト）を量産するリ
 ```
 index.html        おもちゃの一覧ページ
 toys/<name>/      おもちゃ1つにつき1ディレクトリ（中に index.html）
+models/           おもちゃで使い回す 3D モデル（toys/model-viewer で鑑賞。詳しくは models/README.md）
 .nojekyll         GitHub Pages で Jekyll 処理を無効化
 ```
 
