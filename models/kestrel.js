@@ -679,9 +679,11 @@ export function createKestrel({ palette = "falcon" } = {}) {
         ankle.rotation.x += brace * 0.3 - climbK * 0.05;
         // 脚の遅れ: 前へ飛ぶときは脚が後ろへ流れる。後ろへ飛ぶときは脚を前へ振り上げず、膝を軽く曲げて受ける
         const lagF = Math.max(0, state.legLag.x), lagB = Math.max(0, -state.legLag.x);
-        hip.rotation.x += (lagF - lagB * 0.15) * h * (side === "L" ? 1 : 0.8);
+        // 前へ飛ぶときも脚は流しすぎない: 遅れの振れに上限を付け、上体の前のめりの分は股で少し戻す
+        hip.rotation.x += (Math.min(0.25, lagF * 0.4) - lagB * 0.15) * h * (side === "L" ? 1 : 0.8);
+        hip.rotation.x -= Math.max(0, state.lean.x) * 0.8 * h;
         hip.rotation.z += state.legLag.y * h;
-        knee.rotation.x += (lagF * 0.5 + lagB * 0.45) * h;
+        knee.rotation.x += (Math.min(0.3, lagF * 0.3) + lagB * 0.45) * h;
         ankle.rotation.x -= lagB * 0.2 * h;
       } else hip.rotation.z = hip.userData.base.z;
       setRot(J[`skirt${side}`], Math.min(0, hip.rotation.x + 0.22) * 0.5, 0, s * 0.12 * h);
