@@ -8,7 +8,9 @@ three.js のコードで形を組み立てます（面取りした箱などの�
 | --- | --- |
 | `index.js` | モデルの一覧。モデル鑑賞はここを読む |
 | `kit.js` | 形を作る小道具（`cbox` 面取り箱、`hull`、`cyl`、`lathe`、`joint`、`decal`、`vents` など） |
-| `strider.js` | STRIDER — 中量二脚の人型兵器（全高およそ 9 m） |
+| `paint.js` | 機械向けの塗装（汚れ・角の塗装ハゲ・パネルライン）と噴射炎のマテリアル |
+| `strider.js` | STRIDER — 中量二脚の人型兵器（全高およそ 9 m）。第一号として当時のまま残している |
+| `strider-mk2.js` | STRIDER Mk-II — STRIDER の改良型。塗装の質感、作り込んだ造形、歩行と射撃 |
 
 ## 使い方
 
@@ -46,6 +48,32 @@ robot.joints.head.rotation.y = 0.5;
 
 モデル鑑賞の「GLB で保存」で .glb に書き出せるので、three.js 以外でも使えます
 （汚れのシェーダーと噴射炎は書き出されません）。
+
+### STRIDER Mk-II
+
+```js
+import { createStriderMk2 } from "../../models/strider-mk2.js";
+
+const robot = createStriderMk2({ palette: "gunmetal" }); // 上の 5 色 + night
+robot.setWalk(true);   // その場で歩く。足首は IK で地面に置くので滑らない
+robot.speed;           // 歩いて前へ進む速さ (m/s)。床を後ろへ流すときに使う
+robot.setFire(true);   // ライフルを撃つ（反動・発射炎・薬莢、肩のミサイルのふたが開く）
+robot.setBoost(true);  // ブースト。背中の装甲と翼が開く
+```
+
+STRIDER の関節に加えて `toeL/R`（つま先）、`skirtL/R`（腰の側面装甲）、`gunBody`（反動で下がる銃本体）、
+`podHatch`、`radarDish` がある。
+
+## 塗装（paint.js）
+
+```js
+import { paint } from "../../models/paint.js";
+const mat = paint(new THREE.MeshStandardMaterial({ color: "#5e656c", metalness: 0.4, roughness: 0.5 }),
+  { grime: 1, wear: 1, panel: 0.6 }); // 汚れ・角のハゲ・パネルラインの間隔 (m)
+```
+
+角のハゲは `cbox` が付ける `edge` 属性（面取りの面だけ 1）を使うので、`cbox` で作った形にだけ出る。
+模様は部品ごとのローカル座標で決まるので、関節が動いても部品に張り付いたまま。
 
 ## モデルを足すとき
 

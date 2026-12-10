@@ -112,6 +112,8 @@
   <div id="controls">
     <button class="pill" id="rotate" type="button" aria-pressed="true">回転</button>
     <button class="pill" id="idle" type="button" aria-pressed="true">待機モーション</button>
+    <button class="pill" id="walk" type="button" aria-pressed="false">歩く</button>
+    <button class="pill" id="fire" type="button" aria-pressed="false">撃つ</button>
     <button class="pill" id="boost" type="button" aria-pressed="false">ブースト</button>
     <button class="pill" id="blade" type="button" aria-pressed="false">ブレード</button>
     <button class="pill" id="human" type="button" aria-pressed="false">人と比べる</button>
@@ -310,6 +312,10 @@
       current.setIdle?.(toggles.idle);
       current.setBoost?.(toggles.boost);
       current.setBlade?.(toggles.blade);
+      current.setWalk?.(toggles.walk);
+      current.setFire?.(toggles.fire);
+      $("walk").hidden = !current.setWalk;
+      $("fire").hidden = !current.setFire;
       setWire(toggles.wire);
       $("boost").hidden = !current.setBoost;
       $("blade").hidden = !current.setBlade;
@@ -322,6 +328,8 @@
     toggle("idle", v => current.setIdle?.(v));
     toggle("boost", v => current.setBoost?.(v));
     toggle("blade", v => current.setBlade?.(v));
+    toggle("walk", v => current.setWalk?.(v));
+    toggle("fire", v => current.setFire?.(v));
     toggle("human", v => { human.visible = v; });
     toggle("wire", setWire);
     controls.addEventListener("start", () => {
@@ -355,7 +363,8 @@
     addEventListener("resize", resize);
     resize();
     const first = location.hash.slice(1);
-    if (MODELS.some(m => m.id === first)) $("model").value = first;
+    // 既定は一番新しいモデル
+    $("model").value = MODELS.some(m => m.id === first) ? first : MODELS[MODELS.length - 1].id;
     await loadModel($("model").value);
     resize();
 
@@ -367,6 +376,10 @@
       const dt = Math.min(clock.getDelta(), 0.05);
       controls.update();
       current?.update?.(clock.elapsedTime, dt);
+      // 歩くモデルの足元で床を後ろへ流す（床のタイル1枚は 6 m）
+      const speed = current?.speed ?? 0;
+      floorTex.offset.y -= speed * dt / 6;
+      ring.visible = speed < 0.05;
       composer.render();
     });
   </script>
