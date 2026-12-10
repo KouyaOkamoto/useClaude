@@ -1,4 +1,4 @@
-// 人型機械に共通の部品と動きの小道具（ノズル・油圧シリンダー・手・脚の IK・砂ぼこり・ホバー移動）。
+// 人型機械に共通の部品と動きの小道具（ノズル・噴射の粒子・油圧シリンダー・手・脚の IK・砂ぼこり・ホバー移動）。
 // KESTREL から使い始めた。STRIDER / STRIDER Mk-II は作った当時のまま、ここを使っていない。
 import * as THREE from "three";
 import { cbox, cyl, lathe, part, joint } from "./kit.js";
@@ -37,6 +37,8 @@ export function nozzleFactory(M, store) {
     fl.visible = false;
     fl.name = "flame";
     store.flames.push({ fl, len: (big ? 1 : 0.7) * flame, group });
+    // 粒子を出す口（開口の中心と噴く向き）
+    (store.exits ??= []).push({ g, len, exit, group, big });
     return g;
   };
 }
@@ -51,6 +53,162 @@ export function updateNozzles(store, levels) {
   }
   for (const h of store.heats) h.mesh.material.emissiveIntensity = 0.4 + Math.min(1.2, levels[h.group] ?? 0) * 6;
 }
+
+// ---------------- 噴射の粒子 ----------------
+
+/**
+ * 噴射口から出る粒子。光る粒（すぐ冷えて消える）と、重力で落ちる火花（速さの向きに伸びた短い線）の 2 種類。
+ *   const ex = createExhaust(root, { count: 1200 });
+ *   ex.emit(pos, dir, n, kind, opts)  // pos, dir は parent の座標。kind = "hot" | "spark"
+ *   ex.update(dt)
+ * 大きさは m 単位（カメラから遠いほど小さく見える）。
+ */
+export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9fd4ff" } = {}) {
+  const glow = new THREE.Color(color);
+  // --- 光る粒（Points） ---
+  const hot = pool(count);
+  const hGeo = new THREE.BufferGeometry();
+  const hPos = new Float32Array(count * 3), hCol = new Float32Array(count * 3), hSize = new Float32Array(count);
+  hGeo.setAttribute("position", new THREE.BufferAttribute(hPos, 3).setUsage(THREE.DynamicDrawUsage));
+  hGeo.setAttribute("color", new THREE.BufferAttribute(hCol, 3).setUsage(THREE.DynamicDrawUsage));
+  hGeo.setAttribute("size", new THREE.BufferAttribute(hSize, 1).setUsage(THREE.DynamicDrawUsage));
+  const hMat = new THREE.ShaderMaterial({
+    uniforms: { uScale: { value: 600 } },
+    vertexShader: `
+      attribute float size; attribute vec3 color; varying vec3 vC;
+      uniform float uScale;
+      void main() {
+        vC = color;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = size * uScale / max(0.1, -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec3 vC;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        float a = exp(-d * d * 5.0) * step(d, 1.0);
+        gl_FragColor = vec4(vC * a, 1.0);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(hGeo, hMat);
+  points.frustumCulled = false;
+  points.name = "exhaust";
+  // 画面の高さと画角から、1 m の粒が何ピクセルになるかを決める
+  points.onBeforeRender = (renderer, scene, camera) => {
+    hMat.uniforms.uScale.value = renderer.getDrawingBufferSize(tmpSize).y * 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  };
+  // --- 火花（LineSegments: 今の位置と少し前の位置を結ぶ） ---
+  const spk = pool(sparks);
+  const sGeo = new THREE.BufferGeometry();
+  const sPos = new Float32Array(sparks * 6), sCol = new Float32Array(sparks * 6);
+  sGeo.setAttribute("position", new THREE.BufferAttribute(sPos, 3).setUsage(THREE.DynamicDrawUsage));
+  sGeo.setAttribute("color", new THREE.BufferAttribute(sCol, 3).setUsage(THREE.DynamicDrawUsage));
+  const lines = new THREE.LineSegments(sGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  lines.frustumCulled = false;
+  lines.name = "sparks";
+  parent.add(points, lines);
+
+  const d = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const HOT0 = new THREE.Color(), HOT1 = new THREE.Color();
+  const SPK0 = [2.4, 1.1, 0.35], SPK1 = [0.7, 0.12, 0.02];
+  function step(P, dt, drag, grav) {
+    for (let i = 0; i < P.n; i++) {
+      if (P.life[i] <= 0) continue;
+      P.life[i] -= dt;
+      const k = Math.exp(-dt * drag);
+      P.vel[i * 3] *= k; P.vel[i * 3 + 1] = P.vel[i * 3 + 1] * k - grav * dt; P.vel[i * 3 + 2] *= k;
+      for (let c = 0; c < 3; c++) P.pos[i * 3 + c] += P.vel[i * 3 + c] * dt;
+      // 地面で跳ねる
+      if (P.pos[i * 3 + 1] < 0.02) { P.pos[i * 3 + 1] = 0.02; P.vel[i * 3 + 1] *= -0.35; P.vel[i * 3] *= 0.6; P.vel[i * 3 + 2] *= 0.6; }
+    }
+  }
+  return {
+    points,
+    lines,
+    setColor(c) { glow.set(c); },
+    /** opts: speed [min, max] (m/s), spread (rad), life [min, max] (s), size (m), inherit (足す速度), jitter (出す位置を後ろへばらす量) */
+    emit(p, dir, n, kind = "hot", { speed = [10, 16], spread = 0.12, life: L = [0.18, 0.35], size: S = 0.3, inherit = null, jitter = null } = {}) {
+      const P = kind === "spark" ? spk : hot;
+      side.set(1, 0, 0);
+      if (Math.abs(dir.x) > 0.9) side.set(0, 1, 0);
+      side.cross(dir).normalize();
+      up.crossVectors(dir, side);
+      const whole = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
+      for (let k = 0; k < whole; k++) {
+        const i = P.next;
+        P.next = (P.next + 1) % P.n;
+        const a = Math.random() * Math.PI * 2, r = Math.tan(spread) * Math.sqrt(Math.random());
+        d.copy(dir).addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+        const v = rnd(speed[0], speed[1]);
+        const j = jitter ? Math.random() : 0;
+        P.pos[i * 3] = p.x - (jitter?.x ?? 0) * j;
+        P.pos[i * 3 + 1] = p.y - (jitter?.y ?? 0) * j;
+        P.pos[i * 3 + 2] = p.z - (jitter?.z ?? 0) * j;
+        P.vel[i * 3] = d.x * v + (inherit?.x ?? 0);
+        P.vel[i * 3 + 1] = d.y * v + (inherit?.y ?? 0);
+        P.vel[i * 3 + 2] = d.z * v + (inherit?.z ?? 0);
+        P.life[i] = P.max[i] = rnd(L[0], L[1]);
+        P.size[i] = S * rnd(0.7, 1.2);
+      }
+    },
+    update(dt) {
+      step(hot, dt, 4, -1.5);
+      step(spk, dt, 0.8, 9.8);
+      // 光る粒: 白っぽい芯の色から機体の光の色へ冷え、ふくらみながら消える
+      HOT0.setRGB(1.2 + glow.r, 1.2 + glow.g, 1.2 + glow.b);
+      HOT1.setRGB(glow.r * 0.3, glow.g * 0.3, glow.b * 0.3);
+      for (let i = 0; i < hot.n; i++) {
+        hPos[i * 3] = hot.pos[i * 3]; hPos[i * 3 + 1] = hot.pos[i * 3 + 1]; hPos[i * 3 + 2] = hot.pos[i * 3 + 2];
+        if (hot.life[i] <= 0) { hSize[i] = 0; continue; }
+        const q = hot.life[i] / hot.max[i], f = q * q, fade = Math.min(1, q * 3);
+        hCol[i * 3] = (HOT1.r + (HOT0.r - HOT1.r) * f) * fade;
+        hCol[i * 3 + 1] = (HOT1.g + (HOT0.g - HOT1.g) * f) * fade;
+        hCol[i * 3 + 2] = (HOT1.b + (HOT0.b - HOT1.b) * f) * fade;
+        hSize[i] = hot.size[i] * (0.6 + (1 - q) * 1.6);
+      }
+      // 火花: 速さの向きに伸びた線。橙から赤へ冷える
+      for (let i = 0; i < spk.n; i++) {
+        const o = i * 6;
+        if (spk.life[i] <= 0) { sCol.fill(0, o, o + 6); continue; }
+        const q = spk.life[i] / spk.max[i], f = q * q, fade = Math.min(1, q * 4);
+        const len = 0.025 + spk.size[i] * 0.2;
+        for (let c = 0; c < 3; c++) {
+          sPos[o + c] = spk.pos[i * 3 + c];
+          sPos[o + 3 + c] = spk.pos[i * 3 + c] - spk.vel[i * 3 + c] * len;
+          const col = (SPK1[c] + (SPK0[c] - SPK1[c]) * f) * fade;
+          sCol[o + c] = col;
+          sCol[o + 3 + c] = col * 0.15;
+        }
+      }
+      hGeo.attributes.position.needsUpdate = true;
+      hGeo.attributes.color.needsUpdate = true;
+      hGeo.attributes.size.needsUpdate = true;
+      sGeo.attributes.position.needsUpdate = true;
+      sGeo.attributes.color.needsUpdate = true;
+    },
+  };
+}
+function pool(n) {
+  return { n, next: 0, pos: new Float32Array(n * 3), vel: new Float32Array(n * 3), life: new Float32Array(n), max: new Float32Array(n), size: new Float32Array(n) };
+}
+const tmpSize = new THREE.Vector2();
+
+/** ノズルの開口の位置と噴く向きを、root の座標で求める（store.exits の順） */
+export function nozzleExits(store, root, out = []) {
+  root.updateMatrixWorld(true);
+  inv.copy(root.matrixWorld).invert();
+  store.exits.forEach((e, i) => {
+    const o = out[i] ??= { pos: new THREE.Vector3(), dir: new THREE.Vector3(), e };
+    m4.multiplyMatrices(inv, e.g.matrixWorld);
+    o.pos.set(0, -e.len, 0).applyMatrix4(m4);
+    o.dir.set(0, -1, 0).transformDirection(m4);
+  });
+  return out;
+}
+const inv = new THREE.Matrix4(), m4 = new THREE.Matrix4();
 
 // ---------------- 油圧シリンダー ----------------
 
