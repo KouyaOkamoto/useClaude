@@ -11,6 +11,8 @@ three.js のコードで形を組み立てます（面取りした箱などの�
 | `paint.js` | 機械向けの塗装（汚れ・角の塗装ハゲ・パネルライン）と噴射炎のマテリアル |
 | `strider.js` | STRIDER — 中量二脚の人型兵器（全高およそ 9 m）。第一号として当時のまま残している |
 | `strider-mk2.js` | STRIDER Mk-II — STRIDER の改良型。塗装の質感、作り込んだ造形、歩行と射撃 |
+| `mech.js` | 人型機械に共通の部品と動き（ノズル・油圧シリンダー・手・脚の IK・砂ぼこり・ホバー移動）。KESTREL から使用 |
+| `kestrel.js` | KESTREL — 軽量二脚・高機動型。浮いて滑るホバー移動とクイックブースト |
 
 ## 使い方
 
@@ -63,6 +65,23 @@ robot.setBoost(true);  // ブースト。背中の装甲と翼が開く
 
 STRIDER の関節に加えて `toeL/R`（つま先）、`skirtL/R`（腰の側面装甲）、`gunBody`（反動で下がる銃本体）、
 `podHatch`、`radarDish` がある。
+
+### KESTREL（ホバー移動）
+
+```js
+import { createKestrel } from "../../models/kestrel.js";
+
+const robot = createKestrel({ palette: "falcon" }); // falcon / navy / graphite / sand / black
+scene.add(robot.object);
+robot.setHover(true);        // 浮く（足裏・背中のノズルが噴き、地面が照らされ砂ぼこりが舞う）
+robot.steer(x, z);           // 進みたい向き（object の座標、長さ 0..1 で速さの割合）。毎フレーム呼ぶ
+robot.quickBoost(x, z);      // その向きへ瞬間的に加速（噴く向きのノズルだけ強く光る）
+robot.position;              // 今の位置（object の座標）。カメラを追従させるときに使う
+robot.velocity; robot.heading;
+```
+
+機体は `robot.object` の中で動く（`object` 自体は動かない）。加速すると前のめりに、横へ曲がると内側へ傾く。
+広場から出ないよう、中心から 24 m で押し戻す。歩行（`setWalk`）と射撃（`setFire`、光弾）もある。
 
 ## 塗装（paint.js）
 

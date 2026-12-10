@@ -75,6 +75,16 @@
       padding: 0 12px;
     }
     [hidden] { display: none !important; }
+    #hint {
+      position: fixed;
+      left: 50%;
+      bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px);
+      transform: translateX(-50%);
+      pointer-events: none;
+      white-space: normal;
+      text-align: center;
+      max-width: 90vw;
+    }
     #message {
       position: fixed;
       inset: 0;
@@ -112,6 +122,7 @@
   <div id="controls">
     <button class="pill" id="rotate" type="button" aria-pressed="true">回転</button>
     <button class="pill" id="idle" type="button" aria-pressed="true">待機モーション</button>
+    <button class="pill" id="hover" type="button" aria-pressed="false">ホバー移動</button>
     <button class="pill" id="walk" type="button" aria-pressed="false">歩く</button>
     <button class="pill" id="fire" type="button" aria-pressed="false">撃つ</button>
     <button class="pill" id="boost" type="button" aria-pressed="false">ブースト</button>
@@ -120,6 +131,7 @@
     <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
     <button class="pill" id="export" type="button">GLB で保存</button>
   </div>
+  <div id="hint" class="pill" hidden>床をタップでそこへ移動 ・ PC は WASD で操作、Shift でクイックブースト</div>
   <div id="message">読み込み中…</div>
 
   <script type="module">
@@ -167,6 +179,7 @@
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.02;
     scene.add(key);
+    scene.add(key.target);
     const rim = new THREE.DirectionalLight(0x9fc4ff, 1.6);
     rim.position.set(-10, 8, -12);
     scene.add(rim);
@@ -244,6 +257,7 @@
 
     // --- モデルの切り替え ---
     let current = null;
+    const lastPos = new THREE.Vector3();   // カメラ追従用: 前のフレームの機体の位置
 
     function frame(obj, resetAngle = true) {
       const box = new THREE.Box3().setFromObject(obj);
@@ -276,6 +290,9 @@
       palSel.hidden = !mod.palettes;
       current = mod.create({ palette: palSel.value });
       scene.add(current.object);
+      lastPos.set(0, 0, 0);
+      key.position.set(8, 16, 10);
+      key.target.position.set(0, 0, 0);
       applyToggles();
       frame(current.object);
 
@@ -314,6 +331,9 @@
       current.setBlade?.(toggles.blade);
       current.setWalk?.(toggles.walk);
       current.setFire?.(toggles.fire);
+      current.setHover?.(toggles.hover);
+      $("hover").hidden = !current.setHover;
+      $("hint").hidden = !(current.setHover && toggles.hover);
       $("walk").hidden = !current.setWalk;
       $("fire").hidden = !current.setFire;
       setWire(toggles.wire);
@@ -329,6 +349,12 @@
     toggle("boost", v => current.setBoost?.(v));
     toggle("blade", v => current.setBlade?.(v));
     toggle("walk", v => current.setWalk?.(v));
+    toggle("hover", v => {
+      current.setHover?.(v);
+      $("hint").hidden = !v;
+      goal = null;
+      idleFor = 0;
+    });
     toggle("fire", v => current.setFire?.(v));
     toggle("human", v => { human.visible = v; });
     toggle("wire", setWire);
@@ -368,6 +394,124 @@
     await loadModel($("model").value);
     resize();
 
+    // --- ホバー移動の操作 ---
+    // 床をタップした場所へ向かう。キーボードは WASD / 矢印で向き、Shift でクイックブースト。
+    // しばらく何もしなければ自動で動き回る。
+    let goal = null;        // タップで決めた行き先
+    let idleFor = 99;       // 最後に操作してからの秒数
+    let autoGoal = null, autoDash = 2;
+    const keys = new Set();
+    const marker = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.95, 40), new THREE.MeshBasicMaterial({ color: 0xe8915f, transparent: true, opacity: 0, depthWrite: false }));
+    marker.rotation.x = -Math.PI / 2;
+    marker.position.y = 0.04;
+    scene.add(marker);
+    addEventListener("keydown", e => {
+      if (e.target.closest?.("select")) return;
+      const k = e.key.toLowerCase();
+      if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+        keys.add(k);
+        idleFor = 0;
+        goal = null;
+        e.preventDefault();
+      }
+      if (k === "shift" && current?.hovering) {
+        const dir = keyDir();
+        const v = current.velocity;
+        if (dir.lengthSq() > 0) current.quickBoost(dir.x, dir.z);
+        else current.quickBoost(v.x, v.z);
+        idleFor = 0;
+      }
+    });
+    addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
+    addEventListener("blur", () => keys.clear());
+    // カメラから見た向きに直す
+    function keyDir() {
+      let f = 0, r = 0;
+      if (keys.has("w") || keys.has("arrowup")) f += 1;
+      if (keys.has("s") || keys.has("arrowdown")) f -= 1;
+      if (keys.has("d") || keys.has("arrowright")) r += 1;
+      if (keys.has("a") || keys.has("arrowleft")) r -= 1;
+      const fwd = new THREE.Vector3().subVectors(controls.target, camera.position).setY(0).normalize();
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const d = fwd.multiplyScalar(f).addScaledVector(right, r);
+      return d.lengthSq() > 1 ? d.normalize() : d;
+    }
+    // タップ（ドラッグではない短い押し）で行き先を決める
+    let down = null;
+    renderer.domElement.addEventListener("pointerdown", e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+    renderer.domElement.addEventListener("pointerup", e => {
+      if (!down || !current?.hovering) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      if (moved > 8 || performance.now() - down.t > 400) return;
+      const ndc = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndc, camera);
+      const hit = ray.intersectObject(floor)[0];
+      if (!hit) return;
+      const p = hit.point;
+      const r = Math.hypot(p.x, p.z);
+      if (r > 23) p.multiplyScalar(23 / r);
+      // 2 回続けて同じあたりをタップしたらクイックブースト
+      if (goal && goal.distanceTo(p) < 3 && performance.now() - goal.t < 600) {
+        const pos = current.position;
+        current.quickBoost(p.x - pos.x, p.z - pos.z);
+      }
+      goal = new THREE.Vector3(p.x, 0, p.z);
+      goal.t = performance.now();
+      marker.position.set(p.x, 0.04, p.z);
+      marker.material.opacity = 1;
+      idleFor = 0;
+    });
+
+    function driveHover(dt) {
+      if (!current?.steer) return;
+      if (!toggles.hover) { marker.material.opacity = 0; return; }
+      idleFor += dt;
+      const pos = current.position;
+      const dir = keyDir();
+      if (dir.lengthSq() > 0) {
+        current.steer(dir.x, dir.z);
+        return;
+      }
+      let target = goal;
+      if (!target && idleFor > 4) {
+        // 自動操縦: 広場の中を巡り、ときどき横へクイックブースト
+        if (!autoGoal || autoGoal.distanceTo(pos) < 3) {
+          const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 14;
+          autoGoal = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
+        }
+        target = autoGoal;
+        autoDash -= dt;
+        if (autoDash < 0 && current.hovering) {
+          autoDash = 2.5 + Math.random() * 3;
+          const h = current.heading, side = Math.random() < 0.5 ? 1 : -1;
+          current.quickBoost(Math.cos(h) * side, -Math.sin(h) * side);
+        }
+      }
+      if (!target) { current.steer(0, 0); return; }
+      const dx = target.x - pos.x, dz = target.z - pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1.2) {
+        current.steer(0, 0);
+        if (target === goal) goal = null;
+        return;
+      }
+      const m = Math.min(1, dist / 8) / dist;
+      current.steer(dx * m, dz * m);
+    }
+
+    // カメラと影の範囲を機体に付いていかせる
+    function follow() {
+      const p = current?.position;
+      if (!p) return;
+      const d = new THREE.Vector3(p.x - lastPos.x, 0, p.z - lastPos.z);
+      lastPos.set(p.x, 0, p.z);
+      camera.position.add(d);
+      controls.target.add(d);
+      key.position.set(p.x + 8, 16, p.z + 10);
+      key.target.position.set(p.x, 0, p.z);
+    }
+
     // 開発用：コンソールから触れるように
     window.viewer = { scene, camera, controls, get model() { return current; } };
 
@@ -375,7 +519,10 @@
     renderer.setAnimationLoop(() => {
       const dt = Math.min(clock.getDelta(), 0.05);
       controls.update();
+      driveHover(dt);
       current?.update?.(clock.elapsedTime, dt);
+      follow();
+      marker.material.opacity *= Math.exp(-dt * 1.5);
       // 歩くモデルの足元で床を後ろへ流す（床のタイル1枚は 6 m）
       const speed = current?.speed ?? 0;
       floorTex.offset.y -= speed * dt / 6;
