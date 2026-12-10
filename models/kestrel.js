@@ -15,7 +15,7 @@
 import * as THREE from "three";
 import { cbox, hull, cyl, part, joint, decal, vents, bolts, drawStripes, drawText } from "./kit.js";
 import { paint, flameMaterial } from "./paint.js";
-import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive, createTrail, makeCable, updateCables, reachIK } from "./mech.js";
+import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive, createTrail, createExhaust, nozzleExits, makeCable, updateCables, reachIK } from "./mech.js";
 
 export const meta = {
   id: "kestrel",
@@ -57,7 +57,6 @@ function makeMaterials(p) {
     flameInner: flameMaterial("#ffffff", "#ffffff", 3.0),
     bolt: new THREE.MeshBasicMaterial({ color: p.glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
     boltCore: new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
-    shock: new THREE.MeshBasicMaterial({ color: p.glow, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
     groundGlow: new THREE.MeshBasicMaterial({ map: glowTexture(), color: p.glow, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
   };
 }
@@ -325,12 +324,9 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const dust = createDust(root, 110);
   // クイックブーストの噴射の軌跡（背中の 2 基から）
   const trails = trailFrom.map(() => createTrail(root, { width: 0.32, color: pal.glow, life: 0.45 }));
-  // クイックブーストの衝撃波（地面に広がる輪）
-  const shock = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), M.shock);
-  shock.rotation.x = -Math.PI / 2;
-  shock.visible = false;
-  shock.name = "shock";
-  root.add(shock);
+  // 噴射口から出る粒子（光る粒と火花）
+  const exhaust = createExhaust(root, { count: 1600, sparks: 400, color: pal.glow });
+  const exits = [];
   // リロード: 捨てたバッテリーと、左手で運ぶバッテリー（どちらも root の座標で動かす）
   const dropped = [];
   for (let i = 0; i < 3; i++) {
@@ -421,7 +417,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
     lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
-    bounce: 0, bounceV: 0, twist: 0, twistV: 0, shockT: 0, brace: 0, prevVy: 0, dustAcc: 0,
+    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, brace: 0, prevVy: 0, dustAcc: 0,
     ammo: 10, reloadT: -1,
   };
   const CLIP = 10, RELOAD = 2.5;
@@ -462,7 +458,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     b.visible = true;
   }
 
-  // クイックブースト: 一瞬で一直線に飛び、体をバネのようにしならせ、地面に衝撃波を出す
+  // クイックブースト: 一瞬で一直線に飛び、体をバネのようにしならせ、噴いたノズルから粒子をはじけさせる
   const qbDir = new THREE.Vector3();
   function quickBoost(x, z) {
     if (state.hover < 0.5) return;
@@ -475,9 +471,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
     state.legLagV.y += -qbDir.x * 14;
     state.twistV += qbDir.x * 7;
     state.bounceV -= 3;
-    state.shockT = 0.45;
+    state.qbBurst = 1;
     api.shake = 1.4;
-    shock.position.set(drive.pos.x, drive.pos.y + 0.06, drive.pos.z);
     const near = Math.max(0, 1 - drive.pos.y / 6);
     for (let i = 0; i < 40 * near; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -485,6 +480,48 @@ export function createKestrel({ palette = "falcon" } = {}) {
       out.addScaledVector(drive.dashDir, -6);
       dust.spawn(new THREE.Vector3(drive.pos.x + Math.cos(a) * 1.2, 0.3, drive.pos.z + Math.sin(a) * 1.2), out, 2.2, 1.3);
     }
+  }
+
+  // 噴射の粒子: ふだんは少しだけ。クイックブーストは噴いたノズルから一気に、踏ん張り中は足から多めに
+  const inherit = new THREE.Vector3(), jitter = new THREE.Vector3(), sparkDir = new THREE.Vector3();
+  function emitExhaust(dt, levels, brace) {
+    if (state.hover < 0.05 && state.boost < 0.05) { state.qbBurst = 0; state.landBurst = 0; exhaust.update(dt); return; }
+    nozzleExits(nz, root, exits);
+    const bursting = drive.bursting();
+    inherit.copy(drive.vel).multiplyScalar(0.5);
+    inherit.y = drive.vy * 0.5;
+    jitter.copy(drive.vel).multiplyScalar(dt);
+    jitter.y = drive.vy * dt;
+    for (const x of exits) {
+      const g = x.e.group, L = Math.min(1.6, levels[g] ?? 0);
+      if (L < 0.05) continue;
+      const qb = g.startsWith("qb") || (g === "main" && bursting);
+      const w = x.e.exit / 0.2;                                  // 口の大きさ（大きいノズルほど多く太く）
+      // ふだんの噴射（少量）
+      let rate = L * (x.e.big ? 18 : 5);
+      if (g === "lift" || g === "calf") rate += brace * 50;
+      if (bursting && qb) rate = L * 110 * Math.max(0.5, w);
+      exhaust.emit(x.pos, x.dir, rate * dt, "hot", {
+        speed: bursting && qb ? [24, 40] : [8, 15], spread: bursting && qb ? 0.22 : 0.1,
+        life: bursting && qb ? [0.2, 0.45] : [0.12, 0.28], size: 0.07 + 0.16 * w, inherit, jitter,
+      });
+      exhaust.emit(x.pos, x.dir, (bursting && qb ? L * 40 : L * 0.8 + brace * 8) * dt, "spark", {
+        speed: [10, 24], spread: 0.35, life: [0.4, 0.9], size: 0.09, inherit, jitter,
+      });
+      // クイックブーストを噴いた瞬間: 口から広がる光の粒と火花をまとめて出す
+      if (state.qbBurst && qb && L > 0.5) {
+        exhaust.emit(x.pos, x.dir, 40 * Math.max(0.6, w), "hot", { speed: [18, 45], spread: 0.5, life: [0.15, 0.4], size: 0.1 + 0.2 * w, inherit });
+        exhaust.emit(x.pos, x.dir, 14, "spark", { speed: [14, 32], spread: 0.6, life: [0.5, 1.1], size: 0.1, inherit });
+      }
+      // 着地: 足裏のノズルから火花が散る
+      if (state.landBurst && g === "lift") {
+        sparkDir.copy(x.dir).setY(Math.min(-0.2, x.dir.y)).normalize();
+        exhaust.emit(x.pos, sparkDir, 8 + state.landBurst * 18, "spark", { speed: [6, 18], spread: 1.1, life: [0.4, 0.9], size: 0.1 });
+      }
+    }
+    state.qbBurst = 0;
+    state.landBurst = 0;
+    exhaust.update(dt);
   }
 
   function reload() {
@@ -597,8 +634,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
       const f = Math.min(1, drive.landed / 25);
       state.bounceV -= 2 + f * 7;
       api.shake = Math.max(api.shake, 0.3 + f * 1.1);
-      state.shockT = 0.45;
-      shock.position.set(drive.pos.x, 0.06, drive.pos.z);
+      state.landBurst = f;
       for (let i = 0; i < 10 + f * 30; i++) {
         const a = Math.random() * Math.PI * 2;
         const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(5 + Math.random() * 8 * f);
@@ -732,20 +768,13 @@ export function createKestrel({ palette = "falcon" } = {}) {
       qbPz: spike * Math.max(0, -dashLocal.z) + h * Math.max(0, -la.z) / drive.accel * 0.8,
     };
     updateNozzles(nz, levels);
+    emitExhaust(dt, levels, brace);
     M.flameOuter.uniforms.uOpacity.value = 0.85;
     M.flameInner.uniforms.uOpacity.value = 0.9;
 
     // 地面の照り返しと砂ぼこり
     glow.position.set(rig.position.x, 0.03, rig.position.z);
     M.groundGlow.opacity = (h * 0.55 * (0.9 + Math.random() * 0.2) + dashL * 0.6) * ground;
-    // 衝撃波の輪が広がって消える
-    state.shockT = Math.max(0, state.shockT - dt);
-    shock.visible = state.shockT > 0;
-    if (shock.visible) {
-      const q = 1 - state.shockT / 0.45;
-      shock.scale.setScalar(1 + q * 9);
-      M.shock.opacity = (1 - q) * 0.8;
-    }
     state.dustAcc += dt * h * (10 + sp * 26 + dashL * 40) * ground * ground;
     root.updateMatrixWorld(true);
     while (state.dustAcc > 1) {
@@ -829,7 +858,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     M.eye.emissive.set(pal.eye);
     M.glass.emissive.set(pal.eye);
     M.lamp.emissive.set(pal.accent);
-    M.shock.color.set(pal.glow);
+    exhaust.setColor(pal.glow);
     for (const h of nz.heats) h.mesh.material.emissive.set(pal.glow);
     M.flameOuter.uniforms.uColor.value.set(pal.glow);
     M.bolt.color.set(pal.glow);
@@ -873,7 +902,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     get dash() { return drive.dash / drive.dashTime; },
     /** 動き回れる広さ（中心からの半径 m） */
     arena: drive.arena,
-    effects: [...nz.flames.map(f => f.fl), flash, ...shots, glow, shock, carried, ...dropped, ...dust.sprites, ...trails.map(t => t.mesh)],
+    effects: [...nz.flames.map(f => f.fl), flash, ...shots, glow, exhaust.points, exhaust.lines, carried, ...dropped, ...dust.sprites, ...trails.map(t => t.mesh)],
   }));
 }
 
