@@ -8,6 +8,9 @@
 import type { GameInput, GameModule, GamePlayer, HostGame, HostGameContext, ResultEntry } from "../../core/game/types";
 import type { PlayerId } from "../../core/protocol/messages";
 import type { UiScreen } from "../../core/ui/types";
+import type { KartChoice, KartMode } from "./controller";
+
+const MODE_LABEL: Record<string, string> = { tilt: "📱 傾き", buttons: "🎮 ボタン" };
 import { clear, h } from "../../core/ui/dom";
 import { randomAvatar, type AvatarData } from "../../core/avatar/schema";
 import { Race, autoSteer, driftLevel, type RaceEvent } from "./race";
@@ -74,6 +77,8 @@ export class KartGame implements HostGame {
   private readonly hudEl = h("div", { class: "kt-hud" });
   private readonly bannerEl = h("div", { class: "kt-banner", "data-testid": "kt-banner" });
   private readonly mapCanvas = h("canvas", { class: "kt-map", width: 220, height: 220 });
+  /** プレイヤーがえらんだ操作 */
+  private readonly modes = new Map<PlayerId, KartMode>();
   private huds: { el: HTMLElement; place: HTMLElement; lap: HTMLElement; fuel: HTMLElement; done: HTMLElement }[] = [];
 
   // ---------------------------------------------------------------- ライフサイクル
@@ -139,14 +144,14 @@ export class KartGame implements HostGame {
           h(
             "ul",
             null,
-            h("li", null, "スマホを横に持って傾けると曲がります（スマホの画面で、ボタンで曲がる操作にも切り替えられます）"),
+            h("li", null, "スマホを横に持って傾けると曲がります。ボタンで曲がる操作もあります（いまスマホの画面でえらべます）"),
             h("li", null, "曲がりながらドリフトを押し続けると火花の色が変わり、離した瞬間に加速します"),
             h("li", null, "ニトロは押している間ぐんと加速します。燃料はコースに置いてある赤いタンクを取ると増えます"),
             h("li", null, "道の外の芝は遅くなります"),
           ),
         ),
         h("h3", null, `走る人（${humans.length} 人${cpus ? ` ＋ CPU ${cpus} 台` : ""}）`),
-        h("div", { class: "kt-players" }, ...humans.map((p) => h("div", { class: "kt-player", style: `--pc:${p.color}` }, this.ctx.avatar(p, { size: 40 }), h("b", null, p.name)))),
+        h("div", { class: "kt-players" }, ...humans.map((p) => h("div", { class: "kt-player", style: `--pc:${p.color}`, "data-mode": this.modes.get(p.id) ?? "" }, this.ctx.avatar(p, { size: 40 }), h("b", null, p.name), h("small", null, MODE_LABEL[this.modes.get(p.id) ?? ""] ?? "えらんでいます…")))),
         this.ctx.players().length > 4 ? h("p", { class: "muted small" }, "画面を分けられるのは 4 人までです。5 人目からは見ているだけになります。") : null,
         h(
           "div",
@@ -222,6 +227,14 @@ export class KartGame implements HostGame {
         return { el, place, lap, fuel, done };
       });
     this.hudEl.replaceChildren(...this.huds.map((x) => x.el));
+  }
+
+  /** スマホでえらんだ操作（準備の画面に出す） */
+  onCustom(p: GamePlayer, data: unknown): void {
+    const m = (data as Partial<KartChoice> | null)?.mode;
+    if (m !== "tilt" && m !== "buttons") return;
+    this.modes.set(p.id, m);
+    if (this.phase === "setup") this.renderSetup();
   }
 
   onInput({ player, event }: GameInput): void {
@@ -452,7 +465,7 @@ export class KartGame implements HostGame {
   // ---------------------------------------------------------------- コントローラ
 
   private controllerScreen(p: GamePlayer): UiScreen {
-    return { key: "kart", orientation: "landscape", accent: p.color, body: [{ type: "custom", game: "kart", props: { color: p.color, name: p.name } }] };
+    return { key: "kart", orientation: "landscape", accent: p.color, body: [{ type: "custom", game: "kart", props: { color: p.color, name: p.name, setup: this.phase === "setup", mode: this.modes.get(p.id) } }] };
   }
 
   private statusFor(id: PlayerId): KartStatus {

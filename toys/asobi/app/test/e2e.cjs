@@ -829,18 +829,27 @@ async function kart(browser) {
   await host.waitForSelector("[data-testid=kt-start]");
   await host.selectOption("[data-setting=laps]", "1");
   await host.selectOption("[data-setting=cpu]", "hard");
+  // 準備の間に、スマホで操作をえらぶ（1 台目：傾き、2 台目：ボタン）
+  const c0 = ctls[0], c1 = ctls[1];
+  await c0.click('[data-control="mode-tilt"]');
+  await c1.click('[data-control="mode-buttons"]');
+  check(!(await c0.$('[data-control="kart-mode"]')), "ニトロカート：えらぶ画面に切り替えのボタンは無い");
+  await c0.evaluate(() => window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta: 60, gamma: 60 })));
+  await c0.waitForTimeout(100);
+  const preview = await c0.$eval(".kc-wheel", (e) => e.style.transform);
+  check(/rotate\((?!0deg)/.test(preview), `ニトロカート：えらぶ画面で傾きを試せる（${preview}）`);
+  await host.waitForFunction(() => [...document.querySelectorAll(".kt-player small")].map((e) => e.textContent).join(",") === "📱 傾き,🎮 ボタン");
+  check(true, "ニトロカート：えらんだ操作が親機の準備画面に出る");
   await shot(host, "kart-setup");
+  await shot(c0, "kart-ctl-choose");
   await host.click("[data-testid=kt-start]");
   const phase = (p, timeout = 15000) => host.waitForFunction((p) => window.asobiKart?.phase === p, p, { timeout });
   await phase("count");
   const info = await host.evaluate(() => ({ karts: window.asobiKart.race.karts.length, humans: window.asobiKart.slots.filter((s) => s.player).length }));
   check(info.karts === 8 && info.humans === 2, `ニトロカート：2 人 + CPU で 8 台（${info.karts} 台）`);
-  // 1 台目：傾き（既定）。2 台目：ボタン操作に切り替える
-  const c0 = ctls[0], c1 = ctls[1];
-  await c0.waitForSelector('[data-control="kart-allow"], [data-control="drift"]');
-  if (await c0.$('[data-control="kart-allow"]')) await c0.click('[data-control="kart-allow"]');
-  await c1.click('[data-control="kart-mode"]');
+  await c0.waitForSelector('[data-control="drift"]');
   await c1.waitForSelector('[data-control="steer-right"]');
+  check(!(await c0.$('[data-control="kart-allow"], [data-control="kart-mode"]')), "ニトロカート：レース中は許可や切り替えのボタンが出ない");
   await shot(c0, "kart-ctl-tilt");
   await shot(c1, "kart-ctl-buttons");
   await phase("race");
