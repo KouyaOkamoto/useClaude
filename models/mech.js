@@ -190,7 +190,11 @@ export function createDust(parent, count = 70, color = "#8d8a84") {
  */
 const mix = THREE.MathUtils.lerp;
 
-export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, arena = 24, dashPower = 1.15, dashSpeed = 0 } = {}) {
+export function createHoverDrive({
+  maxSpeed = 14, accel = 16, turnRate = 3.2, arena = 24, dashPower = 1.15, dashSpeed = 0,
+  // 上下の動き: 上昇の速さと加速、落ちているときに踏ん張って止める加速、重力、落ちる速さの上限、上がれる高さ
+  climb = 14, climbAccel = 26, brakeAccel = 42, gravity = 15, fallMax = 32, ceiling = 45,
+} = {}) {
   // クイックブースト: 最初の BURST 秒は dashSpeed で一直線に飛び、残りは惰性で滑りながら減速する
   const BURST = 0.16, GLIDE = 0.42;
   const d = {
@@ -202,7 +206,14 @@ export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, ar
     dash: 0,                       // クイックブーストの残り時間
     dashTime: BURST + GLIDE,
     dashDir: new THREE.Vector3(),
-    maxSpeed, accel, arena,
+    maxSpeed, accel, arena, climb, fallMax,
+    // 上下: pos.y が地面からの高さ。vy が上下の速さ
+    vy: 0,
+    rise: false,                   // 上昇（押している間）
+    hold: false,                   // 高度を保つ（押している間）
+    braking: false,                // 落ちている勢いを打ち消している最中
+    brakeHold: 0,
+    landed: 0,                     // 着地した瞬間の落ちる速さ（使う側で 0 に戻す）
   };
   const dashV = dashSpeed || maxSpeed * (1 + dashPower);
   const prev = new THREE.Vector3();
@@ -211,7 +222,10 @@ export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, ar
     d.want.set(x, 0, z);
     if (d.want.lengthSq() > 1) d.want.normalize();
   };
+  d.lift = (rise, hold) => { d.rise = !!rise; d.hold = !!hold; };
   d.quickBoost = (x, z) => {
+    // 空中でクイックブーストすると、上下の勢いはほとんど消える
+    d.vy *= 0.3;
     tmp.set(x, 0, z);
     if (tmp.lengthSq() < 1e-6) tmp.set(Math.sin(d.yaw), 0, Math.cos(d.yaw));
     tmp.normalize();
@@ -240,7 +254,30 @@ export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, ar
       if (d.vel.length() > lim) d.vel.setLength(lim);
     }
     d.dash = Math.max(0, d.dash - dt);
-    d.pos.addScaledVector(d.vel, dt);
+    // 上下: 上昇は落ちる勢いを先に打ち消してから。押していなければ重力で降りる
+    const rise = d.rise && active > 0.5, hold = d.hold && active > 0.5;
+    // 速く落ちているほど長く踏ん張る（止まってからも少しだけ溜めてから上がる）
+    if (rise && !d.braking && d.vy < -3) { d.braking = true; d.brakeHold = 0.22; }
+    if (rise && d.braking) {
+      d.vy = Math.min(0, d.vy + brakeAccel * dt);
+      if (d.vy >= 0) d.brakeHold -= dt;
+      if (d.brakeHold <= 0) d.braking = false;
+    } else {
+      d.braking = false;
+      if (rise) d.vy = Math.min(climb, d.vy + climbAccel * dt);
+      else if (hold && d.pos.y > 0.01) d.vy += THREE.MathUtils.clamp(-d.vy, -30 * dt, 30 * dt);
+      else d.vy = Math.max(-fallMax, d.vy - gravity * dt);
+    }
+    d.pos.y += d.vy * dt;
+    if (d.pos.y <= 0) {
+      if (d.vy < -2) d.landed = -d.vy;
+      d.pos.y = 0;
+      d.vy = Math.max(0, d.vy);
+      d.braking = false;
+    }
+    if (d.pos.y > ceiling) { d.pos.y = ceiling; d.vy = Math.min(0, d.vy); }
+    d.pos.x += d.vel.x * dt;
+    d.pos.z += d.vel.z * dt;
     // 場外へ出ないよう押し戻す
     const r = Math.hypot(d.pos.x, d.pos.z);
     if (r > arena) {

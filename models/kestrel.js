@@ -421,7 +421,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
     lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
-    bounce: 0, bounceV: 0, twist: 0, twistV: 0, shockT: 0, dustAcc: 0,
+    bounce: 0, bounceV: 0, twist: 0, twistV: 0, shockT: 0, brace: 0, prevVy: 0, dustAcc: 0,
     ammo: 10, reloadT: -1,
   };
   const CLIP = 10, RELOAD = 2.5;
@@ -477,8 +477,9 @@ export function createKestrel({ palette = "falcon" } = {}) {
     state.bounceV -= 3;
     state.shockT = 0.45;
     api.shake = 1.4;
-    shock.position.set(drive.pos.x, 0.06, drive.pos.z);
-    for (let i = 0; i < 40; i++) {
+    shock.position.set(drive.pos.x, drive.pos.y + 0.06, drive.pos.z);
+    const near = Math.max(0, 1 - drive.pos.y / 6);
+    for (let i = 0; i < 40 * near; i++) {
       const a = Math.random() * Math.PI * 2;
       const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(7 + Math.random() * 7);
       out.addScaledVector(drive.dashDir, -6);
@@ -582,14 +583,37 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
     // --- ホバー移動 ---
     drive.update(dt, h);
-    rig.position.set(drive.pos.x, 0, drive.pos.z);
+    rig.position.set(drive.pos.x, drive.pos.y, drive.pos.z);
+    // 上下の動き: 落ちる勢いを打ち消している間は踏ん張る。着地したら沈み込む
+    const vAcc = (drive.vy - state.prevVy) / Math.max(dt, 1e-4);
+    state.prevVy = drive.vy;
+    const braceT = drive.braking || (drive.vy < -1 && vAcc > 8) ? 1 : 0;
+    state.brace += (braceT - state.brace) * k(braceT > state.brace ? 14 : 5);
+    const brace = state.brace * h;
+    const climbK = Math.max(0, drive.vy) / drive.climb * h;
+    const fallK = Math.max(0, -drive.vy) / drive.fallMax * h * (1 - state.brace);
+    const ground = Math.max(0, 1 - drive.pos.y / 10);
+    if (drive.landed > 0) {
+      const f = Math.min(1, drive.landed / 25);
+      state.bounceV -= 2 + f * 7;
+      api.shake = Math.max(api.shake, 0.3 + f * 1.1);
+      state.shockT = 0.45;
+      shock.position.set(drive.pos.x, 0.06, drive.pos.z);
+      for (let i = 0; i < 10 + f * 30; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(5 + Math.random() * 8 * f);
+        dust.spawn(new THREE.Vector3(drive.pos.x + Math.cos(a), 0.3, drive.pos.z + Math.sin(a)), out, 1.8 + f, 1.2);
+      }
+      drive.landed = 0;
+    }
+    if (brace > 0.05) api.shake = Math.max(api.shake, brace * 0.25);
     rig.rotation.y = drive.yaw;
     drive.local(drive.vel, lv);
     drive.local(drive.acc, la);
     const speed = Math.hypot(lv.x, lv.z);
     const sp = speed / drive.maxSpeed;
     // 前後の加速で前のめり / のけぞり、横の加速で内側へ傾く
-    const leanX = THREE.MathUtils.clamp(lv.z * 0.006 + la.z * 0.007, -0.25, 0.32) * h;
+    const leanX = THREE.MathUtils.clamp(lv.z * 0.006 + la.z * 0.007, -0.25, 0.32) * h - brace * 0.16 + climbK * 0.04;
     const leanZ = THREE.MathUtils.clamp(-(lv.x * 0.005 + la.x * 0.008), -0.3, 0.3) * h;
     // バネ: 目標の傾きへ引っぱられ、行き過ぎて揺り戻す
     state.leanV.x += ((leanX - state.lean.x) * 90 - state.leanV.x * 9) * dt;
@@ -649,6 +673,10 @@ export function createKestrel({ palette = "falcon" } = {}) {
         knee.rotation.x = mix(knee.rotation.x, pose.knee + trail * 0.6 + back * 0.3, h);
         ankle.rotation.x = mix(ankle.rotation.x, pose.ankle + trail * 0.3 + back * 0.1, h);
         hip.rotation.z = mix(hip.rotation.z, hip.userData.base.z + s * 0.08 + THREE.MathUtils.clamp(lv.x * 0.012, -0.3, 0.3), h);
+        // 踏ん張り: 腿を前へ上げて膝を深く曲げる / 上昇: 脚を伸ばす / 降下: 少し脚を浮かせる
+        hip.rotation.x += -brace * (side === "L" ? 0.4 : 0.3) + climbK * 0.12 - fallK * 0.06;
+        knee.rotation.x += brace * 0.75 - climbK * 0.25 + fallK * 0.18;
+        ankle.rotation.x += brace * 0.3 - climbK * 0.05;
         // 脚の遅れ: 前へ飛ぶときは脚が後ろへ流れる。後ろへ飛ぶときは脚を前へ振り上げず、膝を軽く曲げて受ける
         const lagF = Math.max(0, state.legLag.x), lagB = Math.max(0, -state.legLag.x);
         hip.rotation.x += (lagF - lagB * 0.15) * h * (side === "L" ? 1 : 0.8);
@@ -662,7 +690,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
     // --- 腕・胴・頭 ---
     const armSwing = Math.sin(gait + Math.PI) * w;
-    setRot(J.shoulderL, -breathe * 0.015 + armSwing * 0.22 + h * (0.25 + sp * 0.35), 0, h * 0.18 + b * 0.1);
+    setRot(J.shoulderL, -breathe * 0.015 + armSwing * 0.22 + h * (0.25 + sp * 0.35) - fallK * 0.3, 0, h * 0.18 + b * 0.1 + fallK * 0.3 + brace * 0.2);
     setRot(J.elbowL, -Math.max(0, armSwing) * 0.25 - h * 0.25);
     setRot(J.shoulderR, -breathe * 0.015 + bob * 0.2 * w - state.lean.x * 0.6, 0, -b * 0.1);
     setRot(J.elbowR, state.recoil * 0.12);
@@ -694,9 +722,9 @@ export function createKestrel({ palette = "falcon" } = {}) {
     const dashLocal = drive.local(drive.dashDir, tmp);
     const spike = dashL > 0.75 ? 1.6 : dashL * 1.6;
     const levels = {
-      main: Math.max(b, h * (0.25 + sp * 0.7 + fwdThrust * 0.6) + dashL * Math.max(0, dashLocal.z) * 1.4),
-      lift: Math.max(b * 0.4, h * (0.75 + Math.sin(time * 9) * 0.05)),
-      calf: Math.max(b * 0.7, h * (0.35 + sp * 0.5)),
+      main: Math.max(b, h * (0.25 + sp * 0.7 + fwdThrust * 0.6) * (1 - fallK * 0.4) + dashL * Math.max(0, dashLocal.z) * 1.4 + climbK * 0.25 + brace * 0.4),
+      lift: Math.max(b * 0.4, h * (0.75 + Math.sin(time * 9) * 0.05) * (1 - fallK * 0.6) + brace * 1.0 + climbK * 0.5),
+      calf: Math.max(b * 0.7, h * (0.35 + sp * 0.5) * (1 - fallK * 0.5) + brace * 0.9 + climbK * 0.4),
       qbPx: spike * Math.max(0, -dashLocal.x) + h * Math.max(0, -la.x) * 0.05,
       qbNx: spike * Math.max(0, dashLocal.x) + h * Math.max(0, la.x) * 0.05,
       qbPz: spike * Math.max(0, -dashLocal.z) + h * Math.max(0, -la.z) / drive.accel * 0.8,
@@ -707,7 +735,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
     // 地面の照り返しと砂ぼこり
     glow.position.set(rig.position.x, 0.03, rig.position.z);
-    M.groundGlow.opacity = h * 0.55 * (0.9 + Math.random() * 0.2) + dashL * 0.6;
+    M.groundGlow.opacity = (h * 0.55 * (0.9 + Math.random() * 0.2) + dashL * 0.6) * ground;
     // 衝撃波の輪が広がって消える
     state.shockT = Math.max(0, state.shockT - dt);
     shock.visible = state.shockT > 0;
@@ -716,7 +744,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
       shock.scale.setScalar(1 + q * 9);
       M.shock.opacity = (1 - q) * 0.8;
     }
-    state.dustAcc += dt * h * (10 + sp * 26 + dashL * 40);
+    state.dustAcc += dt * h * (10 + sp * 26 + dashL * 40) * ground * ground;
     root.updateMatrixWorld(true);
     while (state.dustAcc > 1) {
       state.dustAcc -= 1;
@@ -826,6 +854,11 @@ export function createKestrel({ palette = "falcon" } = {}) {
     setHover(v) { state.hoverTarget = v ? 1 : 0; if (!v) drive.steer(0, 0); },
     get hovering() { return state.hover > 0.5; },
     steer: drive.steer,
+    /** 上下の操作: rise = 上昇（押している間）, hold = 高度を保つ（押している間）。どちらもなければ降りる */
+    setLift: drive.lift,
+    /** 地面からの高さ (m) と上下の速さ */
+    get altitude() { return drive.pos.y; },
+    get climbRate() { return drive.vy; },
     quickBoost,
     reload,
     /** 残りの弾数と、1 本のバッテリーで撃てる数 */

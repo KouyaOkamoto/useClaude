@@ -78,13 +78,33 @@
     #hint {
       position: fixed;
       left: 50%;
-      bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px);
+      bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--ctrl-h, 40px) + 12px);
       transform: translateX(-50%);
       pointer-events: none;
       white-space: normal;
       text-align: center;
       max-width: 90vw;
     }
+    #flight {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--ctrl-h, 40px) + 64px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #flight button {
+      width: 76px; height: 56px;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #hint .touch { display: none; }
+    @media (hover: none) {
+      #hint .touch { display: inline; }
+      #hint .pc { display: none; }
+    }
+    #flight button.on { background: rgba(232, 145, 95, .55); }
     #message {
       position: fixed;
       inset: 0;
@@ -132,7 +152,11 @@
     <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
     <button class="pill" id="export" type="button">GLB で保存</button>
   </div>
-  <div id="hint" class="pill" hidden>床をタップでそこへ移動（2 回でクイックブースト）・ PC は WASD で操作、Shift でクイックブースト、R でリロード</div>
+  <div id="hint" class="pill" hidden><span class="pc">床をタップでそこへ移動（2 回でクイックブースト）・ WASD で移動、Space で上昇、Shift 長押しで高度を保つ（短く押すとクイックブースト）、R でリロード</span><span class="touch">床をタップで移動（2 回でクイックブースト）・ 右のボタンで上昇 / 高度維持</span></div>
+  <div id="flight" hidden>
+    <button class="pill" id="rise" type="button">上昇</button>
+    <button class="pill" id="holdAlt" type="button">高度維持</button>
+  </div>
   <div id="message">読み込み中…</div>
 
   <script type="module">
@@ -176,7 +200,7 @@
     key.position.set(8, 16, 10);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    Object.assign(key.shadow.camera, { left: -9, right: 9, top: 14, bottom: -4, near: 1, far: 50 });
+    Object.assign(key.shadow.camera, { left: -9, right: 9, top: 14, bottom: -4, near: 1, far: 150 });
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.02;
     scene.add(key);
@@ -301,6 +325,7 @@
 
     function resize() {
       const w = innerWidth, h = innerHeight;
+      document.documentElement.style.setProperty("--ctrl-h", `${$("controls").offsetHeight}px`);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -389,12 +414,14 @@
       current.setHover?.(toggles.hover);
       $("hover").hidden = !current.setHover;
       $("hint").hidden = !(current.setHover && toggles.hover);
+      $("flight").hidden = !(current.setLift && toggles.hover);
       $("walk").hidden = !current.setWalk;
       $("fire").hidden = !current.setFire;
       $("reload").hidden = !current.reload;
       setWire(toggles.wire);
       $("boost").hidden = !current.setBoost;
       $("blade").hidden = !current.setBlade;
+      document.documentElement.style.setProperty("--ctrl-h", `${$("controls").offsetHeight}px`);
     }
     function setWire(on) {
       current.object.traverse(o => { if (o.isMesh && o.material && "wireframe" in o.material && o.name !== "decal") o.material.wireframe = on; });
@@ -408,6 +435,7 @@
     toggle("hover", v => {
       current.setHover?.(v);
       $("hint").hidden = !v;
+      $("flight").hidden = !(v && current.setLift);
       goal = null;
       idleFor = 0;
     });
@@ -457,6 +485,18 @@
     let goal = null;        // タップで決めた行き先
     let idleFor = 99;       // 最後に操作してからの秒数
     let autoGoal = null, autoDash = 2;
+    let shiftAt = 0;
+    // 自動操縦の上下の動き: [上昇, 高度維持, 秒数] を順に流す
+    let autoFlight = null, autoFlightT = 0, autoJump = 5;
+    // スマホ用の上昇・高度維持ボタン（押している間だけ効く）
+    const touchLift = { rise: false, holdAlt: false };
+    for (const id of ["rise", "holdAlt"]) {
+      const btn = $(id);
+      const set = v => e => { touchLift[id] = v; btn.classList.toggle("on", v); idleFor = 0; if (v) btn.setPointerCapture?.(e.pointerId); e.preventDefault(); };
+      btn.addEventListener("pointerdown", set(true));
+      for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) btn.addEventListener(ev, set(false));
+      btn.addEventListener("contextmenu", e => e.preventDefault());
+    }
     const keys = new Set();
     const marker = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.95, 40), new THREE.MeshBasicMaterial({ color: 0xe8915f, transparent: true, opacity: 0, depthWrite: false }));
     marker.rotation.x = -Math.PI / 2;
@@ -472,15 +512,27 @@
         e.preventDefault();
       }
       if (k === "r") current?.reload?.();
-      if (k === "shift" && current?.hovering) {
+      // Shift: 押している間は高度を保つ。短く押して離したらクイックブースト
+      if (k === "shift" && !e.repeat) { keys.add(k); shiftAt = performance.now(); idleFor = 0; }
+      // Space: 押している間は上昇（ボタンが押されたりページが動いたりしないように止める）
+      if (k === " " && current?.setLift && toggles.hover) {
+        keys.add(k);
+        idleFor = 0;
+        e.preventDefault();
+        document.activeElement?.blur?.();
+      }
+    });
+    addEventListener("keyup", e => {
+      const k = e.key.toLowerCase();
+      if (k === " " && keys.has(k)) e.preventDefault();
+      if (k === "shift" && current?.hovering && performance.now() - shiftAt < 200) {
         const dir = keyDir();
         const v = current.velocity;
         if (dir.lengthSq() > 0) current.quickBoost(dir.x, dir.z);
         else current.quickBoost(v.x, v.z);
-        idleFor = 0;
       }
+      keys.delete(k);
     });
-    addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
     addEventListener("blur", () => keys.clear());
     // カメラから見た向きに直す
     function keyDir() {
@@ -524,9 +576,30 @@
 
     function driveHover(dt) {
       if (!current?.steer) return;
-      if (!toggles.hover) { marker.material.opacity = 0; return; }
+      if (!toggles.hover) { marker.material.opacity = 0; current.setLift?.(false, false); return; }
       idleFor += dt;
       const pos = current.position;
+      // 上下: 人が操作していないときは自動操縦がときどき飛ぶ
+      let autoRise = false, autoHold = false;
+      if (idleFor > 4 && current.hovering) {
+        autoJump -= dt;
+        if (!autoFlight && autoJump < 0) {
+          const r = Math.random;
+          autoFlight = [[1, 0, 0.8 + r() * 0.8], [0, 1, 1 + r() * 1.5], [0, 0, 0.9 + r() * 0.5]];
+          // 半分くらいは落ちている途中で踏ん張って、もう一度上がる
+          if (r() < 0.6) autoFlight.push([1, 0, 1.2], [0, 1, 0.8 + r()], [0, 0, 3]);
+          else autoFlight.push([0, 0, 3]);
+          autoFlightT = 0;
+        }
+        if (autoFlight) {
+          autoFlightT += dt;
+          let t = autoFlightT, step = null;
+          for (const st of autoFlight) { if (t < st[2]) { step = st; break; } t -= st[2]; }
+          if (step) { autoRise = !!step[0]; autoHold = !!step[1]; }
+          else { autoFlight = null; autoJump = 5 + Math.random() * 6; }
+        }
+      } else autoFlight = null;
+      current.setLift?.(keys.has(" ") || touchLift.rise || autoRise, keys.has("shift") || touchLift.holdAlt || autoHold);
       const dir = keyDir();
       if (dir.lengthSq() > 0) {
         current.steer(dir.x, dir.z);
@@ -564,7 +637,7 @@
     function follow(dt) {
       const p = current?.position;
       if (!p) return;
-      const off = new THREE.Vector3(p.x - followPos.x, 0, p.z - followPos.z);
+      const off = new THREE.Vector3(p.x - followPos.x, p.y - followPos.y, p.z - followPos.z);
       const d = off.clone().multiplyScalar(1 - Math.exp(-dt * 6));
       // 遅れは 4 m まで（画面から外れないように）
       const over = off.length() - 4;
@@ -573,8 +646,8 @@
       followPos.add(d);
       camera.position.add(d);
       controls.target.add(d);
-      key.position.set(p.x + 8, 16, p.z + 10);
-      key.target.position.set(p.x, 0, p.z);
+      key.position.set(p.x + 8, p.y + 16, p.z + 10);
+      key.target.position.set(p.x, p.y, p.z);
     }
 
     // 開発用：コンソールから触れるように
