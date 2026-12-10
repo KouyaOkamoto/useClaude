@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>モデル鑑賞</title>
+  <style>
+    :root {
+      --fg: #eef0f2;
+      --muted: #a7adb3;
+      --panel: rgba(22, 24, 27, .62);
+      --accent: #e8915f;
+    }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: #111316;
+      color: var(--fg);
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    canvas { display: block; touch-action: none; }
+    button, select { font: inherit; color: inherit; cursor: pointer; }
+    .pill {
+      background: var(--panel);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: .85rem;
+      border: 0;
+      color: var(--fg);
+      white-space: nowrap;
+      text-decoration: none;
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+    }
+    select.pill { appearance: none; padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--fg) 50%), linear-gradient(135deg, var(--fg) 50%, transparent 50%); background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%; background-size: 5px 5px; background-repeat: no-repeat; background-color: var(--panel); }
+    select.pill option { background: #222; }
+    button[aria-pressed="true"] { background: rgba(232, 145, 95, .9); color: #1b1d22; font-weight: 600; }
+    #hud {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      padding: max(12px, env(safe-area-inset-top)) 12px 8px;
+      pointer-events: none;
+    }
+    #hud > * { pointer-events: auto; }
+    #info {
+      position: fixed;
+      left: 14px;
+      top: calc(max(12px, env(safe-area-inset-top)) + 48px);
+      max-width: min(360px, 70vw);
+      pointer-events: none;
+      text-shadow: 0 1px 3px rgba(0,0,0,.6);
+    }
+    #info h1 { margin: 0; font-size: 1.6rem; letter-spacing: .08em; }
+    #info .sub { margin: 0 0 6px; color: var(--muted); font-size: .9rem; }
+    #info .desc { margin: 0 0 8px; font-size: .85rem; color: var(--muted); line-height: 1.5; }
+    #info dl { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; margin: 0; font-size: .8rem; font-variant-numeric: tabular-nums; }
+    #info dt { color: var(--muted); }
+    #info dd { margin: 0; }
+    #controls {
+      position: fixed;
+      left: 0; right: 0;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      padding: 0 12px;
+    }
+    [hidden] { display: none !important; }
+    #message {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      pointer-events: none;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <a class="pill" href="../../">← 一覧</a>
+    <select class="pill" id="model" aria-label="モデル"></select>
+    <select class="pill" id="palette" aria-label="塗装"></select>
+  </div>
+  <div id="info">
+    <h1 id="name"></h1>
+    <p class="sub" id="subtitle"></p>
+    <p class="desc" id="desc"></p>
+    <dl>
+      <dt>全高</dt><dd id="height"></dd>
+      <dt>ポリゴン</dt><dd id="tris"></dd>
+      <dt>部品</dt><dd id="parts"></dd>
+    </dl>
+  </div>
+  <div id="controls">
+    <button class="pill" id="rotate" type="button" aria-pressed="true">回転</button>
+    <button class="pill" id="idle" type="button" aria-pressed="true">待機モーション</button>
+    <button class="pill" id="boost" type="button" aria-pressed="false">ブースト</button>
+    <button class="pill" id="blade" type="button" aria-pressed="false">ブレード</button>
+    <button class="pill" id="human" type="button" aria-pressed="false">人と比べる</button>
+    <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
+    <button class="pill" id="export" type="button">GLB で保存</button>
+  </div>
+  <div id="message">読み込み中…</div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+    import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+    import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+    import { MODELS } from "../../models/index.js";
+
+    const $ = id => document.getElementById(id);
+
+    // --- レンダラー ---
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.prepend(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x15171a);
+    scene.fog = new THREE.Fog(0x15171a, 30, 70);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.4;
+
+    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.8;
+    controls.maxPolarAngle = Math.PI * 0.495;
+
+    // --- 光（格納庫の照明のつもり）---
+    const key = new THREE.DirectionalLight(0xfff1e0, 3.0);
+    key.position.set(8, 16, 10);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    Object.assign(key.shadow.camera, { left: -9, right: 9, top: 14, bottom: -4, near: 1, far: 50 });
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.02;
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x9fc4ff, 1.6);
+    rim.position.set(-10, 8, -12);
+    scene.add(rim);
+    scene.add(new THREE.HemisphereLight(0xb8c4d0, 0x2a2622, 0.35));
+
+    // --- 床 ---
+    const floorTex = (() => {
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 512;
+      const c = cv.getContext("2d");
+      c.fillStyle = "#2b2d30";
+      c.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 4000; i++) {
+        const v = 36 + Math.random() * 22;
+        c.fillStyle = `rgba(${v},${v},${v + 3},${Math.random() * 0.35})`;
+        c.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+      }
+      c.strokeStyle = "#222426";
+      c.lineWidth = 3;
+      c.strokeRect(0, 0, 512, 512);
+      c.strokeStyle = "rgba(0,0,0,.35)";
+      c.lineWidth = 1;
+      c.beginPath(); c.moveTo(256, 0); c.lineTo(256, 512); c.moveTo(0, 256); c.lineTo(512, 256); c.stroke();
+      const t = new THREE.CanvasTexture(cv);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(20, 20);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      return t;
+    })();
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.75, metalness: 0.2 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    // 足元の警告線の円
+    const ring = new THREE.Mesh(new THREE.RingGeometry(6.6, 6.85, 96), new THREE.MeshStandardMaterial({ color: 0xc9a13a, roughness: 0.6 }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.005;
+    scene.add(ring);
+
+    // 大きさ比べ用の人（1.75 m）
+    const human = new THREE.Group();
+    {
+      const mat = new THREE.MeshStandardMaterial({ color: 0xd9774b, roughness: 0.6 });
+      const add = (g, y) => { const m = new THREE.Mesh(g, mat); m.position.y = y; m.castShadow = true; human.add(m); };
+      add(new THREE.CapsuleGeometry(0.17, 0.75, 4, 12), 1.05);
+      add(new THREE.SphereGeometry(0.12, 16, 12), 1.62);
+      for (const s of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.7, 4, 8), mat);
+        leg.position.set(s * 0.09, 0.42, 0);
+        leg.castShadow = true;
+        human.add(leg);
+      }
+      human.position.set(3.2, 0, 2.2);
+      human.visible = false;
+      scene.add(human);
+    }
+
+    // --- ポストエフェクト ---
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.6);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+
+    function resize() {
+      const w = innerWidth, h = innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+      bloom.setSize(w / 2, h / 2);
+      if (current) frame(current.object, false);
+    }
+
+    // --- モデルの切り替え ---
+    let current = null;
+
+    function frame(obj, resetAngle = true) {
+      const box = new THREE.Box3().setFromObject(obj);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const fitH = size.y / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const fitW = Math.max(size.x, size.z) / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / camera.aspect;
+      const dist = Math.max(fitH, fitW) * 1.35 + Math.max(size.x, size.z) / 2;
+      controls.target.copy(center);
+      controls.minDistance = dist * 0.25;
+      controls.maxDistance = dist * 2.5;
+      if (resetAngle) {
+        const dir = new THREE.Vector3(0.75, 0.22, 1).normalize();
+        camera.position.copy(center).addScaledVector(dir, dist);
+      }
+      controls.update();
+    }
+
+    async function loadModel(id) {
+      $("message").hidden = false;
+      const entry = MODELS.find(m => m.id === id) ?? MODELS[0];
+      const mod = await entry.load();
+      if (current) {
+        scene.remove(current.object);
+        current.object.traverse(o => { if (o.isMesh) { o.geometry.dispose(); } });
+      }
+      const palSel = $("palette");
+      palSel.replaceChildren();
+      for (const [k, p] of Object.entries(mod.palettes ?? {})) palSel.append(new Option(p.label ?? k, k));
+      palSel.hidden = !mod.palettes;
+      current = mod.create({ palette: palSel.value });
+      scene.add(current.object);
+      applyToggles();
+      frame(current.object);
+
+      let tris = 0, parts = 0;
+      current.object.traverse(o => {
+        if (!o.isMesh || current.effects?.some(e => e === o || e.getObjectById?.(o.id))) return;
+        parts++;
+        const g = o.geometry;
+        tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      });
+      const h = new THREE.Box3().setFromObject(current.object).getSize(new THREE.Vector3()).y;
+      $("name").textContent = mod.meta.name;
+      $("subtitle").textContent = mod.meta.subtitle ?? "";
+      $("desc").textContent = mod.meta.description ?? "";
+      $("height").textContent = `${h.toFixed(1)} m`;
+      $("tris").textContent = `${Math.round(tris).toLocaleString()} 三角形`;
+      $("parts").textContent = `${parts} 個`;
+      $("message").hidden = true;
+      history.replaceState(null, "", `#${mod.meta.id}`);
+    }
+
+    // --- 操作 ---
+    const toggles = {};
+    function toggle(id, onChange) {
+      const btn = $(id);
+      toggles[id] = btn.getAttribute("aria-pressed") === "true";
+      btn.addEventListener("click", () => {
+        toggles[id] = !toggles[id];
+        btn.setAttribute("aria-pressed", toggles[id]);
+        onChange(toggles[id]);
+      });
+    }
+    function applyToggles() {
+      current.setIdle?.(toggles.idle);
+      current.setBoost?.(toggles.boost);
+      current.setBlade?.(toggles.blade);
+      setWire(toggles.wire);
+      $("boost").hidden = !current.setBoost;
+      $("blade").hidden = !current.setBlade;
+    }
+    function setWire(on) {
+      current.object.traverse(o => { if (o.isMesh && o.material && "wireframe" in o.material && o.name !== "decal") o.material.wireframe = on; });
+      current.object.traverse(o => { if (o.name === "decal") o.visible = !on; });
+    }
+    toggle("rotate", v => { controls.autoRotate = v; });
+    toggle("idle", v => current.setIdle?.(v));
+    toggle("boost", v => current.setBoost?.(v));
+    toggle("blade", v => current.setBlade?.(v));
+    toggle("human", v => { human.visible = v; });
+    toggle("wire", setWire);
+    controls.addEventListener("start", () => {
+      // 触ったら自動回転を止める
+      if (toggles.rotate) $("rotate").click();
+    });
+    $("palette").addEventListener("change", e => current.setPalette?.(e.target.value));
+    $("model").addEventListener("change", e => loadModel(e.target.value));
+
+    $("export").addEventListener("click", async () => {
+      const hidden = (current.effects ?? []).filter(o => o.visible);
+      hidden.forEach(o => { o.visible = false; });
+      try {
+        const glb = await new GLTFExporter().parseAsync(current.object, { binary: true, onlyVisible: true });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([glb], { type: "model/gltf-binary" }));
+        a.download = `${current.meta?.id ?? "model"}.glb`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      } finally {
+        hidden.forEach(o => { o.visible = true; });
+      }
+    });
+
+    for (const m of MODELS) $("model").append(new Option(m.id, m.id));
+    // 一覧の表示名はモデルを読まないと分からないので、読み込み後に差し替える
+    Promise.all(MODELS.map(m => m.load())).then(list => {
+      list.forEach((mod, i) => { $("model").options[i].textContent = mod.meta.name; });
+    });
+
+    addEventListener("resize", resize);
+    resize();
+    const first = location.hash.slice(1);
+    if (MODELS.some(m => m.id === first)) $("model").value = first;
+    await loadModel($("model").value);
+    resize();
+
+    // 開発用：コンソールから触れるように
+    window.viewer = { scene, camera, controls, get model() { return current; } };
+
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      controls.update();
+      current?.update?.(clock.elapsedTime, dt);
+      composer.render();
+    });
+  </script>
+</body>
+</html>
