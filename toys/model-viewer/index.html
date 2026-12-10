@@ -159,12 +159,12 @@
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x15171a);
-    scene.fog = new THREE.Fog(0x15171a, 30, 70);
+    scene.fog = new THREE.Fog(0x15171a, 45, 150);
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.4;
 
-    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
+    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 300);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.autoRotate = true;
@@ -206,12 +206,12 @@
       c.beginPath(); c.moveTo(256, 0); c.lineTo(256, 512); c.moveTo(0, 256); c.lineTo(512, 256); c.stroke();
       const t = new THREE.CanvasTexture(cv);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(20, 20);
+      t.repeat.set(40, 40);
       t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 8;
       return t;
     })();
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.75, metalness: 0.2 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(120, 96), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.75, metalness: 0.2 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     scene.add(floor);
@@ -220,6 +220,59 @@
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.005;
     scene.add(ring);
+
+    // 試験場: 床の目印と、縁の柵・コンクリートの塊（速さが目で分かるように）
+    const field = new THREE.Group();
+    {
+      const paintMat = new THREE.MeshStandardMaterial({ color: 0x8a7a4a, roughness: 0.9, transparent: true, opacity: 0.45, depthWrite: false });
+      for (const r of [20, 40, 60]) {
+        const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.15, r + 0.15, 160), paintMat);
+        m.rotation.x = -Math.PI / 2;
+        m.position.y = 0.006;
+        field.add(m);
+      }
+      for (let i = 0; i < 8; i++) {
+        const a = i / 8 * Math.PI * 2;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 52), paintMat);
+        m.rotation.set(-Math.PI / 2, 0, a);
+        m.position.set(Math.sin(a) * 36, 0.006, Math.cos(a) * 36);
+        field.add(m);
+      }
+      // 縁の警告線
+      const edge = new THREE.Mesh(new THREE.RingGeometry(70, 71, 192), new THREE.MeshStandardMaterial({ color: 0xc9a13a, roughness: 0.6 }));
+      edge.rotation.x = -Math.PI / 2;
+      edge.position.y = 0.006;
+      field.add(edge);
+      const postMat = new THREE.MeshStandardMaterial({ color: 0xb8b2a4, roughness: 0.7 });
+      const capMat = new THREE.MeshStandardMaterial({ color: 0xb0412c, roughness: 0.6 });
+      const postGeo = new THREE.CylinderGeometry(0.18, 0.22, 1.6, 10);
+      const capGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.3, 10);
+      const posts = new THREE.InstancedMesh(postGeo, postMat, 72);
+      const caps = new THREE.InstancedMesh(capGeo, capMat, 72);
+      const m4 = new THREE.Matrix4();
+      for (let i = 0; i < 72; i++) {
+        const a = i / 72 * Math.PI * 2;
+        m4.makeTranslation(Math.sin(a) * 72.5, 0.8, Math.cos(a) * 72.5);
+        posts.setMatrixAt(i, m4);
+        m4.makeTranslation(Math.sin(a) * 72.5, 1.35, Math.cos(a) * 72.5);
+        caps.setMatrixAt(i, m4);
+      }
+      posts.castShadow = true;
+      field.add(posts, caps);
+      const blockMat = new THREE.MeshStandardMaterial({ color: 0x6c6a66, roughness: 0.9 });
+      let seed = 7;
+      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      for (let i = 0; i < 26; i++) {
+        const a = rnd() * Math.PI * 2, r = 78 + rnd() * 25;
+        const w = 2 + rnd() * 5, h = 1.5 + rnd() * 5, d = 2 + rnd() * 4;
+        const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), blockMat);
+        b.position.set(Math.sin(a) * r, h / 2, Math.cos(a) * r);
+        b.rotation.y = rnd() * Math.PI;
+        b.castShadow = b.receiveShadow = true;
+        field.add(b);
+      }
+    }
+    scene.add(field);
 
     // 大きさ比べ用の人（1.75 m）
     const human = new THREE.Group();
@@ -258,7 +311,7 @@
 
     // --- モデルの切り替え ---
     let current = null;
-    const lastPos = new THREE.Vector3();   // カメラ追従用: 前のフレームの機体の位置
+    const followPos = new THREE.Vector3(); // カメラ追従用: カメラが追いかけている位置
     const shakeOffset = new THREE.Vector3();
 
     function frame(obj, resetAngle = true) {
@@ -292,7 +345,7 @@
       palSel.hidden = !mod.palettes;
       current = mod.create({ palette: palSel.value });
       scene.add(current.object);
-      lastPos.set(0, 0, 0);
+      followPos.set(0, 0, 0);
       key.position.set(8, 16, 10);
       key.target.position.set(0, 0, 0);
       applyToggles();
@@ -455,7 +508,8 @@
       if (!hit) return;
       const p = hit.point;
       const r = Math.hypot(p.x, p.z);
-      if (r > 23) p.multiplyScalar(23 / r);
+      const lim = (current.arena ?? 24) - 1;
+      if (r > lim) p.multiplyScalar(lim / r);
       // 2 回続けて同じあたりをタップしたらクイックブースト
       if (goal && goal.distanceTo(p) < 3 && performance.now() - goal.t < 600) {
         const pos = current.position;
@@ -481,8 +535,8 @@
       let target = goal;
       if (!target && idleFor > 4) {
         // 自動操縦: 広場の中を巡り、ときどき横へクイックブースト
-        if (!autoGoal || autoGoal.distanceTo(pos) < 3) {
-          const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 14;
+        if (!autoGoal || autoGoal.distanceTo(pos) < 5) {
+          const a = Math.random() * Math.PI * 2, r = (0.15 + Math.random() * 0.6) * (current.arena ?? 24);
           autoGoal = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
         }
         target = autoGoal;
@@ -501,16 +555,22 @@
         if (target === goal) goal = null;
         return;
       }
-      const m = Math.min(1, dist / 8) / dist;
+      const m = Math.min(1, dist / 14) / dist;
       current.steer(dx * m, dz * m);
     }
 
     // カメラと影の範囲を機体に付いていかせる
-    function follow() {
+    // 速いときやクイックブーストの瞬間は少し遅れて付いていき、機体が画面の中を走る
+    function follow(dt) {
       const p = current?.position;
       if (!p) return;
-      const d = new THREE.Vector3(p.x - lastPos.x, 0, p.z - lastPos.z);
-      lastPos.set(p.x, 0, p.z);
+      const off = new THREE.Vector3(p.x - followPos.x, 0, p.z - followPos.z);
+      const d = off.clone().multiplyScalar(1 - Math.exp(-dt * 6));
+      // 遅れは 4 m まで（画面から外れないように）
+      const over = off.length() - 4;
+      if (over > 0) d.addScaledVector(off, over / off.length());
+      if (d.length() > off.length()) d.copy(off);
+      followPos.add(d);
       camera.position.add(d);
       controls.target.add(d);
       key.position.set(p.x + 8, 16, p.z + 10);
@@ -527,7 +587,10 @@
       controls.update();
       driveHover(dt);
       current?.update?.(clock.elapsedTime, dt);
-      follow();
+      follow(dt);
+      // クイックブーストの瞬間に画角を広げる
+      const fov = 35 + (current?.dash ?? 0) * 9;
+      if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
       marker.material.opacity *= Math.exp(-dt * 1.5);
       // クイックブーストでカメラを揺らす
       const sh = (current?.shake ?? 0) * 0.35;

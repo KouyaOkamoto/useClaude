@@ -15,7 +15,7 @@
 import * as THREE from "three";
 import { cbox, hull, cyl, part, joint, decal, vents, bolts, drawStripes, drawText } from "./kit.js";
 import { paint, flameMaterial } from "./paint.js";
-import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive, makeCable, updateCables, reachIK } from "./mech.js";
+import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive, createTrail, makeCable, updateCables, reachIK } from "./mech.js";
 
 export const meta = {
   id: "kestrel",
@@ -71,6 +71,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const root = new THREE.Group();
   root.name = "kestrel";
   const J = {};
+  const trailFrom = [];
   const nz = { flames: [], heats: [] };
   const addNozzle = nozzleFactory(M, nz);
   const pistons = [];
@@ -280,6 +281,9 @@ export function createKestrel({ palette = "falcon" } = {}) {
     part(back, cbox(0.5, 0.95, 0.65, { k: { x: 0.85, y: 0.8 }, c: 0.05 }), M.sub, [s * 0.4, -0.15, -0.42], [0, 0, s * 0.12]);
     part(back, cbox(0.1, 0.85, 0.85, { c: 0.025 }), M.main, [s * 0.66, -0.15, -0.46], [0, 0, s * 0.12]);
     addNozzle(back, [s * 0.44, -0.52, -0.6], [1.3, 0, s * 0.15], 0.2, 0.55, { big: true, group: "main" });
+    trailFrom.push(new THREE.Object3D());
+    trailFrom.at(-1).position.set(s * 0.46, -0.62, -0.9);
+    back.add(trailFrom.at(-1));
     // 下向きの浮上用
     addNozzle(back, [s * 0.4, -0.7, -0.2], [0.15, 0, s * 0.1], 0.1, 0.2, { group: "lift" });
     // 翼（ブーストとホバーで後ろへ開く）
@@ -319,6 +323,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
   glow.name = "groundGlow";
   root.add(glow);
   const dust = createDust(root, 110);
+  // クイックブーストの噴射の軌跡（背中の 2 基から）
+  const trails = trailFrom.map(() => createTrail(root, { width: 0.32, color: pal.glow, life: 0.45 }));
   // クイックブーストの衝撃波（地面に広がる輪）
   const shock = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), M.shock);
   shock.rotation.x = -Math.PI / 2;
@@ -408,14 +414,14 @@ export function createKestrel({ palette = "falcon" } = {}) {
   }
 
     // ---------------- 動き ----------------
-  const drive = createHoverDrive({ maxSpeed: 14, accel: 18, turnRate: 3.4, arena: 24, dashPower: 1.5 });
+  const drive = createHoverDrive({ maxSpeed: 26, accel: 34, turnRate: 3.6, arena: 70, dashSpeed: 80 });
   const state = {
     boost: 0, boostTarget: 0, idle: true,
     hover: 0, hoverTarget: 0,
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
     lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
-    bounce: 0, bounceV: 0, shockT: 0, dustAcc: 0,
+    bounce: 0, bounceV: 0, twist: 0, twistV: 0, shockT: 0, dustAcc: 0,
     ammo: 10, reloadT: -1,
   };
   const CLIP = 10, RELOAD = 2.5;
@@ -456,21 +462,23 @@ export function createKestrel({ palette = "falcon" } = {}) {
     b.visible = true;
   }
 
-  // クイックブースト: 速さを一気に足し、体をバネのようにしならせ、地面に衝撃波を出す
+  // クイックブースト: 一瞬で一直線に飛び、体をバネのようにしならせ、地面に衝撃波を出す
   const qbDir = new THREE.Vector3();
   function quickBoost(x, z) {
     if (state.hover < 0.5) return;
     drive.quickBoost(x, z);
     drive.local(drive.dashDir, qbDir);
-    state.leanV.x += qbDir.z * 6.5;
-    state.leanV.y += -qbDir.x * 6.5;
-    state.legLagV.x += qbDir.z * 9;
-    state.legLagV.y += -qbDir.x * 9;
-    state.bounceV -= 2.2;
+    // 上体は飛ぶ向きへ突っ込み、脚は置いていかれる
+    state.leanV.x += qbDir.z * 9;
+    state.leanV.y += -qbDir.x * 9;
+    state.legLagV.x += qbDir.z * 14;
+    state.legLagV.y += -qbDir.x * 14;
+    state.twistV += qbDir.x * 7;
+    state.bounceV -= 3;
     state.shockT = 0.45;
-    api.shake = 1;
+    api.shake = 1.4;
     shock.position.set(drive.pos.x, 0.06, drive.pos.z);
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 40; i++) {
       const a = Math.random() * Math.PI * 2;
       const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(7 + Math.random() * 7);
       out.addScaledVector(drive.dashDir, -6);
@@ -581,8 +589,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
     const speed = Math.hypot(lv.x, lv.z);
     const sp = speed / drive.maxSpeed;
     // 前後の加速で前のめり / のけぞり、横の加速で内側へ傾く
-    const leanX = THREE.MathUtils.clamp(lv.z * 0.01 + la.z * 0.012, -0.25, 0.32) * h;
-    const leanZ = THREE.MathUtils.clamp(-(lv.x * 0.008 + la.x * 0.014), -0.3, 0.3) * h;
+    const leanX = THREE.MathUtils.clamp(lv.z * 0.006 + la.z * 0.007, -0.25, 0.32) * h;
+    const leanZ = THREE.MathUtils.clamp(-(lv.x * 0.005 + la.x * 0.008), -0.3, 0.3) * h;
     // バネ: 目標の傾きへ引っぱられ、行き過ぎて揺り戻す
     state.leanV.x += ((leanX - state.lean.x) * 90 - state.leanV.x * 9) * dt;
     state.leanV.y += ((leanZ - state.lean.y) * 90 - state.leanV.y * 9) * dt;
@@ -593,6 +601,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
     state.legLag.x += state.legLagV.x * dt;
     state.legLag.y += state.legLagV.y * dt;
     state.bounceV += (-state.bounce * 60 - state.bounceV * 8) * dt;
+    state.twistV += (-state.twist * 80 - state.twistV * 8) * dt;
+    state.twist += state.twistV * dt;
     state.bounce += state.bounceV * dt;
     api.shake *= Math.exp(-dt * 5);
 
@@ -606,7 +616,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     const float = h * (0.55 + Math.sin(time * 2.1) * 0.06 + Math.sin(time * 5.3) * 0.02);
     body.position.y = bodyY + float + state.bounce * 0.12 * h;
     pelvis.position.set(Math.sin(gait) * 0.1 * w, PELVIS_Y + breathe * 0.02 + b * 0.04 - w * (CROUCH + bob), 0);
-    pelvis.rotation.set(state.lean.x, Math.sin(gait) * 0.08 * w, state.lean.y - Math.sin(gait) * 0.03 * w);
+    pelvis.rotation.set(state.lean.x, Math.sin(gait) * 0.08 * w + state.twist * 0.25, state.lean.y - Math.sin(gait) * 0.03 * w);
 
     // --- 脚 ---
     for (const side of ["L", "R"]) {
@@ -675,7 +685,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
     // --- 噴射 ---
     const fwdThrust = Math.max(0, la.z) / drive.accel;
-    const dashL = drive.dash / 0.45;
+    const dashL = drive.dash / drive.dashTime;
     const dashLocal = drive.local(drive.dashDir, tmp);
     const spike = dashL > 0.75 ? 1.6 : dashL * 1.6;
     const levels = {
@@ -714,6 +724,12 @@ export function createKestrel({ palette = "falcon" } = {}) {
       dust.spawn(new THREE.Vector3(foot.x, 0.4, foot.z), out, 1.6, 1.1);
     }
     dust.update(dt);
+    // 噴射の軌跡: 一直線に飛んでいる間は濃く、滑っている間に薄れる
+    const trailK = drive.bursting() ? 1 : dashL * 0.8;
+    for (let i = 0; i < trails.length; i++) {
+      root.worldToLocal(trailFrom[i].getWorldPosition(tmp));
+      trails[i].push(tmp, trailK, dt);
+    }
 
     // --- 射撃 ---
     if (state.fire && state.reloadT < 0 && state.ammo > 0) {
@@ -784,12 +800,14 @@ export function createKestrel({ palette = "falcon" } = {}) {
     M.bolt.color.set(pal.glow);
     M.groundGlow.color.set(pal.glow);
     flashLight.color.set(pal.glow);
+    for (const t of trails) t.mesh.material.uniforms.uColor.value.set(pal.glow);
     const light = new THREE.Color(pal.main).getHSL({}).l < 0.5;
     for (const d of decals) d.material.color.set(light ? "#ffffff" : "#cfcfcf");
   }
 
   update(0);
-  return Object.assign(api, {
+  // getter を値にせずそのまま写す（Object.assign だと呼んだ時点の値で固まる）
+  return Object.defineProperties(api, Object.getOwnPropertyDescriptors({
     object: root,
     joints: J,
     materials: M,
@@ -811,8 +829,12 @@ export function createKestrel({ palette = "falcon" } = {}) {
     /** 機体の向き（y 軸まわりの角度） */
     get heading() { return drive.yaw; },
     /** 演出用のメッシュ（書き出し時に外したいもの） */
-    effects: [...nz.flames.map(f => f.fl), flash, ...shots, glow, shock, carried, ...dropped, ...dust.sprites],
-  });
+    /** クイックブーストの残り (1 → 0)。カメラの演出に使う */
+    get dash() { return drive.dash / drive.dashTime; },
+    /** 動き回れる広さ（中心からの半径 m） */
+    arena: drive.arena,
+    effects: [...nz.flames.map(f => f.fl), flash, ...shots, glow, shock, carried, ...dropped, ...dust.sprites, ...trails.map(t => t.mesh)],
+  }));
 }
 
 function glowTexture() {

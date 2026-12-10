@@ -188,7 +188,11 @@ export function createDust(parent, count = 70, color = "#8d8a84") {
  * 浮いて滑る移動。位置・速度・向きを持ち、加速度から機体の傾きを出す。
  * 座標はモデルの root（親）の座標。
  */
-export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, arena = 24, dashPower = 1.15 } = {}) {
+const mix = THREE.MathUtils.lerp;
+
+export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, arena = 24, dashPower = 1.15, dashSpeed = 0 } = {}) {
+  // クイックブースト: 最初の BURST 秒は dashSpeed で一直線に飛び、残りは惰性で滑りながら減速する
+  const BURST = 0.16, GLIDE = 0.42;
   const d = {
     pos: new THREE.Vector3(),
     vel: new THREE.Vector3(),
@@ -196,9 +200,11 @@ export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, ar
     yaw: 0,
     want: new THREE.Vector3(),     // 目標の速さ（-1..1 の割合）
     dash: 0,                       // クイックブーストの残り時間
+    dashTime: BURST + GLIDE,
     dashDir: new THREE.Vector3(),
     maxSpeed, accel, arena,
   };
+  const dashV = dashSpeed || maxSpeed * (1 + dashPower);
   const prev = new THREE.Vector3();
   const tmp = new THREE.Vector3();
   d.steer = (x, z) => {
@@ -209,21 +215,30 @@ export function createHoverDrive({ maxSpeed = 14, accel = 16, turnRate = 3.2, ar
     tmp.set(x, 0, z);
     if (tmp.lengthSq() < 1e-6) tmp.set(Math.sin(d.yaw), 0, Math.cos(d.yaw));
     tmp.normalize();
-    d.vel.addScaledVector(tmp, maxSpeed * dashPower);
-    d.dash = 0.45;
+    d.dash = d.dashTime;
     d.dashDir.copy(tmp);
   };
+  /** 一直線に飛んでいる最中か */
+  d.bursting = () => d.dash > GLIDE;
   /** active: 浮いている度合い (0..1)。浮いていないときは止まる */
   d.update = (dt, active) => {
     prev.copy(d.vel);
-    const target = tmp.copy(d.want).multiplyScalar(maxSpeed * active);
-    const diff = target.sub(d.vel);
-    const a = accel * (active > 0.5 ? 1 : 3);
-    if (diff.length() > a * dt) diff.setLength(a * dt);
-    d.vel.add(diff);
-    // クイックブースト直後は速さの上限を超えてよい。その後はゆっくり戻す
-    const lim = maxSpeed * (1 + 1.2 * Math.max(0, d.dash / 0.45));
-    if (d.vel.length() > lim) d.vel.setLength(lim);
+    if (d.dash > GLIDE) {
+      // 一直線に飛ぶ: 飛ぶ向きの速さを dashV に固定し、横向きの速さはほぼ消す
+      const along = d.vel.dot(d.dashDir);
+      tmp.copy(d.vel).addScaledVector(d.dashDir, -along).multiplyScalar(Math.exp(-dt * 12));
+      d.vel.copy(tmp).addScaledVector(d.dashDir, Math.max(along, dashV));
+    } else {
+      const target = tmp.copy(d.want).multiplyScalar(maxSpeed * active);
+      const diff = target.sub(d.vel);
+      // 滑っている間は操作がほとんど効かない
+      const a = accel * (active > 0.5 ? 1 : 3) * (d.dash > 0 ? 0.25 : 1);
+      if (diff.length() > a * dt) diff.setLength(a * dt);
+      d.vel.add(diff);
+      // 滑っている間は速さの上限を超えてよい。その後はゆっくり戻す
+      const lim = mix(maxSpeed, dashV, d.dash / GLIDE);
+      if (d.vel.length() > lim) d.vel.setLength(lim);
+    }
     d.dash = Math.max(0, d.dash - dt);
     d.pos.addScaledVector(d.vel, dt);
     // 場外へ出ないよう押し戻す
@@ -375,4 +390,69 @@ export function reachIK(chain, effector, target, iterations = 10) {
       j.updateMatrixWorld(true);
     }
   }
+}
+
+/**
+ * 噴射の軌跡: ノズルの位置を毎フレーム覚えて、光の帯を後ろへ残す。
+ * 帯は縦と横の2枚を十字に組むので、どこから見ても細くならない。
+ * push(pos, strength) を毎フレーム1回呼ぶ（pos は parent の座標）。
+ */
+export function createTrail(parent, { count = 30, width = 0.5, color = "#9fd4ff", life = 0.35 } = {}) {
+  const pts = Array.from({ length: count }, () => ({ p: new THREE.Vector3(), a: 0 }));
+  const pos = new Float32Array(count * 4 * 3);
+  const alpha = new Float32Array(count * 4);
+  const index = [];
+  for (let i = 0; i < count - 1; i++) {
+    for (const o of [0, 2]) {
+      const a = i * 4 + o, b = a + 1, c = a + 4, d = a + 5;
+      index.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute("alpha", new THREE.BufferAttribute(alpha, 1).setUsage(THREE.DynamicDrawUsage));
+  geo.setIndex(index);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(color) } },
+    vertexShader: `attribute float alpha; varying float vA; void main(){ vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 uColor; varying float vA; void main(){ gl_FragColor = vec4(uColor * vA * 2.0, vA); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  parent.add(mesh);
+  const dir = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  return {
+    mesh,
+    push(p, strength, dt) {
+      const last = pts.pop();
+      last.p.copy(p);
+      last.a = strength;
+      pts.unshift(last);
+      const fade = dt / life;
+      for (let i = 1; i < count; i++) pts[i].a = Math.max(0, pts[i].a - fade);
+      let any = false;
+      for (let i = 0; i < count; i++) {
+        const q = pts[i], n = pts[Math.min(i + 1, count - 1)], m = pts[Math.max(i - 1, 0)];
+        dir.subVectors(m.p, n.p);
+        if (dir.lengthSq() < 1e-8) dir.set(0, 0, 1);
+        dir.normalize();
+        side.crossVectors(dir, up);
+        if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+        side.normalize();
+        const w = width * (1 - i / count) * Math.min(1, q.a * 2);
+        const k = i * 12;
+        pos[k] = q.p.x; pos[k + 1] = q.p.y + w; pos[k + 2] = q.p.z;
+        pos[k + 3] = q.p.x; pos[k + 4] = q.p.y - w; pos[k + 5] = q.p.z;
+        pos[k + 6] = q.p.x + side.x * w; pos[k + 7] = q.p.y; pos[k + 8] = q.p.z + side.z * w;
+        pos[k + 9] = q.p.x - side.x * w; pos[k + 10] = q.p.y; pos[k + 11] = q.p.z - side.z * w;
+        const al = q.a * (1 - i / count);
+        alpha.fill(al, i * 4, i * 4 + 4);
+        if (q.a > 0) any = true;
+      }
+      mesh.visible = any;
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.alpha.needsUpdate = true;
+    },
+  };
 }
