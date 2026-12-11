@@ -345,6 +345,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const trails = trailFrom.map(() => createTrail(root, { width: 0.32, color: pal.glow, life: 0.45 }));
   // ブレードを振った跡
   const swordTrail = createSwordTrail(root, { color: pal.glow });
+  const lastTip = new THREE.Vector3();
   // 噴射口から出る粒子（光る粒と火花）
   const exhaust = createExhaust(root, { count: 1600, sparks: 400, color: pal.glow });
   const exits = [];
@@ -440,7 +441,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
     lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
-    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, bd: 0, bdIgnite: 0, blade: false, brace: 0, prevVy: 0, dustAcc: 0,
+    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, bd: 0, bdIgnite: 0, blade: false, hitStop: 0, meleeBurst: 0, brace: 0, prevVy: 0, dustAcc: 0,
     ammo: 10, reloadT: -1,
   };
   const CLIP = 10, RELOAD = 2.5;
@@ -507,6 +508,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
   // 噴射の粒子: ふだんは少しだけ。クイックブーストは噴いたノズルから一気に、踏ん張り中は足から多めに
   const inherit = new THREE.Vector3(), jitter = new THREE.Vector3(), sparkDir = new THREE.Vector3();
+  const ventPos = new THREE.Vector3(), ventDir = new THREE.Vector3(), rootInv = new THREE.Matrix4();
   function emitExhaust(dt, levels, brace) {
     if (state.hover < 0.05 && state.boost < 0.05) { state.qbBurst = 0; state.landBurst = 0; state.bdIgnite = 0; exhaust.update(dt); return; }
     const bd = state.bd;
@@ -538,6 +540,11 @@ export function createKestrel({ palette = "falcon" } = {}) {
         exhaust.emit(x.pos, x.dir, 40 * Math.max(0.6, w), "hot", { speed: [18, 45], spread: 0.5, life: [0.15, 0.4], size: 0.1 + 0.2 * w, inherit });
         exhaust.emit(x.pos, x.dir, 14, "spark", { speed: [14, 32], spread: 0.6, life: [0.5, 1.1], size: 0.1, inherit });
       }
+      // 斬るときのスラスター: 噴いた瞬間にはじける
+      if (state.meleeBurst && g === melee.thrust) {
+        exhaust.emit(x.pos, x.dir, 18, "hot", { speed: [14, 30], spread: 0.35, life: [0.12, 0.3], size: 0.12, inherit });
+        exhaust.emit(x.pos, x.dir, 6, "spark", { speed: [10, 24], spread: 0.5, life: [0.4, 0.8], size: 0.09, inherit });
+      }
       // ブーストダッシュの点火: 背中のノズルから
       if (state.bdIgnite && g === "main") {
         exhaust.emit(x.pos, x.dir, 30 * Math.max(0.5, w), "hot", { speed: [16, 36], spread: 0.4, life: [0.15, 0.4], size: 0.1 + 0.2 * w, inherit });
@@ -549,9 +556,22 @@ export function createKestrel({ palette = "falcon" } = {}) {
         exhaust.emit(x.pos, sparkDir, 8 + state.landBurst * 18, "spark", { speed: [6, 18], spread: 1.1, life: [0.4, 0.9], size: 0.1 });
       }
     }
+    // 振り終わってから構えを解くまで、ブレードの放熱フィンから排気を少し出す
+    if (melee.hit) {
+      const d = SLASH[melee.hit - 1];
+      if (melee.t > d.swing[1] + 0.04) {
+        J.bladeUnit.updateMatrixWorld(true);
+        ventPos.set(0.12, 0.25, 0).applyMatrix4(J.bladeUnit.matrixWorld);
+        root.worldToLocal(ventPos);
+        ventDir.set(1, 0.4, 0).transformDirection(J.bladeUnit.matrixWorld);
+        ventDir.transformDirection(rootInv.copy(root.matrixWorld).invert());
+        exhaust.emit(ventPos, ventDir, 40 * dt, "hot", { speed: [1.5, 3.5], spread: 0.5, life: [0.35, 0.7], size: 0.06 });
+      }
+    }
     state.qbBurst = 0;
     state.landBurst = 0;
     state.bdIgnite = 0;
+    state.meleeBurst = 0;
     exhaust.update(dt);
   }
 
@@ -578,48 +598,81 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
   // ---------------- 近接攻撃（レーザーブレード） ----------------
   // 1 段目は左上から右下へ袈裟に、続けて入力すると 2 段目で右から左へ横に払う。
-  // 振るたびに前へ踏み込む（浮いているときは背中を噴いて突っ込む）。
-  // キー: [時間, 肩の前後, 肩の開き, 肘, 腰のひねり]（肩・肘は待機の姿勢からの差、腰は y 軸）
+  // 動きのメリハリ: ゆっくり溜めてほぼ止まる → 一瞬で振り抜く（いちばん速いところで時間をほぼ止める＝ヒットストップ）
+  //                → 少し行き過ぎて戻る → ゆっくり構えを解く。
+  // 関節は腰 → 肩 → 肘 → 手首の順に少しずつ遅れて動き、ムチのようにしなる。
+  // キー: { t: 時刻, v: [肩の前後, 肩の開き, 肘, 腰のひねり, 手首（刃の返し）], e: そこまでの動き方 }
+  //   e = "wind"（速く入ってほぼ止まるまで減速）/ "swing"（振り抜き）/ "over"（行き過ぎ）/ "smooth"
   const SLASH = [
-    { len: 0.62, swing: [0.1, 0.26], keys: [[0, 0, 0, 0, 0], [0.1, -1.95, 1.35, -0.7, 0.5], [0.26, -1.05, -0.85, 0, -0.45], [0.4, -1.1, -0.9, -0.1, -0.45], [0.62, 0, 0, 0, 0]] },
-    { len: 0.66, swing: [0.08, 0.24], keys: [[0, -1.1, -0.9, -0.1, -0.45], [0.08, -1.05, -1.15, -0.35, -0.55], [0.24, -1.3, 0.8, 0, 0.4], [0.4, -1.3, 0.85, -0.1, 0.4], [0.66, 0, 0, 0, 0]] },
+    {
+      len: 0.8, swing: [0.22, 0.32], hit: 0.28, thrust: "qbPx",
+      keys: [
+        { t: 0, v: [0, 0, 0, 0, 0] },
+        { t: 0.22, v: [-1.95, 1.35, -0.75, 0.55, -0.35], e: "wind" },
+        { t: 0.32, v: [-1.05, -0.85, 0, -0.45, 0.35], e: "swing" },
+        { t: 0.4, v: [-0.98, -1.03, 0.06, -0.53, 0.42], e: "over" },
+        { t: 0.52, v: [-1.1, -0.9, -0.1, -0.45, 0.3], e: "smooth" },
+        { t: 0.8, v: [0, 0, 0, 0, 0], e: "smooth" },
+      ],
+    },
+    {
+      len: 0.78, swing: [0.16, 0.26], hit: 0.22, thrust: "qbNx",
+      keys: [
+        { t: 0, v: [-1.1, -0.9, -0.1, -0.45, 0.3] },
+        { t: 0.16, v: [-1.05, -1.2, -0.45, -0.62, 0.45], e: "wind" },
+        { t: 0.26, v: [-1.3, 0.8, 0, 0.4, -0.35], e: "swing" },
+        { t: 0.34, v: [-1.32, 0.96, 0.04, 0.48, -0.42], e: "over" },
+        { t: 0.46, v: [-1.3, 0.85, -0.1, 0.4, -0.3], e: "smooth" },
+        { t: 0.78, v: [0, 0, 0, 0, 0], e: "smooth" },
+      ],
+    },
   ];
-  const melee = { hit: 0, t: 0, queued: false, pose: [0, 0, 0, 0, 0], lunged: false };
+  // 関節ごとの遅れ（秒）: 腰が先に回り始め、肩・肘・手首（刃先）が順に遅れて追いつく
+  const LAG = [0.025, 0.035, 0.055, 0, 0.07];
+  const EASE = {
+    wind: q => 1 - Math.pow(1 - q, 4),
+    swing: q => q * q * (3 - 2 * q),
+    over: q => 1 - (1 - q) * (1 - q),
+    smooth: q => q * q * (3 - 2 * q),
+  };
+  const melee = { hit: 0, t: 0, queued: false, pose: [0, 0, 0, 0, 0], lunged: false, struck: false, thrustT: 0, thrust: "" };
   function slash() {
     if (state.reloadT >= 0) return;
     if (!melee.hit) startHit(1);
-    else if (melee.hit === 1 && melee.t > 0.1) melee.queued = true;
+    else if (melee.hit === 1 && melee.t > 0.12) melee.queued = true;
   }
   function startHit(n) {
     melee.hit = n;
     melee.t = 0;
     melee.queued = false;
     melee.lunged = false;
+    melee.struck = false;
   }
-  function sampleSlash(def, t, out) {
+  function sampleChannel(def, t, j) {
     const k = def.keys;
+    if (t <= 0) return k[0].v[j];
     let i = 0;
-    while (i < k.length - 2 && t > k[i + 1][0]) i++;
+    while (i < k.length - 2 && t > k[i + 1].t) i++;
     const a = k[i], b = k[i + 1];
-    let q = Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0])));
-    // 振り抜く区間は速く入って減速、それ以外はなめらかに
-    q = t >= def.swing[0] && t <= def.swing[1] ? 1 - Math.pow(1 - q, 3) : q * q * (3 - 2 * q);
-    for (let j = 1; j < 5; j++) out[j - 1] = a[j] + (b[j] - a[j]) * q;
-    return out;
+    const q = Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
+    return a.v[j] + (b.v[j] - a.v[j]) * EASE[b.e](q);
   }
-  /** 毎フレーム: 時間を進め、腕の姿勢・刃の伸び・踏み込みを決める。戻り値は刃の伸び (0..1) */
+  /** 毎フレーム: 時間を進め、腕の姿勢・刃の伸び・踏み込み・ヒットストップを決める。戻り値は刃の伸び (0..1) */
   function updateMelee(dt) {
+    melee.thrustT = Math.max(0, melee.thrustT - dt);
     if (!melee.hit) return 0;
     melee.t += dt;
-    const def = SLASH[melee.hit - 1];
-    // 2 段目の入力があれば、1 段目を振り抜いたところでつなぐ
-    if (melee.hit === 1 && melee.queued && melee.t >= 0.36) startHit(2);
+    // 2 段目の入力があれば、1 段目の振り抜きが収まったところでつなぐ
+    if (melee.hit === 1 && melee.queued && melee.t >= 0.52 + LAG[4]) startHit(2);
     const d = SLASH[melee.hit - 1];
     if (melee.t >= d.len) { melee.hit = 0; return 0; }
-    sampleSlash(d, melee.t, melee.pose);
-    // 踏み込み: 振り始めに前へ
-    if (!melee.lunged && melee.t > d.swing[0] - 0.04) {
+    for (let j = 0; j < 5; j++) melee.pose[j] = sampleChannel(d, melee.t - LAG[j], j);
+    // 振り始め: 前へ踏み込み、肩・腰のスラスターを短く噴いて「推力で腕を振る」
+    if (!melee.lunged && melee.t > d.swing[0] - 0.03) {
       melee.lunged = true;
+      melee.thrust = d.thrust;
+      melee.thrustT = 0.14;
+      state.meleeBurst = 1;
       if (state.hover > 0.5) {
         tmp.set(Math.sin(drive.yaw), 0, Math.cos(drive.yaw));
         drive.vel.addScaledVector(tmp, 24);
@@ -628,12 +681,20 @@ export function createKestrel({ palette = "falcon" } = {}) {
       }
       state.leanV.x += 3.5;
       state.twistV += melee.hit === 1 ? -5 : 5;
-      api.shake = Math.max(api.shake, 0.5);
     }
-    // 刃: 振り始める直前に伸び、戻すときに縮む
+    // 刃がいちばん速いところでヒットストップ（時間をほぼ止めて画面を揺らす）
+    if (!melee.struck && melee.t >= d.hit) {
+      melee.struck = true;
+      state.hitStop = HITSTOP;
+      api.shake = Math.max(api.shake, 0.9);
+    }
+    // 刃: 構え始めに伸び、戻すときに縮む
     const t = melee.t;
-    return Math.min(1, Math.max(0, (t - 0.0) / 0.07)) * Math.min(1, Math.max(0, (d.len - 0.06 - t) / 0.1));
+    // 2 段目は刃を出したままつなぐ
+    const grow = melee.hit === 2 ? 1 : Math.min(1, Math.max(0, t / 0.07));
+    return grow * Math.min(1, Math.max(0, (d.len - 0.06 - t) / 0.12));
   }
+  const HITSTOP = 0.065, HITSTOP_SCALE = 0.05;
 
   // リロードの流れ（秒）: 捨てる → 左手で腰の予備を取る → 銃の下から差し込む → 腕を戻す
   const rackPos = new THREE.Vector3(), sockPos = new THREE.Vector3(), handTarget = new THREE.Vector3();
@@ -717,6 +778,11 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
   function update(time, dt = 1 / 60) {
     dt = Math.min(dt, 0.05);
+    // ヒットストップ中は機体の時間をほぼ止める（実時間で HITSTOP 秒）
+    if (state.hitStop > 0) {
+      state.hitStop -= dt;
+      dt *= HITSTOP_SCALE;
+    }
     const k = rate => Math.min(1, dt * rate);
     if (state.hover < 0.5) drive.boostDash = false;
     state.bd += ((drive.boostDash ? 1 : 0) - state.bd) * Math.min(1, dt * 6);
@@ -846,6 +912,12 @@ export function createKestrel({ palette = "falcon" } = {}) {
       J.shoulderL.rotation.x += mp[0];
       J.shoulderL.rotation.z += mp[1];
       J.elbowL.rotation.x += mp[2];
+      // 手首の返し: 刃の角度が最後にひねられる
+      J.bladeUnit.rotation.z = mp[4];
+      J.wristL.rotation.z = J.wristL.userData.base.z + mp[4] * 0.6;
+    } else {
+      J.bladeUnit.rotation.z = 0;
+      J.wristL.rotation.z = J.wristL.userData.base.z;
     }
     const bladeShow = Math.max(bladeLen, state.blade ? 1 : 0);
     J.blade.visible = bladeShow > 0.01;
@@ -888,6 +960,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
       qbNx: spike * Math.max(0, dashLocal.x) + h * Math.max(0, la.x) * 0.05,
       qbPz: spike * Math.max(0, -dashLocal.z) + h * Math.max(0, -la.z) / drive.accel * 0.8,
     };
+    // 斬るときの肩・腰のスラスター
+    if (melee.thrustT > 0) levels[melee.thrust] = Math.max(levels[melee.thrust], 1.5 * Math.min(1, melee.thrustT / 0.06));
     updateNozzles(nz, levels);
     emitExhaust(dt, levels, brace);
     M.flameOuter.uniforms.uOpacity.value = 0.85;
@@ -916,12 +990,17 @@ export function createKestrel({ palette = "falcon" } = {}) {
       trails[i].push(tmp, trailK, dt);
     }
     // ブレードを振り抜いている間だけ、刃の跡を残す
-    const sd = melee.hit ? SLASH[melee.hit - 1] : null;
-    const swinging = sd && melee.t > sd.swing[0] - 0.02 && melee.t < sd.swing[1] + 0.05;
+    // 刃先の速さで太さと明るさを決める: 振り抜きの最速区間でいちばん太く明るく、残心でスッと細く消える
     root.worldToLocal(J.blade.getWorldPosition(tmp));
     root.worldToLocal(J.bladeTip.getWorldPosition(tmp2));
-    tmp.lerp(tmp2, 0.12);
-    swordTrail.push(tmp, tmp2, swinging ? 1 : 0, dt);
+    const tipSpeed = melee.hit && dt > 1e-5 ? tmp2.distanceTo(lastTip) / dt : 0;
+    lastTip.copy(tmp2);
+    // 跡は振り抜きのあたりだけ（溜めの動きでは残さない）
+    const sd = melee.hit ? SLASH[melee.hit - 1] : null;
+    const inSwing = sd && melee.t > sd.swing[0] - 0.03 && melee.t < sd.swing[1] + 0.12;
+    const swingK = inSwing ? Math.min(1, Math.max(0, (tipSpeed - 20) / 60)) : 0;
+    tmp.lerp(tmp2, 0.12 + (1 - swingK) * 0.6);
+    swordTrail.push(tmp, tmp2, swingK, dt);
 
     // --- 射撃 ---
     if (state.fire && state.reloadT < 0 && state.ammo > 0) {
