@@ -83,6 +83,9 @@ robot.boostDashing;          // ブーストダッシュの強さ (0..1)
 robot.setLift(rise, hold);   // 上下: rise = 上昇、hold = 高度を保つ（押している間 true）。どちらも false なら降りる
 robot.altitude; robot.climbRate; // 地面からの高さ (m) と上下の速さ (m/s)
 robot.setSparks(false);      // 噴射の火花を止める（光る粒は出たまま）。損傷の演出に火花を取っておきたいとき用
+robot.slash();               // レーザーブレードで斬る。振っている間にもう一度呼ぶと 2 段目につなぐ
+robot.slashing;              // 斬っている最中か
+robot.setBlade(true);        // ブレードを出しっぱなしにする（眺める用）
 robot.reload();              // 左手で銃のバッテリーを抜いて捨て、腰の予備を差し込む（約 2 秒）
 robot.ammo; robot.clip;      // 残り弾数 / 1 本のバッテリーで撃てる数（撃ち切ると自動でリロード）
 robot.shake;                 // クイックブースト直後に大きく、すぐ 0 へ。カメラを揺らすのに使う
@@ -101,6 +104,9 @@ robot.arena;                 // 動き回れる広さ（中心からの半径 70
 ブーストダッシュ（BD）は押している間ずっと最高 46 m/s で飛び続ける（向きの入力がなければ前へ、曲がりはゆるやか）。
 点火の瞬間に一気に加速し、背中から粒がはじける。やめると急には止まらず、惰性で滑りながらふだんの速さへ戻る。
 クイックブーストは瞬間的な回避、ブーストダッシュは接近や移動に使う想定。
+近接攻撃は左腕のレーザーブレード（前腕の外側の発振器から刃が伸びる。光るのは刃だけ）。
+1 段目は左上から右下へ袈裟に、2 段目は右から左へ横に払う。振るたびに前へ踏み込み（浮いているときは背中を噴いて突っ込む）、
+刃の根元と先を結んだ扇形の跡（`mech.js` の `createSwordTrail`）が一瞬残る。リロード中は斬らない。
 速さや飛び方は `createHoverDrive({ maxSpeed, accel, arena, dashSpeed, bdSpeed, bdAccel, bdTurn, climb, climbAccel, brakeAccel, gravity, fallMax, ceiling })` で決める。軌跡は `mech.js` の `createTrail`。
 
 銃は背中の発電機からケーブルで電気をもらう設定で、首・腰・股・膝・肘の配線も外に出している。
