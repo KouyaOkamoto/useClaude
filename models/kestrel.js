@@ -667,19 +667,15 @@ export function createKestrel({ palette = "falcon" } = {}) {
     const d = SLASH[melee.hit - 1];
     if (melee.t >= d.len) { melee.hit = 0; return 0; }
     for (let j = 0; j < 5; j++) melee.pose[j] = sampleChannel(d, melee.t - LAG[j], j);
-    // 振り始め: 前へ踏み込み、肩・腰のスラスターを短く噴いて「推力で腕を振る」
+    // 振り始め: 前へクイックブーストで踏み込み、肩・腰のスラスターを短く噴いて「推力で腕を振る」
+    // （浮いていないときはクイックブーストできないので、上体だけ前へ突っ込む）
     if (!melee.lunged && melee.t > d.swing[0] - 0.03) {
       melee.lunged = true;
       melee.thrust = d.thrust;
       melee.thrustT = 0.14;
       state.meleeBurst = 1;
-      if (state.hover > 0.5) {
-        tmp.set(Math.sin(drive.yaw), 0, Math.cos(drive.yaw));
-        drive.vel.addScaledVector(tmp, 24);
-        drive.cap = Math.max(drive.cap, 44);
-        state.bdIgnite = 1;
-      }
-      state.leanV.x += 3.5;
+      if (state.hover > 0.5) quickBoost(Math.sin(drive.yaw), Math.cos(drive.yaw));
+      else state.leanV.x += 3.5;
       state.twistV += melee.hit === 1 ? -5 : 5;
     }
     // 刃がいちばん速いところでヒットストップ（時間をほぼ止めて画面を揺らす）
