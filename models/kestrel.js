@@ -410,14 +410,14 @@ export function createKestrel({ palette = "falcon" } = {}) {
   }
 
     // ---------------- 動き ----------------
-  const drive = createHoverDrive({ maxSpeed: 26, accel: 34, turnRate: 3.6, arena: 70, dashSpeed: 80 });
+  const drive = createHoverDrive({ maxSpeed: 26, accel: 34, turnRate: 3.6, arena: 70, dashSpeed: 80, bdSpeed: 46, bdAccel: 40, bdTurn: 2 });
   const state = {
     boost: 0, boostTarget: 0, idle: true,
     hover: 0, hoverTarget: 0,
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
     lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
-    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, brace: 0, prevVy: 0, dustAcc: 0,
+    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, bd: 0, bdIgnite: 0, brace: 0, prevVy: 0, dustAcc: 0,
     ammo: 10, reloadT: -1,
   };
   const CLIP = 10, RELOAD = 2.5;
@@ -485,7 +485,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
   // 噴射の粒子: ふだんは少しだけ。クイックブーストは噴いたノズルから一気に、踏ん張り中は足から多めに
   const inherit = new THREE.Vector3(), jitter = new THREE.Vector3(), sparkDir = new THREE.Vector3();
   function emitExhaust(dt, levels, brace) {
-    if (state.hover < 0.05 && state.boost < 0.05) { state.qbBurst = 0; state.landBurst = 0; exhaust.update(dt); return; }
+    if (state.hover < 0.05 && state.boost < 0.05) { state.qbBurst = 0; state.landBurst = 0; state.bdIgnite = 0; exhaust.update(dt); return; }
+    const bd = state.bd;
     nozzleExits(nz, root, exits);
     const bursting = drive.bursting();
     inherit.copy(drive.vel).multiplyScalar(0.5);
@@ -500,9 +501,10 @@ export function createKestrel({ palette = "falcon" } = {}) {
       // ふだんの噴射（少量）
       let rate = L * (x.e.big ? 18 : 5);
       if (g === "lift" || g === "calf") rate += brace * 50;
+      if (g === "main") rate += bd * (x.e.big ? 45 : 10);
       if (bursting && qb) rate = L * 110 * Math.max(0.5, w);
       exhaust.emit(x.pos, x.dir, rate * dt, "hot", {
-        speed: bursting && qb ? [24, 40] : [8, 15], spread: bursting && qb ? 0.22 : 0.1,
+        speed: bursting && qb ? [24, 40] : g === "main" && bd > 0.3 ? [16, 28] : [8, 15], spread: bursting && qb ? 0.22 : 0.1,
         life: bursting && qb ? [0.2, 0.45] : [0.12, 0.28], size: 0.07 + 0.16 * w, inherit, jitter,
       });
       exhaust.emit(x.pos, x.dir, (bursting && qb ? L * 40 : L * 0.8 + brace * 8) * dt, "spark", {
@@ -513,6 +515,11 @@ export function createKestrel({ palette = "falcon" } = {}) {
         exhaust.emit(x.pos, x.dir, 40 * Math.max(0.6, w), "hot", { speed: [18, 45], spread: 0.5, life: [0.15, 0.4], size: 0.1 + 0.2 * w, inherit });
         exhaust.emit(x.pos, x.dir, 14, "spark", { speed: [14, 32], spread: 0.6, life: [0.5, 1.1], size: 0.1, inherit });
       }
+      // ブーストダッシュの点火: 背中のノズルから
+      if (state.bdIgnite && g === "main") {
+        exhaust.emit(x.pos, x.dir, 30 * Math.max(0.5, w), "hot", { speed: [16, 36], spread: 0.4, life: [0.15, 0.4], size: 0.1 + 0.2 * w, inherit });
+        exhaust.emit(x.pos, x.dir, 8 * Math.max(0.5, w), "spark", { speed: [12, 28], spread: 0.5, life: [0.5, 1], size: 0.1, inherit });
+      }
       // 着地: 足裏のノズルから火花が散る
       if (state.landBurst && g === "lift") {
         sparkDir.copy(x.dir).setY(Math.min(-0.2, x.dir.y)).normalize();
@@ -521,7 +528,25 @@ export function createKestrel({ palette = "falcon" } = {}) {
     }
     state.qbBurst = 0;
     state.landBurst = 0;
+    state.bdIgnite = 0;
     exhaust.update(dt);
+  }
+
+  // ブーストダッシュ: 押している間ずっと背中を全開にして速く飛ぶ。点火の瞬間は背中から粒がはじける
+  function setBoostDash(v) {
+    const on = !!v && state.hover > 0.5;
+    if (on && !drive.boostDash) {
+      state.bdIgnite = 1;
+      // 点火の勢いで一気に加速する（向きの入力がなければ前へ）
+      tmp.copy(drive.want);
+      if (tmp.lengthSq() < 0.01) tmp.set(Math.sin(drive.yaw), 0, Math.cos(drive.yaw));
+      drive.vel.addScaledVector(tmp.normalize(), 14);
+      state.leanV.x += 4;
+      state.legLagV.x += 6;
+      state.bounceV -= 1.2;
+      api.shake = Math.max(api.shake, 0.6);
+    }
+    drive.boostDash = on;
   }
 
   function reload() {
@@ -611,6 +636,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
   function update(time, dt = 1 / 60) {
     dt = Math.min(dt, 0.05);
     const k = rate => Math.min(1, dt * rate);
+    if (state.hover < 0.5) drive.boostDash = false;
+    state.bd += ((drive.boostDash ? 1 : 0) - state.bd) * Math.min(1, dt * 6);
     state.boost += (state.boostTarget - state.boost) * k(4);
     state.hover += (state.hoverTarget - state.hover) * k(state.hoverTarget > state.hover ? 2.2 : 1.6);
     state.walk += ((state.hover > 0.05 ? 0 : state.walkTarget) - state.walk) * k(2.5);
@@ -760,7 +787,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     const dashLocal = drive.local(drive.dashDir, tmp);
     const spike = dashL > 0.75 ? 1.6 : dashL * 1.6;
     const levels = {
-      main: Math.max(b, h * (0.25 + sp * 0.7 + fwdThrust * 0.6) * (1 - fallK * 0.4) + dashL * Math.max(0, dashLocal.z) * 1.4 + climbK * 0.25 + brace * 0.4),
+      main: Math.max(b, h * (0.25 + sp * 0.7 + fwdThrust * 0.6) * (1 - fallK * 0.4) + dashL * Math.max(0, dashLocal.z) * 1.4 + climbK * 0.25 + brace * 0.4 + state.bd * 0.4),
       lift: Math.max(b * 0.4, h * (0.75 + Math.sin(time * 9) * 0.05) * (1 - fallK * 0.6) + brace * 1.0 + climbK * 0.5),
       calf: Math.max(b * 0.7, h * (0.35 + sp * 0.5) * (1 - fallK * 0.5) + brace * 0.9 + climbK * 0.4),
       qbPx: spike * Math.max(0, -dashLocal.x) + h * Math.max(0, -la.x) * 0.05,
@@ -789,7 +816,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     }
     dust.update(dt);
     // 噴射の軌跡: 一直線に飛んでいる間は濃く、滑っている間に薄れる
-    const trailK = drive.bursting() ? 1 : dashL * 0.8;
+    const trailK = drive.bursting() ? 1 : Math.max(dashL * 0.8, state.bd * 0.4);
     for (let i = 0; i < trails.length; i++) {
       root.worldToLocal(trailFrom[i].getWorldPosition(tmp));
       trails[i].push(tmp, trailK, dt);
@@ -893,6 +920,10 @@ export function createKestrel({ palette = "falcon" } = {}) {
     get altitude() { return drive.pos.y; },
     get climbRate() { return drive.vy; },
     quickBoost,
+    /** ブーストダッシュ（押している間 true）。向きは steer、入力がなければ前へ */
+    setBoostDash,
+    /** ブーストダッシュの強さ (0..1)。カメラの演出に使う */
+    get boostDashing() { return state.bd; },
     reload,
     /** 残りの弾数と、1 本のバッテリーで撃てる数 */
     get ammo() { return state.ammo; },

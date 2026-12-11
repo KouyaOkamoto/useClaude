@@ -360,6 +360,8 @@ export function createHoverDrive({
   maxSpeed = 14, accel = 16, turnRate = 3.2, arena = 24, dashPower = 1.15, dashSpeed = 0,
   // 上下の動き: 上昇の速さと加速、落ちているときに踏ん張って止める加速、重力、落ちる速さの上限、上がれる高さ
   climb = 14, climbAccel = 26, brakeAccel = 42, gravity = 15, fallMax = 32, ceiling = 45,
+  // ブーストダッシュ: 押している間の速さ・加速・曲がる速さ（0 ならふだんの何倍かで決める）
+  bdSpeed = 0, bdAccel = 0, bdTurn = 0,
 } = {}) {
   // クイックブースト: 最初の BURST 秒は dashSpeed で一直線に飛び、残りは惰性で滑りながら減速する
   const BURST = 0.16, GLIDE = 0.42;
@@ -380,7 +382,10 @@ export function createHoverDrive({
     braking: false,                // 落ちている勢いを打ち消している最中
     brakeHold: 0,
     landed: 0,                     // 着地した瞬間の落ちる速さ（使う側で 0 に戻す）
+    boostDash: false,              // ブーストダッシュ中（押している間）。高度も保つ
+    cap: maxSpeed,                 // 今の速さの上限（ブーストダッシュをやめるとゆっくり戻る）
   };
+  const bdV = bdSpeed || maxSpeed * 1.7, bdA = bdAccel || accel * 1.4, bdT = bdTurn || turnRate * 0.55;
   const dashV = dashSpeed || maxSpeed * (1 + dashPower);
   const prev = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -409,19 +414,29 @@ export function createHoverDrive({
       tmp.copy(d.vel).addScaledVector(d.dashDir, -along).multiplyScalar(Math.exp(-dt * 12));
       d.vel.copy(tmp).addScaledVector(d.dashDir, Math.max(along, dashV));
     } else {
-      const target = tmp.copy(d.want).multiplyScalar(maxSpeed * active);
+      // ブーストダッシュ: 向きの入力がなければ前へ、あれば全開でその向きへ
+      const bd = d.boostDash && active > 0.5;
+      const want = tmp.copy(d.want);
+      if (bd) {
+        if (want.lengthSq() < 0.01) want.set(Math.sin(d.yaw), 0, Math.cos(d.yaw));
+        want.normalize();
+      }
+      const top = bd ? bdV : maxSpeed;
+      // 上限は上げるときはすぐ、下げるときはゆっくり（ブーストダッシュをやめても急に止まらない）
+      d.cap = top > d.cap ? top : Math.max(top, d.cap - 22 * dt);
+      const target = want.multiplyScalar(top * active);
       const diff = target.sub(d.vel);
-      // 滑っている間は操作がほとんど効かない
-      const a = accel * (active > 0.5 ? 1 : 3) * (d.dash > 0 ? 0.25 : 1);
+      // 滑っている間は操作がほとんど効かない。ブーストダッシュをやめた直後は惰性で滑る
+      const a = (bd ? bdA : accel) * (active > 0.5 ? 1 : 3) * (d.dash > 0 ? 0.25 : 1) * (!bd && d.cap > maxSpeed + 0.5 ? 0.45 : 1);
       if (diff.length() > a * dt) diff.setLength(a * dt);
       d.vel.add(diff);
       // 滑っている間は速さの上限を超えてよい。その後はゆっくり戻す
-      const lim = mix(maxSpeed, dashV, d.dash / GLIDE);
+      const lim = mix(d.cap, dashV, d.dash / GLIDE);
       if (d.vel.length() > lim) d.vel.setLength(lim);
     }
     d.dash = Math.max(0, d.dash - dt);
     // 上下: 上昇は落ちる勢いを先に打ち消してから。押していなければ重力で降りる
-    const rise = d.rise && active > 0.5, hold = d.hold && active > 0.5;
+    const rise = d.rise && active > 0.5, hold = (d.hold || d.boostDash) && active > 0.5;
     // 速く落ちているほど長く踏ん張る（止まってからも少しだけ溜めてから上がる）
     if (rise && !d.braking && d.vy < -3) { d.braking = true; d.brakeHold = 0.22; }
     if (rise && d.braking) {
@@ -462,7 +477,8 @@ export function createHoverDrive({
       const goal = Math.atan2(d.want.x, d.want.z);
       let diffYaw = goal - d.yaw;
       diffYaw = Math.atan2(Math.sin(diffYaw), Math.cos(diffYaw));
-      d.yaw += Math.sign(diffYaw) * Math.min(Math.abs(diffYaw), turnRate * dt * Math.min(1, speed / 4));
+      const turn = d.boostDash ? bdT : turnRate;
+      d.yaw += Math.sign(diffYaw) * Math.min(Math.abs(diffYaw), turn * dt * Math.min(1, speed / 4));
     }
   };
   /** 機体から見た速度・加速度（x = 左, z = 前） */

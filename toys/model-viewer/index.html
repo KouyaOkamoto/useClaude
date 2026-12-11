@@ -153,10 +153,11 @@
     <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
     <button class="pill" id="export" type="button">GLB で保存</button>
   </div>
-  <div id="hint" class="pill" hidden><span class="pc">床をタップでそこへ移動（2 回でクイックブースト）・ WASD で移動、Space で上昇、Shift 長押しで高度を保つ（短く押すとクイックブースト）、R でリロード</span><span class="touch">床をタップで移動（2 回でクイックブースト）・ 右のボタンで上昇 / 高度維持</span></div>
+  <div id="hint" class="pill" hidden><span class="pc">床をタップでそこへ移動（2 回でクイックブースト）・ WASD で移動、Space で上昇、Shift 長押しで高度を保つ、Shift を短く押すとクイックブースト、2 回目を押したままにするとブーストダッシュ、R でリロード</span><span class="touch">床をタップで移動（2 回でクイックブースト）・ 右のボタンで上昇 / 高度維持 / ブーストダッシュ</span></div>
   <div id="flight" hidden>
     <button class="pill" id="rise" type="button">上昇</button>
     <button class="pill" id="holdAlt" type="button">高度維持</button>
+    <button class="pill" id="bd" type="button">BD</button>
   </div>
   <div id="message">読み込み中…</div>
 
@@ -424,6 +425,7 @@
       $("boost").hidden = !current.setBoost;
       $("blade").hidden = !current.setBlade;
       $("sparks").hidden = !current.setSparks;
+      $("bd").hidden = !current.setBoostDash;
       document.documentElement.style.setProperty("--ctrl-h", `${$("controls").offsetHeight}px`);
     }
     function setWire(on) {
@@ -488,13 +490,16 @@
     // しばらく何もしなければ自動で動き回る。
     let goal = null;        // タップで決めた行き先
     let idleFor = 99;       // 最後に操作してからの秒数
-    let autoGoal = null, autoDash = 2;
+    let autoGoal = null, autoDash = 2, autoBD = false;
     let shiftAt = 0;
+    // Shift: 短く押す = クイックブースト（QB_WAIT 秒待ってから出る）、続けてもう一度押して押したまま = ブーストダッシュ
+    const QB_WAIT = 180;
+    let qbPending = 0, bdKey = false;
     // 自動操縦の上下の動き: [上昇, 高度維持, 秒数] を順に流す
     let autoFlight = null, autoFlightT = 0, autoJump = 5;
     // スマホ用の上昇・高度維持ボタン（押している間だけ効く）
-    const touchLift = { rise: false, holdAlt: false };
-    for (const id of ["rise", "holdAlt"]) {
+    const touchLift = { rise: false, holdAlt: false, bd: false };
+    for (const id of ["rise", "holdAlt", "bd"]) {
       const btn = $(id);
       const set = v => e => { touchLift[id] = v; btn.classList.toggle("on", v); idleFor = 0; if (v) btn.setPointerCapture?.(e.pointerId); e.preventDefault(); };
       btn.addEventListener("pointerdown", set(true));
@@ -517,7 +522,13 @@
       }
       if (k === "r") current?.reload?.();
       // Shift: 押している間は高度を保つ。短く押して離したらクイックブースト
-      if (k === "shift" && !e.repeat) { keys.add(k); shiftAt = performance.now(); idleFor = 0; }
+      if (k === "shift" && !e.repeat) {
+        keys.add(k);
+        shiftAt = performance.now();
+        idleFor = 0;
+        // クイックブーストを待っている間にもう一度押したら、クイックブーストをやめてブーストダッシュ
+        if (qbPending && shiftAt < qbPending) { qbPending = 0; bdKey = true; }
+      }
       // Space: 押している間は上昇（ボタンが押されたりページが動いたりしないように止める）
       if (k === " " && current?.setLift && toggles.hover) {
         keys.add(k);
@@ -529,15 +540,20 @@
     addEventListener("keyup", e => {
       const k = e.key.toLowerCase();
       if (k === " " && keys.has(k)) e.preventDefault();
-      if (k === "shift" && current?.hovering && performance.now() - shiftAt < 200) {
-        const dir = keyDir();
-        const v = current.velocity;
-        if (dir.lengthSq() > 0) current.quickBoost(dir.x, dir.z);
-        else current.quickBoost(v.x, v.z);
+      if (k === "shift") {
+        if (bdKey) bdKey = false;
+        // 短く押して離したら、少しだけ待ってからクイックブースト（その間に押し直すとブーストダッシュ）
+        else if (current?.hovering && performance.now() - shiftAt < 200) qbPending = performance.now() + QB_WAIT;
       }
       keys.delete(k);
     });
-    addEventListener("blur", () => keys.clear());
+    addEventListener("blur", () => { keys.clear(); bdKey = false; qbPending = 0; });
+    function fireQB() {
+      const dir = keyDir();
+      const v = current.velocity;
+      if (dir.lengthSq() > 0) current.quickBoost(dir.x, dir.z);
+      else current.quickBoost(v.x, v.z);
+    }
     // カメラから見た向きに直す
     function keyDir() {
       let f = 0, r = 0;
@@ -580,8 +596,16 @@
 
     function driveHover(dt) {
       if (!current?.steer) return;
-      if (!toggles.hover) { marker.material.opacity = 0; current.setLift?.(false, false); return; }
+      if (!toggles.hover) { marker.material.opacity = 0; current.setLift?.(false, false); current.setBoostDash?.(false); qbPending = 0; bdKey = false; return; }
       idleFor += dt;
+      if (qbPending && performance.now() >= qbPending) { qbPending = 0; fireQB(); }
+      // 自動操縦は遠くへ行くときにブーストダッシュを使う
+      if (autoGoal && idleFor > 4) {
+        const d = Math.hypot(autoGoal.x - current.position.x, autoGoal.z - current.position.z);
+        if (d > 32) autoBD = true;
+        else if (d < 14) autoBD = false;
+      } else autoBD = false;
+      current.setBoostDash?.(bdKey || touchLift.bd || autoBD);
       const pos = current.position;
       // 上下: 人が操作していないときは自動操縦がときどき飛ぶ
       let autoRise = false, autoHold = false;
@@ -666,7 +690,7 @@
       current?.update?.(clock.elapsedTime, dt);
       follow(dt);
       // クイックブーストの瞬間に画角を広げる
-      const fov = 35 + (current?.dash ?? 0) * 9;
+      const fov = 35 + (current?.dash ?? 0) * 9 + (current?.boostDashing ?? 0) * 6;
       if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
       marker.material.opacity *= Math.exp(-dt * 1.5);
       // クイックブーストでカメラを揺らす

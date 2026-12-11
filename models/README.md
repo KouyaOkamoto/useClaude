@@ -78,6 +78,8 @@ robot.steer(x, z);           // 進みたい向き（object の座標、長さ 0
 robot.quickBoost(x, z);      // その向きへ一瞬で飛ぶ（噴く向きのノズルだけ強く光り、背中から光の軌跡が伸びる）
 robot.position;              // 今の位置（object の座標）。カメラを追従させるときに使う
 robot.velocity; robot.heading;
+robot.setBoostDash(on);      // ブーストダッシュ（押している間 true）。背中を全開にして速く飛び、高度も保つ
+robot.boostDashing;          // ブーストダッシュの強さ (0..1)
 robot.setLift(rise, hold);   // 上下: rise = 上昇、hold = 高度を保つ（押している間 true）。どちらも false なら降りる
 robot.altitude; robot.climbRate; // 地面からの高さ (m) と上下の速さ (m/s)
 robot.setSparks(false);      // 噴射の火花を止める（光る粒は出たまま）。損傷の演出に火花を取っておきたいとき用
@@ -96,7 +98,10 @@ robot.arena;                 // 動き回れる広さ（中心からの半径 70
 上昇は最高 14 m/s、高さ 45 m まで。落ちている最中に上昇すると、すぐには上がらず、
 腿を上げて膝を深く曲げ、足のノズルを全開にして落ちる勢いを打ち消し、一瞬ためてから上昇に変わる。
 着地の勢いに応じて沈み込み、砂ぼこりと足裏からの火花が出る。空中でクイックブーストすると上下の勢いはほとんど消える。
-速さや飛び方は `createHoverDrive({ maxSpeed, accel, arena, dashSpeed, climb, climbAccel, brakeAccel, gravity, fallMax, ceiling })` で決める。軌跡は `mech.js` の `createTrail`。
+ブーストダッシュ（BD）は押している間ずっと最高 46 m/s で飛び続ける（向きの入力がなければ前へ、曲がりはゆるやか）。
+点火の瞬間に一気に加速し、背中から粒がはじける。やめると急には止まらず、惰性で滑りながらふだんの速さへ戻る。
+クイックブーストは瞬間的な回避、ブーストダッシュは接近や移動に使う想定。
+速さや飛び方は `createHoverDrive({ maxSpeed, accel, arena, dashSpeed, bdSpeed, bdAccel, bdTurn, climb, climbAccel, brakeAccel, gravity, fallMax, ceiling })` で決める。軌跡は `mech.js` の `createTrail`。
 
 銃は背中の発電機からケーブルで電気をもらう設定で、首・腰・股・膝・肘の配線も外に出している。
 ケーブルは `mech.js` の `makeCable(M, list, root, a, b, opts)` で2点をつなぎ、毎フレーム `updateCables(list)` で
