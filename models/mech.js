@@ -1,5 +1,5 @@
 // 人型機械に共通の部品と動きの小道具（ノズル・噴射の粒子・油圧シリンダー・手・脚の IK・砂ぼこり・ホバー移動）。
-// KESTREL から使い始めた。STRIDER / STRIDER Mk-II は作った当時のまま、ここを使っていない。
+// KESTREL から使い始めた（GOSHAWK も使う）。STRIDER / STRIDER Mk-II は作った当時のまま、ここを使っていない。
 import * as THREE from "three";
 import { cbox, cyl, lathe, part, joint } from "./kit.js";
 

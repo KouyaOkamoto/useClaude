@@ -150,6 +150,8 @@
     <button class="pill" id="boost" type="button" aria-pressed="false">ブースト</button>
     <button class="pill" id="blade" type="button" aria-pressed="false">ブレード</button>
     <button class="pill" id="human" type="button" aria-pressed="false">人と比べる</button>
+    <button class="pill" id="shadow" type="button" aria-pressed="true">影</button>
+    <button class="pill" id="grade" type="button" aria-pressed="true">仕上げ</button>
     <button class="pill" id="sparks" type="button" aria-pressed="true">火花</button>
     <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
     <button class="pill" id="export" type="button">GLB で保存</button>
@@ -170,6 +172,7 @@
     import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
     import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
     import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+    import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
     import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
     import { MODELS } from "../../models/index.js";
 
@@ -202,7 +205,10 @@
     const key = new THREE.DirectionalLight(0xfff1e0, 3.0);
     key.position.set(8, 16, 10);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    // 影: スマホは 2048、それ以外は 4096 で細かく
+    const mobile = matchMedia("(hover: none)").matches;
+    key.shadow.mapSize.set(mobile ? 2048 : 4096, mobile ? 2048 : 4096);
+    key.shadow.radius = 3;
     Object.assign(key.shadow.camera, { left: -9, right: 9, top: 14, bottom: -4, near: 1, far: 150 });
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.02;
@@ -325,6 +331,9 @@
     const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.2, 1.6);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
+    // 仕上げ: 色の調子（LUT）・周辺減光（ビネット）・フィルムの粒子を 1 回の描画でまとめてかける
+    const finish = new ShaderPass(finishShader(makeGradeLUT(32)));
+    composer.addPass(finish);
 
     function resize() {
       const w = innerWidth, h = innerHeight;
@@ -334,7 +343,86 @@
       renderer.setSize(w, h);
       composer.setSize(w, h);
       bloom.setSize(w / 2, h / 2);
+      finish.uniforms.uScale.value = Math.max(1, renderer.getPixelRatio() * 0.75);
       if (current) frame(current.object, false);
+    }
+
+    /**
+     * 色の調子を決める 3D の表（LUT）。画面の色 (r, g, b) → 仕上げた色。
+     * 暗いところは少し青緑へ、明るいところは少し暖かく。中間の明暗差を少し強め、黒をわずかに持ち上げてフィルムっぽくする。
+     */
+    function makeGradeLUT(n) {
+      const data = new Uint8Array(n * n * n * 4);
+      const sm = x => x * x * (3 - 2 * x);
+      for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
+        let c = [r / (n - 1), g / (n - 1), b / (n - 1)];
+        const l0 = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+        // 明暗差（S 字）
+        c = c.map(x => x + (sm(x) - x) * 0.35);
+        // 彩度を少し落とす（明るいところほど）
+        const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+        const sat = 0.94 - l * 0.08;
+        c = c.map(x => l + (x - l) * sat);
+        // 影は青緑、光は暖色
+        const sh = (1 - l0) * (1 - l0), hi = l0 * l0;
+        const tint = [-0.012 * sh + 0.03 * hi, 0.012 * sh + 0.012 * hi, 0.03 * sh - 0.02 * hi];
+        // 黒を少し持ち上げる
+        c = c.map((x, i) => 0.012 + x * 0.985 + tint[i]);
+        const o = (r + g * n + b * n * n) * 4;
+        for (let i = 0; i < 3; i++) data[o + i] = Math.round(Math.min(1, Math.max(0, c[i])) * 255);
+        data[o + 3] = 255;
+      }
+      const tex = new THREE.Data3DTexture(data, n, n, n);
+      tex.format = THREE.RGBAFormat;
+      tex.type = THREE.UnsignedByteType;
+      tex.minFilter = tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = tex.wrapT = tex.wrapR = THREE.ClampToEdgeWrapping;
+      tex.unpackAlignment = 1;
+      tex.needsUpdate = true;
+      return tex;
+    }
+    function finishShader(lut) {
+      return {
+        uniforms: {
+          tDiffuse: { value: null },
+          uLut: { value: lut },
+          uLutSize: { value: lut.image.width },
+          uOn: { value: 1 },
+          uTime: { value: 0 },
+          uGrain: { value: 0.045 },
+          uVignette: { value: 0.32 },
+          uScale: { value: 1 },
+        },
+        vertexShader: /* glsl */`
+          varying vec2 vUv;
+          void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: /* glsl */`
+          precision highp sampler3D;
+          uniform sampler2D tDiffuse;
+          uniform sampler3D uLut;
+          uniform float uLutSize, uOn, uTime, uGrain, uVignette, uScale;
+          varying vec2 vUv;
+          float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+          void main() {
+            vec4 src = texture2D(tDiffuse, vUv);
+            vec3 c = clamp(src.rgb, 0.0, 1.0);
+            if (uOn > 0.5) {
+              // LUT: 端の画素の中心を拾うように座標を寄せる
+              vec3 uvw = c * ((uLutSize - 1.0) / uLutSize) + 0.5 / uLutSize;
+              c = texture(uLut, uvw).rgb;
+              // 周辺減光: 画面の縦横比に合わせた楕円で、四隅をなだらかに落とす
+              vec2 d = vUv - 0.5;
+              float v = 1.0 - smoothstep(0.2, 0.85, length(d * vec2(1.0, 0.82)) * 1.25);
+              c *= mix(1.0 - uVignette, 1.0, v);
+              // フィルムの粒子: 中間の明るさでいちばん目立ち、暗部と白飛びでは控えめ。画素の大きさに合わせて粗さを保つ
+              vec2 px = floor(gl_FragCoord.xy / uScale);
+              float n = hash(px + fract(uTime * 7.31) * 113.0) + hash(px * 1.7 + fract(uTime * 3.17) * 71.0) - 1.0;
+              float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+              c += n * uGrain * (0.35 + 0.65 * 4.0 * l * (1.0 - l));
+            }
+            gl_FragColor = vec4(c, src.a);
+          }`,
+      };
     }
 
     // --- モデルの切り替え ---
@@ -450,6 +538,9 @@
     });
     toggle("fire", v => current.setFire?.(v));
     toggle("human", v => { human.visible = v; });
+    // 影を落とすかどうか（光の castShadow を切ると、影を描く処理ごと止まる）
+    toggle("shadow", v => { key.castShadow = v; });
+    toggle("grade", v => { finish.uniforms.uOn.value = v ? 1 : 0; });
     toggle("wire", setWire);
     toggle("sparks", v => current.setSparks?.(v));
     controls.addEventListener("start", () => {
@@ -713,6 +804,7 @@
       const speed = current?.speed ?? 0;
       floorTex.offset.y -= speed * dt / 6;
       ring.visible = speed < 0.05;
+      finish.uniforms.uTime.value = clock.elapsedTime;
       composer.render();
     });
   </script>
