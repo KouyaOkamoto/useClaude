@@ -57,13 +57,15 @@ export function updateNozzles(store, levels) {
 // ---------------- 噴射の粒子 ----------------
 
 /**
- * 噴射口から出る粒子。光る粒（すぐ冷えて消える）と、重力で落ちる火花（速さの向きに伸びた短い線）の 2 種類。
+ * 噴射口から出る粒子。2 種類ある。
+ *   光る粒: 白く芯のある小さい粒。機体の光の色へ冷えながら縮んで消える
+ *   火花:   速さの向きに伸びた、太さ数ピクセルの細長い板（画面に向けて張る）。重力で落ちて地面で跳ねる
  *   const ex = createExhaust(root, { count: 1200 });
  *   ex.emit(pos, dir, n, kind, opts)  // pos, dir は parent の座標。kind = "hot" | "spark"
  *   ex.update(dt)
- * 大きさは m 単位（カメラから遠いほど小さく見える）。
+ * 光る粒の大きさは m 単位（カメラから遠いほど小さく見える）。火花の太さは画面上のピクセル数（sparkWidth、CSS ピクセル）。
  */
-export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9fd4ff" } = {}) {
+export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9fd4ff", sparkWidth = 2.5 } = {}) {
   const glow = new THREE.Color(color);
   let sparksOn = true;
   // --- 光る粒（Points） ---
@@ -81,15 +83,19 @@ export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9f
       void main() {
         vC = color;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = size * uScale / max(0.1, -mv.z);
+        // 遠くても 1 ピクセルは残す（ちらつかないように）。死んだ粒は 0
+        gl_PointSize = size > 0.0 ? max(1.0, size * uScale / max(0.1, -mv.z)) : 0.0;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
       varying vec3 vC;
       void main() {
         float d = length(gl_PointCoord - 0.5) * 2.0;
-        float a = exp(-d * d * 5.0) * step(d, 1.0);
-        gl_FragColor = vec4(vC * a, 1.0);
+        if (d > 1.0) discard;
+        // くっきりした芯と、うすいにじみ
+        float core = 1.0 - smoothstep(0.15, 0.4, d);
+        float halo = exp(-d * d * 7.0) * 0.3;
+        gl_FragColor = vec4(vC * (core * 1.5 + halo), 1.0);
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   });
@@ -100,15 +106,62 @@ export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9f
   points.onBeforeRender = (renderer, scene, camera) => {
     hMat.uniforms.uScale.value = renderer.getDrawingBufferSize(tmpSize).y * 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   };
-  // --- 火花（LineSegments: 今の位置と少し前の位置を結ぶ） ---
+  // --- 火花（速さの向きに伸びた板。1 本に 4 頂点） ---
+  // 頂点ごとに「先の位置」「伸ばす量（速さ×時間）」「角（先 0 / 尾 1、左右 ±1）」を持たせ、
+  // 頂点シェーダーで先と尾を画面に写してから、その向きに垂直に太さ分だけ広げる。
   const spk = pool(sparks);
   const sGeo = new THREE.BufferGeometry();
-  const sPos = new Float32Array(sparks * 6), sCol = new Float32Array(sparks * 6);
+  const sPos = new Float32Array(sparks * 12), sVel = new Float32Array(sparks * 12), sCol = new Float32Array(sparks * 12);
+  const corner = new Float32Array(sparks * 8), sIndex = [];
+  for (let i = 0; i < sparks; i++) {
+    corner.set([0, -1, 0, 1, 1, -1, 1, 1], i * 8);
+    const o = i * 4;
+    sIndex.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+  }
   sGeo.setAttribute("position", new THREE.BufferAttribute(sPos, 3).setUsage(THREE.DynamicDrawUsage));
+  sGeo.setAttribute("stretch", new THREE.BufferAttribute(sVel, 3).setUsage(THREE.DynamicDrawUsage));
   sGeo.setAttribute("color", new THREE.BufferAttribute(sCol, 3).setUsage(THREE.DynamicDrawUsage));
-  const lines = new THREE.LineSegments(sGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  sGeo.setAttribute("corner", new THREE.BufferAttribute(corner, 2));
+  sGeo.setIndex(sIndex);
+  const sMat = new THREE.ShaderMaterial({
+    uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uWidth: { value: sparkWidth } },
+    vertexShader: `
+      attribute vec3 stretch; attribute vec3 color; attribute vec2 corner;
+      uniform vec2 uRes; uniform float uWidth;
+      varying vec3 vC; varying float vS;
+      void main() {
+        mat4 mvp = projectionMatrix * modelViewMatrix;
+        vec4 h = mvp * vec4(position, 1.0);
+        vec4 t = mvp * vec4(position - stretch, 1.0);
+        vC = color * (1.0 - corner.x * 0.85);   // 先は明るく、尾は暗く
+        vS = corner.y;
+        if (h.w <= 0.05 || t.w <= 0.05 || dot(color, color) == 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        vec2 hs = h.xy / h.w * 0.5 * uRes, ts = t.xy / t.w * 0.5 * uRes;
+        vec2 dir = hs - ts;
+        float len = length(dir);
+        dir = len > 1e-3 ? dir / len : vec2(1.0, 0.0);
+        len = max(len, uWidth);                 // 正面から見ても点にならないよう、太さ分は伸ばす
+        vec2 n = vec2(-dir.y, dir.x);
+        vec2 sp = hs - dir * len * corner.x + dir * uWidth * 0.5 * (1.0 - corner.x) + n * corner.y * uWidth * 0.5;
+        vec4 base = corner.x < 0.5 ? h : t;
+        gl_Position = vec4(sp / (0.5 * uRes) * base.w, base.z, base.w);
+      }`,
+    fragmentShader: `
+      varying vec3 vC; varying float vS;
+      void main() {
+        float a = 1.0 - vS * vS;                // 幅の真ん中が明るい
+        gl_FragColor = vec4(vC * a, 1.0);
+      }`,
+    // 板の表裏は画面上の向きで入れ替わるので、両面を描く
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  const lines = new THREE.Mesh(sGeo, sMat);
   lines.frustumCulled = false;
   lines.name = "sparks";
+  lines.onBeforeRender = renderer => {
+    renderer.getDrawingBufferSize(sMat.uniforms.uRes.value);
+    sMat.uniforms.uWidth.value = sparkWidth * renderer.getPixelRatio();
+  };
   parent.add(points, lines);
 
   const d = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
@@ -165,36 +218,37 @@ export function createExhaust(parent, { count = 1200, sparks = 300, color = "#9f
     update(dt) {
       step(hot, dt, 4, -1.5);
       step(spk, dt, 0.8, 9.8);
-      // 光る粒: 白っぽい芯の色から機体の光の色へ冷え、ふくらみながら消える
+      // 光る粒: 白っぽい芯の色から機体の光の色へ冷え、縮みながら消える
       HOT0.setRGB(1.2 + glow.r, 1.2 + glow.g, 1.2 + glow.b);
-      HOT1.setRGB(glow.r * 0.3, glow.g * 0.3, glow.b * 0.3);
+      HOT1.setRGB(glow.r * 0.5, glow.g * 0.5, glow.b * 0.5);
       for (let i = 0; i < hot.n; i++) {
         hPos[i * 3] = hot.pos[i * 3]; hPos[i * 3 + 1] = hot.pos[i * 3 + 1]; hPos[i * 3 + 2] = hot.pos[i * 3 + 2];
         if (hot.life[i] <= 0) { hSize[i] = 0; continue; }
-        const q = hot.life[i] / hot.max[i], f = q * q, fade = Math.min(1, q * 3);
-        hCol[i * 3] = (HOT1.r + (HOT0.r - HOT1.r) * f) * fade;
-        hCol[i * 3 + 1] = (HOT1.g + (HOT0.g - HOT1.g) * f) * fade;
-        hCol[i * 3 + 2] = (HOT1.b + (HOT0.b - HOT1.b) * f) * fade;
-        hSize[i] = hot.size[i] * (0.6 + (1 - q) * 1.6);
+        const q = hot.life[i] / hot.max[i], f = q * q;
+        hCol[i * 3] = HOT1.r + (HOT0.r - HOT1.r) * f;
+        hCol[i * 3 + 1] = HOT1.g + (HOT0.g - HOT1.g) * f;
+        hCol[i * 3 + 2] = HOT1.b + (HOT0.b - HOT1.b) * f;
+        hSize[i] = hot.size[i] * (0.1 + 0.9 * q);
       }
-      // 火花: 速さの向きに伸びた線。橙から赤へ冷える
+      // 火花: 速さの向きに伸びた板。橙から赤へ冷える
       for (let i = 0; i < spk.n; i++) {
-        const o = i * 6;
-        if (spk.life[i] <= 0) { sCol.fill(0, o, o + 6); continue; }
+        const o = i * 12;
+        if (spk.life[i] <= 0) { sCol.fill(0, o, o + 12); continue; }
         const q = spk.life[i] / spk.max[i], f = q * q, fade = Math.min(1, q * 4);
         const len = 0.025 + spk.size[i] * 0.2;
-        for (let c = 0; c < 3; c++) {
-          sPos[o + c] = spk.pos[i * 3 + c];
-          sPos[o + 3 + c] = spk.pos[i * 3 + c] - spk.vel[i * 3 + c] * len;
-          const col = (SPK1[c] + (SPK0[c] - SPK1[c]) * f) * fade;
-          sCol[o + c] = col;
-          sCol[o + 3 + c] = col * 0.15;
+        for (let v = 0; v < 4; v++) {
+          for (let c = 0; c < 3; c++) {
+            sPos[o + v * 3 + c] = spk.pos[i * 3 + c];
+            sVel[o + v * 3 + c] = spk.vel[i * 3 + c] * len;
+            sCol[o + v * 3 + c] = (SPK1[c] + (SPK0[c] - SPK1[c]) * f) * fade;
+          }
         }
       }
       hGeo.attributes.position.needsUpdate = true;
       hGeo.attributes.color.needsUpdate = true;
       hGeo.attributes.size.needsUpdate = true;
       sGeo.attributes.position.needsUpdate = true;
+      sGeo.attributes.stretch.needsUpdate = true;
       sGeo.attributes.color.needsUpdate = true;
     },
   };
