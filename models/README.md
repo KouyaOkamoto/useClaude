@@ -12,7 +12,9 @@ three.js のコードで形を組み立てます（面取りした箱などの�
 | `strider.js` | STRIDER — 中量二脚の人型兵器（全高およそ 9 m）。第一号として当時のまま残している |
 | `strider-mk2.js` | STRIDER Mk-II — STRIDER の改良型。塗装の質感、作り込んだ造形、歩行と射撃 |
 | `mech.js` | 人型機械に共通の部品と動き（ノズル・噴射の粒子・油圧シリンダー・手・脚の IK・腕を伸ばす IK・たわむケーブル・砂ぼこり・ホバー移動）。KESTREL から使用 |
+| `biped.js` | 二脚の機体に共通の動き（ホバー移動・QB・BD・歩行・射撃とリロード・2 段斬り）。機体ごとの形（`build`）と数値を渡して使う |
 | `kestrel.js` | KESTREL — 軽量二脚・高機動型。浮いて滑るホバー移動とクイックブースト、バッテリー交換式のパルスガン |
+| `goshawk.js` | GOSHAWK — 中量二脚・汎用型。KESTREL と同じ動きで、見た目を作り込んだ機体（ガラスのバイザー、浮いた部品なし） |
 
 ## 使い方
 
@@ -117,6 +119,39 @@ robot.arena;                 // 動き回れる広さ（中心からの半径 70
 銃は背中の発電機からケーブルで電気をもらう設定で、首・腰・股・膝・肘の配線も外に出している。
 ケーブルは `mech.js` の `makeCable(M, list, root, a, b, opts)` で2点をつなぎ、毎フレーム `updateCables(list)` で
 関節の動きに合わせてたわませる。銃そのものは光らせていない（光るのは発射の瞬間の閃光と弾だけ）。
+
+### GOSHAWK（見た目を作り込んだ中量機）
+
+```js
+import { createGoshawk } from "../../models/goshawk.js";
+const robot = createGoshawk({ palette: "gunmetal" }); // gunmetal / arctic / olive / crimson
+```
+
+操作と API は KESTREL と同じ（どちらも `biped.js` の `createBiped` で動く）。KESTREL より一回り厚い装甲で、少し重い
+（最高 23 m/s、QB 72 m/s、BD 42 m/s）。見た目で気をつけたこと:
+
+- 頭は、傾けたガラスのバイザー（`MeshPhysicalMaterial` の透明な板。周りの光が映り込み、奥が透けて見える）の奥に、
+  2 眼のカメラ（筒・締め付けの輪・絞り・レンズ・瞳）と測距センサーが並ぶ。カメラは待機中に別々に見回し、絞りが動き、撃つときは正面へ寄る
+- 装甲は必ず芯の骨組みに食い込ませて付ける。細部（色の線・ボルト・スリット）は付ける板の上に子として置き、面から浮かないようにする
+- 背中の推進器や肩の装甲も、取り付け台を胸や肩の軸に食い込ませる
+
+### 二脚の動きを使い回す（biped.js）
+
+```js
+import { createBiped } from "./biped.js";
+export function createMyMech({ palette } = {}) {
+  return createBiped({
+    meta, palettes: PALETTES, palette, makeMaterials, build,
+    drive: { maxSpeed: 23, accel: 30, turnRate: 3.2, arena: 70, dashSpeed: 72, bdSpeed: 42, bdAccel: 34, bdTurn: 1.8 },
+    gait: { stride: 2.3, cycle: 1.6, duty: 0.6, lift: 0.5, crouch: 0.32 },
+  });
+}
+```
+
+`build(ctx)` が形を作る。決まった名前の関節（`pelvis` `hipL` `kneeL` `ankleL` `toeL` `waist` `chest` `head`
+`shoulderL` `elbowL` `wristL` `bladeUnit` `blade` `bladeTip` `rifle` `gunBody` `battery` `spare` など、左右とも）を `J` に作り、
+脚の長さ・腰の高さ・銃口や手のひらの位置などを返す（くわしくは `biped.js` の先頭）。
+ノズルは `group` の名前で噴き方が決まる（`main` 背中、`lift` 下向き、`calf` ふくらはぎ、`qbPx` / `qbNx` 横、`qbPz` 後ろ）。
 
 ## 塗装（paint.js）
 
