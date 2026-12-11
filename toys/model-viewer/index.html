@@ -322,7 +322,7 @@
     // --- ポストエフェクト ---
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.6);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.2, 1.6);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
 
