@@ -675,3 +675,51 @@ export function createTrail(parent, { count = 30, width = 0.5, color = "#9fd4ff"
     },
   };
 }
+
+/**
+ * 剣の軌跡: 刃の根元と先の位置を毎フレーム覚えて、その間を帯でつなぐ（振った跡が扇形に残る）。
+ * push(base, tip, strength, dt) を毎フレーム1回呼ぶ（parent の座標）。先ほど明るい。
+ */
+export function createSwordTrail(parent, { count = 18, color = "#9fd4ff", life = 0.11 } = {}) {
+  const pts = Array.from({ length: count }, () => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), k: 0 }));
+  const pos = new Float32Array(count * 2 * 3), col = new Float32Array(count * 2 * 3);
+  const index = [];
+  for (let i = 0; i < count - 1; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    index.push(a, c, b, b, c, d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setIndex(index);
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.name = "swordTrail";
+  parent.add(mesh);
+  const c = new THREE.Color(color);
+  return {
+    mesh,
+    setColor(v) { c.set(v); },
+    push(base, tip, strength, dt) {
+      const last = pts.pop();
+      last.a.copy(base); last.b.copy(tip); last.k = strength;
+      pts.unshift(last);
+      for (let i = 1; i < count; i++) pts[i].k = Math.max(0, pts[i].k - dt / life);
+      let any = false;
+      for (let i = 0; i < count; i++) {
+        const q = pts[i], o = i * 6;
+        pos[o] = q.a.x; pos[o + 1] = q.a.y; pos[o + 2] = q.a.z;
+        pos[o + 3] = q.b.x; pos[o + 4] = q.b.y; pos[o + 5] = q.b.z;
+        const f = q.k * (1 - i / count);
+        // 根元側は暗く、先側は明るい
+        col[o] = c.r * f * 0.15; col[o + 1] = c.g * f * 0.15; col[o + 2] = c.b * f * 0.15;
+        col[o + 3] = (c.r * 0.7 + 0.3) * f; col[o + 4] = (c.g * 0.7 + 0.3) * f; col[o + 5] = (c.b * 0.7 + 0.3) * f;
+        if (q.k > 0) any = true;
+      }
+      mesh.visible = any;
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.color.needsUpdate = true;
+    },
+  };
+}

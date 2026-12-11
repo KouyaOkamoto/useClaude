@@ -13,15 +13,15 @@
 //
 // 機体は object の中で動く（object 自体は動かさない）。砂ぼこりや光弾も object の中に出る。
 import * as THREE from "three";
-import { cbox, hull, cyl, part, joint, decal, vents, bolts, drawStripes, drawText } from "./kit.js";
+import { cbox, hull, cyl, lathe, part, joint, decal, vents, bolts, drawStripes, drawText } from "./kit.js";
 import { paint, flameMaterial } from "./paint.js";
-import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive, createTrail, createExhaust, nozzleExits, makeCable, updateCables, reachIK } from "./mech.js";
+import { nozzleFactory, updateNozzles, makePiston, aimPistons, buildHand, legIK, createDust, createHoverDrive, createTrail, createExhaust, nozzleExits, createSwordTrail, makeCable, updateCables, reachIK } from "./mech.js";
 
 export const meta = {
   id: "kestrel",
   name: "KESTREL",
   subtitle: "軽量二脚・高機動型",
-  description: "推進器を背中・脚・足裏・肩に集めた細身の機体。浮いて地面を滑るように動き、クイックブーストで瞬間的に跳ぶ。右手にバッテリー式のパルスガン（背中の発電機とケーブルでつながる）、左腕に小型の盾。",
+  description: "推進器を背中・脚・足裏・肩に集めた細身の機体。浮いて地面を滑るように動き、クイックブーストで瞬間的に跳ぶ。右手にバッテリー式のパルスガン（背中の発電機とケーブルでつながる）、左腕にレーザーブレード。",
   height: 9,
 };
 
@@ -57,6 +57,8 @@ function makeMaterials(p) {
     flameInner: flameMaterial("#ffffff", "#ffffff", 3.0),
     bolt: new THREE.MeshBasicMaterial({ color: p.glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
     boltCore: new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+    bladeCore: new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffffff").multiplyScalar(2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+    bladeOuter: new THREE.MeshBasicMaterial({ color: new THREE.Color(p.glow).multiplyScalar(1.3), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
     groundGlow: new THREE.MeshBasicMaterial({ map: glowTexture(), color: p.glow, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
   };
 }
@@ -248,13 +250,30 @@ export function createKestrel({ palette = "falcon" } = {}) {
     part(elbow, cbox(0.4, 0.8, 0.1, { b: { x: 0.8 }, f: { x: 0.75 }, c: 0.025 }), M.main, [0, -0.85, 0.38]);
     part(elbow, cbox(0.5, 0.1, 0.6, { c: 0.025 }), M.frame, [0, -1.46, 0.03]);
     if (!rifle) {
-      // 左腕の小型の盾
-      const shield = J.shield = joint(elbow, "shield", [s * 0.42, -0.8, 0.05], [0, 0, 0]);
-      part(shield, cbox(0.1, 1.55, 0.95, { t: { z: 0.6, dz: -0.1 }, b: { z: 0.75, dz: 0.08 }, f: { y: 0.8 }, c: 0.03 }), M.main, [s * 0.06, -0.1, 0]);
-      part(shield, cbox(0.05, 1.1, 0.5, { t: { z: 0.6 }, c: 0.015 }), M.sub, [s * 0.12, -0.1, 0]);
-      part(shield, cbox(0.03, 0.9, 0.05), M.accent, [s * 0.15, -0.1, 0.22]);
-      const sh = part(shield, cbox(0.02, 0.36, 0.36), M.sub, [s * 0.148, -0.55, -0.05]);
-      deco(sh, drawStripes(pal.accent, "#151515", 4), 0.32, 0.12, [s * 0.011, 0, 0], [0, s * Math.PI / 2, 0]);
+      // 左腕のレーザーブレード: 前腕の外側に付けた発振器。光るのは刃だけで、本体は光らせない
+      const unit = J.bladeUnit = joint(elbow, "bladeUnit", [s * 0.44, -0.85, 0.02], [0, 0, 0]);
+      part(unit, cbox(0.24, 1.25, 0.4, { t: { z: 0.8 }, c: 0.03 }), M.sub, [0, 0, 0]);
+      part(unit, cbox(0.08, 1.05, 0.5, { t: { z: 0.75, dz: -0.04 }, b: { z: 0.85 }, f: { y: 0.8 }, c: 0.02 }), M.main, [s * 0.15, 0.05, 0]);
+      part(unit, cbox(0.03, 0.8, 0.05), M.accent, [s * 0.2, 0.05, 0.2]);
+      // 放熱フィン
+      for (let i = 0; i < 5; i++) part(unit, cbox(0.16, 0.025, 0.34), M.frame, [-s * 0.02, 0.42 - i * 0.09, 0]);
+      // 発振器の先端（レンズと締め付けリング）
+      part(unit, cyl(0.12, 0.14, 0.22, 16), M.frame, [0, -0.72, 0]);
+      part(unit, cyl(0.135, 0.135, 0.05, 16), M.metal, [0, -0.66, 0]);
+      part(unit, cyl(0.08, 0.1, 0.06, 16), M.lens, [0, -0.85, 0]);
+      for (const z of [-1, 1]) part(unit, cbox(0.05, 0.3, 0.05, { c: 0.01 }), M.metal, [0, -0.78, z * 0.12]);
+      const hz = part(unit, cbox(0.02, 0.24, 0.3), M.sub, [s * 0.195, -0.38, 0]);
+      deco(hz, drawStripes(pal.accent, "#151515", 4), 0.28, 0.1, [s * 0.011, 0, 0], [0, s * Math.PI / 2, 0]);
+      bolts(unit, M.metal, [[s * 0.125, 0.5, 0.12], [s * 0.125, 0.5, -0.12], [s * 0.125, -0.5, 0.12], [s * 0.125, -0.5, -0.12]], 0.025, "x");
+      // 刃（発振器の先から前腕の向きへ伸びる）。芯は白、外側は機体の光の色
+      const blade = J.blade = joint(unit, "blade", [0, -0.88, 0], [0, 0, 0]);
+      const core = part(blade, cyl(0.03, 0.045, 3.3, 10), M.bladeCore, [0, -1.65, 0]);
+      const outer = part(blade, lathe([[0.001, 0.05], [0.11, 0], [0.13, -0.4], [0.1, -2.6], [0.05, -3.25], [0.001, -3.45]], 16), M.bladeOuter);
+      for (const m of [core, outer]) { m.castShadow = false; m.receiveShadow = false; }
+      blade.visible = false;
+      J.bladeTip = new THREE.Object3D();
+      J.bladeTip.position.set(0, -3.3, 0);
+      blade.add(J.bladeTip);
     } else {
       const hz = part(elbow, cbox(0.03, 0.18, 0.45), M.dark, [s * 0.395, -0.45, 0.02]);
       deco(hz, drawStripes(pal.accent, "#151515", 4), 0.45, 0.16, [s * 0.016, 0, 0], [0, s * Math.PI / 2, 0]);
@@ -324,6 +343,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const dust = createDust(root, 110);
   // クイックブーストの噴射の軌跡（背中の 2 基から）
   const trails = trailFrom.map(() => createTrail(root, { width: 0.32, color: pal.glow, life: 0.45 }));
+  // ブレードを振った跡
+  const swordTrail = createSwordTrail(root, { color: pal.glow });
   // 噴射口から出る粒子（光る粒と火花）
   const exhaust = createExhaust(root, { count: 1600, sparks: 400, color: pal.glow });
   const exits = [];
@@ -348,6 +369,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const cab = (a, b, o) => makeCable(M, cables, root, a, b, o);
   // パルスガン → 背中の発電機（太い電源ケーブル）と右の前腕
   cab({ obj: J.gunBody, pos: [0.25, 0.42, -0.2], dir: [1, 0.2, -0.4] }, { obj: back, pos: [-0.5, -0.62, 0.05], dir: [-0.6, -0.8, 0.4] }, { r: 0.065, sag: 0.45, tension: 0.35, segs: 28 });
+  // ブレードの発振器 → 左の上腕
+  cab({ obj: J.bladeUnit, pos: [0, 0.6, -0.14], dir: [0, 1, -0.3] }, { obj: J.upperArmL, pos: [0.22, -0.95, -0.22], dir: [0.2, -1, -0.2] }, { r: 0.04, sag: 0.15, mat: M.cable });
   cab({ obj: J.gunBody, pos: [0.19, 0.25, 0.55], dir: [1, -0.3, 0] }, { obj: J.elbowR, pos: [0.3, -1.2, 0.2], dir: [0.6, -0.4, 0.4] }, { r: 0.035, sag: 0.2, mat: M.cable });
   for (const s of [-1, 1]) {
     const side = s > 0 ? "L" : "R";
@@ -417,7 +440,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
     lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
-    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, bd: 0, bdIgnite: 0, brace: 0, prevVy: 0, dustAcc: 0,
+    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, bd: 0, bdIgnite: 0, blade: false, brace: 0, prevVy: 0, dustAcc: 0,
     ammo: 10, reloadT: -1,
   };
   const CLIP = 10, RELOAD = 2.5;
@@ -430,7 +453,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
   const smooth = q => q * q * (3 - 2 * q);
   const mix = THREE.MathUtils.lerp;
   const lv = new THREE.Vector3(), la = new THREE.Vector3();
-  const tmp = new THREE.Vector3();
+  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 
   function footPath(side, p) {
     const rest = restAnkle[side];
@@ -550,7 +573,66 @@ export function createKestrel({ palette = "falcon" } = {}) {
   }
 
   function reload() {
-    if (state.reloadT < 0) state.reloadT = 0;
+    if (state.reloadT < 0 && !melee.hit) state.reloadT = 0;
+  }
+
+  // ---------------- 近接攻撃（レーザーブレード） ----------------
+  // 1 段目は左上から右下へ袈裟に、続けて入力すると 2 段目で右から左へ横に払う。
+  // 振るたびに前へ踏み込む（浮いているときは背中を噴いて突っ込む）。
+  // キー: [時間, 肩の前後, 肩の開き, 肘, 腰のひねり]（肩・肘は待機の姿勢からの差、腰は y 軸）
+  const SLASH = [
+    { len: 0.62, swing: [0.1, 0.26], keys: [[0, 0, 0, 0, 0], [0.1, -1.95, 1.35, -0.7, 0.5], [0.26, -1.05, -0.85, 0, -0.45], [0.4, -1.1, -0.9, -0.1, -0.45], [0.62, 0, 0, 0, 0]] },
+    { len: 0.66, swing: [0.08, 0.24], keys: [[0, -1.1, -0.9, -0.1, -0.45], [0.08, -1.05, -1.15, -0.35, -0.55], [0.24, -1.3, 0.8, 0, 0.4], [0.4, -1.3, 0.85, -0.1, 0.4], [0.66, 0, 0, 0, 0]] },
+  ];
+  const melee = { hit: 0, t: 0, queued: false, pose: [0, 0, 0, 0, 0], lunged: false };
+  function slash() {
+    if (state.reloadT >= 0) return;
+    if (!melee.hit) startHit(1);
+    else if (melee.hit === 1 && melee.t > 0.1) melee.queued = true;
+  }
+  function startHit(n) {
+    melee.hit = n;
+    melee.t = 0;
+    melee.queued = false;
+    melee.lunged = false;
+  }
+  function sampleSlash(def, t, out) {
+    const k = def.keys;
+    let i = 0;
+    while (i < k.length - 2 && t > k[i + 1][0]) i++;
+    const a = k[i], b = k[i + 1];
+    let q = Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0])));
+    // 振り抜く区間は速く入って減速、それ以外はなめらかに
+    q = t >= def.swing[0] && t <= def.swing[1] ? 1 - Math.pow(1 - q, 3) : q * q * (3 - 2 * q);
+    for (let j = 1; j < 5; j++) out[j - 1] = a[j] + (b[j] - a[j]) * q;
+    return out;
+  }
+  /** 毎フレーム: 時間を進め、腕の姿勢・刃の伸び・踏み込みを決める。戻り値は刃の伸び (0..1) */
+  function updateMelee(dt) {
+    if (!melee.hit) return 0;
+    melee.t += dt;
+    const def = SLASH[melee.hit - 1];
+    // 2 段目の入力があれば、1 段目を振り抜いたところでつなぐ
+    if (melee.hit === 1 && melee.queued && melee.t >= 0.36) startHit(2);
+    const d = SLASH[melee.hit - 1];
+    if (melee.t >= d.len) { melee.hit = 0; return 0; }
+    sampleSlash(d, melee.t, melee.pose);
+    // 踏み込み: 振り始めに前へ
+    if (!melee.lunged && melee.t > d.swing[0] - 0.04) {
+      melee.lunged = true;
+      if (state.hover > 0.5) {
+        tmp.set(Math.sin(drive.yaw), 0, Math.cos(drive.yaw));
+        drive.vel.addScaledVector(tmp, 24);
+        drive.cap = Math.max(drive.cap, 44);
+        state.bdIgnite = 1;
+      }
+      state.leanV.x += 3.5;
+      state.twistV += melee.hit === 1 ? -5 : 5;
+      api.shake = Math.max(api.shake, 0.5);
+    }
+    // 刃: 振り始める直前に伸び、戻すときに縮む
+    const t = melee.t;
+    return Math.min(1, Math.max(0, (t - 0.0) / 0.07)) * Math.min(1, Math.max(0, (d.len - 0.06 - t) / 0.1));
   }
 
   // リロードの流れ（秒）: 捨てる → 左手で腰の予備を取る → 銃の下から差し込む → 腕を戻す
@@ -757,6 +839,18 @@ export function createKestrel({ palette = "falcon" } = {}) {
     const armSwing = Math.sin(gait + Math.PI) * w;
     setRot(J.shoulderL, -breathe * 0.015 + armSwing * 0.22 + h * (0.25 + sp * 0.35) - fallK * 0.3, 0, h * 0.18 + b * 0.1 + fallK * 0.3 + brace * 0.2);
     setRot(J.elbowL, -Math.max(0, armSwing) * 0.25 - h * 0.25);
+    // 近接攻撃の腕の姿勢を重ねる
+    const bladeLen = updateMelee(dt);
+    const mp = melee.pose;
+    if (melee.hit) {
+      J.shoulderL.rotation.x += mp[0];
+      J.shoulderL.rotation.z += mp[1];
+      J.elbowL.rotation.x += mp[2];
+    }
+    const bladeShow = Math.max(bladeLen, state.blade ? 1 : 0);
+    J.blade.visible = bladeShow > 0.01;
+    J.blade.scale.set(1, Math.max(0.01, bladeShow), 1);
+    M.bladeOuter.opacity = 0.45 + Math.random() * 0.15;
     setRot(J.shoulderR, -breathe * 0.015 + bob * 0.2 * w - state.lean.x * 0.6, 0, -b * 0.1);
     setRot(J.elbowR, state.recoil * 0.12);
     // リロード中は撃たない
@@ -768,7 +862,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
       J.shoulderR.rotation.y += rl * 0.25;
       J.rifle.rotation.z = rl * 0.5;
     } else J.rifle.rotation.z = 0;
-    setRot(J.waist, breathe * 0.012 - b * 0.06 + w * 0.05 - state.lean.x * 0.3, Math.sin(t * 0.37) * 0.04 * (1 - w) * (1 - h) - Math.sin(gait) * 0.1 * w);
+    setRot(J.waist, breathe * 0.012 - b * 0.06 + w * 0.05 - state.lean.x * 0.3, Math.sin(t * 0.37) * 0.04 * (1 - w) * (1 - h) - Math.sin(gait) * 0.1 * w + (melee.hit ? mp[3] : 0));
     setRot(J.chest, -b * 0.04 - state.recoil * 0.015);
     const look = state.fire || w > 0.5 || h > 0.5 ? 0 : 1;
     const scan = (Math.sin(t * 0.5) * 0.35 + Math.sin(t * 1.7) * 0.05) * look;
@@ -821,6 +915,13 @@ export function createKestrel({ palette = "falcon" } = {}) {
       root.worldToLocal(trailFrom[i].getWorldPosition(tmp));
       trails[i].push(tmp, trailK, dt);
     }
+    // ブレードを振り抜いている間だけ、刃の跡を残す
+    const sd = melee.hit ? SLASH[melee.hit - 1] : null;
+    const swinging = sd && melee.t > sd.swing[0] - 0.02 && melee.t < sd.swing[1] + 0.05;
+    root.worldToLocal(J.blade.getWorldPosition(tmp));
+    root.worldToLocal(J.bladeTip.getWorldPosition(tmp2));
+    tmp.lerp(tmp2, 0.12);
+    swordTrail.push(tmp, tmp2, swinging ? 1 : 0, dt);
 
     // --- 射撃 ---
     if (state.fire && state.reloadT < 0 && state.ammo > 0) {
@@ -892,6 +993,8 @@ export function createKestrel({ palette = "falcon" } = {}) {
     M.groundGlow.color.set(pal.glow);
     flashLight.color.set(pal.glow);
     for (const t of trails) t.mesh.material.uniforms.uColor.value.set(pal.glow);
+    swordTrail.setColor(pal.glow);
+    M.bladeOuter.color.set(pal.glow).multiplyScalar(1.3);
     const light = new THREE.Color(pal.main).getHSL({}).l < 0.5;
     for (const d of decals) d.material.color.set(light ? "#ffffff" : "#cfcfcf");
   }
@@ -925,6 +1028,11 @@ export function createKestrel({ palette = "falcon" } = {}) {
     /** ブーストダッシュの強さ (0..1)。カメラの演出に使う */
     get boostDashing() { return state.bd; },
     reload,
+    /** 近接攻撃: 呼ぶとブレードで斬る。振っている間にもう一度呼ぶと 2 段目につなぐ */
+    slash,
+    get slashing() { return melee.hit > 0; },
+    /** ブレードを出しっぱなしにする（眺める用） */
+    setBlade(v) { state.blade = !!v; },
     /** 残りの弾数と、1 本のバッテリーで撃てる数 */
     get ammo() { return state.ammo; },
     clip: CLIP,
@@ -935,7 +1043,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     get dash() { return drive.dash / drive.dashTime; },
     /** 動き回れる広さ（中心からの半径 m） */
     arena: drive.arena,
-    effects: [...nz.flames.map(f => f.fl), flash, ...shots, glow, exhaust.points, exhaust.lines, carried, ...dropped, ...dust.sprites, ...trails.map(t => t.mesh)],
+    effects: [...nz.flames.map(f => f.fl), flash, ...shots, glow, exhaust.points, exhaust.lines, carried, ...dropped, ...dust.sprites, ...trails.map(t => t.mesh), J.blade, swordTrail.mesh],
   }));
 }
 

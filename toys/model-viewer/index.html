@@ -146,6 +146,7 @@
     <button class="pill" id="walk" type="button" aria-pressed="false">歩く</button>
     <button class="pill" id="fire" type="button" aria-pressed="false">撃つ</button>
     <button class="pill" id="reload" type="button">リロード</button>
+    <button class="pill" id="slash" type="button">斬る</button>
     <button class="pill" id="boost" type="button" aria-pressed="false">ブースト</button>
     <button class="pill" id="blade" type="button" aria-pressed="false">ブレード</button>
     <button class="pill" id="human" type="button" aria-pressed="false">人と比べる</button>
@@ -153,7 +154,7 @@
     <button class="pill" id="wire" type="button" aria-pressed="false">ワイヤー</button>
     <button class="pill" id="export" type="button">GLB で保存</button>
   </div>
-  <div id="hint" class="pill" hidden><span class="pc">床をタップでそこへ移動（2 回でクイックブースト）・ WASD で移動、Space で上昇、Shift 長押しで高度を保つ、Shift を短く押すとクイックブースト、2 回目を押したままにするとブーストダッシュ、R でリロード</span><span class="touch">床をタップで移動（2 回でクイックブースト）・ 右のボタンで上昇 / 高度維持 / ブーストダッシュ</span></div>
+  <div id="hint" class="pill" hidden><span class="pc">床をタップでそこへ移動（2 回でクイックブースト）・ WASD で移動、Space で上昇、Shift 長押しで高度を保つ、Shift を短く押すとクイックブースト、2 回目を押したままにするとブーストダッシュ、F で斬る（続けて押すと 2 段目）、R でリロード</span><span class="touch">床をタップで移動（2 回でクイックブースト）・ 右のボタンで上昇 / 高度維持 / ブーストダッシュ</span></div>
   <div id="flight" hidden>
     <button class="pill" id="rise" type="button">上昇</button>
     <button class="pill" id="holdAlt" type="button">高度維持</button>
@@ -424,6 +425,7 @@
       setWire(toggles.wire);
       $("boost").hidden = !current.setBoost;
       $("blade").hidden = !current.setBlade;
+      $("slash").hidden = !current.slash;
       $("sparks").hidden = !current.setSparks;
       $("bd").hidden = !current.setBoostDash;
       document.documentElement.style.setProperty("--ctrl-h", `${$("controls").offsetHeight}px`);
@@ -436,6 +438,8 @@
     toggle("idle", v => current.setIdle?.(v));
     toggle("boost", v => current.setBoost?.(v));
     toggle("blade", v => current.setBlade?.(v));
+    // 斬る: 振っている間にもう一度押すと 2 段目
+    $("slash").addEventListener("click", () => { current.slash?.(); idleFor = 0; });
     toggle("walk", v => current.setWalk?.(v));
     toggle("hover", v => {
       current.setHover?.(v);
@@ -490,7 +494,7 @@
     // しばらく何もしなければ自動で動き回る。
     let goal = null;        // タップで決めた行き先
     let idleFor = 99;       // 最後に操作してからの秒数
-    let autoGoal = null, autoDash = 2, autoBD = false;
+    let autoGoal = null, autoDash = 2, autoBD = false, autoSlash = 3;
     let shiftAt = 0;
     // Shift: 短く押す = クイックブースト（QB_WAIT 秒待ってから出る）、続けてもう一度押して押したまま = ブーストダッシュ
     const QB_WAIT = 180;
@@ -521,6 +525,7 @@
         e.preventDefault();
       }
       if (k === "r") current?.reload?.();
+      if (k === "f" && !e.repeat) { current?.slash?.(); idleFor = 0; }
       // Shift: 押している間は高度を保つ。短く押して離したらクイックブースト
       if (k === "shift" && !e.repeat) {
         keys.add(k);
@@ -642,6 +647,13 @@
         }
         target = autoGoal;
         autoDash -= dt;
+        // ときどきブレードを振る（半分くらいは 2 段）
+        autoSlash -= dt;
+        if (autoSlash < 0 && current.slash) {
+          autoSlash = 5 + Math.random() * 5;
+          current.slash();
+          if (Math.random() < 0.6) setTimeout(() => current.slash?.(), 220);
+        }
         if (autoDash < 0 && current.hovering) {
           autoDash = 2.5 + Math.random() * 3;
           const h = current.heading, side = Math.random() < 0.5 ? 1 : -1;
