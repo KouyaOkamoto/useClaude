@@ -441,7 +441,7 @@ export function createKestrel({ palette = "falcon" } = {}) {
     walk: 0, walkTarget: 0, phase: 0,
     fire: false, fireTimer: 0, recoil: 0, flashT: 0, charge: 0,
     lean: new THREE.Vector2(), leanV: new THREE.Vector2(), legLag: new THREE.Vector2(), legLagV: new THREE.Vector2(),
-    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, bd: 0, bdIgnite: 0, blade: false, hitStop: 0, meleeBurst: 0, brace: 0, prevVy: 0, dustAcc: 0,
+    bounce: 0, bounceV: 0, twist: 0, twistV: 0, qbBurst: 0, landBurst: 0, bd: 0, bdIgnite: 0, blade: false, hitStop: 0, meleeBurst: 0, meleeK: 0, brace: 0, prevVy: 0, dustAcc: 0,
     ammo: 10, reloadT: -1,
   };
   const CLIP = 10, RELOAD = 2.5;
@@ -609,20 +609,20 @@ export function createKestrel({ palette = "falcon" } = {}) {
       keys: [
         { t: 0, v: [0, 0, 0, 0, 0] },
         { t: 0.22, v: [-1.95, 1.35, -0.75, 0.55, -0.35], e: "wind" },
-        { t: 0.32, v: [-1.05, -0.85, 0, -0.45, 0.35], e: "swing" },
-        { t: 0.4, v: [-0.98, -1.03, 0.06, -0.53, 0.42], e: "over" },
-        { t: 0.52, v: [-1.1, -0.9, -0.1, -0.45, 0.3], e: "smooth" },
+        { t: 0.32, v: [-1.15, -0.62, 0, -0.62, 0.35], e: "swing" },
+        { t: 0.4, v: [-1.08, -0.78, 0.06, -0.72, 0.42], e: "over" },
+        { t: 0.52, v: [-1.2, -0.68, -0.05, -0.64, 0.3], e: "smooth" },
         { t: 0.8, v: [0, 0, 0, 0, 0], e: "smooth" },
       ],
     },
     {
       len: 0.78, swing: [0.16, 0.26], hit: 0.22, thrust: "qbNx",
       keys: [
-        { t: 0, v: [-1.1, -0.9, -0.1, -0.45, 0.3] },
-        { t: 0.16, v: [-1.05, -1.2, -0.45, -0.62, 0.45], e: "wind" },
-        { t: 0.26, v: [-1.3, 0.8, 0, 0.4, -0.35], e: "swing" },
-        { t: 0.34, v: [-1.32, 0.96, 0.04, 0.48, -0.42], e: "over" },
-        { t: 0.46, v: [-1.3, 0.85, -0.1, 0.4, -0.3], e: "smooth" },
+        { t: 0, v: [-1.2, -0.68, -0.05, -0.64, 0.3] },
+        { t: 0.16, v: [-1.4, -0.92, -0.15, -0.86, 0.45], e: "wind" },
+        { t: 0.26, v: [-1.5, 0.8, 0, 0.4, -0.35], e: "swing" },
+        { t: 0.34, v: [-1.53, 0.96, 0.04, 0.48, -0.42], e: "over" },
+        { t: 0.46, v: [-1.48, 0.85, -0.1, 0.4, -0.3], e: "smooth" },
         { t: 0.78, v: [0, 0, 0, 0, 0], e: "smooth" },
       ],
     },
@@ -899,8 +899,11 @@ export function createKestrel({ palette = "falcon" } = {}) {
 
     // --- 腕・胴・頭 ---
     const armSwing = Math.sin(gait + Math.PI) * w;
-    setRot(J.shoulderL, -breathe * 0.015 + armSwing * 0.22 + h * (0.25 + sp * 0.35) - fallK * 0.3, 0, h * 0.18 + b * 0.1 + fallK * 0.3 + brace * 0.2);
-    setRot(J.elbowL, -Math.max(0, armSwing) * 0.25 - h * 0.25);
+    // 斬っている間は、速さで腕が後ろへ流れる分を消す（クイックブーストの勢いで刃の位置が下がらないように）
+    state.meleeK += ((melee.hit ? 1 : 0) - state.meleeK) * Math.min(1, dt * 14);
+    const free = 1 - state.meleeK;
+    setRot(J.shoulderL, (-breathe * 0.015 + armSwing * 0.22 + h * (0.25 + sp * 0.35) - fallK * 0.3) * free, 0, (h * 0.18 + b * 0.1 + fallK * 0.3 + brace * 0.2) * free);
+    setRot(J.elbowL, (-Math.max(0, armSwing) * 0.25 - h * 0.25) * free);
     // 近接攻撃の腕の姿勢を重ねる
     const bladeLen = updateMelee(dt);
     const mp = melee.pose;
