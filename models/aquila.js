@@ -305,7 +305,7 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
   const chestW_u = u => u < 0.6 ? 1 : mix(1, 0.2, (u - 0.6) / 2.25);
   const wedge = [[0.1, -0.55], [1.03, 0.15], [2.0, 0.65], [2.85, 0.75], [2.7, 1.12], [1.7, 1.82], ["q", 0.8, 2.3], [-0.7, 2.4], ["q", -1.45, 2.25], [-1.55, 1.5], [-1.3, 0.4], [-0.7, -0.45]];
   const chestO = { depth: 1, bevel: 0.14, width: (u, v) => chestW_v(v) * chestW_u(u), core: 0.9 };
-  const Lbk = line([1.95, -1], [2.25, 3]), Lmid = line([-1.7, 1.22], [2.3, 1.02]), Lsp = line([0.3, 0], [0.55, 3]);
+  const Lbk = line([1.95, -1], [2.25, 3]), Lmid = line([-1.7, 1.22], [2.3, 1.02]), Lsp = line([-0.05, 0], [0.2, 3]);
   const Lback = line([-0.85, -1], [-1.05, 3]), Lbel = line([-0.6, -0.25], [2.2, 0.88]);
   // 上の前の板は左右に分け、真ん中を頭の収まる溝にする（芯もここは抜く）。頭はこの溝の中で左右・上下に振れる
   chestO.cores = [[[Lsp, 1]], [[Lmid, -1]], [[Lbk, -1]]];
@@ -317,11 +317,11 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     { cut: [[Lmid, -1], [Lback, 1]], lift: 0.96 },
   ]);
   // 溝の底: 頭を載せる台と旋回リング、頭へ行く配線
-  part(chestW, cbox(1.0, 0.4, 1.4, { c: 0.04 }), M.frame, [0, 1.25, 1.25]);
-  part(chestW, cyl(0.45, 0.45, 0.08, 24), M.metal, [0, 1.48, 1.28]);
+  part(chestW, cbox(1.0, 0.4, 1.4, { c: 0.04 }), M.frame, [0, 1.25, 1.0]);
+  part(chestW, cyl(0.45, 0.45, 0.08, 24), M.metal, [0, 1.49, 1.0]);
   for (const s of [-1, 1]) {
-    part(chestW, cbox(0.12, 0.5, 1.2, { c: 0.02 }), M.frame, [s * 0.68, 1.3, 1.25]);
-    bolts(chestW, M.metal, [[s * 0.615, 1.4, 0.8], [s * 0.615, 1.4, 1.7]], 0.03, "x");
+    part(chestW, cbox(0.12, 0.5, 1.2, { c: 0.02 }), M.frame, [s * 0.68, 1.3, 1.0]);
+    bolts(chestW, M.metal, [[s * 0.615, 1.4, 0.55], [s * 0.615, 1.4, 1.45]], 0.03, "x");
   }
   // 背の上の点検口と、左後ろの細いアンテナ
   const hatchTop = part(chestW, cbox(0.9, 0.05, 0.6, { c: 0.012 }), M.frame, [0, 2.41, -0.5]);
@@ -343,7 +343,7 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
   }
 
   // ================= 頭（首はない。胸の上の溝に収まる低く鋭い頭。前は暗いバイザー）=================
-  const neck = J.neck = joint(chestW, "neck", [0, 2.02, 1.28], [0.12, 0, 0]);
+  const neck = J.neck = joint(chestW, "neck", [0, 2.12, 1.0], [0.12, 0, 0]);
   const head = J.head = joint(neck, "head", [0, 0, 0]);
   const hg = new THREE.Group();
   hg.scale.setScalar(1.45);
@@ -351,7 +351,7 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
   // 台座（溝の底の旋回リングに載る）
   part(hg, cbox(0.6, 0.3, 0.7, { c: 0.04 }), M.frame, [0, -0.25, -0.15]);
   part(hg, cyl(0.22, 0.22, 0.12, 16), M.metal, [0, -0.43, -0.12]);
-  for (const s of [-1, 1]) cab({ obj: chestW, pos: [s * 0.35, 1.47, 0.75], dir: [0, 1, -0.2] }, { obj: head, pos: [s * 0.28, -0.15, -0.75], dir: [0, -0.4, -1] }, { r: 0.04, sag: 0.15, mat: s > 0 ? M.rubber : M.cable });
+  for (const s of [-1, 1]) cab({ obj: chestW, pos: [s * 0.35, 1.5, 0.45], dir: [0, 1, -0.2] }, { obj: head, pos: [s * 0.28, -0.15, -0.75], dir: [0, -0.4, -1] }, { r: 0.04, sag: 0.15, mat: s > 0 ? M.rubber : M.cable });
   // 兜・バイザー・顎の 3 枚。兜は前へ張り出してバイザーの上に庇を作る
   const headO = { depth: 0.8, bevel: 0.06, width: u => u > 0.3 ? mix(1, 0.45, (u - 0.3) / 0.75) : 1, core: 0.8 };
   const Lvb = line([-1, -0.01], [1.2, 0.03]), Lv1 = line([0.3, -1], [0.3, 1]);
@@ -360,8 +360,8 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     { cut: [[Lvb, -1], [Lv1, -1]], mat: M.lens, lift: 0.97, gap: 0.02 },
     { cut: [[Lvb, -1], [Lv1, 1]], mat: M.sub, lift: 0.94 },
   ]);
-  // 兜の上の細い金の線と、後ろへ流れるアンテナ
-  part(hg, shell([[-0.35, 0.29], [0.3, 0.28], [0.9, 0.08], [0.93, 0.13], [0.3, 0.34], [-0.35, 0.34]], { depth: 0.06, bevel: 0.015 }), M.accent);
+  // 兜の上の白いとさか（後ろへ向けて少し立ち上がる）と、後ろへ流れるアンテナ
+  part(hg, shell([[-0.35, 0.27], [0.3, 0.27], [0.88, 0.08], [0.92, 0.13], [0.4, 0.36], [-0.1, 0.5], [-0.32, 0.47]], { depth: 0.07, bevel: 0.018 }), M.main).name = "crest";
   for (const s of [-1, 1]) {
     part(hg, shell([[-0.15, 0.18], [-1.0, 0.55], [-1.05, 0.48], [-0.4, 0.04]], { depth: 0.04, bevel: 0.012 }), M.main, [s * 0.36, 0, 0], [0, 0, -s * 0.35]);
     // 横のセンサー
