@@ -70,8 +70,10 @@ function markEdges(geo, points, types) {
  *   o.bevel : 縁の丸み（厚みの方向と輪郭の外側へ）
  *   o.width(u, v) : 厚みにかける倍率（場所ごとに薄く・厚くする。先へ向けて細くするなど）
  *   o.bend(u, v)  : 厚みの向きへのずらし（正面から見て反らせる・ふくらませる）
+ *   o.clip  : [[a, b, c], ...] 輪郭を a*u + b*v + c >= 0 の側だけに切る（1 枚の殻を継ぎ目で何枚かの板に分ける）
+ *   o.inset : 輪郭を内側へ縮める幅（同じ輪郭の板の内側に芯を入れるとき、側面が重ならないように）
  */
-export function shell(profile, { axis = "x", depth = 0.3, bevel = 0.05, width = null, bend = null, curve = 10 } = {}) {
+export function shell(profile, { axis = "x", depth = 0.3, bevel = 0.05, width = null, bend = null, curve = 10, clip = [], inset = 0 } = {}) {
   const pts = [];
   for (let i = 0; i < profile.length; i++) {
     const v = profile[i];
@@ -82,12 +84,13 @@ export function shell(profile, { axis = "x", depth = 0.3, bevel = 0.05, width = 
       pts.push([u * u * p0[0] + 2 * u * t * v[1] + t * t * p2[0], u * u * p0[1] + 2 * u * t * v[2] + t * t * p2[1]]);
     }
   }
+  for (const [a, b, c] of clip) clipPoly(pts, a, b, c);
   const area = pts.reduce((a, [x, y], i) => { const [x2, y2] = pts[(i + 1) % pts.length]; return a + x * y2 - x2 * y; }, 0);
   if (area < 0) pts.reverse();
   const shape = new THREE.Shape(pts.map(([u, v]) => new THREE.Vector2(u, v)));
   const b = Math.min(bevel, depth * 0.45);
   let geo = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.001, depth - 2 * b), bevelEnabled: b > 0, bevelThickness: b, bevelSize: b * 0.8, bevelOffset: -b * 0.8, bevelSegments: 3, curveSegments: 1,
+    depth: Math.max(0.001, depth - 2 * b), bevelEnabled: b > 0, bevelThickness: b, bevelSize: b * 0.8, bevelOffset: -b * 0.8 - inset, bevelSegments: 3, curveSegments: 1,
   });
   geo.translate(0, 0, -(depth - 2 * b) / 2);
   geo.deleteAttribute("normal");
@@ -114,6 +117,18 @@ export function shell(profile, { axis = "x", depth = 0.3, bevel = 0.05, width = 
   }
   geo.setAttribute("edge", new THREE.BufferAttribute(edge, 1));
   return geo;
+}
+
+// 多角形を半平面 a*u + b*v + c >= 0 で切る（その場で書き換える）
+function clipPoly(pts, a, b, c) {
+  const f = ([u, v]) => a * u + b * v + c, out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length], fp = f(p), fq = f(q);
+    if (fp >= 0) out.push(p);
+    if ((fp >= 0) !== (fq >= 0)) { const t = fp / (fp - fq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+  }
+  pts.length = 0;
+  pts.push(...out);
 }
 
 /** 点の集まりを包む凸多面体。 */
