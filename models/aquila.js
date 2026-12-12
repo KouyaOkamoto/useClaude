@@ -20,6 +20,7 @@ import * as THREE from "three";
 import { cbox, cyl, shell, part, joint, vents, bolts, drawText } from "./kit.js";
 import { paint, flameMaterial } from "./paint.js";
 import { makePiston, buildHand } from "./mech.js";
+import { stick, radiator, panel, hatch, sensor, nozzleRow, pipes, bellows, boltRow } from "./greeble.js";
 import { createBiped, glowTexture } from "./biped.js";
 
 export const meta = {
@@ -162,6 +163,8 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     const hit = ray.intersectObjects(meshes, false)[0];
     return hit ? [hit.point.x + s * off, v, u] : X(0, [u, v]);
   };
+  // 白い板を一段重ねる（同じ色の段差で面を割る）
+  const step = (g, w, h, t = 0.045, mat = M.main) => g && panel(g, M, w, h, { mat, t, bolts: false });
   const capX = (o, s, uv, lift = 1, off = 0.01) => X(s * (o.depth / 2 * (o.width ? o.width(...uv) : 1) * lift + off), uv);
 
   // ================= 腰（細く絞った紺の外装。関節は外から見せない）=================
@@ -185,11 +188,12 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     const skirt = J[`skirt${side}`] = joint(pelvis, `skirt${side}`, [s * 0.85, 0.1, 0], [0, 0, s * 0.1]);
     part(skirt, cbox(0.3, 0.3, 0.5, { c: 0.03 }), M.frame, [s * 0.1, 0, 0]);
     const Lsk = line([0.0, -1], [0.1, 1]);
-    plated(skirt, [[-0.5, 0.25], [0.45, 0.25], ["q", 0.62, -0.25], [0.15, -0.6], [-0.42, -0.5], ["q", -0.62, -0.1], [-0.5, 0.25]], { depth: 0.24, bevel: 0.05, core: 0.6 }, [
+    const skP = plated(skirt, [[-0.5, 0.25], [0.45, 0.25], ["q", 0.62, -0.25], [0.15, -0.6], [-0.42, -0.5], ["q", -0.62, -0.1], [-0.5, 0.25]], { depth: 0.24, bevel: 0.05, core: 0.6 }, [
       { cut: [[Lsk, -1]], mat: M.sub },
       { cut: [[Lsk, 1]], mat: M.sub, lift: 0.8 },
     ], [s * 0.52, -0.15, 0]);
     bolts(skirt, M.metal, [[s * 0.65, 0.0, 0.2], [s * 0.65, -0.3, 0.12]], 0.03, "x");
+    { const g = stick(skirt, skP, [s * 5, 0.0, -0.22], [-s, 0, 0]); if (g) radiator(g, M, 0.28, 0.3, 4, { depth: 0.06, frame: 0.03 }); }
     addNozzle(skirt, [s * 0.62, -0.2, 0.15], [0, 0, s * Math.PI / 2], 0.08, 0.18, { group: s > 0 ? "qbPx" : "qbNx" });
     if (s > 0) {
       // 予備のドラム弾倉（左の腰の後ろ）
@@ -219,7 +223,7 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     const thighO = { depth: 1.15, bevel: 0.1, width: (u, v) => mix(1, 0.68, -v / 1.6) };
     const Lrear = line(T(-1, 0.25), T(3, 0.25)), Lhip = line([-0.8, -0.42], [1.8, -0.1]), Lk = line([-0.2, -1.14], [1.8, -0.9]);
     thighO.cores = [[[Lrear, 1]], [[Lhip, 1]]];
-    plated(thighS, [[-0.6, 0.15], ["q", -0.1, 0.62], [0.55, 0.32], ["q", 1.5, -0.42], [1.55, -1.42], [1.05, -1.62], ["q", 0.22, -0.85], [-0.6, 0.15]], thighO, [
+    const thP = plated(thighS, [[-0.6, 0.15], ["q", -0.1, 0.62], [0.55, 0.32], ["q", 1.5, -0.42], [1.55, -1.42], [1.05, -1.62], ["q", 0.22, -0.85], [-0.6, 0.15]], thighO, [
       { cut: [[Lhip, 1]], lift: 1.06, name: "thighShell" },
       { cut: [[Lhip, -1], [Lk, 1], [Lrear, 1]] },
       { cut: [[Lk, -1], [Lrear, 1]], lift: 0.93 },
@@ -227,8 +231,19 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     // 腰の覆いの外側: 点検口と留めボルト
     const hatchAt = capX(thighO, s, [0.55, -0.05], 1.06);
     hatchAt[0] += s * 0.06;
-    const hatch = part(thighS, cbox(0.05, 0.3, 0.55, { c: 0.012 }), M.frame, hatchAt, [0.25, 0, 0]);
-    bolts(hatch, M.metal, [[s * 0.03, 0.1, 0.22], [s * 0.03, -0.1, 0.22], [s * 0.03, 0.1, -0.22], [s * 0.03, -0.1, -0.22]], 0.022, "x");
+    const hipHatch = part(thighS, cbox(0.05, 0.3, 0.55, { c: 0.012 }), M.frame, hatchAt, [0.25, 0, 0]);
+    bolts(hipHatch, M.metal, [[s * 0.03, 0.1, 0.22], [s * 0.03, -0.1, 0.22], [s * 0.03, 0.1, -0.22], [s * 0.03, -0.1, -0.22]], 0.022, "x");
+    // 前の板の外側に一段浮いた板、腰の覆いの後ろに姿勢制御の小さなノズル、前の面に配管
+    let g = stick(thighS, thP, [s * 5, -0.7, 0.95], [-s, 0, 0]);
+    if (g) { panel(g, M, 0.42, 0.5); sensor(g, M, 0.035, 0.05).position.set(0.12, 0.12, 0.035); }
+    g = stick(thighS, thP, [s * 5, 0.1, -0.2], [-s, 0, 0]);
+    if (g) nozzleRow(g, M, 2, 0.05, 0.14);
+    g = stick(thighS, thP, [0, -0.75, 5], [0, 0, -1], { up: [0, 1, -0.5] });
+    if (g) pipes(g, M, 0.7, 2, { r: 0.025, gap: 0.07 });
+    step(stick(thighS, thP, [s * 5, -1.32, 1.25], [-s, 0, 0]), 0.34, 0.26);
+    step(stick(thighS, thP, [s * 5, 0.32, 0.15], [-s, 0, 0]), 0.5, 0.18, 0.025);
+    g = stick(thighS, thP, [s * 5, -0.28, 0.5], [-s, 0, 0], { up: [0, -0.1, 1] });
+    if (g) boltRow(g, M, 0.9, 6, 0.018);
 
     const knee = J[`knee${side}`] = joint(hip, `knee${side}`, [0, -THIGH, 0], [KNEE_X, 0, 0]);
     part(knee, cyl(0.28, 0.28, 0.7, 20, "x"), M.metal);
@@ -243,17 +258,19 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     makePiston(M, pistons, thighW, X(0, ta), kneeW, X(0, [tb[0] - KNEE_AT[0], tb[1] - KNEE_AT[1]]), 0.085, 0.6);
     // 膝の装甲: 前上へ尖る。前の板と、一段沈んだ後ろの板
     const Lkn = line([0.18, -0.8], [0.72, 0.9]);
-    plated(kneeW, [[-0.25, -0.3], [0.35, -0.52], ["q", 0.95, 0.05], [0.82, 0.82], ["q", 0.45, 0.32], [-0.15, 0.22]],
+    const knP = plated(kneeW, [[-0.25, -0.3], [0.35, -0.52], ["q", 0.95, 0.05], [0.82, 0.82], ["q", 0.45, 0.32], [-0.15, 0.22]],
       { depth: 1.05, bevel: 0.07, width: (u, v) => mix(1, 0.42, (v + 0.3) / 1.1) }, [
         { cut: [[Lkn, -1]], name: "kneeArmor" },
         { cut: [[Lkn, 1]], lift: 0.88 },
       ]);
+    g = stick(kneeW, knP, [s * 5, 0.05, 0.42], [-s, 0, 0]);
+    if (g) { panel(g, M, 0.32, 0.36); sensor(g, M, 0.04, 0.05).position.set(0, 0, 0.035); }
     // すね: 側面で裾の広がる三角の刃。上の板・前の板・蹴爪の板 2 枚。前の板と蹴爪の間は溝で、骨格と足首のシリンダーが見える
     const shinO = { depth: 1.0, bevel: 0.07, width: (u, v) => mix(1, 0.55, (-v - 0.2) / 2.0) * (u < -1.0 ? mix(1, 0.45, (-u - 1.0) / 1.3) : 1) };
     const L1 = line(S(-1, 0.06), S(3, 0.06)), L2 = line(S(-1, 0.56), S(3, 0.56));
     const Lup = line([-3, -0.82], [1, -0.68]), Llow = line([-3, -2.02], [1, -1.82]), Lsp = line([-1.05, -2.45], [-1.65, -1.3]);
     shinO.cores = [[[L1, 1]], [[L2, -1]], [[Lup, 1]], [[Llow, -1]]];
-    plated(shinS, [[0.3, -0.3], [-0.45, -2.15], [-0.95, -2.05], [-2.3, -2.75], [-0.6, -0.15]], shinO, [
+    const shP = plated(shinS, [[0.3, -0.3], [-0.45, -2.15], [-0.95, -2.05], [-2.3, -2.75], [-0.6, -0.15]], shinO, [
       { cut: [[Lup, 1]], lift: 1.05 },
       { cut: [[Lup, -1], [L1, 1]], name: "shinBlade" },
       { cut: [[Lup, -1], [L2, -1], [Lsp, -1]] },
@@ -264,6 +281,19 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     part(kneeW, cbox(0.3, 0.24, 0.3, { c: 0.03 }), M.frame, X(0, S(0.42, 0.28)));
     makePiston(M, pistons, kneeW, X(0, sa), J[`ankle${side}`] = joint(knee, `ankle${side}`, [0, -SHIN, 0], [ANKLE_X, 0, -s * 0.04]),
       X(0, [sb[0] - ANKLE_AT[0], sb[1] - ANKLE_AT[1]]), 0.08, 1.0);
+    // すねの細部: 前の板の外側に放熱器、蹴爪の板に浮いた板、前の面に配管、上の板に点検口
+    g = stick(shinS, shP, [s * 5, -1.62, -0.33], [-s, 0, 0], { up: [0, 0.94, 0.34] });
+    if (g) radiator(g, M, 0.2, 0.55, 4, { depth: 0.07, frame: 0.035 });
+    g = stick(shinS, shP, [s * 5, -1.28, -1.17], [-s, 0, 0], { up: [0, 0.94, 0.34] });
+    if (g) panel(g, M, 0.2, 0.42);
+    g = stick(shinS, shP, [0, -1.3, 5], [0, 0, -1], { up: [0, 0.93, 0.38] });
+    if (g) pipes(g, M, 1.0, 2, { r: 0.025, gap: 0.07 });
+    g = stick(shinS, shP, [s * 5, -0.55, -0.27], [-s, 0, 0]);
+    if (g) hatch(g, M, 0.22, 0.14);
+    step(stick(shinS, shP, [0, -0.5, 5], [0, 0, -1], { up: [0, 0.93, 0.38] }), 0.4, 0.3);
+    g = stick(shinS, shP, [s * 5, -0.82, -0.6], [-s, 0, 0], { up: [0, 0.94, 0.34] });
+    if (g) boltRow(g, M, 0.5, 4, 0.018).rotation.z = Math.PI / 2;
+    step(stick(shinS, shP, [s * 5, -1.95, -1.6], [-s, 0, 0], { up: [0, 0.94, 0.34] }), 0.25, 0.3, 0.025);
     // 前の板の外側に番号
     deco(shinS, drawText(s > 0 ? "01" : "02", pal.mark, { sub: "AQL" }), 0.3, 0.2, capX(shinO, s, [-0.22, -1.2]), [0, s * Math.PI / 2, s * 0.08]);
     // 上の板の留めボルト
@@ -274,7 +304,7 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     part(ankle, cyl(0.26, 0.26, 0.55, 16, "x"), M.metal);
     part(ankle, cbox(0.5, 0.4, 0.5, { c: 0.04 }), M.frame, [0, -0.18, 0]);
     const Lh = line([-0.4, -1], [-0.4, 1]);
-    plated(ankle, [[-0.35, 0.05], [0.45, 0.0], [0.5, -0.65], [-0.45, -0.75], ["q", -0.85, -0.85], [-1.05, -0.95], ["q", -0.7, -0.3], [-0.35, 0.05]],
+    const hlP = plated(ankle, [[-0.35, 0.05], [0.45, 0.0], [0.5, -0.65], [-0.45, -0.75], ["q", -0.85, -0.85], [-1.05, -0.95], ["q", -0.7, -0.3], [-0.35, 0.05]],
       { depth: 0.62, bevel: 0.06, width: u => u < -0.5 ? mix(1, 0.4, (-u - 0.5) / 0.55) : 1 }, [
         { cut: [[Lh, -1]], mat: M.sub, name: "heel" },
         { cut: [[Lh, 1]], mat: M.sub, lift: 0.85 },
@@ -283,12 +313,17 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     part(toe, cyl(0.12, 0.12, 0.66, 12, "x"), M.frame);
     // 鉤爪: 3 つの節。先へ行くほど一段ずつ沈む
     const Lt1 = line([0.5, -1], [0.6, 1]), Lt2 = line([1.15, -1], [1.25, 1]);
-    plated(toe, [[-0.15, 0.42], [0.25, 0.38], ["q", 1.2, 0.05], [1.85, -0.5], ["q", 1.0, -0.32], [-0.05, -0.3], [-0.2, 0.0]],
+    const tlP = plated(toe, [[-0.15, 0.42], [0.25, 0.38], ["q", 1.2, 0.05], [1.85, -0.5], ["q", 1.0, -0.32], [-0.05, -0.3], [-0.2, 0.0]],
       { depth: 0.6, bevel: 0.06, width: u => mix(1, 0.3, u / 1.85) }, [
         { cut: [[Lt1, 1]], mat: M.sub, name: "talon" },
         { cut: [[Lt1, -1], [Lt2, 1]], mat: M.sub, lift: 0.92 },
         { cut: [[Lt2, -1]], mat: M.sub, lift: 0.84 },
       ]);
+    // 足の細部: 鉤爪の根元に浮いた板、かかとに放熱器
+    g = stick(toe, tlP, [s * 5, 0.05, 0.2], [-s, 0, 0]);
+    if (g) panel(g, M, 0.36, 0.26, { mat: M.frame });
+    g = stick(ankle, hlP, [s * 5, -0.42, 0.05], [-s, 0, 0]);
+    if (g) radiator(g, M, 0.4, 0.22, 5, { depth: 0.06, frame: 0.03 });
     // 爪の先は白
     part(toe, shell([[0.95, 0.12], ["q", 1.45, -0.1], [1.87, -0.51], ["q", 1.3, -0.33], [0.92, -0.32]],
       { depth: 1.0, bevel: 0.03, width: u => mix(0.4, 0.16, (u - 0.92) / 0.95) }), M.main);
@@ -331,11 +366,47 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     part(chestW, cbox(0.16, 0.5, 1.2, { c: 0.02 }), M.frame, [s * 0.75, 1.3, 1.0]);
     bolts(chestW, M.metal, [[s * 0.665, 1.42, 0.55], [s * 0.665, 1.42, 1.45]], 0.03, "x");
   }
+  // 胸の細部: 溝の両側の上面と背の上に放熱器、脇に放熱器と浮いた板、くちばしの上にセンサー、背中の下の板に配管
+  for (const s of [-1, 1]) {
+    let g = stick(chestW, chestPlates, [s * 1.35, 5, 1.15], [0, -1, 0], { up: [0, 0, 1] });
+    if (g) radiator(g, M, 0.42, 0.75, 6);
+    g = stick(chestW, chestPlates, [s * 0.65, 5, -0.95], [0, -1, 0], { up: [0, 0, 1] });
+    if (g) radiator(g, M, 0.45, 0.55, 6);
+    g = stick(chestW, chestPlates, [s * 5, 0.72, -0.35], [-s, 0, 0]);
+    if (g) radiator(g, M, 0.75, 0.3, 10);
+    g = stick(chestW, chestPlates, [s * 5, 0.82, 1.6], [-s, 0, 0]);
+    if (g) panel(g, M, 0.4, 0.26);
+    g = stick(chestW, chestPlates, [s * 0.45, 5, 2.3], [0, -1, 0], { up: [0, 0, 1] });
+    if (g) sensor(g, M, 0.045, 0.07);
+    g = stick(chestW, chestPlates, [s * 5, 0.45, -1.2], [-s, 0, 0]);
+    if (g) pipes(g, M, 0.7, 3, { r: 0.022, gap: 0.06 });
+    g = stick(chestW, chestPlates, [s * 5, 1.7, 0.6], [-s, 0, 0]);
+    if (g) hatch(g, M, 0.4, 0.22);
+    // 白い板の段差
+    step(stick(chestW, chestPlates, [s * 5, 1.6, -1.1], [-s, 0, 0]), 0.5, 0.55);
+    step(stick(chestW, chestPlates, [s * 5, 0.6, 0.75], [-s, 0, 0]), 0.5, 0.24);
+    step(stick(chestW, chestPlates, [s * 5, 0.95, 2.3], [-s, 0, 0]), 0.38, 0.2, 0.025);
+    step(stick(chestW, chestPlates, [s * 1.3, 5, 0.6], [0, -1, 0], { up: [0, 0, 1] }), 0.5, 0.3);
+    // くちばしの上の小さな放熱器と、溝の両側の板の前寄りに浮いた板
+    g = stick(chestW, chestPlates, [s * 0.32, 5, 2.45], [0, -1, 0], { up: [0, 0, 1] });
+    if (g) radiator(g, M, 0.18, 0.32, 3, { depth: 0.06, frame: 0.03 });
+    g = stick(chestW, chestPlates, [s * 1.1, 5, 1.75], [0, -1, 0], { up: [0, 0, 1] });
+    if (g) panel(g, M, 0.36, 0.26);
+    // 継ぎ目に沿ったボルト列（背の上、前後の板の境目の後ろ）
+    g = stick(chestW, chestPlates, [s * 1.05, 5, -0.12], [0, -1, 0], { up: [0, 0, 1] });
+    if (g) boltRow(g, M, 0.7, 5, 0.022);
+    // 胸の下面: 下向きの姿勢制御ノズル
+    g = stick(chestW, chestPlates, [s * 0.75, -5, 1.55], [0, 1, 0], { up: [0, 0, 1] });
+    if (g) nozzleRow(g, M, 2, 0.05, 0.14);
+  }
   // 背の上の点検口と、左後ろの細いアンテナ
   const hatchTop = part(chestW, cbox(0.9, 0.05, 0.6, { c: 0.012 }), M.frame, [0, 2.41, -0.5]);
   bolts(hatchTop, M.metal, [[-0.38, 0.03, 0.24], [0.38, 0.03, 0.24], [-0.38, 0.03, -0.24], [0.38, 0.03, -0.24]], 0.025, "y");
-  part(chestW, cbox(0.14, 0.1, 0.14, { c: 0.02 }), M.frame, [0.85, 2.36, -1.05]);
-  part(chestW, cyl(0.012, 0.022, 0.9, 6), M.metal, [0.85, 2.72, -1.25], [-0.5, 0, 0]);
+  const ant = stick(chestW, chestPlates, [1.12, 5, -1.3], [0, -1, 0], { up: [0, 0, 1] });
+  if (ant) {
+    part(ant, cbox(0.14, 0.14, 0.1, { c: 0.02 }), M.frame, [0, 0, 0.02]);
+    part(ant, cyl(0.012, 0.022, 0.9, 6, "z"), M.metal, [0, -0.19, 0.44], [0.45, 0, 0]);
+  }
   // 下面の紺の竜骨（腹の芯の下）
   part(chestW, shell([[0.1, -0.66], [1.0, -0.05], [1.45, 0.18], [1.4, 0.42], [0.9, 0.3], [0.05, -0.25]], { depth: 0.7, bevel: 0.05 }), M.sub);
   for (const s of [-1, 1]) {
@@ -363,11 +434,15 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
   // 兜・バイザー・顎の 3 枚。兜は前へ張り出してバイザーの上に庇を作る
   const headO = { depth: 0.8, bevel: 0.06, width: u => u > 0.3 ? mix(1, 0.45, (u - 0.3) / 0.75) : 1, core: 0.8 };
   const Lvb = line([-1, -0.01], [1.2, 0.03]), Lv1 = line([0.3, -1], [0.3, 1]);
-  plated(hg, [[-0.55, -0.2], [-0.55, 0.1], ["q", -0.2, 0.32], [0.3, 0.28], ["q", 0.8, 0.2], [1.05, 0.02], [0.7, -0.02], [0.62, -0.2], [0.2, -0.28]], headO, [
+  const hdP = plated(hg, [[-0.55, -0.2], [-0.55, 0.1], ["q", -0.2, 0.32], [0.3, 0.28], ["q", 0.8, 0.2], [1.05, 0.02], [0.7, -0.02], [0.62, -0.2], [0.2, -0.28]], headO, [
     { cut: [[Lvb, 1]], lift: 1.05, name: "helmet" },
     { cut: [[Lvb, -1], [Lv1, -1]], mat: M.lens, lift: 0.97, gap: 0.02 },
     { cut: [[Lvb, -1], [Lv1, 1]], mat: M.sub, lift: 0.94 },
   ]);
+  for (const s of [-1, 1]) {
+    const g = stick(hg, hdP, [s * 5, 0.14, 0.05], [-s, 0, 0]);
+    if (g) { sensor(g, M, 0.03, 0.045); boltRow(g, M, 0.3, 3, 0.014).position.set(-0.1 * s, -0.07, 0); }
+  }
   // 兜の上の白いとさか（後ろへ向けて少し立ち上がる）と、後ろへ流れるアンテナ
   part(hg, shell([[-0.35, 0.26], [0.3, 0.26], [0.88, 0.07], [0.91, 0.11], [0.35, 0.31], [-0.12, 0.39], [-0.3, 0.38]], { depth: 0.05, bevel: 0.015 }), M.main).name = "crest";
   for (const s of [-1, 1]) {
@@ -405,7 +480,7 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
       part(pauldron, cbox(0.8, 0.8, 0.8, { c: 0.05 }), M.frame, [0.45, 0.0, -0.1]);
       const bulge = (u, v) => 0.8 + 0.22 * (1 - Math.min(1, ((v - 0.1) / 1.05) ** 2));
       const Ls1 = line([-0.45, -2], [-0.5, 2]), Ls2 = line([-2, 0.12], [1, 0.22]);
-      plated(pauldron, [[0.75, -0.2], ["q", 0.6, 0.85], [-0.3, 1.05], ["q", -1.3, 0.8], [-2.1, -0.45], ["q", -1.15, -0.35], [-0.45, -0.9], [0.4, -0.65]],
+      const sdP = plated(pauldron, [[0.75, -0.2], ["q", 0.6, 0.85], [-0.3, 1.05], ["q", -1.3, 0.8], [-2.1, -0.45], ["q", -1.15, -0.35], [-0.45, -0.9], [0.4, -0.65]],
         { depth: 0.46, bevel: 0.08, width: u => u < -0.45 ? mix(1, 0.5, (-u - 0.45) / 1.65) : 1, bend: bulge, core: 0.6 }, [
           { cut: [[Ls1, -1], [Ls2, 1]], name: "shield" },
           { cut: [[Ls1, -1], [Ls2, -1]], lift: 0.9 },
@@ -418,23 +493,47 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
       deco(boss, drawEmblem(pal), 0.68, 0.68, [0.051, 0, 0], [0, Math.PI / 2, 0], 512);
       bolts(boss, M.metal, [[0.05, 0.36, 0.36], [0.05, -0.36, 0.36], [0.05, 0.36, -0.36], [0.05, -0.36, -0.36]], 0.03, "x");
       deco(pauldron, drawText("AQL-01", pal.mark, { sub: "VANGUARD" }), 0.7, 0.28, [1.16, -0.45, -1.05], [0, Math.PI / 2, 0]);
+      // 盾の細部: 上に浮いた板とセンサー、尾の先に後ろ向きの小さなノズル、下の縁に配管
+      let g = stick(pauldron, sdP, [5, 0.62, -1.1], [-1, 0, 0]);
+      if (g) panel(g, M, 0.5, 0.28);
+      g = stick(pauldron, sdP, [5, 0.7, 0.3], [-1, 0, 0]);
+      if (g) sensor(g, M, 0.05, 0.08);
+      g = stick(pauldron, sdP, [0.95, -0.25, -5], [0, 0, 1]);
+      if (g) nozzleRow(g, M, 2, 0.06, 0.16);
+      g = stick(pauldron, sdP, [5, -0.62, -0.1], [-1, 0, 0], { up: [0, 0, 1] });
+      if (g) pipes(g, M, 0.6, 2, { r: 0.025, gap: 0.07 });
+      step(stick(pauldron, sdP, [5, -0.35, -1.65], [-1, 0, 0]), 0.35, 0.3);
+      g = stick(pauldron, sdP, [5, 0.2, 0.55], [-1, 0, 0]);
+      if (g) boltRow(g, M, 0.5, 4, 0.02).rotation.z = Math.PI / 2;
     } else {
       // 右肩: 上外へ尖り、後ろへ流れる殻。上の板が一段浮き、尾は沈む
       part(pauldron, cbox(0.6, 0.6, 0.7, { c: 0.04 }), M.frame, [s * 0.3, 0.15, 0]);
       const Lr1 = line([-0.3, -2], [-0.35, 2]), Lr2 = line([-2, 0.5], [1, 0.68]);
-      plated(pauldron, [[0.75, -0.05], ["q", 0.65, 1.0], [-0.25, 1.25], ["q", -1.3, 1.05], [-2.0, -0.1], ["q", -0.9, 0.05], [-0.3, -0.45], [0.45, -0.35]],
+      const prP = plated(pauldron, [[0.75, -0.05], ["q", 0.65, 1.0], [-0.25, 1.25], ["q", -1.3, 1.05], [-2.0, -0.1], ["q", -0.9, 0.05], [-0.3, -0.45], [0.45, -0.35]],
         { depth: 1.25, bevel: 0.08, width: u => u < -0.3 ? mix(1, 0.35, (-u - 0.3) / 1.7) : 1, bend: (u, v) => s * (0.3 + 0.2 * v) }, [
           { cut: [[Lr1, -1], [Lr2, 1]], lift: 1.04, name: "pauldronShell" },
           { cut: [[Lr1, -1], [Lr2, -1]] },
           { cut: [[Lr1, 1]], lift: 0.88 },
         ]);
       vents(pauldron, M, 0.36, 0.3, 4, [s * 0.97, 0.15, 0.1], [0, s * Math.PI / 2, 0]);
+      // 右肩の細部: 上に放熱器、尾の先に後ろ向きのノズル、外側に浮いた板
+      let g = stick(pauldron, prP, [s * 0.55, 5, 0.05], [0, -1, 0], { up: [0, 0, 1] });
+      if (g) radiator(g, M, 0.5, 0.6, 7);
+      g = stick(pauldron, prP, [s * 0.75, 0.2, -5], [0, 0, 1]);
+      if (g) nozzleRow(g, M, 3, 0.055, 0.15);
+      g = stick(pauldron, prP, [s * 5, 0.7, -0.75], [-s, 0, 0]);
+      if (g) panel(g, M, 0.45, 0.3);
+      step(stick(pauldron, prP, [s * 5, -0.15, -0.35], [-s, 0, 0]), 0.5, 0.3);
+      g = stick(pauldron, prP, [s * 5, 0.55, 0.45], [-s, 0, 0]);
+      if (g) sensor(g, M, 0.045, 0.07);
     }
 
     const upper = J[`upperArm${side}`] = joint(shoulder, `upperArm${side}`, [0, -0.22, 0]);
     part(upper, cbox(0.42, 1.6, 0.46), M.frame, [0, -0.8, 0]);
     part(upper, cbox(0.56, 0.95, 0.6, { b: { x: 0.86, z: 0.86 }, c: 0.05 }), M.sub, [0, -0.85, 0]);
     part(upper, cbox(0.6, 0.08, 0.64, { c: 0.02 }), M.metal, [0, -0.4, 0]);
+    part(upper, cbox(0.6, 0.06, 0.64, { c: 0.02 }), M.frame, [0, -1.3, 0]);
+    bolts(upper, M.metal, [[s * 0.25, -0.7, 0.28], [s * 0.25, -1.0, 0.28], [-s * 0.25, -0.7, 0.28], [-s * 0.25, -1.0, 0.28]], 0.022);
     // 外に出した油圧シリンダー（上腕 → 前腕）
     part(upper, cbox(0.2, 0.22, 0.22), M.frame, [s * 0.36, -0.42, -0.05]);
 
@@ -444,12 +543,24 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     const faO = { depth: 0.86, bevel: 0.08, width: (u, v) => mix(1, 0.82, -v / 1.5) };
     const Lft = line([-1, -0.22], [1, -0.12]), Lff = line([0.12, -2], [0.17, 1]), Lfw = line([-1, -1.12], [1, -1.04]);
     faO.cores = [[[Lff, -1]], [[Lfw, 1]]];
-    plated(elbow, [[-0.72, 0.42], [0.1, 0.25], ["q", 0.8, -0.45], [0.5, -1.42], [-0.05, -1.55], ["q", -0.6, -0.7], [-0.55, 0.05]], faO, [
+    const faP = plated(elbow, [[-0.72, 0.42], [0.1, 0.25], ["q", 0.8, -0.45], [0.5, -1.42], [-0.05, -1.55], ["q", -0.6, -0.7], [-0.55, 0.05]], faO, [
       { cut: [[Lft, 1]], lift: 1.05 },
       { cut: [[Lft, -1], [Lff, -1]], name: "forearmShell" },
       { cut: [[Lft, -1], [Lff, 1], [Lfw, 1]], lift: 0.95 },
     ]);
     bolts(elbow, M.metal, [capX(faO, -s, [-0.1, 0.05], 1.05, 0.0), ...[-0.45, -0.85].map(v => capX(faO, -s, [-0.05, v], 1, 0.0))], 0.028, "x");
+    // 前腕の細部: 外側に放熱器、内側に配管、肘の覆いに点検口。手首に蛇腹
+    let fg = stick(elbow, faP, [s * 5, -0.62, 0.2], [-s, 0, 0]);
+    if (fg) radiator(fg, M, 0.34, 0.5, 5, { depth: 0.07, frame: 0.035 });
+    fg = stick(elbow, faP, [-s * 5, -0.75, 0.3], [s, 0, 0]);
+    if (fg) pipes(fg, M, 0.75, 2, { r: 0.025, gap: 0.07 });
+    fg = stick(elbow, faP, [s * 5, 0.12, -0.35], [-s, 0, 0]);
+    if (fg) hatch(fg, M, 0.28, 0.16);
+    bellows(elbow, M, 0.2, 0.18, 4, [0, -1.62, 0.0]);
+    step(stick(elbow, faP, [0, -0.7, 5], [0, 0, -1]), 0.4, 0.45);
+    step(stick(elbow, faP, [s * 5, -1.05, 0.25], [-s, 0, 0]), 0.3, 0.18, 0.025);
+    fg = stick(elbow, faP, [0, 5, -0.2], [0, -1, 0], { up: [0, 0, 1] });
+    if (fg) boltRow(fg, M, 0.5, 4, 0.02);
     // 手首の駆動部（前腕の後ろ下に見える）
     part(elbow, cyl(0.13, 0.13, 0.5, 14, "x"), M.frame, [0, -1.42, -0.22]);
     part(elbow, cyl(0.09, 0.09, 0.56, 14, "x"), M.metal, [0, -1.42, -0.22]);
@@ -476,8 +587,14 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
   const back = J.backpack = joint(chestW, "backpack", [0, 1.4, -1.5]);
   // 背負いもの: 骨格の箱に、上下 2 枚の紺の覆い
   part(back, cbox(1.4, 1.3, 0.7, { c: 0.04 }), M.frame);
-  part(back, cbox(1.6, 0.6, 0.8, { b: { x: 0.85 }, c: 0.06 }), M.sub, [0, 0.34, 0]);
-  part(back, cbox(1.5, 0.58, 0.76, { t: { x: 0.9 }, c: 0.06 }), M.sub, [0, -0.34, -0.02]);
+  const bpA = part(back, cbox(1.6, 0.6, 0.8, { b: { x: 0.85 }, c: 0.06 }), M.sub, [0, 0.34, 0]);
+  const bpB = part(back, cbox(1.5, 0.58, 0.76, { t: { x: 0.9 }, c: 0.06 }), M.sub, [0, -0.34, -0.02]);
+  for (const s of [-1, 1]) {
+    const g = stick(back, [bpA], [s * 5, 0.34, 0.05], [-s, 0, 0]);
+    if (g) radiator(g, M, 0.5, 0.36, 6, { depth: 0.07 });
+    const h = stick(back, [bpA, bpB], [s * 0.45, 5, 0.05], [0, -1, 0], { up: [0, 0, 1] });
+    if (h) panel(h, M, 0.4, 0.5);
+  }
   vents(back, M, 0.8, 0.4, 5, [0, 0.36, -0.41], [0, Math.PI, 0]);
   bolts(back, M.metal, [[-0.68, 0.55, -0.41], [0.68, 0.55, -0.41], [-0.6, -0.12, -0.39], [0.6, -0.12, -0.39]], 0.035);
   deco(back, drawText("CAUTION", pal.mark, { sub: "WING HINGE", frame: true }), 0.5, 0.2, [0, -0.38, -0.395], [0, Math.PI, 0]);
@@ -486,7 +603,10 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     // メインブースター: 背中から後ろ下へ大きく突き出す筒。上に白い装甲、横に吸気口、先に大きなノズル
     // 筒の向き: 局所の -y が後ろ下（ノズルは -y へ噴く）
     const nac = joint(back, `booster${side}`, [s * 0.95, -0.35, -0.75], [0.8, 0, s * 0.3]);
-    part(nac, cyl(0.38, 0.46, 1.6, 20, "y"), M.sub, [0, 0.1, 0]);
+    const nacBody = part(nac, cyl(0.38, 0.46, 1.6, 20, "y"), M.sub, [0, 0.1, 0]);
+    // 筒の下面に燃料の配管
+    const ng = stick(nac, [nacBody], [0, 0.0, 5], [0, 0, -1]);
+    if (ng) pipes(ng, M, 1.2, 3, { r: 0.028, gap: 0.075, clamps: 2 });
     for (const y of [-0.55, 0.0, 0.55]) part(nac, cyl(0.48, 0.48, 0.08, 20, "y"), M.frame, [0, y, 0]);
     part(nac, cyl(0.42, 0.36, 0.25, 20, "y"), M.frame, [0, -0.78, 0]);
     // 上の白い装甲（2 枚。後ろの板は一段沈む）。局所の -z が上
@@ -497,6 +617,9 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
         { cut: [[Ln, 1]] },
         { cut: [[Ln, -1]], lift: 0.88 },
       ], [0, 0, -0.42], [-Math.PI / 2, 0, 0]);
+    const nacTop = nac.children.filter(c => c.isMesh && c.position.z === -0.42 && c.material === M.main);
+    { const g = stick(nac, nacTop, [0, 0.3, -5], [0, 0, 1], { up: [0, 1, 0] }); if (g) radiator(g, M, 0.36, 0.5, 5, { depth: 0.07 }); }
+    { const g = stick(nac, nacTop, [0, -0.55, -5], [0, 0, 1], { up: [0, 1, 0] }); if (g) boltRow(g, M, 0.4, 4, 0.02); }
     vents(nac, M, 0.5, 0.36, 4, [s * 0.47, 0.35, 0], [0, s * Math.PI / 2, 0]);
     addNozzle(nac, [0, -0.9, 0], [0, 0, 0], 0.27, 0.6, { big: true, group: "main" });
     trailFrom.push(new THREE.Object3D());
@@ -509,12 +632,24 @@ function build({ M, pal, J, body, addNozzle, pistons, cab, deco, trailFrom }) {
     part(wing, cyl(0.22, 0.22, 0.75, 14, "x"), M.metal);
     const o2x = pts => pts.map(p => p[0] === "q" ? ["q", -s * p[1], p[2]] : [-s * p[0], p[1]]);
     const Lspar = line([s * 0.2, 0.15], [-s * 0.04, 3.9]), Lw1 = line([-3, 1.35], [3, 1.45]), Lw2 = line([-3, 2.65], [3, 2.75]);
-    plated(wing, o2x([[0.5, 0.15], ["q", 0.8, 2.4], [0.08, 4.3], [-0.12, 3.9], ["q", -0.35, 1.9], [-0.4, 0.15]]),
+    const wgP = plated(wing, o2x([[0.5, 0.15], ["q", 0.8, 2.4], [0.08, 4.3], [-0.12, 3.9], ["q", -0.35, 1.9], [-0.4, 0.15]]),
       { axis: "z", depth: 0.36, bevel: 0.06, width: (u, v) => mix(1, 0.45, v / 4.3), core: 0.6 }, [
         { cut: [[Lspar, s], [Lw1, -1]], name: "wing" },
         { cut: [[Lspar, s], [Lw1, 1], [Lw2, -1]], lift: 0.9 },
         { cut: [[Lspar, s], [Lw2, 1]], lift: 0.8 },
       ]);
+    // 羽根の付け根に浮いた板と、先の羽根に点検口（翼の両面）
+    for (const f of [-1, 1]) {
+      let g = stick(wing, wgP, [-s * 0.15, 0.8, f * 5], [0, 0, -f]);
+      if (g) panel(g, M, 0.3, 0.6, { t: 0.025 });
+      g = stick(wing, wgP, [-s * 0.15, 2.0, f * 5], [0, 0, -f]);
+      if (g) hatch(g, M, 0.18, 0.4);
+    }
+    for (const f of [-1, 1]) {
+      const g = stick(wing, wgP, [-s * 0.35, 0.8, f * 5], [0, 0, -f], { up: [-s * 0.13, 1, 0] });
+      if (g) { boltRow(g, M, 0.7, 5, 0.018).rotation.z = Math.PI / 2; }
+      step(stick(wing, wgP, [-s * 0.2, 3.3, f * 5], [0, 0, -f]), 0.16, 0.5, 0.02);
+    }
     // 翼を開く駆動部（背中 → 翼の付け根）
     makePiston(M, pistons, back, [s * 0.35, 0.1, -0.42], wing, [0, 0.75, 0.0], 0.06, 0.4);
   }
