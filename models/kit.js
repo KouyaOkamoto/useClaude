@@ -2,6 +2,7 @@
 // three.js は import map の "three" / "three/addons/" から読み込む（各おもちゃのページで定義する）。
 import * as THREE from "three";
 import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -59,6 +60,75 @@ function markEdges(geo, points, types) {
   }
   geo.setAttribute("edge", new THREE.BufferAttribute(edge, 1));
   return geo;
+}
+
+/**
+ * 輪郭を押し出した殻（曲面の装甲）。輪郭は 2D の点列で、["q", 制御点u, 制御点v] を挟むとその次の点まで二次曲線になる。
+ *   profile : [[u, v], ["q", cu, cv], [u, v], ...]（閉じた輪郭。向きはどちらでもよい）
+ *   o.axis  : 厚みの向き。"x" なら輪郭は (u, v) = (z, y)（側面の形）、"z" なら (x, y)（正面の形）、"y" なら (x, z)（上から見た形）
+ *   o.depth : 厚み（中心から両側へ半分ずつ）
+ *   o.bevel : 縁の丸み（厚みの方向と輪郭の外側へ）
+ *   o.width(u, v) : 厚みにかける倍率（場所ごとに薄く・厚くする。先へ向けて細くするなど）
+ *   o.bend(u, v)  : 厚みの向きへのずらし（正面から見て反らせる・ふくらませる）
+ *   o.clip  : [[a, b, c], ...] 輪郭を a*u + b*v + c >= 0 の側だけに切る（1 枚の殻を継ぎ目で何枚かの板に分ける）
+ *   o.inset : 輪郭を内側へ縮める幅（同じ輪郭の板の内側に芯を入れるとき、側面が重ならないように）
+ */
+export function shell(profile, { axis = "x", depth = 0.3, bevel = 0.05, width = null, bend = null, curve = 10, clip = [], inset = 0 } = {}) {
+  const pts = [];
+  for (let i = 0; i < profile.length; i++) {
+    const v = profile[i];
+    if (v[0] !== "q") { pts.push(v); continue; }
+    const p0 = pts[pts.length - 1], p2 = profile[i + 1];
+    for (let k = 1; k < curve; k++) {
+      const t = k / curve, u = 1 - t;
+      pts.push([u * u * p0[0] + 2 * u * t * v[1] + t * t * p2[0], u * u * p0[1] + 2 * u * t * v[2] + t * t * p2[1]]);
+    }
+  }
+  for (const [a, b, c] of clip) clipPoly(pts, a, b, c);
+  const area = pts.reduce((a, [x, y], i) => { const [x2, y2] = pts[(i + 1) % pts.length]; return a + x * y2 - x2 * y; }, 0);
+  if (area < 0) pts.reverse();
+  const shape = new THREE.Shape(pts.map(([u, v]) => new THREE.Vector2(u, v)));
+  const b = Math.min(bevel, depth * 0.45);
+  let geo = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.001, depth - 2 * b), bevelEnabled: b > 0, bevelThickness: b, bevelSize: b * 0.8, bevelOffset: -b * 0.8 - inset, bevelSegments: 3, curveSegments: 1,
+  });
+  geo.translate(0, 0, -(depth - 2 * b) / 2);
+  geo.deleteAttribute("normal");
+  geo.deleteAttribute("uv");
+  geo = mergeVertices(geo, 1e-4);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const u = pos.getX(i), v = pos.getY(i);
+    let w = pos.getZ(i);
+    if (width) w *= width(u, v);
+    // 軸の入れ替え（どれも回転なので面の向きは保たれる）。x 軸のときは押し出しの向きが -x になるので、ずらしは符号を戻して足す
+    const d = bend ? bend(u, v) : 0;
+    if (axis === "x") pos.setXYZ(i, -w + d, v, u);
+    else if (axis === "y") pos.setXYZ(i, u, w + d, -v);
+    else pos.setXYZ(i, u, v, w + d);
+  }
+  geo.computeVertexNormals();
+  // 丸めた縁（厚みの向きにも輪郭の外にも向いていない面）に edge = 1: 塗装のハゲが縁に出る
+  const nor = geo.attributes.normal, edge = new Float32Array(pos.count);
+  const ax = axis === "x" ? 0 : axis === "y" ? 1 : 2;
+  for (let i = 0; i < pos.count; i++) {
+    const a = Math.abs([nor.getX(i), nor.getY(i), nor.getZ(i)][ax]);
+    edge[i] = a > 0.25 && a < 0.9 ? 1 : 0;
+  }
+  geo.setAttribute("edge", new THREE.BufferAttribute(edge, 1));
+  return geo;
+}
+
+// 多角形を半平面 a*u + b*v + c >= 0 で切る（その場で書き換える）
+function clipPoly(pts, a, b, c) {
+  const f = ([u, v]) => a * u + b * v + c, out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length], fp = f(p), fq = f(q);
+    if (fp >= 0) out.push(p);
+    if ((fp >= 0) !== (fq >= 0)) { const t = fp / (fp - fq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+  }
+  pts.length = 0;
+  pts.push(...out);
 }
 
 /** 点の集まりを包む凸多面体。 */

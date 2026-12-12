@@ -18,7 +18,8 @@ import { nozzleFactory, updateNozzles, aimPistons, legIK, createDust, createHove
  *   muzzle: [x, y, z],              // gunBody の中の銃口の位置
  *   palm: [x, y, z],                // wristL の中の手のひらの位置（リロードの IK）
  *   vent: { pos, dir },             // bladeUnit の中の放熱口（斬ったあとの排気）
- *   animate?(o), onPalette?(pal),   // 機体ごとの動き（目など）と塗装の差し替え
+ *   animate?(o), onPalette?(pal),   // 機体ごとの動き（目など）と塗装の差し替え。o.reloading / o.slashing で左腕の動作中がわかる
+ *   reloadArm?: { elbow, pitch, yaw, roll, tilt }, // リロード中に右腕と銃をどれだけ寄せるか（左手が届かない機体用）
  * }
  */
 export function createBiped({ meta, palettes, palette, makeMaterials, build, drive: driveOpts, gait = {} }) {
@@ -98,8 +99,14 @@ export function createBiped({ meta, palettes, palette, makeMaterials, build, dri
   J.wristL.add(palm);
 
   // ===== 足の裏を y = 0 に =====
+  // 見えている部品だけで測る（隠れている噴射の炎は足の下へ長く伸びているので、含めると足が浮く）
   root.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(body);
+  const box = new THREE.Box3(), partBox = new THREE.Box3();
+  body.traverseVisible(o => {
+    if (!o.geometry) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    box.union(partBox.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld));
+  });
   body.position.y -= box.min.y;
   const bodyY = body.position.y;
   root.updateMatrixWorld(true);
@@ -370,6 +377,8 @@ export function createBiped({ meta, palettes, palette, makeMaterials, build, dri
   const rackQ = new THREE.Quaternion(), sockQ = new THREE.Quaternion(), rootQ = new THREE.Quaternion();
   const up = new THREE.Vector3(), saved = [new THREE.Quaternion(), new THREE.Quaternion()];
   const ikQ = [new THREE.Quaternion(), new THREE.Quaternion()];
+  // リロード中の右腕の動き（機体ごとに B.reloadArm で変えられる）
+  const RA = { elbow: 0.3, yaw: 0.25, roll: 0, tilt: 0.5, ...B.reloadArm };
   const ease = q => q <= 0 ? 0 : q >= 1 ? 1 : q * q * (3 - 2 * q);
   function updateReload(dt) {
     if (state.reloadT < 0) return 0;
@@ -411,6 +420,13 @@ export function createBiped({ meta, palettes, palette, makeMaterials, build, dri
     }
     // 予備が下から押し上げられて出てくる
     J.spare.position.y = -0.4 - (r > 1.9 ? 0.25 * (1 - ease((r - 1.9) / 0.4)) : 0);
+    // 右腕: 銃を少し下げて左へ傾け、差し込み口を見せる（左手の狙いがずれないよう、IK より先に動かす）
+    const rl = Math.sin(Math.PI * Math.min(1, r / RELOAD));
+    J.elbowR.rotation.x += rl * RA.elbow;
+    J.shoulderR.rotation.y += rl * RA.yaw;
+    J.shoulderR.rotation.x += rl * (RA.pitch || 0);
+    J.shoulderR.rotation.z += rl * (RA.roll || 0);
+    J.rifle.rotation.z = rl * RA.tilt;
     // 左腕の IK
     const w = r < 1.9 ? ease((r - 0.1) / 0.55) : 1 - ease((r - 1.9) / 0.55);
     root.updateMatrixWorld(true);
@@ -448,8 +464,7 @@ export function createBiped({ meta, palettes, palette, makeMaterials, build, dri
       root.worldToLocal(carried.position);
       carried.quaternion.premultiply(root.getWorldQuaternion(rootQ).invert());
     }
-    // 右腕: 銃を少し下げて左へ傾け、差し込み口を見せる
-    return Math.sin(Math.PI * Math.min(1, r / RELOAD));
+    return rl;
   }
 
   function update(time, dt = 1 / 60) {
@@ -607,19 +622,14 @@ export function createBiped({ meta, palettes, palette, makeMaterials, build, dri
     // リロード中は撃たない
     if (state.fire && state.ammo <= 0) reload();
     root.updateMatrixWorld(true);
-    const rl = updateReload(dt);
-    if (rl > 0) {
-      J.elbowR.rotation.x += rl * 0.3;
-      J.shoulderR.rotation.y += rl * 0.25;
-      J.rifle.rotation.z = rl * 0.5;
-    } else J.rifle.rotation.z = 0;
+    if (!updateReload(dt)) J.rifle.rotation.z = 0;
     setRot(J.waist, breathe * 0.012 - b * 0.06 + w * 0.05 - state.lean.x * 0.3, Math.sin(t * 0.37) * 0.04 * (1 - w) * (1 - h) - Math.sin(gait) * 0.1 * w + (melee.hit ? mp[3] : 0));
     setRot(J.chest, -b * 0.04 - state.recoil * 0.015);
     const look = state.fire || w > 0.5 || h > 0.5 ? 0 : 1;
     const scan = (Math.sin(t * 0.5) * 0.35 + Math.sin(t * 1.7) * 0.05) * look;
     setRot(J.head, Math.sin(t * 0.8) * 0.05 * look + w * 0.06 - state.lean.x * 0.5, scan - drive.dash * lv.x * 0.02);
     // 機体ごとの動き（目など）
-    B.animate?.({ time, t, look, h, w, b, sp, fire: state.fire, setRot });
+    B.animate?.({ time, t, look, h, w, b, sp, fire: state.fire, reloading: state.reloadT >= 0, slashing: melee.hit > 0, setRot });
     // 翼を開く
     for (const side of ["L", "R"]) {
       const s = side === "L" ? 1 : -1;
