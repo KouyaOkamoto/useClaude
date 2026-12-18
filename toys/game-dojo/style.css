@@ -114,7 +114,8 @@ body.playing .phead, body.playing .tabs { background: #2e261b; }
 .code { flex: 1; min-height: 0; overflow: hidden; }
 .code .cm-editor { height: 100%; font-size: 13px; }
 .code .cm-scroller { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.doc { overflow: auto; padding: 12px 16px; line-height: 1.6; }
+/* API タブはふつうの縦並び（.view の flex のままだと、中の pre が縮められてつぶれる） */
+.doc { display: block; overflow: auto; padding: 12px 16px; line-height: 1.6; }
 .doc h3 { font-size: 13px; margin: 16px 0 6px; color: var(--accent); }
 .doc code, .doc pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .doc pre { background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 8px; overflow: auto; }
