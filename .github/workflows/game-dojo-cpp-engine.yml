@@ -1,0 +1,57 @@
+# ゲーム開発道場（toys/game-dojo）の C++ エンジンを前もってコンパイルする。
+# cpp/engine.cpp → cpp/engine.o と cpp/engine.json（tools/engine/build.mjs）
+#   - main 以外のブランチへの push: 作り直して、変わっていればそのブランチにコミットする
+#   - main への push・手動実行: 作れるかと、コミットされている engine.json の鍵が今のソースと合うかを確かめる
+# engine.o が古くても、ブラウザは鍵が合わなければ自分で engine.cpp をコンパイルするので動く（遅くなるだけ）
+name: game-dojo C++ engine
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - toys/game-dojo/cpp/engine.h
+      - toys/game-dojo/cpp/engine.cpp
+      - toys/game-dojo/cpp/engine-key.js
+      - toys/game-dojo/tools/engine/**
+      - .github/workflows/game-dojo-cpp-engine.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: game-dojo-cpp-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMMIT: ${{ github.event_name == 'push' && github.ref_name != 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: build engine.o
+        run: |
+          cd toys/game-dojo/tools/engine
+          npm ci --no-audit --no-fund
+          node build.mjs
+
+      - name: check
+        if: env.COMMIT != 'true'
+        run: |
+          git diff --exit-code toys/game-dojo/cpp/engine.json || { echo "::warning::engine.json が今のソースと合いません（ブラウザが engine.cpp をコンパイルします）"; }
+
+      - name: commit
+        if: env.COMMIT == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add toys/game-dojo/cpp/engine.o toys/game-dojo/cpp/engine.json
+          if git diff --cached --quiet toys/game-dojo/cpp/engine.json; then echo "no changes"; exit 0; fi
+          git commit -m "game-dojo: C++ の engine.o を作り直す"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

@@ -1,0 +1,264 @@
+{
+ "background": "#7dd3fc",
+ "scripts": [
+  "Player",
+  "MovingPlatform"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Ground",
+   "tf": {
+    "x": 240,
+    "y": 344
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 32,
+    "color": "#65a30d",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 32,
+    "trigger": false
+   }
+  },
+  {
+   "id": 2,
+   "name": "Step",
+   "tf": {
+    "x": 112,
+    "y": 272
+   },
+   "shape": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "trigger": false
+   }
+  },
+  {
+   "id": 3,
+   "name": "Step (1)",
+   "tf": {
+    "x": 272,
+    "y": 216
+   },
+   "shape": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "trigger": false
+   }
+  },
+  {
+   "id": 4,
+   "name": "Moving Platform",
+   "tf": {
+    "x": 368,
+    "y": 152
+   },
+   "shape": {
+    "kind": 0,
+    "w": 80,
+    "h": 16,
+    "color": "#78350f",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 80,
+    "h": 16,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "MovingPlatform",
+     "fields": {
+      "distance": 48,
+      "speed": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Goal Floor",
+   "tf": {
+    "x": 448,
+    "y": 96
+   },
+   "shape": {
+    "kind": 0,
+    "w": 64,
+    "h": 16,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 64,
+    "h": 16,
+    "trigger": false
+   }
+  },
+  {
+   "id": 6,
+   "name": "Goal",
+   "tag": "Goal",
+   "tf": {
+    "x": 456,
+    "y": 64
+   },
+   "shape": {
+    "kind": 0,
+    "w": 12,
+    "h": 48,
+    "color": "#16a34a",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 12,
+    "h": 48,
+    "trigger": true
+   }
+  },
+  {
+   "id": 7,
+   "name": "Coin",
+   "tag": "Coin",
+   "tf": {
+    "x": 112,
+    "y": 240
+   },
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": true
+   }
+  },
+  {
+   "id": 8,
+   "name": "Coin (1)",
+   "tag": "Coin",
+   "tf": {
+    "x": 272,
+    "y": 184
+   },
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": true
+   }
+  },
+  {
+   "id": 9,
+   "name": "Coin (2)",
+   "tag": "Coin",
+   "tf": {
+    "x": 368,
+    "y": 104
+   },
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": true
+   }
+  },
+  {
+   "id": 10,
+   "name": "Player",
+   "tag": "Player",
+   "tf": {
+    "x": 40,
+    "y": 300
+   },
+   "shape": {
+    "kind": 0,
+    "w": 20,
+    "h": 28,
+    "color": "#dc2626",
+    "order": 10
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 28,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Player",
+     "fields": {
+      "speed": 180,
+      "jump": 520
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Info",
+   "tf": {
+    "x": 240,
+    "y": 16
+   },
+   "label": {
+    "text": "←→ で移動、スペースでジャンプ。旗まで行こう",
+    "size": 16,
+    "color": "#0f172a",
+    "order": 100,
+    "align": 1
+   }
+  }
+ ],
+ "prefabs": []
+}

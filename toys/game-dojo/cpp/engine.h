@@ -1,0 +1,326 @@
+// engine.h — ゲーム道場（C++）でスクリプトから使える型。エンジン本体は engine.cpp。
+// C# 版（csharp/src/Api.cs）と同じ並び・同じ意味にしてある（名前の付け方だけ各言語に合わせる）。
+//
+//   #include "engine.h"
+//
+//   class Player : public Behaviour {
+//    public:
+//     float speed = 200;                                   // REGISTER_SCRIPT に書いたフィールドはインスペクターに出る
+//     void start() override {}                             // 最初のフレームの前に 1 回
+//     void update() override {}                            // 毎フレーム
+//     void on_collision(const Collision& c) override {}    // ぶつかった瞬間
+//     void on_trigger(GameObject* other) override {}       // トリガーに入った瞬間
+//   };
+//   REGISTER_SCRIPT(Player, speed);                        // クラス名と、インスペクターに出すフィールド
+//
+// 座標はピクセル。画面の左上が (0, 0)、右が x のプラス、下が y のプラス。回転は度（時計回り）。
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// ---- 値の型 ----
+
+// 2 次元のベクトル（位置・速さ・向き）
+struct Vector2 {
+  float x = 0, y = 0;
+  constexpr Vector2() = default;
+  constexpr Vector2(float x_, float y_) : x(x_), y(y_) {}
+
+  static constexpr Vector2 zero() { return {0, 0}; }
+  static constexpr Vector2 one() { return {1, 1}; }
+  static constexpr Vector2 up() { return {0, -1}; }  // 画面の上（y は下がプラスなので -1）
+  static constexpr Vector2 down() { return {0, 1}; }
+  static constexpr Vector2 left() { return {-1, 0}; }
+  static constexpr Vector2 right() { return {1, 0}; }
+
+  float length() const { return std::sqrt(x * x + y * y); }
+  // 向きはそのままで長さを 1 にしたもの（長さ 0 なら zero）
+  Vector2 normalized() const {
+    float l = length();
+    return l > 1e-6f ? Vector2{x / l, y / l} : zero();
+  }
+
+  constexpr Vector2 operator+(Vector2 o) const { return {x + o.x, y + o.y}; }
+  constexpr Vector2 operator-(Vector2 o) const { return {x - o.x, y - o.y}; }
+  constexpr Vector2 operator-() const { return {-x, -y}; }
+  constexpr Vector2 operator*(float k) const { return {x * k, y * k}; }
+  constexpr Vector2 operator/(float k) const { return {x / k, y / k}; }
+  Vector2& operator+=(Vector2 o) { x += o.x; y += o.y; return *this; }
+  Vector2& operator-=(Vector2 o) { x -= o.x; y -= o.y; return *this; }
+  Vector2& operator*=(float k) { x *= k; y *= k; return *this; }
+  constexpr bool operator==(const Vector2&) const = default;
+
+  static float dot(Vector2 a, Vector2 b) { return a.x * b.x + a.y * b.y; }
+  static float distance(Vector2 a, Vector2 b) { return (a - b).length(); }
+  // a から b へ t（0〜1）の割合だけ進んだ点
+  static Vector2 lerp(Vector2 a, Vector2 b, float t) {
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return a + (b - a) * t;
+  }
+  // a から b へ、最大 max_distance だけ近づいた点
+  static Vector2 move_towards(Vector2 a, Vector2 b, float max_distance) {
+    Vector2 d = b - a;
+    float l = d.length();
+    return l <= max_distance || l < 1e-6f ? b : a + d / l * max_distance;
+  }
+  // v を、向き normal（長さ 1）の面で跳ね返したもの
+  static Vector2 reflect(Vector2 v, Vector2 normal) { return v - normal * (2 * dot(v, normal)); }
+  // 角度（度。右が 0、時計回り）の向きの、長さ 1 のベクトル
+  static Vector2 from_angle(float degrees) {
+    float r = degrees * 3.14159265f / 180;
+    return {std::cos(r), std::sin(r)};
+  }
+  std::string to_string() const;
+};
+constexpr Vector2 operator*(float k, Vector2 v) { return v * k; }
+
+// 色。Color(255, 128, 0) か、RED のような名前で書く
+struct Color {
+  std::uint32_t rgb = 0;  // 0xRRGGBB
+  constexpr Color() = default;
+  constexpr Color(std::uint32_t v) : rgb(v & 0xffffff) {}
+  constexpr Color(int r, int g, int b) : rgb((clamp(r) << 16) | (clamp(g) << 8) | clamp(b)) {}
+  constexpr int r() const { return (rgb >> 16) & 255; }
+  constexpr int g() const { return (rgb >> 8) & 255; }
+  constexpr int b() const { return rgb & 255; }
+  constexpr bool operator==(const Color&) const = default;
+
+ private:
+  static constexpr std::uint32_t clamp(int v) { return std::uint32_t(v < 0 ? 0 : v > 255 ? 255 : v); }
+};
+constexpr Color BLACK{0x000000u}, WHITE{0xffffffu}, GRAY{0x808080u}, DARKGRAY{0x404040u}, RED{0xe53935u},
+    ORANGE{0xfb8c00u}, YELLOW{0xfdd835u}, GREEN{0x43a047u}, SKYBLUE{0x4fc3f7u}, BLUE{0x1e88e5u}, PURPLE{0x8e24aau},
+    PINK{0xf06292u}, BROWN{0x795548u}, NAVY{0x1a237eu};
+
+enum class Key { Left, Right, Up, Down, Space, Enter, Z, X, C, A, S, D, W, Shift, Escape };
+enum class Sound { Coin, Jump, Hit, Explode, Shoot, Select };
+enum class ShapeKind { Rect, Circle };
+enum class ColliderKind { Box, Circle };
+enum class TextAlign { Left, Center };
+
+// ---- ゲームオブジェクトとコンポーネント ----
+
+class GameObject;
+class Transform;
+
+class Component {
+ public:
+  virtual ~Component() = default;
+  GameObject& game_object() const { return *owner_; }
+  Transform& transform() const;
+  template <class T> T* get_component() const;
+
+ private:
+  friend class GameObject;
+  friend struct EngineAccess;
+  GameObject* owner_ = nullptr;
+};
+
+class Transform : public Component {
+ public:
+  Vector2 position;
+  float rotation = 0;  // 回転（度。時計回り）
+  Vector2 scale{1, 1};
+  void translate(Vector2 delta) { position += delta; }
+};
+
+// 四角か円をかく。大きさは size × transform().scale。order が大きいほど手前
+class Shape : public Component {
+ public:
+  ShapeKind kind = ShapeKind::Rect;
+  Vector2 size{32, 32};
+  Color color = WHITE;
+  int order = 0;
+};
+
+// 文字をかく。位置は transform().position（align が Left なら左上、Center なら上の真ん中）
+class Label : public Component {
+ public:
+  std::string text;
+  float size = 16;
+  Color color = WHITE;
+  int order = 100;
+  TextAlign align = TextAlign::Left;
+};
+
+// 当たり判定の形。回転は無視する（いつも軸にそろった四角・円）
+class Collider : public Component {
+ public:
+  ColliderKind kind = ColliderKind::Box;
+  Vector2 size{32, 32};
+  bool is_trigger = false;  // true ならすり抜けて、on_trigger だけ呼ばれる
+};
+
+// 速さと重力で動く。Collider があれば、ほかの（トリガーでない）Collider に押し返される
+class Rigidbody : public Component {
+ public:
+  Vector2 velocity;
+  float gravity = 0;     // 下向きの重力（1 秒あたりに速さが増える量）
+  float bounciness = 0;  // 跳ね返り（0: 止まる 〜 1: 同じ速さで跳ね返る）
+  bool grounded() const { return grounded_; }  // このフレームで、下にあるものの上に乗ったら true
+
+ private:
+  friend struct EngineAccess;
+  bool grounded_ = false;
+};
+
+// ぶつかった相手と、相手からこちらへ向かう向き（長さ 1）
+struct Collision {
+  GameObject* other;
+  Vector2 normal;
+};
+
+// あなたのスクリプトの元になるクラス
+class Behaviour : public Component {
+ public:
+  virtual void start() {}
+  virtual void update() {}
+  virtual void on_collision(const Collision& collision) {}
+  virtual void on_trigger(GameObject* other) {}
+  const std::string& script_name() const { return script_name_; }
+
+ private:
+  friend struct EngineAccess;
+  std::string script_name_;
+};
+
+class GameObject {
+ public:
+  int id() const { return id_; }
+  std::string name;
+  std::string tag;
+  bool active = true;  // false のあいだは update も当たり判定も描画もされない
+  Transform& transform() { return *transform_; }
+  bool is_destroyed() const { return destroyed_; }  // destroy されたら true（そのオブジェクトはもう使わない）
+  void set_active(bool a) { active = a; }
+
+  // 付いているコンポーネント（スクリプトを含む）を探す。なければ nullptr
+  template <class T> T* get_component() const {
+    for (auto& c : components_)
+      if (auto p = dynamic_cast<T*>(c.get())) return p;
+    return nullptr;
+  }
+
+ private:
+  friend struct EngineAccess;
+  int id_ = 0;
+  bool destroyed_ = false;
+  bool from_prefab_ = false;
+  std::vector<std::unique_ptr<Component>> components_;
+  Transform* transform_ = nullptr;
+};
+
+inline Transform& Component::transform() const { return owner_->transform(); }
+template <class T> T* Component::get_component() const { return owner_->get_component<T>(); }
+
+// ---- シーンの操作 ----
+
+GameObject* instantiate(const std::string& prefab, Vector2 position);  // プレハブ（Project の Prefabs）から作る
+void destroy(GameObject* obj);                                          // フレームの終わりに消える
+GameObject* find(const std::string& name);                              // なければ nullptr
+GameObject* find_with_tag(const std::string& tag);
+std::vector<GameObject*> find_all_with_tag(const std::string& tag);
+
+// ---- 入力・時間・音など ----
+
+namespace Input {
+bool get_key(Key key);        // 押している間ずっと true
+bool get_key_down(Key key);   // 押した瞬間のフレームだけ true
+float horizontal();           // ←→ で -1 / 0 / 1（A・D キーでも）
+float vertical();             // ↑↓ で -1 / 0 / 1（W・S キーでも。上が -1）
+Vector2 mouse_position();
+bool get_mouse_button();
+bool get_mouse_button_down();
+}  // namespace Input
+
+namespace Time {
+float delta_time();  // 前のフレームからの秒数（だいたい 1/60）
+float elapsed();     // 再生してからの秒数
+int frame_count();
+}  // namespace Time
+
+namespace Audio {
+void play(Sound sound);
+void beep(float freq, float seconds);
+}  // namespace Audio
+
+namespace Rand {
+float range(float lo, float hi);  // lo 以上 hi 未満の小数
+int integer(int lo, int hi);      // lo 以上 hi 以下の整数
+bool chance(float p);             // 確率 p（0〜1）で true
+}  // namespace Rand
+
+namespace Screen {
+constexpr int WIDTH = 480;
+constexpr int HEIGHT = 360;
+}  // namespace Screen
+
+namespace Debug {
+// コンソールに出す。数は Debug::log(score) のようにそのまま渡せる
+void log(const std::string& s);
+inline void log(const char* s) { log(std::string(s)); }
+inline void log(int v) { log(std::to_string(v)); }
+inline void log(float v) { log(std::to_string(v)); }
+inline void log(double v) { log(std::to_string(v)); }
+inline void log(bool v) { log(std::string(v ? "true" : "false")); }
+inline void log(Vector2 v) { log(v.to_string()); }
+}  // namespace Debug
+
+// ---- スクリプトの登録（エンジンが使う部分。ふつうは読まなくてよい） ----
+
+namespace gd {
+struct FieldInfo {
+  const char* name;
+  const char* type;
+  std::string (*get)(Behaviour*);
+  void (*set)(Behaviour*, const std::string&);
+};
+std::string format_value(float v);
+std::string format_value(int v);
+std::string format_value(bool v);
+std::string format_value(const std::string& v);
+std::string format_value(Color v);
+std::string format_value(Vector2 v);
+void parse_value(const std::string& s, float& v);
+void parse_value(const std::string& s, int& v);
+void parse_value(const std::string& s, bool& v);
+void parse_value(const std::string& s, std::string& v);
+void parse_value(const std::string& s, Color& v);
+void parse_value(const std::string& s, Vector2& v);
+template <class V> constexpr const char* type_name();
+template <> constexpr const char* type_name<float>() { return "float"; }
+template <> constexpr const char* type_name<int>() { return "int"; }
+template <> constexpr const char* type_name<bool>() { return "bool"; }
+template <> constexpr const char* type_name<std::string>() { return "string"; }
+template <> constexpr const char* type_name<Color>() { return "Color"; }
+template <> constexpr const char* type_name<Vector2>() { return "Vector2"; }
+
+template <class T, class V, V T::*M> FieldInfo make_field(const char* name) {
+  return FieldInfo{name, type_name<V>(),
+                   [](Behaviour* b) { return format_value(static_cast<T*>(b)->*M); },
+                   [](Behaviour* b, const std::string& s) { parse_value(s, static_cast<T*>(b)->*M); }};
+}
+struct Registrar {
+  Registrar(const char* name, Behaviour* (*make)(), std::vector<FieldInfo> fields);
+};
+}  // namespace gd
+
+#define GD_PARENS ()
+#define GD_EXPAND(...) GD_EXPAND3(GD_EXPAND3(GD_EXPAND3(GD_EXPAND3(__VA_ARGS__))))
+#define GD_EXPAND3(...) GD_EXPAND2(GD_EXPAND2(GD_EXPAND2(GD_EXPAND2(__VA_ARGS__))))
+#define GD_EXPAND2(...) GD_EXPAND1(GD_EXPAND1(GD_EXPAND1(GD_EXPAND1(__VA_ARGS__))))
+#define GD_EXPAND1(...) __VA_ARGS__
+#define GD_FOR_EACH(m, T, ...) __VA_OPT__(GD_EXPAND(GD_FOR_EACH_HELPER(m, T, __VA_ARGS__)))
+#define GD_FOR_EACH_HELPER(m, T, a, ...) m(T, a) __VA_OPT__(GD_FOR_EACH_AGAIN GD_PARENS(m, T, __VA_ARGS__))
+#define GD_FOR_EACH_AGAIN() GD_FOR_EACH_HELPER
+#define GD_FIELD(T, f) ::gd::make_field<T, decltype(T::f), &T::f>(#f),
+
+// REGISTER_SCRIPT(クラス名, インスペクターに出すフィールド...)
+// フィールドは public で、型は float・int・bool・std::string・Color・Vector2 のどれか
+#define REGISTER_SCRIPT(T, ...)                                                                 \
+  static ::gd::Registrar gd_registrar_##T(#T, []() -> ::Behaviour* { return new T(); }, \
+                                           std::vector<::gd::FieldInfo>{GD_FOR_EACH(GD_FIELD, T, __VA_ARGS__)})

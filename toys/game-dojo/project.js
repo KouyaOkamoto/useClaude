@@ -1,0 +1,237 @@
+// プロジェクト（シーン・プレハブ・スクリプト）の形と、エンジンに渡す「シーンの形」への書き出し。
+//
+// project = {
+//   version: 2, lang: 'cpp' | 'csharp', sample, background,
+//   objects: [GameObject...]   シーンのオブジェクト（ヒエラルキーの並び順）
+//   prefabs: [GameObject...]   Instantiate("名前") で作れるもの
+//   scripts: [{ name: 'Player.cs', code }]   C++ はこの順に #include する
+//   meta: { Player: [{ name, type, def }] }  最後にコンパイルしたときのスクリプトのフィールド（インスペクター用）
+//   nextId
+// }
+// GameObject = { id, name, tag, active, tf: { x, y, rot, sx, sy }, shape?, label?, col?, rb?, scripts: [{ name, fields: { 名前: 値の文字列 } }] }
+//   shape = { kind: 0 四角 | 1 円, w, h, color, order }   label = { text, size, color, order, align: 0 左 | 1 中央 }
+//   col = { kind: 0 四角 | 1 円, w, h, trigger }          rb = { vx, vy, gravity, bounciness }
+// 値の書きかえはインスペクターと同じ「パス」で行う（再生中は同じパスをエンジンに送る）。README の「パス」を参照
+
+export const COMPONENTS = {
+  shape: { title: 'Shape', make: () => ({ kind: 0, w: 32, h: 32, color: 0xffffff, order: 0 }) },
+  label: { title: 'Label', make: () => ({ text: 'テキスト', size: 16, color: 0xffffff, order: 100, align: 0 }) },
+  col: { title: 'Collider', make: (o) => ({ kind: o?.shape?.kind ?? 0, w: o?.shape?.w ?? 32, h: o?.shape?.h ?? 32, trigger: false }) },
+  rb: { title: 'Rigidbody', make: () => ({ vx: 0, vy: 0, gravity: 0, bounciness: 0 }) },
+};
+
+// パスごとの型（float / int / bool / string / Color / enum）
+const PATH_TYPES = {
+  name: 'string', tag: 'string', active: 'bool',
+  'tf.x': 'float', 'tf.y': 'float', 'tf.rot': 'float', 'tf.sx': 'float', 'tf.sy': 'float',
+  'shape.kind': 'int', 'shape.w': 'float', 'shape.h': 'float', 'shape.color': 'Color', 'shape.order': 'int',
+  'label.text': 'string', 'label.size': 'float', 'label.color': 'Color', 'label.order': 'int', 'label.align': 'int',
+  'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.trigger': 'bool',
+  'rb.vx': 'float', 'rb.vy': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
+};
+
+export function newObject(id, name, x = 240, y = 180) {
+  return { id, name, tag: '', active: true, tf: { x, y, rot: 0, sx: 1, sy: 1 }, scripts: [] };
+}
+
+export const clone = (v) => structuredClone(v);
+
+// ---- 値と文字列 ----
+export function num(s) {
+  const v = Number.parseFloat(s);
+  return Number.isFinite(v) ? v : 0;
+}
+// 小数は短く（float の誤差で 0.30000001 のようにならないように 6 桁で丸める）
+export function fmt(v) {
+  if (typeof v === 'boolean') return v ? '1' : '0';
+  if (typeof v !== 'number') return String(v ?? '');
+  return String(Math.round(v * 1e4) / 1e4);
+}
+export function parseTyped(type, s) {
+  switch (type) {
+    case 'float': return num(s);
+    case 'int': case 'Color': return Math.trunc(num(s));
+    case 'bool': return s === '1' || s === 'true';
+    default: return String(s);
+  }
+}
+
+// パスの値を読む / 書く（スクリプトのフィールドは B.番号.名前。値は文字列のまま持つ）
+export function getPath(obj, path) {
+  if (path.startsWith('B.')) {
+    const [, i, ...rest] = path.split('.');
+    return obj.scripts[+i]?.fields[rest.join('.')];
+  }
+  const [a, b] = path.split('.');
+  if (!b) return obj[a];
+  if (a === 'tf') return obj.tf[b];
+  return obj[a]?.[b];
+}
+export function setPath(obj, path, value) {
+  if (path.startsWith('B.')) {
+    const [, i, ...rest] = path.split('.');
+    const s = obj.scripts[+i];
+    if (s) s.fields[rest.join('.')] = String(value);
+    return;
+  }
+  const type = PATH_TYPES[path];
+  if (!type) return;
+  const v = typeof value === 'string' ? parseTyped(type, value) : value;
+  const [a, b] = path.split('.');
+  if (!b) obj[a] = v;
+  else if (a === 'tf') obj.tf[b] = v;
+  else if (obj[a]) obj[a][b] = v;
+}
+
+// ---- シーンの形（エンジンに渡す文字列。README の「シーンの形」） ----
+export const escape = (s) => String(s).replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n');
+export function unescape(s) {
+  return s.replace(/\\(.)/g, (_, c) => (c === 't' ? '\t' : c === 'n' ? '\n' : c));
+}
+
+function writeObject(lines, head, o) {
+  const t = o.tf;
+  lines.push([head, o.id, escape(o.name), escape(o.tag), o.active ? 1 : 0, fmt(t.x), fmt(t.y), fmt(t.rot), fmt(t.sx), fmt(t.sy)].join('\t'));
+  if (o.shape) lines.push(['S', o.shape.kind, fmt(o.shape.w), fmt(o.shape.h), o.shape.color, o.shape.order].join('\t'));
+  if (o.label) lines.push(['L', fmt(o.label.size), o.label.color, o.label.order, o.label.align, escape(o.label.text)].join('\t'));
+  if (o.col) lines.push(['C', o.col.kind, fmt(o.col.w), fmt(o.col.h), o.col.trigger ? 1 : 0].join('\t'));
+  if (o.rb) lines.push(['R', fmt(o.rb.vx), fmt(o.rb.vy), fmt(o.rb.gravity), fmt(o.rb.bounciness)].join('\t'));
+  for (const s of o.scripts) {
+    lines.push(`B\t${s.name}`);
+    for (const [k, v] of Object.entries(s.fields)) lines.push(`F\t${k}\t${v}`);
+  }
+}
+
+export function toSceneText(project) {
+  const lines = [`G\t${project.background}`];
+  for (const o of project.objects) writeObject(lines, 'O', o);
+  for (const o of project.prefabs) writeObject(lines, 'P', o);
+  return lines.join('\n') + '\n';
+}
+
+// シーンの形 → オブジェクト（再生中の様子 snapshot の読み取りにも使う）
+export function parseObjects(text) {
+  const out = [];
+  let cur = null;
+  for (const raw of text.split('\n')) {
+    if (!raw) continue;
+    const p = raw.split('\t');
+    switch (p[0]) {
+      case 'O': case 'P':
+        cur = { id: +p[1], name: unescape(p[2] ?? ''), tag: unescape(p[3] ?? ''), active: p[4] === '1',
+          tf: { x: num(p[5]), y: num(p[6]), rot: num(p[7]), sx: num(p[8]), sy: num(p[9]) }, scripts: [], prefab: p[0] === 'P' };
+        out.push(cur);
+        break;
+      case 'S': if (cur) cur.shape = { kind: +p[1], w: num(p[2]), h: num(p[3]), color: +p[4], order: +p[5] }; break;
+      case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p.slice(5).join('\t')) }; break;
+      case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), trigger: p[4] === '1' }; break;
+      case 'R': if (cur) cur.rb = { vx: num(p[1]), vy: num(p[2]), gravity: num(p[3]), bounciness: num(p[4]) }; break;
+      case 'B': if (cur) cur.scripts.push({ name: p[1], fields: {} }); break;
+      case 'F': if (cur?.scripts.length) cur.scripts.at(-1).fields[p[1]] = p.slice(2).join('\t'); break;
+    }
+  }
+  return out;
+}
+
+// 再生中の様子: H id 名前 有効 プレハブから / そのあと選んでいるオブジェクトの全部の値
+export function parseSnapshot(text) {
+  const list = [];
+  const rest = [];
+  for (const line of text.split('\n')) {
+    if (line.startsWith('H\t')) {
+      const p = line.split('\t');
+      list.push({ id: +p[1], name: unescape(p[2] ?? ''), active: p[3] === '1', fromPrefab: p[4] === '1' });
+    } else if (line) rest.push(line);
+  }
+  return { list, selected: parseObjects(rest.join('\n'))[0] ?? null };
+}
+
+// スクリプトの一覧: B 名前 / F フィールド 型 初期値
+export function parseScripts(text) {
+  const meta = {};
+  let cur = null;
+  for (const line of text.split('\n')) {
+    const p = line.split('\t');
+    if (p[0] === 'B') meta[p[1]] = cur = [];
+    else if (p[0] === 'F' && cur) cur.push({ name: p[1], type: p[2], def: p.slice(3).join('\t') });
+  }
+  return meta;
+}
+
+// スクリプトのファイル名 → クラス名（Player.cs → Player）
+export const className = (file) => file.replace(/\.(cs|cpp)$/, '');
+export const validName = (s) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s);
+
+// ---- 新しいスクリプトのひな形 ----
+export function scriptTemplate(lang, name) {
+  if (lang === 'cpp') {
+    return `#include "engine.h"
+
+class ${name} : public Behaviour {
+ public:
+  float speed = 100;  // REGISTER_SCRIPT に書いたフィールドはインスペクターで変えられる
+
+  void start() override {
+    // 最初の update の前に 1 回だけ呼ばれる
+  }
+
+  void update() override {
+    // 毎フレーム呼ばれる
+    transform().position.x += Input::horizontal() * speed * Time::delta_time();
+  }
+};
+REGISTER_SCRIPT(${name}, speed);
+`;
+  }
+  return `public class ${name} : Behaviour
+{
+    public float speed = 100; // public のフィールドはインスペクターで変えられる
+
+    public override void Start()
+    {
+        // 最初の Update の前に 1 回だけ呼ばれる
+    }
+
+    public override void Update()
+    {
+        // 毎フレーム呼ばれる
+        Transform.Position += new Vector2(Input.Horizontal, 0) * speed * Time.DeltaTime;
+    }
+}
+`;
+}
+
+export function emptyProject(lang) {
+  const cam = newObject(1, 'Main');
+  cam.label = { text: 'Hello!', size: 24, color: 0xffffff, order: 100, align: 1 };
+  cam.tf.y = 160;
+  return { version: 2, lang, sample: '', background: 0x1e293b, objects: [cam], prefabs: [], scripts: [], meta: {}, nextId: 2 };
+}
+
+// サンプル: samples/<id>/scene.json（両方の言語で共通）と、samples/<id>/<クラス名>.cs / .cpp
+export async function loadSample(entry, lang) {
+  const ext = lang === 'cpp' ? 'cpp' : 'cs';
+  const base = new URL(`./samples/${entry.id}/`, import.meta.url);
+  const res = await fetch(new URL('scene.json', base));
+  if (!res.ok) throw new Error(`サンプル ${entry.id} を読み込めませんでした`);
+  const scene = await res.json();
+  const scripts = await Promise.all(scene.scripts.map(async (name) => {
+    const r = await fetch(new URL(`${name}.${ext}`, base));
+    if (!r.ok) throw new Error(`サンプルのスクリプト ${name}.${ext} を読み込めませんでした`);
+    return { name: `${name}.${ext}`, code: await r.text() };
+  }));
+  const all = [...scene.objects, ...scene.prefabs];
+  // 色は "#rrggbb" でも書ける
+  const color = (c) => (typeof c === 'string' ? Number.parseInt(c.replace('#', ''), 16) : c);
+  const fill = (o) => {
+    const v = clone({ tag: '', active: true, scripts: [], ...o, tf: { x: 240, y: 180, rot: 0, sx: 1, sy: 1, ...o.tf } });
+    for (const k of ['shape', 'label']) if (v[k]) v[k].color = color(v[k].color);
+    for (const s of v.scripts) s.fields = Object.fromEntries(Object.entries(s.fields ?? {}).map(([k, x]) => [k, String(x)]));
+    return v;
+  };
+  return {
+    version: 2, lang, sample: entry.id, background: color(scene.background),
+    objects: scene.objects.map(fill), prefabs: scene.prefabs.map(fill), scripts, meta: {},
+    nextId: Math.max(0, ...all.map((o) => o.id)) + 1,
+  };
+}

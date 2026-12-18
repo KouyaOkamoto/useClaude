@@ -1,0 +1,280 @@
+// インスペクター: 選んでいるオブジェクト（またはプレハブ）の値を見る・変える。
+// 値の書きかえは「パス」（project.js）で handlers.onEdit(path, 値の文字列, final) に渡す。
+// final が false の間はドラッグ中や入力中（元に戻す の区切りは final で付ける）。
+// 同じオブジェクトで形が変わらないあいだは、作り直さずに値だけ書きかえる（入力中の欄はさわらない）
+import { COMPONENTS, fmt, getPath } from './project.js';
+import { hex } from './runtime.js';
+
+const el = (tag, attrs = {}, ...children) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null) e.append(c);
+  return e;
+};
+const toColor = (n) => hex(Number(n) | 0);
+const fromColor = (s) => String(Number.parseInt(s.slice(1), 16));
+
+const ICON = { tf: '✥', shape: '■', label: 'T', col: '▢', rb: '⬇', script: '{}' };
+
+export class Inspector {
+  constructor(root, handlers) {
+    this.root = root;
+    this.h = handlers;
+    this.sig = '';
+    this.inputs = []; // { input, get: () => 表示する値, kind }
+  }
+
+  // target: null | { mode: 'object' | 'prefab' | 'runtime', obj, meta, scriptNames, readOnlyNote }
+  show(target, message) {
+    const sig = target ? this.signature(target) : `none:${message ?? ''}`;
+    if (sig === this.sig) { this.target = target; this.refresh(); return; }
+    this.sig = sig;
+    this.target = target;
+    this.inputs = [];
+    if (!target) {
+      this.root.replaceChildren(el('p', { class: 'empty' }, message ?? 'ヒエラルキーかシーンでオブジェクトを選ぶと、ここに中身が出ます。'));
+      return;
+    }
+    this.root.replaceChildren(...this.build(target));
+    this.refresh();
+  }
+
+  signature({ mode, obj, meta }) {
+    const parts = [mode, obj.id, ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name)];
+    for (const s of obj.scripts) parts.push(JSON.stringify(meta[s.name] ?? Object.keys(s.fields)));
+    return parts.join('|');
+  }
+
+  // 値だけ書きかえる
+  refresh() {
+    for (const it of this.inputs) {
+      if (document.activeElement === it.input) continue;
+      const v = it.get();
+      if (it.kind === 'check') it.input.checked = v === true || v === '1' || v === 'true';
+      else if (it.input.value !== v) it.input.value = v;
+    }
+  }
+
+  edit(path, value, final) { this.h.onEdit(path, value, final); }
+
+  // ---- 欄 ----
+  value(path) { return getPath(this.target.obj, path); }
+
+  number(path, { step = 1, int = false, get } = {}) {
+    const input = el('input', { type: 'number', step, inputmode: 'decimal' });
+    const read = get ?? (() => fmt(this.value(path)));
+    input.addEventListener('input', () => { if (input.value !== '' && !Number.isNaN(+input.value)) this.edit(path, int ? String(Math.trunc(+input.value)) : input.value, false); });
+    input.addEventListener('change', () => this.edit(path, input.value === '' ? '0' : input.value, true));
+    this.inputs.push({ input, get: read });
+    return input;
+  }
+  text(path, { multiline = false, get } = {}) {
+    const input = multiline ? el('textarea', { rows: 2 }) : el('input', { type: 'text' });
+    input.addEventListener('input', () => this.edit(path, input.value, false));
+    input.addEventListener('change', () => this.edit(path, input.value, true));
+    this.inputs.push({ input, get: get ?? (() => String(this.value(path) ?? '')) });
+    return input;
+  }
+  check(path, { get } = {}) {
+    const input = el('input', { type: 'checkbox' });
+    input.addEventListener('change', () => this.edit(path, input.checked ? '1' : '0', true));
+    this.inputs.push({ input, kind: 'check', get: get ?? (() => this.value(path)) });
+    return input;
+  }
+  color(path, { get } = {}) {
+    const input = el('input', { type: 'color' });
+    input.addEventListener('input', () => this.edit(path, fromColor(input.value), false));
+    input.addEventListener('change', () => this.edit(path, fromColor(input.value), true));
+    this.inputs.push({ input, get: () => toColor(get ? get() : this.value(path)) });
+    return input;
+  }
+  select(path, options, { get } = {}) {
+    const input = el('select', {}, options.map(([v, label]) => el('option', { value: v }, label)));
+    input.addEventListener('change', () => this.edit(path, input.value, true));
+    this.inputs.push({ input, get: get ?? (() => String(this.value(path))) });
+    return input;
+  }
+
+  // ラベルを左右にドラッグすると数が変わる
+  label(text, input, step = 1) {
+    const l = el('span', { class: 'field-label', title: text }, text);
+    if (input?.type === 'number') {
+      l.classList.add('scrub');
+      l.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        try { l.setPointerCapture(e.pointerId); } catch { /* 無視 */ }
+        const x0 = e.clientX, v0 = +input.value || 0;
+        let moved = false;
+        const mv = (ev) => {
+          const dx = ev.clientX - x0;
+          if (Math.abs(dx) > 1) moved = true;
+          const v = v0 + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : 1);
+          input.value = fmt(v);
+          input.dispatchEvent(new Event('input'));
+        };
+        const upf = () => {
+          l.removeEventListener('pointermove', mv);
+          l.removeEventListener('pointerup', upf);
+          if (moved) input.dispatchEvent(new Event('change'));
+          else input.focus();
+        };
+        l.addEventListener('pointermove', mv);
+        l.addEventListener('pointerup', upf);
+      });
+    }
+    return l;
+  }
+  row(text, input, step) { return [this.label(text, input, step), input]; }
+  pair(text, a, b, la = 'X', lb = 'Y', step = 1) {
+    return [this.label(text, a, step), el('div', { class: 'pair' }, this.label(la, a, step), a, this.label(lb, b, step), b)];
+  }
+
+  comp(key, title, rows, { removable = true, extra, script = false, index } = {}) {
+    const head = el('header', {},
+      el('span', { class: 'cicon' }, ICON[script ? 'script' : key]),
+      el('span', { class: 'ctitle' + (script ? ' script' : '') }, title),
+      extra ?? null,
+      removable ? el('button', { type: 'button', class: 'icon', title: 'このコンポーネントを外す', onclick: () => (script ? this.h.onRemoveScript(index) : this.h.onRemoveComponent(key)) }, '×') : null);
+    return el('section', { class: 'comp' }, head, el('div', { class: 'rows' }, rows));
+  }
+
+  // ---- 組み立て ----
+  build(target) {
+    const { mode, obj, meta } = target;
+    const out = [];
+    const kindText = mode === 'prefab' ? 'プレハブ（Instantiate で作る元）' : mode === 'runtime' ? `再生中のオブジェクト（id ${obj.id}）` : 'シーンのオブジェクト';
+    out.push(el('div', { class: 'top' },
+      el('div', { class: 'kind' + (mode === 'runtime' ? ' runtime' : '') }, kindText),
+      this.check('active'),
+      this.text('name'),
+      el('span', { class: 'field-label' }, 'Tag'),
+      Object.assign(this.text('tag'), { placeholder: 'なし（例: Player, Enemy）' })));
+
+    const pair = (text, px, py, step = 1, la, lb) => this.pair(text, this.number(px, { step }), this.number(py, { step }), la, lb, step);
+    out.push(this.comp('tf', 'Transform', [
+      ...pair('Position', 'tf.x', 'tf.y'),
+      ...this.row('Rotation', this.number('tf.rot'), 1),
+      ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),
+      el('p', { class: 'note' }, '位置は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360'),
+    ], { removable: false }));
+
+    if (obj.shape) {
+      out.push(this.comp('shape', 'Shape（形）', [
+        ...this.row('Kind', this.select('shape.kind', [['0', '四角'], ['1', '円']])),
+        ...pair('Size', 'shape.w', 'shape.h', 1, 'W', 'H'),
+        ...this.row('Color', this.color('shape.color')),
+        ...this.row('Order', this.number('shape.order', { int: true })),
+        el('p', { class: 'note' }, 'Order が大きいほど手前にかきます'),
+      ]));
+    }
+    if (obj.label) {
+      out.push(this.comp('label', 'Label（文字）', [
+        ...this.row('Text', this.text('label.text', { multiline: true })),
+        ...this.row('Size', this.number('label.size')),
+        ...this.row('Color', this.color('label.color')),
+        ...this.row('Align', this.select('label.align', [['0', '左そろえ'], ['1', '中央']])),
+        ...this.row('Order', this.number('label.order', { int: true })),
+      ]));
+    }
+    if (obj.col) {
+      const fitBtn = obj.shape && mode !== 'runtime'
+        ? el('button', { type: 'button', class: 'mini', title: 'Shape と同じ大きさ・形にする', onclick: () => this.h.onFitCollider() }, 'Shape に合わせる') : null;
+      out.push(this.comp('col', 'Collider（当たり判定）', [
+        ...this.row('Kind', this.select('col.kind', [['0', '四角'], ['1', '円']])),
+        ...pair('Size', 'col.w', 'col.h', 1, 'W', 'H'),
+        ...this.row('Is Trigger', this.check('col.trigger')),
+        el('p', { class: 'note' }, 'Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます。円の半径は W の半分'),
+      ], { extra: fitBtn }));
+    }
+    if (obj.rb) {
+      out.push(this.comp('rb', 'Rigidbody（動き）', [
+        ...pair('Velocity', 'rb.vx', 'rb.vy'),
+        ...this.row('Gravity', this.number('rb.gravity', { step: 10 }), 10),
+        ...this.row('Bounciness', this.number('rb.bounciness', { step: 0.1 }), 0.1),
+        el('p', { class: 'note' }, 'Gravity は下向きの加速度（ピクセル/秒²。例: 900）。Bounciness は 0 で止まり 1 でそのまま跳ね返る'),
+      ]));
+    }
+    obj.scripts.forEach((s, i) => out.push(this.scriptComp(s, i, meta, target)));
+
+    // 追加のボタン
+    const actions = el('div', { class: 'actions' });
+    if (mode !== 'runtime') {
+      const menu = el('div', { class: 'menu', hidden: true });
+      const add = el('button', { type: 'button', class: 'tb', onclick: (e) => { e.stopPropagation(); this.fillAddMenu(menu, target); menu.hidden = !menu.hidden; } }, 'コンポーネントを追加 ▾');
+      actions.append(el('div', { class: 'menu-wrap' }, add, menu));
+      if (mode === 'object') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onMakePrefab() }, 'プレハブにする'));
+      if (mode === 'prefab') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onPlacePrefab() }, 'シーンに置く'));
+    } else {
+      actions.append(el('p', { class: 'note', style: 'color: var(--muted)' }, '再生中の値は、停止すると元に戻ります。'));
+    }
+    out.push(actions);
+    return out;
+  }
+
+  fillAddMenu(menu, { obj, scriptNames }) {
+    const items = [];
+    items.push(el('div', { class: 'label' }, 'コンポーネント'));
+    for (const [key, c] of Object.entries(COMPONENTS)) {
+      if (obj[key]) continue;
+      items.push(el('button', { type: 'button', onclick: () => { menu.hidden = true; this.h.onAddComponent(key); } }, c.title));
+    }
+    items.push(el('div', { class: 'sep' }), el('div', { class: 'label' }, 'スクリプト'));
+    const used = new Set(obj.scripts.map((s) => s.name));
+    const names = scriptNames.filter((n) => !used.has(n));
+    for (const n of names) items.push(el('button', { type: 'button', onclick: () => { menu.hidden = true; this.h.onAddScript(n); } }, n));
+    if (!names.length) items.push(el('div', { class: 'label' }, '（付けられるスクリプトがありません）'));
+    items.push(el('button', { type: 'button', onclick: () => { menu.hidden = true; this.h.onNewScript(); } }, '＋ 新しいスクリプト…'));
+    menu.replaceChildren(...items);
+    const close = (e) => { if (!menu.contains(e.target)) { menu.hidden = true; document.removeEventListener('pointerdown', close, true); } };
+    document.addEventListener('pointerdown', close, true);
+  }
+
+  scriptComp(s, i, meta, target) {
+    const fields = meta[s.name];
+    const rows = [];
+    const path = (f) => `B.${i}.${f}`;
+    const open = el('button', { type: 'button', class: 'mini', title: 'スクリプトを開く', onclick: () => this.h.onOpenScript(s.name) }, '開く');
+    if (!target.scriptNames.includes(s.name)) {
+      rows.push(el('p', { class: 'warn' }, `スクリプト ${s.name} が Project にありません（クラス名とファイル名をそろえます）`));
+    }
+    if (fields) {
+      for (const f of fields) {
+        const cur = () => (this.target.obj.scripts[i]?.fields[f.name] ?? f.def);
+        switch (f.type) {
+          case 'float': case 'int':
+            rows.push(...this.row(f.name, this.number(path(f.name), { get: cur, int: f.type === 'int', step: f.type === 'int' ? 1 : 0.1 }), f.type === 'int' ? 1 : 0.5));
+            break;
+          case 'bool': rows.push(...this.row(f.name, this.check(path(f.name), { get: cur }))); break;
+          case 'Color': rows.push(...this.row(f.name, this.color(path(f.name), { get: cur }))); break;
+          case 'Vector2': {
+            const part = (k) => {
+              const input = el('input', { type: 'number', step: 1 });
+              const read = () => fmt(+(String(cur()).split(',')[k] ?? 0) || 0);
+              const send = (final) => {
+                const v = String(cur()).split(',');
+                v[k] = input.value || '0';
+                this.edit(path(f.name), `${v[0] ?? 0},${v[1] ?? 0}`, final);
+              };
+              input.addEventListener('input', () => send(false));
+              input.addEventListener('change', () => send(true));
+              this.inputs.push({ input, get: read });
+              return input;
+            };
+            rows.push(...this.pair(f.name, part(0), part(1)));
+            break;
+          }
+          default: rows.push(...this.row(f.name, this.text(path(f.name), { get: cur })));
+        }
+      }
+      if (!fields.length) rows.push(el('p', { class: 'note' }, target.lang === 'cpp' ? 'インスペクターで変えるフィールドは REGISTER_SCRIPT(クラス名, フィールド…) に書きます' : 'public のフィールド（float・int・bool・string・Color・Vector2）がここに出ます'));
+    } else {
+      for (const name of Object.keys(s.fields)) rows.push(...this.row(name, this.text(path(name))));
+      rows.push(el('p', { class: 'note' }, '▶ 再生か Ctrl + S（コンパイル）のあとで、フィールドの一覧が出ます'));
+    }
+    return this.comp('script', `${s.name}（スクリプト）`, rows, { script: true, index: i, removable: target.mode !== 'runtime', extra: open });
+  }
+}

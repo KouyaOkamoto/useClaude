@@ -1,0 +1,9 @@
+{
+  "name": "game-dojo-cpp-engine",
+  "private": true,
+  "description": "cpp/engine.cpp を前もってコンパイルして cpp/engine.o を作る（build.mjs）",
+  "type": "module",
+  "dependencies": {
+    "@yowasp/clang": "22.0.0-git20695-13"
+  }
+}

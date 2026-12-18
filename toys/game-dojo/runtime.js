@@ -1,0 +1,479 @@
+// ゲームを動かす側（メインスレッド）。
+//   - 入力（キー・マウス・タッチ）と音（WebAudio で合成）
+//   - 命令（workers/protocol.js の形）を canvas にかく render。シーンビューも同じ関数でかく
+//   - 言語ごとのコンパイル（C++: cpp-compile-worker、C#: csharp-game-worker）と、再生（GameSession）
+//     1 フレームの返事が来るまで次のフレームは送らない。WATCHDOG_MS 以上返事がなければ止まったとみなして Worker を捨てる
+import { OP, LEN } from './workers/protocol.js';
+
+export const WIDTH = 480;
+export const HEIGHT = 360;
+const WATCHDOG_MS = 3000;
+const SNAPSHOT_EVERY = 6; // 何フレームごとにヒエラルキーとインスペクターを更新するか
+
+// ---- 入力 ----
+// キーの番号は engine.h / Api.cs の Key と同じ並び
+const KEY_CODES = [
+  ['ArrowLeft'], ['ArrowRight'], ['ArrowUp'], ['ArrowDown'], ['Space'], ['Enter', 'NumpadEnter'],
+  ['KeyZ'], ['KeyX'], ['KeyC'], ['KeyA'], ['KeyS'], ['KeyD'], ['KeyW'], ['ShiftLeft', 'ShiftRight'], ['Escape'],
+];
+const KEY_BIT = new Map(KEY_CODES.flatMap((codes, i) => codes.map((c) => [c, i])));
+export const KEY_NAMES = ['Left', 'Right', 'Up', 'Down', 'Space', 'Enter', 'Z', 'X', 'C', 'A', 'S', 'D', 'W', 'Shift', 'Escape'];
+
+export class Input {
+  constructor(canvas) {
+    this.down = 0;
+    this.pressed = 0;
+    this.mx = 0;
+    this.my = 0;
+    this.mdown = false;
+    this.mpressed = false;
+    canvas.addEventListener('keydown', (e) => {
+      const bit = KEY_BIT.get(e.code);
+      if (bit === undefined) return;
+      e.preventDefault();
+      if (!e.repeat) this.press(bit);
+    });
+    canvas.addEventListener('keyup', (e) => {
+      const bit = KEY_BIT.get(e.code);
+      if (bit === undefined) return;
+      e.preventDefault();
+      this.release(bit);
+    });
+    canvas.addEventListener('blur', () => { this.down = 0; this.mdown = false; });
+    const pos = (e) => {
+      const r = canvas.getBoundingClientRect();
+      this.mx = ((e.clientX - r.left) / r.width) * WIDTH;
+      this.my = ((e.clientY - r.top) / r.height) * HEIGHT;
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.focus();
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* 指が離れたあとなど */ }
+      pos(e);
+      this.mdown = true;
+      this.mpressed = true;
+    });
+    canvas.addEventListener('pointermove', pos);
+    canvas.addEventListener('pointerup', (e) => { pos(e); this.mdown = false; });
+    canvas.addEventListener('pointercancel', () => { this.mdown = false; });
+  }
+  press(bit) {
+    this.down |= 1 << bit;
+    this.pressed |= 1 << bit;
+  }
+  release(bit) {
+    this.down &= ~(1 << bit);
+  }
+  // 1 フレーム分を取り出す（「押した瞬間」は取り出したら消す）
+  take() {
+    const f = { down: this.down, pressed: this.pressed, mx: this.mx, my: this.my, mflags: (this.mdown ? 1 : 0) | (this.mpressed ? 2 : 0) };
+    this.pressed = 0;
+    this.mpressed = false;
+    return f;
+  }
+}
+
+// ---- 音（WebAudio で合成する。音のファイルは使わない） ----
+export class Sounds {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+  }
+  ensure() {
+    if (!this.ctx) this.ctx = new AudioContext();
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+  tone(type, f0, f1, dur, vol = 0.15, delay = 0) {
+    const c = this.ctx, t = c.currentTime + delay;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(c.destination);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+  noise(dur, vol, cutoff) {
+    const c = this.ctx, t = c.currentTime;
+    const buf = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    src.buffer = buf;
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(cutoff, t);
+    f.frequency.exponentialRampToValueAtTime(100, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f).connect(g).connect(c.destination);
+    src.start(t);
+  }
+  // 番号は engine.h / Api.cs の Sound と同じ並び（Coin, Jump, Hit, Explode, Shoot, Select）
+  play(id) {
+    if (this.muted || !this.ctx) return;
+    switch (id) {
+      case 0: this.tone('square', 988, 988, 0.08, 0.1); this.tone('square', 1319, 1319, 0.25, 0.1, 0.08); break;
+      case 1: this.tone('square', 300, 800, 0.18, 0.1); break;
+      case 2: this.noise(0.12, 0.3, 3000); this.tone('square', 220, 110, 0.1, 0.08); break;
+      case 3: this.noise(0.6, 0.5, 2000); break;
+      case 4: this.tone('sawtooth', 1200, 300, 0.12, 0.06); break;
+      case 5: this.tone('triangle', 660, 660, 0.06, 0.2); break;
+    }
+  }
+  beep(freq, sec) {
+    if (this.muted || !this.ctx || !(freq > 0) || !(sec > 0)) return;
+    this.tone('square', freq, freq, Math.min(sec, 3), 0.08);
+  }
+}
+
+// ---- かく ----
+export const hex = (c) => '#' + ((c >>> 0) & 0xffffff).toString(16).padStart(6, '0');
+export const FONT = 'system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif';
+
+// 命令を ctx にかく。ctx の変換（拡大・移動）はそのまま使う（シーンビューは自分で変換してから呼ぶ）。
+// sounds が null なら音の命令は飛ばす。clip: CLEAR でぬる範囲（ふつうはゲーム画面の大きさ）
+export function render(ctx, cmds, strings, sounds) {
+  let played = 0;
+  for (let i = 0; i < cmds.length;) {
+    const op = cmds[i];
+    switch (op) {
+      case OP.CLEAR:
+        ctx.fillStyle = hex(cmds[i + 1]);
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        break;
+      case OP.RECT:
+      case OP.ELLIPSE: {
+        const [x, y, w, h, rot, c] = [cmds[i + 1], cmds[i + 2], Math.abs(cmds[i + 3]), Math.abs(cmds[i + 4]), cmds[i + 5], cmds[i + 6]];
+        ctx.save();
+        ctx.translate(x, y);
+        if (rot) ctx.rotate((rot * Math.PI) / 180);
+        ctx.fillStyle = hex(c);
+        if (op === OP.RECT) ctx.fillRect(-w / 2, -h / 2, w, h);
+        else {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        break;
+      }
+      case OP.TEXT:
+        drawText(ctx, strings[cmds[i + 6]] ?? '', cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4], cmds[i + 5]);
+        break;
+      case OP.SOUND:
+        if (sounds && played++ < 8) sounds.play(cmds[i + 1]);
+        break;
+      case OP.BEEP:
+        if (sounds && played++ < 8) sounds.beep(cmds[i + 1], cmds[i + 2]);
+        break;
+      default:
+        return; // 知らない命令（壊れている）。ここでやめる
+    }
+    i += LEN[op];
+  }
+}
+
+// 文字（x, y は 1 行目の左上。align が 1 なら x が中央）。\n で改行
+export function drawText(ctx, text, x, y, size, color, align) {
+  const s = Math.max(1, size);
+  ctx.fillStyle = hex(color);
+  ctx.font = `${s}px ${FONT}`;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = align === 1 ? 'center' : 'left';
+  text.split('\n').forEach((line, n) => ctx.fillText(line, x, y + n * s * 1.25));
+  ctx.textAlign = 'left';
+}
+
+// 文字の大きさ（当たり判定・選択の枠に使う）
+export function measureText(ctx, text, size) {
+  const s = Math.max(1, size);
+  ctx.font = `${s}px ${FONT}`;
+  const lines = text.split('\n');
+  return { w: Math.max(4, ...lines.map((l) => ctx.measureText(l).width)), h: lines.length * s * 1.25 };
+}
+
+// ---- 言語ごとのコンパイルと、再生用の Worker ----
+const keyOf = (scripts) => JSON.stringify(scripts.map((s) => [s.name, s.code]));
+
+// どれだけ待つか（返事が来なければ Worker を捨てる）
+function request(worker, message, accept, timeoutMs, transfer = []) {
+  return new Promise((resolve, reject) => {
+    const timer = timeoutMs ? setTimeout(() => { cleanup(); reject(Object.assign(new Error('timeout'), { timeout: true })); }, timeoutMs) : 0;
+    const onMessage = ({ data }) => {
+      const r = accept(data);
+      if (r === undefined) return;
+      cleanup();
+      resolve(r);
+    };
+    const onError = (e) => { cleanup(); reject(new Error(e.message || 'Worker でエラーが起きました')); };
+    const cleanup = () => { clearTimeout(timer); worker.removeEventListener('message', onMessage); worker.removeEventListener('error', onError); };
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
+    if (message) worker.postMessage(message, transfer);
+  });
+}
+
+class CppRuntime {
+  constructor() {
+    this.compiler = null;
+    this.compiled = null; // { key, wasm, scripts }
+    this.nextId = 1;
+  }
+  get label() { return 'C++（clang → Wasm）'; }
+  get ext() { return 'cpp'; }
+
+  // scripts: [{ name, code }]。結果: { ok, log, ms, scripts（フィールドの一覧）, cached }
+  async compile(scripts, onNote) {
+    const key = keyOf(scripts);
+    if (this.compiled?.key === key) return { ok: true, log: '', ms: 0, scripts: this.compiled.scripts, cached: true };
+    if (!this.compiler) this.compiler = new Worker(new URL('./workers/cpp-compile-worker.js', import.meta.url), { type: 'module' });
+    const id = this.nextId++;
+    let r;
+    try {
+      r = await request(this.compiler, { id, scripts }, (data) => {
+        if (data.id !== id) return undefined;
+        if (data.type === 'progress') {
+          onNote?.(data.total ? `C++ のコンパイラ（clang、約 100MB）を読み込んでいます… ${Math.floor((data.done / data.total) * 100)}%` : 'C++ のコンパイラを読み込んでいます…');
+          return undefined;
+        }
+        if (data.type === 'note') { onNote?.(data.text); return undefined; }
+        return data;
+      });
+    } catch (e) {
+      this.compiler?.terminate();
+      this.compiler = null;
+      return { ok: false, log: String(e.message || e) };
+    }
+    if (r.type === 'error') return { ok: false, log: r.message };
+    if (!r.ok) return { ok: false, log: r.log, ms: r.ms };
+    // スクリプトの一覧は、できた wasm を一度動かして聞く（グローバル変数の初期化で止まることもあるので別の Worker で）
+    let session;
+    try {
+      session = await this.open(r.wasm);
+    } catch (e) {
+      return { ok: false, log: r.log + (e.timeout ? 'スクリプトの準備（グローバル変数の初期化）が終わりません。無限ループになっていませんか？' : String(e.message || e)) };
+    }
+    session.worker.terminate();
+    if (session.error) return { ok: false, log: r.log + session.error };
+    this.compiled = { key, wasm: r.wasm, scripts: session.scripts };
+    return { ok: true, log: r.log, ms: r.ms, scripts: session.scripts };
+  }
+
+  async open(wasm) {
+    const worker = new Worker(new URL('./workers/cpp-game-worker.js', import.meta.url), { type: 'module' });
+    try {
+      await request(worker, null, (d) => (d.type === 'ready' ? true : undefined), 15000);
+      const copy = wasm.slice(0);
+      const r = await request(worker, { type: 'init', wasm: copy }, (d) => (d.type === 'inited' || d.type === 'error' ? d : undefined), WATCHDOG_MS, [copy]);
+      return { worker, scripts: r.scripts ?? '', error: r.type === 'error' ? r.message : '', out: r.out ?? '' };
+    } catch (e) {
+      worker.terminate();
+      throw e;
+    }
+  }
+
+  // 再生用の Worker（再生のたびに新しく作る）
+  async session() {
+    const s = await this.open(this.compiled.wasm);
+    if (s.error) { s.worker.terminate(); throw new Error(s.error); }
+    return { worker: s.worker, out: s.out, release: () => s.worker.terminate(), kill: () => s.worker.terminate() };
+  }
+}
+
+class CsharpRuntime {
+  constructor() {
+    this.worker = null;
+    this.ready = null;
+    this.version = '';
+    this.compiledKey = null;
+    this.compiledScripts = '';
+    this.nextId = 1;
+  }
+  get label() { return 'C#（Roslyn → .NET）'; }
+  get ext() { return 'cs'; }
+
+  ensure(onNote) {
+    if (this.ready) return this.ready;
+    onNote?.('C# の環境（.NET と Roslyn、約 24MB）を読み込んでいます…');
+    this.worker = new Worker(new URL('./workers/csharp-game-worker.js', import.meta.url), { type: 'module' });
+    this.ready = request(this.worker, null, (d) => (d.type === 'ready' || d.type === 'fatal' ? d : undefined)).then((d) => {
+      if (d.type === 'fatal') { this.discard(); throw new Error(d.message); }
+      this.version = d.version;
+    });
+    return this.ready;
+  }
+
+  async compile(scripts, onNote) {
+    try {
+      await this.ensure(onNote);
+    } catch (e) {
+      return { ok: false, log: String(e.message || e) };
+    }
+    const key = keyOf(scripts);
+    if (this.compiledKey === key) return { ok: true, log: '', ms: 0, scripts: this.compiledScripts, cached: true };
+    onNote?.('C# をコンパイルしています…');
+    const id = this.nextId++;
+    try {
+      const r = await request(this.worker, { type: 'compile', id, names: scripts.map((s) => s.name), sources: scripts.map((s) => s.code) },
+        (d) => (d.id === id ? d : undefined), 30000);
+      if (r.type === 'error') return { ok: false, log: r.message };
+      this.compiledKey = r.ok ? key : null;
+      this.compiledScripts = r.ok ? r.scripts : '';
+      return { ok: r.ok, log: r.log, ms: r.ms, scripts: r.scripts };
+    } catch (e) {
+      this.discard();
+      return { ok: false, log: e.timeout ? 'コンパイルが終わりません（フィールドの初期化などで無限ループになっていませんか？）' : String(e.message || e) };
+    }
+  }
+
+  // C# はコンパイルと同じ Worker で動かす。止まったときだけ捨てる
+  async session() {
+    return { worker: this.worker, out: '', release: () => {}, kill: () => this.discard() };
+  }
+
+  discard() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = null;
+    this.compiledKey = null;
+  }
+}
+
+export const runtimes = { cpp: new CppRuntime(), csharp: new CsharpRuntime() };
+
+// ---- 再生 ----
+// events: onFrame(cmds, strings) / onOutput(text) / onSnapshot(text) / onFps(n) / onStop({ error? })
+// getInput(): 1 フレーム分の入力。getSnapId(): ヒエラルキー用に選んでいるオブジェクトの id（なければ 0）
+export class GameSession {
+  constructor(handle, events, getInput, getSnapId) {
+    this.handle = handle; // runtime.session() の結果
+    this.worker = handle.worker;
+    this.events = events;
+    this.getInput = getInput;
+    this.getSnapId = getSnapId;
+    this.paused = false;
+    this.stepping = false;
+    this.waiting = false;
+    this.sentAt = 0;
+    this.last = 0;
+    this.raf = 0;
+    this.frameNo = 0;
+    this.frames = 0;
+    this.fpsAt = performance.now();
+    this.alive = true;
+    this.warnedOverflow = false;
+    this.worker.onmessage = ({ data }) => this.onMessage(data);
+    this.worker.onerror = (e) => this.fail(`Worker でエラー: ${e.message || e}`);
+    this.watchdog = setInterval(() => this.checkWatchdog(), 500);
+    if (handle.out) events.onOutput(handle.out);
+  }
+
+  load(scene, seed) {
+    this.send({ type: 'load', scene, seed });
+  }
+
+  send(msg) {
+    this.waiting = true;
+    this.sentAt = performance.now();
+    this.worker.postMessage(msg);
+  }
+
+  onMessage(data) {
+    if (!this.alive) return;
+    if (data.out) this.events.onOutput(data.out);
+    switch (data.type) {
+      case 'loaded':
+        this.waiting = false;
+        this.last = performance.now();
+        this.raf = requestAnimationFrame((t) => this.tick(t));
+        this.requestSnapshot();
+        break;
+      case 'frame':
+        this.waiting = false;
+        this.events.onFrame(data.cmds, data.strings);
+        if (data.snapshot !== undefined) this.events.onSnapshot(data.snapshot);
+        if (data.overflow && !this.warnedOverflow) {
+          this.warnedOverflow = true;
+          this.events.onOutput('（1 フレームでかく命令が多すぎるので、あふれた分をかきませんでした）\n');
+        }
+        this.countFps();
+        break;
+      case 'snapshot':
+        this.events.onSnapshot(data.snapshot);
+        break;
+      case 'error':
+        this.fail(data.message);
+        break;
+    }
+  }
+
+  countFps() {
+    this.frames++;
+    const now = performance.now();
+    if (now - this.fpsAt >= 1000) {
+      this.events.onFps(Math.round((this.frames * 1000) / (now - this.fpsAt)));
+      this.frames = 0;
+      this.fpsAt = now;
+    }
+  }
+
+  tick(t) {
+    if (!this.alive) return;
+    this.raf = requestAnimationFrame((t2) => this.tick(t2));
+    if (this.waiting) return; // 前のフレームの返事がまだ（重い処理中）。このフレームは飛ばす
+    const dt = Math.min(Math.max((t - this.last) / 1000, 0), 1 / 20);
+    this.last = t;
+    if (this.paused && !this.stepping) return;
+    this.frame(this.stepping ? 1 / 60 : dt);
+    this.stepping = false;
+  }
+
+  frame(dt) {
+    this.frameNo++;
+    const snap = this.frameNo % SNAPSHOT_EVERY === 0 || this.paused ? this.getSnapId() : -1;
+    this.send({ type: 'frame', dt, ...this.getInput(), snap });
+  }
+
+  setPaused(p) { this.paused = p; }
+  step() { if (this.paused) this.stepping = true; }
+
+  requestSnapshot() {
+    if (this.alive && !this.waiting) this.worker.postMessage({ type: 'snapshot', snap: this.getSnapId() });
+  }
+
+  set(id, path, value) {
+    if (this.alive) this.worker.postMessage({ type: 'set', id, path, value: String(value) });
+  }
+
+  checkWatchdog() {
+    if (!this.alive || !this.waiting) return;
+    if (performance.now() - this.sentAt > WATCHDOG_MS) {
+      this.handle.kill();
+      this.fail(`${WATCHDOG_MS / 1000} 秒たっても 1 フレームが終わらないので止めました（無限ループになっていませんか？）`, true);
+    }
+  }
+
+  fail(message, killed = false) {
+    if (!this.alive) return;
+    this.close(killed);
+    this.events.onStop({ error: message });
+  }
+
+  close(killed) {
+    this.alive = false;
+    cancelAnimationFrame(this.raf);
+    clearInterval(this.watchdog);
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
+    if (!killed) {
+      // C# で 1 フレームの途中なら、返事を待たずに Worker ごと捨てる（返事が来ないかもしれないので）
+      if (this.waiting) this.handle.kill();
+      else this.handle.release();
+    }
+  }
+
+  stop() {
+    if (this.alive) this.close(false);
+  }
+}
