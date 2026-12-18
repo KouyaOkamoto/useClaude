@@ -1,69 +1,172 @@
-// 画面下の「使える関数」の表。C++ は cpp/game.h、C# は csharp/src/Api.cs と同じ内容にそろえる
-export const API = {
-  cpp: {
-    intro: '#include "game.h" で使えます。色は RED・SKYBLUE などの名前か rgb(255, 128, 0)。キーは Key::Left・Key::Z など。',
-    groups: [
-      ['あなたが書く関数', [
-        ['void setup()', '最初に 1 回だけ呼ばれる（書かなくてもよい）'],
-        ['void update(float dt)', '毎フレーム呼ばれる。dt は前のフレームからの秒数（だいたい 1/60）'],
-        ['void draw()', '毎フレーム update のあとに呼ばれる。ここで絵をかく（書かなくてもよい）'],
-      ]],
-      ['かく', [
-        ['clear(color)', '画面全体をぬりつぶす'],
-        ['rect(x, y, w, h, color)', '四角（左上が x, y）'],
-        ['rect_outline(x, y, w, h, color, width = 1)', '四角のふち'],
-        ['circle(x, y, r, color)', '円（中心が x, y）'],
-        ['circle_outline(x, y, r, color, width = 1)', '円のふち'],
-        ['line(x1, y1, x2, y2, color, width = 1)', '線'],
-        ['text(s, x, y, color, size = 16)', '文字（左上が x, y）。数は std::to_string(n) で文字にする'],
-      ]],
-      ['入力', [
-        ['key_down(Key::Left)', '押している間ずっと true'],
-        ['key_pressed(Key::Space)', '押した瞬間のフレームだけ true'],
-        ['mouse_x() / mouse_y()', 'マウス（タッチ）の位置'],
-        ['mouse_down() / mouse_pressed()', '押している間 / 押した瞬間'],
-      ]],
-      ['音・そのほか', [
-        ['play_sound(Sound::Coin)', '効果音（Coin・Jump・Hit・Explode・Shoot・Select）'],
-        ['beep(freq, seconds)', 'freq Hz の音を seconds 秒'],
-        ['random_float(lo, hi) / random_int(lo, hi)', 'lo 以上 hi 未満の小数 / lo 以上 hi 以下の整数'],
-        ['time() / frame_count()', '始まってからの秒数 / フレーム数'],
-        ['WIDTH / HEIGHT', '画面の大きさ（480 × 360）'],
-        ['printf(...) / std::cout', '画面の下の「出力」に出る（確かめたい値を見るのに便利）'],
-      ]],
-    ],
-  },
-  csharp: {
-    intro: 'class MyGame : Game { ... } の中で使えます。色は Color.Red・Color.SkyBlue か new Color(255, 128, 0)。キーは Key.Left・Key.Z など。',
-    groups: [
-      ['あなたが書くメソッド', [
-        ['public override void Setup()', '最初に 1 回だけ呼ばれる（書かなくてもよい）'],
-        ['public override void Update(float dt)', '毎フレーム呼ばれる。dt は前のフレームからの秒数（だいたい 1/60）'],
-        ['public override void Draw()', '毎フレーム Update のあとに呼ばれる。ここで絵をかく（書かなくてもよい）'],
-      ]],
-      ['かく', [
-        ['Clear(color)', '画面全体をぬりつぶす'],
-        ['Rect(x, y, w, h, color)', '四角（左上が x, y）'],
-        ['RectOutline(x, y, w, h, color, width = 1)', '四角のふち'],
-        ['Circle(x, y, r, color)', '円（中心が x, y）'],
-        ['CircleOutline(x, y, r, color, width = 1)', '円のふち'],
-        ['Line(x1, y1, x2, y2, color, width = 1)', '線'],
-        ['Text(s, x, y, color, size = 16)', '文字（左上が x, y）。$"スコア {score}" のように書ける'],
-      ]],
-      ['入力', [
-        ['KeyDown(Key.Left)', '押している間ずっと true'],
-        ['KeyPressed(Key.Space)', '押した瞬間のフレームだけ true'],
-        ['MouseX / MouseY', 'マウス（タッチ）の位置'],
-        ['MouseDown / MousePressed', '押している間 / 押した瞬間'],
-      ]],
-      ['音・そのほか', [
-        ['PlaySound(Sound.Coin)', '効果音（Coin・Jump・Hit・Explode・Shoot・Select）'],
-        ['Beep(freq, seconds)', 'freq Hz の音を seconds 秒'],
-        ['RandomFloat(lo, hi) / RandomInt(lo, hi)', 'lo 以上 hi 未満の小数 / lo 以上 hi 以下の整数'],
-        ['Time / FrameCount', '始まってからの秒数 / フレーム数'],
-        ['Width / Height', '画面の大きさ（480 × 360）'],
-        ['Console.WriteLine(...)', '画面の下の「出力」に出る（確かめたい値を見るのに便利）'],
-      ]],
-    ],
-  },
+// 「? API」タブの中身。C++ は cpp/engine.h、C# は csharp/src/Api.cs と同じ内容にそろえる
+const CS = {
+  intro: 'スクリプトは Behaviour を継承したクラスです。ファイル名とクラス名をそろえます（Player.cs なら class Player）。public のフィールドはインスペクターで変えられます。',
+  example: `public class Player : Behaviour
+{
+    public float speed = 150;      // インスペクターで変えられる
+    Rigidbody? rb;
+
+    public override void Start() { rb = GetComponent<Rigidbody>(); }
+
+    public override void Update()
+    {
+        rb!.Velocity = new Vector2(Input.Horizontal * speed, rb.Velocity.Y);
+        if (Input.GetKeyDown(Key.Space) && rb.Grounded) rb.Velocity = new Vector2(rb.Velocity.X, -400);
+    }
+
+    public override void OnTrigger(GameObject other)
+    {
+        if (other.Tag == "Coin") { Destroy(other); Audio.Play(Sound.Coin); }
+    }
+}`,
+  groups: [
+    ['Behaviour（スクリプト）で書く関数', [
+      ['public override void Start()', '最初の Update の前に 1 回'],
+      ['public override void Update()', '毎フレーム（だいたい 1 秒に 60 回）'],
+      ['public override void OnCollision(Collision c)', 'ぶつかった瞬間。c.Other が相手、c.Normal が相手から自分への向き'],
+      ['public override void OnTrigger(GameObject other)', 'Is Trigger の Collider と重なった瞬間（どちらかが Trigger）'],
+    ]],
+    ['Behaviour の中で使えるもの', [
+      ['GameObject / Transform', '自分のオブジェクト / 自分の Transform'],
+      ['GetComponent<Rigidbody>()', '同じオブジェクトのコンポーネント（なければ null）。Shape・Label・Collider・ほかのスクリプトも'],
+      ['Instantiate("Bullet", pos)', 'プレハブから作る。作った GameObject が返る'],
+      ['Destroy(obj)', 'オブジェクトを消す（そのフレームの終わりに）。自分なら Destroy(GameObject)'],
+      ['Find("名前") / FindWithTag("Tag")', 'オブジェクトを探す（なければ null）'],
+      ['FindAllWithTag("Enemy")', 'その Tag のオブジェクト全部（List）'],
+    ]],
+    ['GameObject とコンポーネント', [
+      ['obj.Name / obj.Tag / obj.Active', '名前 / タグ / 有効か（SetActive(false) で止めて隠す）'],
+      ['obj.Transform / obj.GetComponent<T>()', 'Transform / コンポーネント'],
+      ['Transform.Position / Rotation / Scale', '位置（Vector2）/ 回転（度、時計回り）/ 大きさの倍率'],
+      ['Transform.Translate(v)', 'v だけ動かす'],
+      ['Shape.Kind / Size / Color / Order', '形（ShapeKind.Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）'],
+      ['Label.Text / Size / Color / Align', '文字 / 文字の大きさ / 色 / そろえ（TextAlign.Left・Center）'],
+      ['Collider.Kind / Size / IsTrigger', '当たり判定（ColliderKind.Box・Circle）。回転は効きません'],
+      ['Rigidbody.Velocity / Gravity / Bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
+      ['Rigidbody.Grounded', '下にあるものに乗っているか（ジャンプの判定に）'],
+    ]],
+    ['入力', [
+      ['Input.GetKey(Key.Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape）'],
+      ['Input.GetKeyDown(Key.Space)', '押した瞬間のフレームだけ true'],
+      ['Input.Horizontal / Input.Vertical', '←→（A D）で -1〜1 / ↑↓（W S）で -1〜1（下がプラス）'],
+      ['Input.MousePosition', 'マウス・タッチの位置'],
+      ['Input.GetMouseButton() / GetMouseButtonDown()', '押している間 / 押した瞬間'],
+    ]],
+    ['時間・音・乱数・そのほか', [
+      ['Time.DeltaTime / Time.Elapsed / Time.FrameCount', '前のフレームからの秒数 / 始まってからの秒数 / フレーム数'],
+      ['Audio.Play(Sound.Coin)', '効果音（Coin Jump Hit Explode Shoot Select）'],
+      ['Audio.Beep(freq, seconds)', 'freq Hz の音'],
+      ['Rand.Range(lo, hi) / Rand.Int(lo, hi) / Rand.Chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
+      ['Screen.Width / Screen.Height', '480 / 360'],
+      ['Debug.Log(x)', 'コンソールに出す'],
+    ]],
+    ['Vector2 と Color', [
+      ['new Vector2(x, y) / v.X / v.Y', '2 次元のベクトル。+ - * / が使える'],
+      ['Vector2.Zero / One / Up / Down / Left / Right', 'Up は (0, -1)（画面の上）'],
+      ['v.Length / v.Normalized', '長さ / 長さ 1 にしたもの'],
+      ['Vector2.Distance / Dot / Lerp / MoveTowards / Reflect / FromAngle', '距離 / 内積 / 補間 / 近づける / 反射 / 角度（度）から向き'],
+      ['Color.Red など / new Color(r, g, b)', 'Black White Gray DarkGray Red Orange Yellow Green SkyBlue Blue Purple Pink Brown Navy'],
+    ]],
+  ],
 };
+
+const CPP = {
+  intro: 'スクリプトは Behaviour を継承したクラスです。ファイル名とクラス名をそろえ、最後に REGISTER_SCRIPT(クラス名, フィールド…) と書きます。そこに書いたフィールドはインスペクターで変えられます。',
+  example: `#include "engine.h"
+
+class Player : public Behaviour {
+ public:
+  float speed = 150;  // REGISTER_SCRIPT に書いたのでインスペクターで変えられる
+  Rigidbody* rb = nullptr;
+
+  void start() override { rb = get_component<Rigidbody>(); }
+
+  void update() override {
+    rb->velocity.x = Input::horizontal() * speed;
+    if (Input::get_key_down(Key::Space) && rb->grounded()) rb->velocity.y = -400;
+  }
+
+  void on_trigger(GameObject* other) override {
+    if (other->tag == "Coin") { destroy(other); Audio::play(Sound::Coin); }
+  }
+};
+REGISTER_SCRIPT(Player, speed);`,
+  groups: [
+    ['Behaviour（スクリプト）で書く関数', [
+      ['void start() override', '最初の update の前に 1 回'],
+      ['void update() override', '毎フレーム（だいたい 1 秒に 60 回）'],
+      ['void on_collision(const Collision& c) override', 'ぶつかった瞬間。c.other が相手、c.normal が相手から自分への向き'],
+      ['void on_trigger(GameObject* other) override', 'is_trigger の Collider と重なった瞬間（どちらかが Trigger）'],
+      ['REGISTER_SCRIPT(Player, speed, jump)', 'スクリプトを登録する（必ず書く）。インスペクターに出すフィールドを並べる（float int bool std::string Color Vector2）'],
+    ]],
+    ['Behaviour の中で使えるもの', [
+      ['game_object() / transform()', '自分のオブジェクト / 自分の Transform（どちらも参照）'],
+      ['get_component<Rigidbody>()', '同じオブジェクトのコンポーネントのポインタ（なければ nullptr）'],
+      ['instantiate("Bullet", pos)', 'プレハブから作る。作った GameObject* が返る'],
+      ['destroy(obj)', 'オブジェクトを消す（そのフレームの終わりに）。自分なら destroy(&game_object())'],
+      ['find("名前") / find_with_tag("Tag")', 'オブジェクトを探す（なければ nullptr）'],
+      ['find_all_with_tag("Enemy")', 'その Tag のオブジェクト全部（std::vector<GameObject*>）'],
+    ]],
+    ['GameObject とコンポーネント', [
+      ['obj->name / obj->tag / obj->active', '名前 / タグ / 有効か（false で止めて隠す）'],
+      ['obj->transform() / obj->get_component<T>()', 'Transform / コンポーネント'],
+      ['transform().position / rotation / scale', '位置（Vector2）/ 回転（度、時計回り）/ 大きさの倍率'],
+      ['shape->kind / size / color / order', '形（ShapeKind::Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）'],
+      ['label->text / size / color / align', '文字 / 文字の大きさ / 色 / そろえ（TextAlign::Left・Center）'],
+      ['collider->kind / size / is_trigger', '当たり判定（ColliderKind::Box・Circle）。回転は効きません'],
+      ['rigidbody->velocity / gravity / bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
+      ['rigidbody->grounded()', '下にあるものに乗っているか（ジャンプの判定に）'],
+    ]],
+    ['入力', [
+      ['Input::get_key(Key::Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape）'],
+      ['Input::get_key_down(Key::Space)', '押した瞬間のフレームだけ true'],
+      ['Input::horizontal() / Input::vertical()', '←→（A D）で -1〜1 / ↑↓（W S）で -1〜1（下がプラス）'],
+      ['Input::mouse_position()', 'マウス・タッチの位置'],
+      ['Input::get_mouse_button() / get_mouse_button_down()', '押している間 / 押した瞬間'],
+    ]],
+    ['時間・音・乱数・そのほか', [
+      ['Time::delta_time() / elapsed() / frame_count()', '前のフレームからの秒数 / 始まってからの秒数 / フレーム数'],
+      ['Audio::play(Sound::Coin)', '効果音（Coin Jump Hit Explode Shoot Select）'],
+      ['Audio::beep(freq, seconds)', 'freq Hz の音'],
+      ['Rand::range(lo, hi) / Rand::integer(lo, hi) / Rand::chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
+      ['Screen::WIDTH / Screen::HEIGHT', '480 / 360'],
+      ['Debug::log(x)', 'コンソールに出す（文字・数・Vector2）。std::to_string(n) で数を文字に'],
+    ]],
+    ['Vector2 と Color', [
+      ['Vector2{x, y} / v.x / v.y', '2 次元のベクトル。+ - * / が使える'],
+      ['Vector2::zero() / one() / up() / down() / left() / right()', 'up() は (0, -1)（画面の上）'],
+      ['v.length() / v.normalized()', '長さ / 長さ 1 にしたもの'],
+      ['Vector2::distance / dot / lerp / move_towards / reflect / from_angle', '距離 / 内積 / 補間 / 近づける / 反射 / 角度（度）から向き'],
+      ['RED など / Color(r, g, b)', 'BLACK WHITE GRAY DARKGRAY RED ORANGE YELLOW GREEN SKYBLUE BLUE PURPLE PINK BROWN NAVY'],
+    ]],
+  ],
+};
+
+export const API = { cpp: CPP, csharp: CS };
+
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+export function renderApi(root, lang) {
+  if (root.dataset.lang === lang) return;
+  root.dataset.lang = lang;
+  const a = API[lang];
+  root.innerHTML = `
+    <p>${esc(a.intro)}</p>
+    <h3>しくみ</h3>
+    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
+    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ Destroy したものを消す → かく」。
+    座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です。</p>
+    <h3>例</h3>
+    <pre><code>${esc(a.example)}</code></pre>
+    ${a.groups.map(([title, rows]) => `<h3>${esc(title)}</h3><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`).join('')}
+    <h3>エディタの使い方</h3>
+    <table>
+      <tr><td>▶ / ■（Ctrl + P）</td><td>再生 / 停止。再生中にインスペクターで変えた値は、停止すると元に戻ります</td></tr>
+      <tr><td>⏸ / ⏭</td><td>一時停止 / 一時停止中に 1 フレームだけ進める</td></tr>
+      <tr><td>Ctrl + S</td><td>スクリプトをコンパイルして、インスペクターのフィールドを更新する</td></tr>
+      <tr><td>Ctrl + Z / Ctrl + Y</td><td>シーンの変更を元に戻す / やり直す（コードはエディタの中で）</td></tr>
+      <tr><td>Ctrl + D / Delete</td><td>選んでいるオブジェクトを複製 / 削除</td></tr>
+      <tr><td>F</td><td>シーンビューで、選んでいるオブジェクトに寄る</td></tr>
+      <tr><td>インスペクターの項目名</td><td>左右にドラッグすると数が変わる（Shift で 10 倍）</td></tr>
+    </table>`;
+}

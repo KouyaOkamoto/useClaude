@@ -3,55 +3,71 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ゲーム道場（C++ / C# でゲームを作る）</title>
+    <title>ゲーム開発道場（C++ / C# のゲームエディタ）</title>
     <link rel="stylesheet" href="style.css" />
     <link rel="modulepreload" href="vendor/codemirror.js" />
   </head>
   <body>
-    <header>
-      <a class="back" href="../../">← 一覧</a>
-      <h1>ゲーム道場 <small>C++ / C#</small></h1>
+    <header class="topbar">
+      <a class="back" href="../../" title="おもちゃの一覧へ">←</a>
+      <h1>ゲーム開発道場</h1>
+      <nav class="seg" id="langTabs" aria-label="言語">
+        <button type="button" data-lang="cpp">C++</button>
+        <button type="button" data-lang="csharp">C#</button>
+      </nav>
+      <div class="menu-wrap">
+        <button type="button" id="fileBtn" class="tb" aria-haspopup="true">プロジェクト ▾</button>
+        <div class="menu" id="fileMenu" hidden></div>
+      </div>
+      <div class="play" role="group" aria-label="再生">
+        <button type="button" id="playBtn" class="pbtn" title="再生 / 停止（Ctrl + P）">▶</button>
+        <button type="button" id="pauseBtn" class="pbtn" title="一時停止（Ctrl + Shift + P）">⏸</button>
+        <button type="button" id="stepBtn" class="pbtn" title="1 フレーム進める（一時停止中）">⏭</button>
+      </div>
+      <span class="status" id="status" aria-live="polite"></span>
+      <label class="tb mute"><input type="checkbox" id="mute" /> 音を消す</label>
     </header>
 
-    <main>
-      <section class="card intro">
-        <p>
-          C++ か C# でゲームを書いて、その場で動かします。コンパイルも実行も<strong>ブラウザの中だけ</strong>（サーバーには何も送りません）。
-          書くのは、最初に 1 回呼ばれる <code>setup</code>、毎フレーム呼ばれる <code>update</code>（動かす）と <code>draw</code>（かく）の 3 つです。
-          まずはサンプルを動かして、数字を変えるところから始めてみてください。
-        </p>
-        <p class="note">
-          初回だけ、C++ はコンパイラ（clang、約 100MB）、C# は .NET と Roslyn（約 24MB）を読み込むので時間がかかります。2 回目からはブラウザのキャッシュで速くなります。PC 向け（スマホでも画面下のボタンで遊べます）。
-        </p>
-      </section>
+    <div class="play-banner" id="playBanner" hidden>再生中です。ここで変えた値は、停止すると元に戻ります</div>
 
-      <section class="workspace">
-        <div class="card editor-card">
-          <div class="toolbar">
-            <nav class="tabs" id="langTabs" aria-label="言語">
-              <button type="button" data-lang="cpp">C++</button>
-              <button type="button" data-lang="csharp">C#</button>
-            </nav>
-            <label class="sample-label">サンプル <select id="sample"></select></label>
-          </div>
-          <p class="sample-note" id="sampleNote"></p>
-          <div id="editor" class="code" aria-label="ソースコード"></div>
-          <div class="actions">
-            <button type="button" id="run" title="Ctrl + Enter">▶ 実行</button>
-            <button type="button" id="stop" class="ghost danger" disabled>■ 停止</button>
-            <button type="button" id="revert" class="ghost" title="いま選んでいるサンプルの最初のコードに戻す">サンプルに戻す</button>
-            <span class="saved" id="saved" aria-live="polite"></span>
+
+    <main class="editor" id="editorRoot">
+      <section class="panel hierarchy" data-panel="hierarchy">
+        <div class="phead">
+          <h2>ヒエラルキー</h2>
+          <div class="menu-wrap">
+            <button type="button" class="icon" id="addObjBtn" title="オブジェクトを追加">＋</button>
+            <div class="menu" id="addObjMenu" hidden></div>
           </div>
         </div>
+        <ul class="tree" id="hierarchy" role="listbox" aria-label="シーンのオブジェクト"></ul>
+        <div class="pfoot">
+          <button type="button" class="mini" id="upBtn" title="上へ（手前にかく順番は Order で決まります）">↑</button>
+          <button type="button" class="mini" id="downBtn" title="下へ">↓</button>
+          <button type="button" class="mini" id="dupBtn" title="複製（Ctrl + D）">複製</button>
+          <button type="button" class="mini danger" id="delBtn" title="削除（Delete）">削除</button>
+        </div>
+      </section>
 
-        <div class="card game-card">
-          <div class="status" id="status" aria-live="polite"><span>まだ動かしていません</span></div>
-          <div class="screen">
-            <canvas id="screen" tabindex="0" aria-label="ゲーム画面（クリックするとキー操作が効きます）"></canvas>
+      <section class="panel center" data-panel="center">
+        <div class="tabs" id="centerTabs" role="tablist"></div>
+        <div class="view" id="sceneView" data-view="scene">
+          <div class="vbar">
+            <button type="button" class="mini" id="zoomOut" title="縮小">－</button>
+            <button type="button" class="mini" id="zoomFit" title="全体を表示（F で選んだものに合わせる）">全体</button>
+            <button type="button" class="mini" id="zoomIn" title="拡大">＋</button>
+            <label class="mini-label"><input type="checkbox" id="snapChk" checked /> 8px にそろえる</label>
+            <label class="mini-label"><input type="checkbox" id="gizmoChk" checked /> 当たり判定を表示</label>
+            <span class="hint">ドラッグ: 移動 ／ 角: 大きさ ／ ○: 回転 ／ 何もない所: 視点移動 ／ ホイール: ズーム</span>
           </div>
-          <div class="screen-bar">
-            <span class="muted key-hint">画面をクリックするとキー操作が効きます</span>
-            <label><input type="checkbox" id="mute" /> 音を消す</label>
+          <canvas id="sceneCanvas" tabindex="0" aria-label="シーンビュー"></canvas>
+        </div>
+        <div class="view" id="gameView" data-view="game" hidden>
+          <div class="vbar">
+            <span class="hint" id="gameHint">画面をクリックするとキー操作が効きます（矢印・WASD・スペース・Z/X など）</span>
+          </div>
+          <div class="screen" id="screenWrap">
+            <canvas id="gameCanvas" tabindex="0" aria-label="ゲーム画面"></canvas>
           </div>
           <div class="touchpad" id="touchpad" aria-label="タッチ用ボタン">
             <div class="dpad">
@@ -63,25 +79,66 @@
             <div class="abtns">
               <button type="button" data-key="Z">Z</button>
               <button type="button" data-key="X">X</button>
-              <button type="button" data-key="Space" class="wide">スペース</button>
+              <button type="button" data-key="Space" class="wide">Space</button>
               <button type="button" data-key="Enter" class="wide">Enter</button>
             </div>
           </div>
-          <div class="out-head">
-            <h2>出力</h2>
-            <button type="button" id="clearOut" class="ghost small">消す</button>
+        </div>
+        <div class="view" id="codeView" data-view="code" hidden>
+          <div class="vbar">
+            <span class="hint" id="codeHint">Ctrl + S でコンパイルして、インスペクターのフィールドを更新します</span>
           </div>
-          <pre class="out" id="out" aria-live="polite"></pre>
+          <div id="editor" class="code"></div>
+        </div>
+        <div class="view doc" id="apiView" data-view="api" hidden></div>
+      </section>
+
+      <nav class="mobile-tabs" id="mobileTabs" aria-label="パネル">
+        <button type="button" data-panel="hierarchy">ヒエラルキー</button>
+        <button type="button" data-panel="inspector">インスペクター</button>
+        <button type="button" data-panel="project">プロジェクト</button>
+        <button type="button" data-panel="console">コンソール</button>
+      </nav>
+
+      <section class="panel inspector" data-panel="inspector">
+        <div class="phead"><h2>インスペクター</h2></div>
+        <div class="insp" id="inspector"></div>
+      </section>
+
+      <section class="panel project" data-panel="project">
+        <div class="phead"><h2>プロジェクト</h2></div>
+        <div class="proj">
+          <div class="group">
+            <div class="ghead">
+              <h3>Scripts</h3>
+              <button type="button" class="icon" id="newScriptBtn" title="スクリプトを作る">＋</button>
+            </div>
+            <ul class="assets" id="scriptList"></ul>
+            <p class="cpp-only small-note">C++ は上から順に #include します（↑↓ で並べかえ）</p>
+          </div>
+          <div class="group">
+            <div class="ghead">
+              <h3>Prefabs</h3>
+              <button type="button" class="icon" id="newPrefabBtn" title="プレハブを作る">＋</button>
+            </div>
+            <ul class="assets" id="prefabList"></ul>
+            <p class="small-note">シーンへドラッグすると置けます。スクリプトからは Instantiate で作ります</p>
+          </div>
         </div>
       </section>
 
-      <section class="card api">
-        <h2>使える関数（<span id="apiLang"></span>）</h2>
-        <p class="muted" id="apiIntro"></p>
-        <div id="apiList" class="api-list"></div>
+      <section class="panel console" data-panel="console">
+        <div class="phead">
+          <h2>コンソール</h2>
+          <span class="counts" id="consoleCounts"></span>
+          <label class="mini-label"><input type="checkbox" id="clearOnPlay" checked /> 再生時にクリア</label>
+          <button type="button" class="mini" id="clearConsole">クリア</button>
+        </div>
+        <ol class="log" id="console" aria-live="polite"></ol>
       </section>
     </main>
 
+    <input type="file" id="importFile" accept=".json,application/json" hidden />
     <script type="module" src="main.js"></script>
   </body>
 </html>

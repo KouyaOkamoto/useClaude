@@ -1,0 +1,32 @@
+// ゲームを動かす Worker（C++・C#）とメインスレッド（runtime.js）のあいだの約束ごと。
+//
+// メインスレッド → Worker
+//   { type: 'load', scene, seed }                         シーン（README の「シーンの形」）を読み込む
+//   { type: 'frame', dt, down, pressed, mx, my, mflags, snap }  1 フレーム進める。snap が 0 以上なら、そのあとの様子も返す
+//   { type: 'snapshot', snap }                            いまの様子だけ返す（一時停止中に選びなおしたとき）
+//   { type: 'set', id, path, value }                      再生中のオブジェクトの値を書きかえる（インスペクター）
+// Worker → メインスレッド
+//   { type: 'loaded', out } / { type: 'frame', cmds, strings, overflow, out, snapshot? } / { type: 'snapshot', snapshot }
+//   { type: 'error', message, out }
+//
+// 命令（cmds）の形。数はすべて Float32。文字は (位置, 長さ) を strings の番号に置きかえて送る
+//   1 CLEAR c / 2 RECT cx cy w h rot c / 3 ELLIPSE cx cy w h rot c / 4 TEXT x y size c align str 0 / 5 SOUND id / 6 BEEP freq sec
+export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6 };
+export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3 }; // 命令ごとの数の個数（命令の番号を含む）
+export const MAX_OUT = 20000; // 1 回に送る出力の上限（出しすぎで固まらないように）
+
+// cmds の TEXT の (位置, 長さ) を strings の番号に置きかえる。text(off, len) が文字列を返す
+export function takeStrings(cmds, n, text) {
+  const strings = [];
+  for (let i = 0; i < n; i += LEN[cmds[i]] || n) {
+    if (cmds[i] !== OP.TEXT) continue;
+    strings.push(text(cmds[i + 6], cmds[i + 7]));
+    cmds[i + 6] = strings.length - 1;
+    cmds[i + 7] = 0;
+  }
+  return strings;
+}
+
+export function clip(s) {
+  return s.length > MAX_OUT ? s.slice(0, MAX_OUT) + '\n（出力が多すぎるので一部を省きました）\n' : s;
+}

@@ -1,113 +1,177 @@
-# ゲーム道場（C++ / C#）
+# ゲーム開発道場（C++ / C# のゲームエディタ）
 
-C++ か C# で 2D ゲームを書いて、その場で動かすページ。コンパイルも実行もブラウザの中だけ。
-learning-platform の「ゲーム開発道場」にする前の試作で、まずは自由制作とサンプルだけ。課題と採点はまだない。
+ゲームエンジンのエディタのような画面で、2D ゲームを作って動かすページ。コンパイルも実行もブラウザの中だけ。
+learning-platform の「ゲーム開発道場」にする前の試作で、まずは自由制作とサンプルだけ（課題と採点はまだない）。
+画面の作りと考え方は一般的なゲームエンジンのエディタにならったもので、見た目・名前・ロゴはこのページ独自のもの。
 
-書くのは 3 つの関数（C# では Game を継承したクラスのメソッド）:
+```
+┌ ← ゲーム開発道場 [C++|C#] [プロジェクト▾]      [▶][⏸][⏭]      状態 ┐
+├──────────┬──────────────────────────────┬─────────────┤
+│ヒエラルキー│ # シーン │ ▶ ゲーム │ Player.cs │ ? API │インスペクター │
+│ Player   │                              │ Transform    │
+│ Ground   │   シーンビュー / ゲーム画面 / コード  │ Shape …      │
+│ …        │                              │ スクリプトの   │
+├──────────┼──────────────────────────────┤ フィールド     │
+│プロジェクト │ コンソール（ログ・警告・エラー）       │               │
+│ Scripts / Prefabs                        │               │
+└──────────┴──────────────────────────────┴─────────────┘
+```
 
-| C++ | C# | いつ呼ばれるか |
-| --- | --- | --- |
-| `void setup()` | `public override void Setup()` | 最初に 1 回（なくてもよい） |
-| `void update(float dt)` | `public override void Update(float dt)` | 毎フレーム。dt は前のフレームからの秒数 |
-| `void draw()` | `public override void Draw()` | 毎フレーム update のあと（なくてもよい） |
+- **ヒエラルキー**: シーンの GameObject の一覧。追加（空・四角・円・テキスト）、複製、削除、ドラッグで並べかえ。再生中は、動いているオブジェクト（Instantiate したものは `(Clone)`）が出る。
+- **シーンビュー**: クリックで選ぶ、ドラッグで移動、角で大きさ、○で回転、何もない所のドラッグで視点移動、ホイールでズーム。8px にそろえる、当たり判定の表示。プレハブをドロップすると置ける。再生中は最新のゲーム画面の上に、選んだものの枠が出る（ドラッグで動かせる）。
+- **インスペクター**: 名前・Tag・有効、Transform、各コンポーネント、スクリプトの public フィールド（C++ は `REGISTER_SCRIPT` に書いたもの）。項目名を左右にドラッグすると数が変わる。何も選ばないとシーンの背景色。
+- **プロジェクト**: Scripts（作る・開く・名前を変える・削除。C++ は並び順が `#include` の順）と Prefabs（インスペクターで編集、シーンへドラッグ、`Instantiate("名前", 位置)` で作る）。
+- **コンソール**: `Debug.Log` / `Debug::log`、コンパイルのエラー（クリックでその行へ）、実行時のエラー。同じ行が続くと回数でまとめる。
+- **▶ / ⏸ / ⏭**: 再生・停止（Ctrl + P）、一時停止、一時停止中に 1 フレーム。**再生中にインスペクターやシーンで変えた値は、停止すると元に戻る**（シーンの元のデータはさわらず、動いているエンジンに値を送るだけなので）。
+- Ctrl + S でコンパイルだけする（インスペクターのフィールドが新しくなる）。Ctrl + Z / Y でシーンの変更を元に戻す / やり直す。Ctrl + D 複製、Delete 削除、F で選んだものに寄る。
+- プロジェクトは言語ごとに localStorage（`game-dojo:v2:cpp` / `game-dojo:v2:csharp`）。JSON に書き出し・読み込みもできる。
 
-使える関数は C++ が `cpp/game.h`、C# が `csharp/src/Api.cs`。名前の付け方以外はそろえてある（`rect_outline` ↔ `RectOutline` など）。
-画面の下の「使える関数」の表は `api.js`。
+## スクリプトの書き方
+
+GameObject にコンポーネント（Shape・Label・Collider・Rigidbody）とスクリプトを付けて作る。
+スクリプトは `Behaviour` を継承したクラスで、ファイル名とクラス名をそろえる（`Player.cs` なら `class Player`）。
+
+```csharp
+public class Player : Behaviour
+{
+    public float speed = 150;   // インスペクターで変えられる
+    Rigidbody? rb;
+    public override void Start() { rb = GetComponent<Rigidbody>(); }
+    public override void Update() { rb!.Velocity = new Vector2(Input.Horizontal * speed, rb.Velocity.Y); }
+    public override void OnTrigger(GameObject other) { if (other.Tag == "Coin") Destroy(other); }
+}
+```
+
+```cpp
+#include "engine.h"
+class Player : public Behaviour {
+ public:
+  float speed = 150;
+  void start() override { rb = get_component<Rigidbody>(); }
+  void update() override { rb->velocity.x = Input::horizontal() * speed; }
+  void on_trigger(GameObject* other) override { if (other->tag == "Coin") destroy(other); }
+ private:
+  Rigidbody* rb = nullptr;
+};
+REGISTER_SCRIPT(Player, speed);  // 登録と、インスペクターに出すフィールド
+```
+
+C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同じ並びで、名前の付け方だけ各言語に合わせてある（`GetComponent<T>()` ↔ `get_component<T>()`、`Time.DeltaTime` ↔ `Time::delta_time()` など）。
+一覧はエディタの「? API」タブ（`api.js`）。
+
+1 フレームの順番: 入力 → `Start`（まだのもの）→ `Update` → 物理 → Destroy したものを消す → かく。
+
+- 物理: Rigidbody は `Velocity` と `Gravity`（下向き）で動く。Collider どうしが重なると、どちらかに Rigidbody があれば押し返して（`Bounciness` で跳ね返る）、重なった瞬間に `OnCollision`。どちらかが Trigger なら押し返さずに `OnTrigger`。下から押し返されたら `Grounded`。
+- 当たり判定は軸にそろった四角と円（回転は効かない）。大きさは Size × Transform.Scale、円の半径は幅の半分。
+- 座標は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。回転は度で時計回り。
+- C++ で nullptr を使ってしまっても止まらないことがある（WebAssembly ではアドレス 0 の近くも読み書きできるため）。エンジンが見つけたまちがい（ないプレハブなど）はコンソールに出して止める。
 
 ## しくみ
 
 ```
-                     ┌─ C++: cpp-compile-worker（clang = YoWASP、それ自体が Wasm）
-ソース ─ コンパイル ─┤      main.cpp + game.cpp → game.wasm（-mexec-model=reactor: main なし、関数を何度も呼べる形）
-                     └─ C#:  csharp-game-worker（.NET browser-wasm の上の Roslyn）→ UserGame.dll
+エディタ（main.js）── シーンの文字列（toSceneText）──┐
+                                                   ▼
+          ┌ C++: cpp-compile-worker（clang = YoWASP）: scripts.cpp（スクリプトを #include）→ scripts.o
+          │      + engine.o（前もってコンパイルしたエンジン）→ game.wasm → cpp-game-worker で動かす
+コンパイル ┤
+          └ C#:  csharp-game-worker（.NET browser-wasm の上の Roslyn）→ Scripts{n}.dll を読み込んで動かす
 
-毎フレーム（requestAnimationFrame）:
-  メインスレッド ─ 入力（キー・マウス）→ ゲームの Worker ─ update(dt) と draw() を呼ぶ
-                 ← 命令の列（四角・円・文字・音…）─┘
-  メインスレッドが命令を canvas にかき、音を WebAudio で鳴らす
+毎フレーム: メインスレッド ─ 入力 → Worker ─ エンジン（Engine.cs / engine.cpp）が 1 フレーム進める
+                         ← 描く命令の列（＋ 6 フレームごとに「いまの様子」）
 ```
 
+- エンジンは C#（`csharp/src/Engine.cs`）と C++（`cpp/engine.cpp`）で同じものを 2 つ書いてある。エディタからは同じ文字列の形でやりとりする。
 - ゲームは Web Worker の中で動く。1 フレームの返事が 3 秒来なければ（無限ループなど）Worker ごと捨てて止める。
-- 返事が来る前に次のフレームの時刻になったら、そのフレームは飛ばす（重くても画面は固まらない）。
-- C++ はゲームを動かすたびに新しい Worker を作る。C# はコンパイルと実行が同じ Worker（.NET を毎回読み込むと遅いので）で、止まったときだけ捨てて読み込み直す。
-- C# の API は GameLab.dll 自身にある。Roslyn に渡す参照は、読み込まれている GameLab.dll から `TryGetRawMetadata` で取り出したメタデータ。
-- printf / `Console.WriteLine` の出力は、フレームごとにまとめて「出力」に送る。
-- 書きかけのコードは言語ごとに localStorage に保存する（`game-dojo:v1:cpp` / `game-dojo:v1:csharp`）。
+- C++ は再生のたびに新しい Worker を作る。C# はコンパイルと実行が同じ Worker（.NET を毎回読み込むと遅いので）で、止まったときだけ捨てて読み込み直す。
+- コンパイルの結果は、スクリプトが変わっていなければ使い回す（2 回目からの ▶ は速い）。
+- C++ のエンジン（`engine.cpp`、約 10 秒かかる）は `cpp/engine.o` に前もってコンパイルしてある。ブラウザは `cpp/engine.json` の鍵（clang のバージョン・オプション・`engine.h`・`engine.cpp` のハッシュ。`cpp/engine-key.js`）が合うときだけ使い、合わなければ自分で 1 回コンパイルする。毎回はスクリプトだけをコンパイルしてリンクする（2 秒ほど）。
 
-### 命令の形
+### シーンの形（エディタ → エンジン）
 
-数値の列。C++（`game.cpp`）は float、C#（`Api.cs`）は double でためて、Worker が Float32Array にして送る。色は 0xRRGGBB の整数。
+タブ区切りの行。文字列の `\` `タブ` `改行` は `\\` `\t` `\n` にする。色は 0xRRGGBB の整数。
 
-| 番号 | 命令 | 続く数値 |
-| --- | --- | --- |
-| 1 | clear | 色 |
-| 2 | rect | x, y, w, h, 色 |
-| 3 | rect_outline | x, y, w, h, 色, 線の太さ |
-| 4 | circle | x, y, r, 色 |
-| 5 | circle_outline | x, y, r, 色, 線の太さ |
-| 6 | line | x1, y1, x2, y2, 色, 線の太さ |
-| 7 | text | x, y, 色, 大きさ, 文字の位置, 文字の長さ |
-| 8 | play_sound | 音の番号（Coin, Jump, Hit, Explode, Shoot, Select） |
-| 9 | beep | 周波数, 秒数 |
+| 行 | 中身 |
+| --- | --- |
+| `G 背景色` | シーンの設定 |
+| `O id 名前 Tag 有効 x y 回転 sx sy` | シーンのオブジェクト（このあとの行がそのコンポーネント） |
+| `P …` | プレハブ（O と同じ形。名前で Instantiate する） |
+| `S 形 w h 色 Order` | Shape（形は 0 四角 / 1 円） |
+| `L 大きさ 色 Order そろえ 文字` | Label（そろえは 0 左 / 1 中央） |
+| `C 形 w h Trigger` | Collider |
+| `R vx vy 重力 跳ね返り` | Rigidbody |
+| `B クラス名` / `F フィールド 値` | スクリプトと、インスペクターで変えたフィールドの値 |
 
-文字そのものは別の場所（C++ は `texts`、C# は `Texts()`）にためておき、Worker が文字列の配列にして送る
-（そのとき「文字の位置」を配列の番号に置きかえる）。1 フレームの命令は 65536 個（数値の数）まで。
+再生中の様子（snapshot）は、`H id 名前 有効 プレハブから` の行の並び（ヒエラルキー）と、選んでいるオブジェクトの O〜F の行（すべてのフィールドの値つき）。
+スクリプトの一覧（コンパイルのあと）は `B クラス名` と `F フィールド 型 初期値` の行。
+
+### 値の書きかえ（パス）
+
+インスペクターとシーンビューは、編集中も再生中も同じ「パス」で値を書きかえる（編集中は `project.js` の `setPath`、再生中はエンジンの `Set` / `gd_set`）。
+
+`name` `tag` `active` / `tf.x` `tf.y` `tf.rot` `tf.sx` `tf.sy` / `shape.kind` `shape.w` `shape.h` `shape.color` `shape.order` /
+`label.text` `label.size` `label.color` `label.order` `label.align` / `col.kind` `col.w` `col.h` `col.trigger` /
+`rb.vx` `rb.vy` `rb.gravity` `rb.bounciness` / `B.<スクリプトの番号>.<フィールド>`
+
+### 描く命令の形（エンジン → 画面）
+
+Float32 の列（`workers/protocol.js`）。文字は (位置, 長さ) を Worker が文字列の番号に置きかえて送る。
+
+| 命令 | 数 |
+| --- | --- |
+| 1 CLEAR | 色 |
+| 2 RECT / 3 ELLIPSE | 中心 x y、幅、高さ、回転、色 |
+| 4 TEXT | x y、大きさ、色、そろえ、文字 |
+| 5 SOUND / 6 BEEP | 効果音の番号 / 周波数と秒 |
+
+シーンビューも、シーンのデータから同じ命令を作って同じ関数（`runtime.js` の `render`）でかく。
 
 ## ファイル
 
 ```
-index.html / style.css / main.js   画面（エディタ・言語とサンプルの切りかえ・出力）
-host.js                            ゲームの実行（フレームの回し方・かく・入力・音・止める）
-api.js                             「使える関数」の表
-cdn.js                             外部から読むもの（clang と WASI。バージョン固定。toys/wasm-langs と同じ）
-workers/                           Web Worker（C++ のコンパイル、C++ のゲーム、C# のコンパイルとゲーム）
-cpp/game.h, cpp/game.cpp           C++ のゲーム API（ユーザーのコードと一緒にコンパイルする）
-csharp/src/                        C# 環境のソース（ゲーム API の Api.cs、Roslyn の呼び出しの Lab.cs）
+index.html, style.css, main.js     エディタの画面と、全体の組み立て（状態・ヒエラルキー・プロジェクト・コンソール・タブ・再生）
+project.js                         プロジェクトの形、シーンの文字列への書き出し、snapshot の読み取り、サンプルの読み込み
+sceneview.js                       シーンビュー（選ぶ・動かす・大きさ・回転・視点）
+inspector.js                       インスペクター
+runtime.js                         入力・音・かく・言語ごとのコンパイル・再生（GameSession）
+api.js                             「? API」タブ
+cdn.js                             外部から読むもの（clang と WASI。バージョン固定）
+workers/                           Web Worker（protocol.js、C++ のコンパイル、C++ のゲーム、C# のコンパイルとゲーム）
+cpp/engine.h, engine.cpp           C++ のエンジンとスクリプトの API
+cpp/engine.o, engine.json          engine.cpp をコンパイルしたもの（tools/engine/build.mjs で作る。CI が作り直す）
+cpp/engine-key.js                  engine.o のオプションと鍵
+csharp/src/                        C# 環境のソース（API の Api.cs、エンジンの Engine.cs、Roslyn の呼び出しの Lab.cs）
 csharp/_framework/                 C# 環境のビルド結果（GitHub Actions がコミットする。手で触らない）
-samples/                           サンプル（<id>.cpp と <id>.cs。一覧は samples/index.js）
+samples/<id>/                      サンプル（scene.json は両方の言語で共通。スクリプトは <クラス名>.cs / .cpp）
 vendor/codemirror.js               CodeMirror 6 を1ファイルにしたもの（tools/editor/build.sh で作ってコミットする）
 ```
 
 ## サンプル
 
-C++ 版と C# 版は同じ動き。ゲームの書き方に加えて、それぞれの言語らしい書き方が見えるようにしてある
-（C++ は `std::vector` と `erase` + `remove_if` / `std::erase_if`、C# は `List<T>` と `RemoveAll`、`record class` など）。
+C++ 版と C# 版は同じ動き。
 
 | id | 内容 |
 | --- | --- |
-| coin | はじめの一歩（矢印キーで動かす・当たり判定・スコア） |
-| breakout | ブロック崩し（跳ね返り・2 次元配列・状態） |
-| shooter | シューティング（弾と敵のリスト・まとめて消す・爆発） |
-| target | 的あて（マウス / タッチ・制限時間） |
+| coin | はじめの一歩（Rigidbody で動かす・Trigger・Label にスコア） |
+| platformer | ジャンプアクション（重力・Grounded・動く足場・ゴール） |
+| breakout | ブロック崩し（Bounciness・プレハブを並べる・スクリプトどうしの呼び出し） |
+| shooter | シューティング（Instantiate で弾と敵・Destroy・だんだん難しく） |
 
-## C# 環境のビルド（GitHub Actions）
+## ビルド（GitHub Actions）
 
-`csharp/src/` を変えて main 以外のブランチに push すると、`.github/workflows/game-dojo-csharp.yml` が
-`dotnet publish`（.NET 10、browser-wasm）をして `csharp/_framework/` をそのブランチにコミットする。
-失敗したときは `csharp/build-log.txt` がコミットされる。main への push では、ビルドが通るかだけ確かめる。
+- `csharp/src/` を変えて main 以外のブランチに push すると、`.github/workflows/game-dojo-csharp.yml` が `dotnet publish`（.NET 10、browser-wasm）をして `csharp/_framework/` をそのブランチにコミットする。失敗したときは `csharp/build-log.txt` がコミットされる。
+- `cpp/engine.*` を変えて push すると、`.github/workflows/game-dojo-cpp-engine.yml` が `cpp/engine.o` と `engine.json` を作り直してコミットする（作り直す前でも、ブラウザが自分でコンパイルするので動く）。
 
-手元に .NET 10 SDK があれば、同じものを作れる（ワークロードの追加は要らない）:
+手元で作るとき:
 
 ```sh
-cd toys/game-dojo/csharp/src
-dotnet publish -c Release -o /tmp/gamelab
-# /tmp/gamelab/wwwroot/_framework/ が csharp/_framework/ になるもの
-```
-
-ビルド済みの `_framework/` は Node でも動く（サンプルを Node でまとめて試すときに使う）:
-
-```js
-import { dotnet } from './csharp/_framework/dotnet.js';
-const rt = await dotnet.withConfig({ loadAllSatelliteResources: true }).create();
-await rt.runMain();
-const lab = (await rt.getAssemblyExports('GameLab.dll')).GameDojo.Interop;
-console.log(lab.Compile('class G : Game { public override void Update(float dt) { } }'));
-console.log(lab.Start(1), lab.Step(1 / 60, 0, 0, 0, 0, 0));
+cd toys/game-dojo/csharp/src && dotnet publish -c Release -o /tmp/gamelab   # /tmp/gamelab/wwwroot/_framework/
+cd toys/game-dojo/tools/engine && npm ci && node build.mjs                   # cpp/engine.o と engine.json
 ```
 
 メモ:
 - PDB（行番号の情報）は出さない。ブラウザ版 .NET では PDB を書く処理がスレッド待ちで止まるため。例外のスタックトレースはメソッド名まで。
 - Worker では、.NET の読み込みが終わるまで `onmessage` を置かない（先に置くと .NET が起動の途中で止まる）。
+- C# のスクリプトはコンパイルのたびに別の名前のアセンブリ（`Scripts1`, `Scripts2`, …）として読み込む（同じ名前だと古い型と混ざる）。
 
 ## ローカル確認
 
@@ -116,4 +180,4 @@ python3 -m http.server 8000
 # http://localhost:8000/toys/game-dojo/ を開く
 ```
 
-C++ のコンパイラ（約 100MB）は CDN（jsDelivr、だめなら unpkg）から読む。
+C++ のコンパイラ（約 100MB）は CDN（jsDelivr、だめなら unpkg）から読む。初回はそのぶん時間がかかる（2 回目からはブラウザのキャッシュ）。

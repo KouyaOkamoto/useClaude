@@ -1,0 +1,221 @@
+{
+ "background": "#111827",
+ "scripts": [
+  "GameManager",
+  "Brick",
+  "Ball",
+  "Paddle"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Wall Top",
+   "tf": {
+    "x": 240,
+    "y": 4
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "color": "#4b5563",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 2,
+   "name": "Wall Left",
+   "tf": {
+    "x": 4,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#4b5563",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 3,
+   "name": "Wall Right",
+   "tf": {
+    "x": 476,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#4b5563",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 4,
+   "name": "GameManager",
+   "tf": {
+    "x": 24,
+    "y": 24
+   },
+   "scripts": [
+    {
+     "name": "GameManager",
+     "fields": {
+      "rows": 5,
+      "cols": 8,
+      "lives": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Paddle",
+   "tag": "Paddle",
+   "tf": {
+    "x": 240,
+    "y": 332
+   },
+   "shape": {
+    "kind": 0,
+    "w": 72,
+    "h": 12,
+    "color": "#e5e7eb",
+    "order": 5
+   },
+   "col": {
+    "kind": 0,
+    "w": 72,
+    "h": 12,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "Paddle",
+     "fields": {
+      "speed": 360
+     }
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Ball",
+   "tag": "Ball",
+   "tf": {
+    "x": 240,
+    "y": 316
+   },
+   "shape": {
+    "kind": 1,
+    "w": 12,
+    "h": 12,
+    "color": "#ffffff",
+    "order": 6
+   },
+   "col": {
+    "kind": 1,
+    "w": 12,
+    "h": 12,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 1
+   },
+   "scripts": [
+    {
+     "name": "Ball",
+     "fields": {
+      "speed": 260,
+      "speedUp": 4
+     }
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Score",
+   "tf": {
+    "x": 16,
+    "y": 16
+   },
+   "label": {
+    "text": "スコア 0",
+    "size": 16,
+    "color": "#e5e7eb",
+    "order": 100,
+    "align": 0
+   }
+  },
+  {
+   "id": 8,
+   "name": "Message",
+   "tf": {
+    "x": 240,
+    "y": 220
+   },
+   "label": {
+    "text": "",
+    "size": 22,
+    "color": "#fde68a",
+    "order": 100,
+    "align": 1
+   }
+  }
+ ],
+ "prefabs": [
+  {
+   "id": 100,
+   "name": "Brick",
+   "tag": "Brick",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "shape": {
+    "kind": 0,
+    "w": 50,
+    "h": 18,
+    "color": "#ffffff",
+    "order": 1
+   },
+   "col": {
+    "kind": 0,
+    "w": 50,
+    "h": 18,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "Brick",
+     "fields": {
+      "points": 10
+     }
+    }
+   ]
+  }
+ ]
+}

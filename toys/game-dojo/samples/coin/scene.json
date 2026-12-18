@@ -1,0 +1,325 @@
+{
+ "background": "#1e293b",
+ "scripts": [
+  "Player",
+  "Coin"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Player",
+   "tag": "Player",
+   "tf": {
+    "x": 240,
+    "y": 200
+   },
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#4fc3f7",
+    "order": 10
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Player",
+     "fields": {
+      "speed": 160
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Wall Top",
+   "tf": {
+    "x": 240,
+    "y": 4
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 3,
+   "name": "Wall Bottom",
+   "tf": {
+    "x": 240,
+    "y": 356
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 4,
+   "name": "Wall Left",
+   "tf": {
+    "x": 4,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 5,
+   "name": "Wall Right",
+   "tf": {
+    "x": 476,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 10,
+   "name": "Coin (1)",
+   "tag": "Coin",
+   "tf": {
+    "x": 90,
+    "y": 80
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#fdd835",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Coin (2)",
+   "tag": "Coin",
+   "tf": {
+    "x": 400,
+    "y": 70
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#fdd835",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Coin (3)",
+   "tag": "Coin",
+   "tf": {
+    "x": 130,
+    "y": 280
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#fdd835",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "Coin (4)",
+   "tag": "Coin",
+   "tf": {
+    "x": 380,
+    "y": 290
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#fdd835",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "name": "Coin (5)",
+   "tag": "Coin",
+   "tf": {
+    "x": 250,
+    "y": 120
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#fdd835",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "name": "Coin (6)",
+   "tag": "Coin",
+   "tf": {
+    "x": 300,
+    "y": 220
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#fdd835",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "name": "Score",
+   "tf": {
+    "x": 20,
+    "y": 16
+   },
+   "label": {
+    "text": "コイン 0 / 6",
+    "size": 18,
+    "color": "#ffffff",
+    "order": 100,
+    "align": 0
+   }
+  }
+ ],
+ "prefabs": []
+}

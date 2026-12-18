@@ -1,0 +1,160 @@
+{
+ "background": "#0b1020",
+ "scripts": [
+  "Ship",
+  "Bullet",
+  "Enemy",
+  "EnemySpawner"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Ship",
+   "tag": "Player",
+   "tf": {
+    "x": 240,
+    "y": 320
+   },
+   "shape": {
+    "kind": 0,
+    "w": 28,
+    "h": 20,
+    "color": "#38bdf8",
+    "order": 10
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 16,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "Ship",
+     "fields": {
+      "speed": 240,
+      "fireInterval": 0.18
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Enemy Spawner",
+   "tf": {
+    "x": 240,
+    "y": -24
+   },
+   "scripts": [
+    {
+     "name": "EnemySpawner",
+     "fields": {
+      "interval": 0.9
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Score",
+   "tf": {
+    "x": 12,
+    "y": 10
+   },
+   "label": {
+    "text": "スコア 0",
+    "size": 16,
+    "color": "#ffffff",
+    "order": 100,
+    "align": 0
+   }
+  },
+  {
+   "id": 4,
+   "name": "Message",
+   "tf": {
+    "x": 240,
+    "y": 170
+   },
+   "label": {
+    "text": "",
+    "size": 24,
+    "color": "#fca5a5",
+    "order": 100,
+    "align": 1
+   }
+  }
+ ],
+ "prefabs": [
+  {
+   "id": 100,
+   "name": "Bullet",
+   "tag": "Bullet",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "shape": {
+    "kind": 0,
+    "w": 4,
+    "h": 12,
+    "color": "#fde047",
+    "order": 8
+   },
+   "col": {
+    "kind": 0,
+    "w": 4,
+    "h": 12,
+    "trigger": true
+   },
+   "rb": {
+    "vx": 0,
+    "vy": -420,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Bullet",
+     "fields": {}
+    }
+   ]
+  },
+  {
+   "id": 101,
+   "name": "Enemy",
+   "tag": "Enemy",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "shape": {
+    "kind": 1,
+    "w": 24,
+    "h": 24,
+    "color": "#f472b6",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 22,
+    "h": 22,
+    "trigger": true
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 100,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Enemy",
+     "fields": {
+      "wobble": 40
+     }
+    }
+   ]
+  }
+ ]
+}

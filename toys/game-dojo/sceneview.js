@@ -1,0 +1,378 @@
+// シーンビュー: シーンをかいて、オブジェクトを選ぶ・ドラッグで動かす・角で大きさ・○で回転・何もない所のドラッグで視点を動かす。
+// 再生中は、最新のゲーム画面の上に、選んでいるオブジェクトの枠をかく（再生中に選べるのはヒエラルキーから）。
+import { render, measureText, hex, WIDTH, HEIGHT } from './runtime.js';
+import { OP } from './workers/protocol.js';
+
+const HANDLE = 5; // 角の四角の半分の大きさ（画面のピクセル）
+const ROT_DIST = 26; // 回転の○が枠からどれだけ離れているか
+
+// エンジンの Render と同じ順で命令を作る（Order の小さい順。同じなら並び順）
+export function sceneCmds(objects, background) {
+  const items = [];
+  let seq = 0;
+  for (const o of objects) {
+    if (!o.active) continue;
+    if (o.shape) items.push({ order: o.shape.order, seq: seq++, o, kind: 'shape' });
+    if (o.label) items.push({ order: o.label.order, seq: seq++, o, kind: 'label' });
+  }
+  items.sort((a, b) => a.order - b.order || a.seq - b.seq);
+  const cmds = [OP.CLEAR, background];
+  const strings = [];
+  for (const { o, kind } of items) {
+    const t = o.tf;
+    if (kind === 'shape') cmds.push(o.shape.kind === 1 ? OP.ELLIPSE : OP.RECT, t.x, t.y, o.shape.w * t.sx, o.shape.h * t.sy, t.rot, o.shape.color);
+    else {
+      strings.push(o.label.text);
+      cmds.push(OP.TEXT, t.x, t.y, o.label.size, o.label.color, o.label.align, strings.length - 1, 0);
+    }
+  }
+  return { cmds, strings, order: items };
+}
+
+export class SceneView {
+  // opts: getObjects() / getBackground() / getSelected() → id / onSelect(id) / onEdit(id, changes, final)
+  //       onDropPrefab(name, x, y) / isPlaying() / getFrame() → { cmds, strings } / getRuntimeSelected() → obj
+  //       snap() → bool / gizmos() → bool
+  constructor(canvas, opts) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.opts = opts;
+    this.cam = { x: WIDTH / 2, y: HEIGHT / 2, zoom: 1 };
+    this.fitted = false;
+    this.drag = null;
+    this.dirty = true;
+    new ResizeObserver(() => { this.resize(); }).observe(canvas);
+    canvas.addEventListener('pointerdown', (e) => this.down(e));
+    canvas.addEventListener('pointermove', (e) => this.move(e));
+    canvas.addEventListener('pointerup', (e) => this.up(e));
+    canvas.addEventListener('pointercancel', (e) => this.up(e));
+    canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+    canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab')) e.preventDefault(); });
+    canvas.addEventListener('drop', (e) => {
+      const name = e.dataTransfer.getData('text/x-prefab');
+      if (!name) return;
+      e.preventDefault();
+      const p = this.toWorld(e);
+      opts.onDropPrefab(name, this.snapValue(p.x), this.snapValue(p.y));
+    });
+    const loop = () => {
+      if (this.dirty && this.canvas.offsetParent) this.draw();
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  invalidate() { this.dirty = true; }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const r = this.canvas.getBoundingClientRect();
+    this.w = r.width;
+    this.h = r.height;
+    this.canvas.width = Math.max(1, Math.round(r.width * dpr));
+    this.canvas.height = Math.max(1, Math.round(r.height * dpr));
+    this.dpr = dpr;
+    if (!this.fitted && r.width > 0) { this.fit(); this.fitted = true; }
+    this.dirty = true;
+  }
+
+  fit(rect = { x: 0, y: 0, w: WIDTH, h: HEIGHT }) {
+    if (!this.w) return;
+    this.cam.x = rect.x + rect.w / 2;
+    this.cam.y = rect.y + rect.h / 2;
+    this.cam.zoom = Math.max(0.1, Math.min(8, Math.min(this.w / (rect.w + 40), this.h / (rect.h + 40))));
+    this.dirty = true;
+  }
+  zoomBy(f, sx = this.w / 2, sy = this.h / 2) {
+    const before = this.screenToWorld(sx, sy);
+    this.cam.zoom = Math.max(0.1, Math.min(8, this.cam.zoom * f));
+    const after = this.screenToWorld(sx, sy);
+    this.cam.x += before.x - after.x;
+    this.cam.y += before.y - after.y;
+    this.dirty = true;
+  }
+  focusSelected() {
+    const o = this.selectedObject();
+    if (!o) return this.fit();
+    const b = this.bounds(o);
+    const s = Math.max(b.w, b.h, 40);
+    this.fit({ x: o.tf.x - s, y: o.tf.y - s, w: s * 2, h: s * 2 });
+  }
+
+  // ---- 座標 ----
+  worldToScreen(x, y) { return { x: (x - this.cam.x) * this.cam.zoom + this.w / 2, y: (y - this.cam.y) * this.cam.zoom + this.h / 2 }; }
+  screenToWorld(x, y) { return { x: (x - this.w / 2) / this.cam.zoom + this.cam.x, y: (y - this.h / 2) / this.cam.zoom + this.cam.y }; }
+  local(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  toWorld(e) { const p = this.local(e); return this.screenToWorld(p.x, p.y); }
+  snapValue(v, step = 8) { return this.opts.snap() ? Math.round(v / step) * step : Math.round(v * 100) / 100; }
+
+  selectedObject() {
+    const id = this.opts.getSelected();
+    if (!id) return null;
+    if (this.opts.isPlaying()) return this.opts.getRuntimeSelected();
+    return this.opts.getObjects().find((o) => o.id === id) ?? null;
+  }
+
+  // オブジェクトの枠（ワールド座標）。cx, cy が中心、w, h が大きさ、rot が回転（度）
+  bounds(o) {
+    const t = o.tf;
+    if (o.shape) return { cx: t.x, cy: t.y, w: Math.abs(o.shape.w * t.sx), h: Math.abs(o.shape.h * t.sy), rot: t.rot, scalable: true };
+    if (o.label) {
+      const m = measureText(this.ctx, o.label.text, o.label.size);
+      return { cx: o.label.align === 1 ? t.x : t.x + m.w / 2, cy: t.y + m.h / 2, w: m.w, h: m.h, rot: 0, scalable: false };
+    }
+    const s = 16 / this.cam.zoom;
+    return { cx: t.x, cy: t.y, w: s, h: s, rot: 0, scalable: false };
+  }
+
+  corners(b) {
+    const r = (b.rot * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([dx, dy]) => {
+      const lx = (dx * b.w) / 2, ly = (dy * b.h) / 2;
+      return this.worldToScreen(b.cx + lx * c - ly * s, b.cy + lx * s + ly * c);
+    });
+  }
+  rotHandle(b) {
+    const r = (b.rot * Math.PI) / 180;
+    const top = this.worldToScreen(b.cx + (Math.sin(r) * b.h) / 2, b.cy - (Math.cos(r) * b.h) / 2);
+    return { x: top.x + Math.sin(r) * ROT_DIST, y: top.y - Math.cos(r) * ROT_DIST, top };
+  }
+  inside(o, wx, wy) {
+    const b = this.bounds(o);
+    const r = (-b.rot * Math.PI) / 180;
+    const dx = wx - b.cx, dy = wy - b.cy;
+    const lx = dx * Math.cos(r) - dy * Math.sin(r), ly = dx * Math.sin(r) + dy * Math.cos(r);
+    const pad = 3 / this.cam.zoom;
+    if (o.shape?.kind === 1 && !o.label) {
+      const ax = b.w / 2 + pad, ay = b.h / 2 + pad;
+      return (lx * lx) / (ax * ax) + (ly * ly) / (ay * ay) <= 1;
+    }
+    return Math.abs(lx) <= b.w / 2 + pad && Math.abs(ly) <= b.h / 2 + pad;
+  }
+
+  // 上にかかれているものから順に当たりを調べる
+  pick(wx, wy) {
+    const objs = this.opts.getObjects();
+    const { order } = sceneCmds(objs, 0);
+    for (let i = order.length - 1; i >= 0; i--) if (this.inside(order[i].o, wx, wy)) return order[i].o;
+    for (const o of objs) if (!o.shape && !o.label && this.inside(o, wx, wy)) return o; // 形のないオブジェクト
+    return null;
+  }
+
+  // ---- 操作 ----
+  down(e) {
+    if (e.button === 2) return;
+    this.canvas.focus();
+    try { this.canvas.setPointerCapture(e.pointerId); } catch { /* 指が離れたあとなど */ }
+    const p = this.local(e);
+    const w = this.screenToWorld(p.x, p.y);
+    const sel = this.selectedObject();
+    const pan = () => ({ mode: 'pan', sx: p.x, sy: p.y, cam: { ...this.cam }, moved: false });
+    if (e.button === 1 || e.altKey) { this.drag = pan(); return; }
+    if (sel) {
+      const b = this.bounds(sel);
+      const near = (q) => Math.abs(q.x - p.x) <= HANDLE + 3 && Math.abs(q.y - p.y) <= HANDLE + 3;
+      if (b.scalable) {
+        const rh = this.rotHandle(b);
+        if (Math.hypot(rh.x - p.x, rh.y - p.y) <= 8) { this.drag = { mode: 'rotate', id: sel.id }; return; }
+        if (this.corners(b).some(near)) {
+          this.drag = { mode: 'scale', id: sel.id, base: { w: sel.shape.w, h: sel.shape.h }, start: { sx: sel.tf.sx, sy: sel.tf.sy } };
+          return;
+        }
+      }
+      if (this.inside(sel, w.x, w.y)) { this.drag = { mode: 'move', id: sel.id, ox: w.x - sel.tf.x, oy: w.y - sel.tf.y, moved: false }; return; }
+    }
+    if (!this.opts.isPlaying()) {
+      const hit = this.pick(w.x, w.y);
+      if (hit) {
+        this.opts.onSelect(hit.id);
+        this.drag = { mode: 'move', id: hit.id, ox: w.x - hit.tf.x, oy: w.y - hit.tf.y, moved: false };
+        return;
+      }
+    }
+    this.drag = { ...pan(), deselect: true };
+  }
+
+  move(e) {
+    const d = this.drag;
+    const p = this.local(e);
+    if (!d) { this.updateCursor(p); return; }
+    const w = this.screenToWorld(p.x, p.y);
+    const o = d.id ? this.selectedObject() : null;
+    if (d.mode === 'pan') {
+      if (Math.hypot(p.x - d.sx, p.y - d.sy) > 3) d.moved = true;
+      this.cam.x = d.cam.x - (p.x - d.sx) / this.cam.zoom;
+      this.cam.y = d.cam.y - (p.y - d.sy) / this.cam.zoom;
+      this.dirty = true;
+    } else if (d.mode === 'move' && o) {
+      d.moved = true;
+      this.opts.onEdit(o.id, { 'tf.x': this.snapValue(w.x - d.ox), 'tf.y': this.snapValue(w.y - d.oy) }, false);
+    } else if (d.mode === 'rotate' && o) {
+      d.moved = true;
+      let deg = (Math.atan2(w.y - o.tf.y, w.x - o.tf.x) * 180) / Math.PI + 90;
+      if (deg > 180) deg -= 360;
+      deg = this.opts.snap() ? Math.round(deg / 15) * 15 : Math.round(deg * 10) / 10;
+      this.opts.onEdit(o.id, { 'tf.rot': deg }, false);
+    } else if (d.mode === 'scale' && o) {
+      d.moved = true;
+      const r = (-o.tf.rot * Math.PI) / 180;
+      const dx = w.x - o.tf.x, dy = w.y - o.tf.y;
+      const lx = Math.abs(dx * Math.cos(r) - dy * Math.sin(r)), ly = Math.abs(dx * Math.sin(r) + dy * Math.cos(r));
+      let sx = (lx * 2) / Math.max(1e-3, Math.abs(d.base.w)), sy = (ly * 2) / Math.max(1e-3, Math.abs(d.base.h));
+      if (e.shiftKey) { const k = Math.max(sx / d.start.sx, sy / d.start.sy); sx = d.start.sx * k; sy = d.start.sy * k; }
+      const q = (v, base) => {
+        if (!this.opts.snap()) return Math.max(0.01, Math.round(v * 100) / 100);
+        return Math.max(4, Math.round((v * Math.abs(base)) / 8) * 8) / Math.abs(base); // 見た目の大きさを 8px ずつに
+      };
+      this.opts.onEdit(o.id, { 'tf.sx': q(sx, d.base.w), 'tf.sy': q(sy, d.base.h) }, false);
+    }
+  }
+
+  up(e) {
+    const d = this.drag;
+    this.drag = null;
+    if (!d) return;
+    if (d.mode === 'pan' && d.deselect && !d.moved && !this.opts.isPlaying()) this.opts.onSelect(0);
+    if (d.id && d.moved) this.opts.onEdit(d.id, {}, true);
+    this.updateCursor(this.local(e));
+  }
+
+  wheel(e) {
+    e.preventDefault();
+    const p = this.local(e);
+    if (e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) this.zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), p.x, p.y);
+    else { this.cam.x += e.deltaX / this.cam.zoom; this.dirty = true; }
+  }
+
+  updateCursor(p) {
+    const sel = this.selectedObject();
+    let c = 'default';
+    if (sel) {
+      const b = this.bounds(sel);
+      const w = this.screenToWorld(p.x, p.y);
+      if (b.scalable && Math.hypot(this.rotHandle(b).x - p.x, this.rotHandle(b).y - p.y) <= 8) c = 'grab';
+      else if (b.scalable && this.corners(b).some((q) => Math.abs(q.x - p.x) <= HANDLE + 3 && Math.abs(q.y - p.y) <= HANDLE + 3)) c = 'nwse-resize';
+      else if (this.inside(sel, w.x, w.y)) c = 'move';
+    }
+    if (this.canvas.style.cursor !== c) this.canvas.style.cursor = c;
+  }
+
+  // ---- かく ----
+  draw() {
+    this.dirty = false;
+    const c = this.ctx, z = this.cam.zoom;
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.fillStyle = '#121418';
+    c.fillRect(0, 0, this.w, this.h);
+    // ワールド座標でかく
+    c.save();
+    c.translate(this.w / 2, this.h / 2);
+    c.scale(z, z);
+    c.translate(-this.cam.x, -this.cam.y);
+    const playing = this.opts.isPlaying();
+    const frame = playing ? this.opts.getFrame() : null;
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, WIDTH, HEIGHT);
+    c.clip();
+    if (frame) render(c, frame.cmds, frame.strings, null);
+    else {
+      const { cmds, strings } = sceneCmds(this.opts.getObjects(), this.opts.getBackground());
+      render(c, cmds, strings, null);
+    }
+    c.restore();
+    // 方眼（ゲーム画面の外にも少し）
+    c.lineWidth = 1 / z;
+    c.strokeStyle = '#ffffff12';
+    c.beginPath();
+    const step = z < 0.5 ? 80 : 40;
+    const tl = this.screenToWorld(0, 0), br = this.screenToWorld(this.w, this.h);
+    for (let x = Math.floor(tl.x / step) * step; x <= br.x; x += step) { c.moveTo(x, tl.y); c.lineTo(x, br.y); }
+    for (let y = Math.floor(tl.y / step) * step; y <= br.y; y += step) { c.moveTo(tl.x, y); c.lineTo(br.x, y); }
+    c.stroke();
+    c.strokeStyle = '#ffffffaa';
+    c.strokeRect(0, 0, WIDTH, HEIGHT);
+    if (!playing) {
+      // 形のないオブジェクトの印 / 無効なオブジェクトの薄い影
+      for (const o of this.opts.getObjects()) {
+        if (!o.shape && !o.label) this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563');
+        else if (!o.active) {
+          const b = this.bounds(o);
+          c.save();
+          c.setLineDash([4 / z, 3 / z]);
+          c.strokeStyle = '#6b7280';
+          c.translate(b.cx, b.cy);
+          c.rotate((b.rot * Math.PI) / 180);
+          c.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
+          c.restore();
+        }
+      }
+    }
+    const sel = this.selectedObject();
+    if (sel && this.opts.gizmos() && sel.col) this.collider(sel);
+    c.restore();
+    if (sel) this.selection(sel);
+    c.fillStyle = '#ffffff55';
+    c.font = '11px system-ui, sans-serif';
+    c.fillText(`${Math.round(z * 100)}%`, 6, this.h - 6);
+  }
+
+  cross(x, y, color) {
+    const c = this.ctx, s = 7 / this.cam.zoom;
+    c.strokeStyle = color;
+    c.lineWidth = 1.5 / this.cam.zoom;
+    c.beginPath();
+    c.moveTo(x - s, y); c.lineTo(x + s, y); c.moveTo(x, y - s); c.lineTo(x, y + s);
+    c.stroke();
+  }
+
+  collider(o) {
+    const c = this.ctx, t = o.tf;
+    const w = Math.abs(o.col.w * t.sx), h = Math.abs(o.col.h * t.sy);
+    c.save();
+    c.strokeStyle = o.col.trigger ? '#fbbf24' : '#4ade80';
+    c.lineWidth = 1.5 / this.cam.zoom;
+    c.setLineDash(o.col.trigger ? [5 / this.cam.zoom, 3 / this.cam.zoom] : []);
+    c.translate(t.x, t.y);
+    c.beginPath();
+    // エンジンの当たり判定は回転しない（README）。円は w の半分が半径
+    if (o.col.kind === 1) c.arc(0, 0, w / 2, 0, Math.PI * 2);
+    else c.rect(-w / 2, -h / 2, w, h);
+    c.stroke();
+    c.restore();
+  }
+
+  selection(o) {
+    const c = this.ctx, b = this.bounds(o);
+    const pts = this.corners(b);
+    c.strokeStyle = '#ff9f43';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    pts.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)));
+    c.closePath();
+    c.stroke();
+    const p = this.worldToScreen(o.tf.x, o.tf.y);
+    c.fillStyle = '#ff9f43';
+    c.beginPath();
+    c.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+    c.fill();
+    if (!b.scalable) return;
+    c.fillStyle = '#fff';
+    for (const q of pts) {
+      c.fillRect(q.x - HANDLE, q.y - HANDLE, HANDLE * 2, HANDLE * 2);
+      c.strokeRect(q.x - HANDLE, q.y - HANDLE, HANDLE * 2, HANDLE * 2);
+    }
+    const rh = this.rotHandle(b);
+    c.beginPath();
+    c.moveTo(rh.top.x, rh.top.y);
+    c.lineTo(rh.x, rh.y);
+    c.stroke();
+    c.beginPath();
+    c.arc(rh.x, rh.y, 6, 0, Math.PI * 2);
+    c.fillStyle = '#1f2228';
+    c.fill();
+    c.stroke();
+  }
+}
+
+export { hex };

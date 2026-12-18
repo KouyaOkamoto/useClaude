@@ -1,4 +1,4 @@
-// ブラウザ内 C# の中身。Roslyn でコンパイル → 生成した .dll を読み込み → Game を継承したクラスを動かす。
+// スクリプトのコンパイル（Roslyn）と、エンジン（Engine.cs）の呼び出し口。
 // JS とのやりとり（JSExport）は Program.cs。ここはローカルの .NET でもテストできるように JS に依存しない。
 using System.Reflection;
 using System.Reflection.Metadata;
@@ -11,10 +11,7 @@ namespace GameDojo;
 public static class Lab
 {
     static List<MetadataReference>? references;
-    static byte[]? image;
-    static Game? game;
     static readonly StringWriter output = new();
-    static string lastError = "";
 
     // dotnet new console と同じ「暗黙の using」に、ゲームの API を足したもの
     const string ImplicitUsings =
@@ -49,87 +46,87 @@ public static class Lab
     public static string Version() =>
         $"Roslyn {typeof(CSharpCompilation).Assembly.GetName().Version} / .NET {Environment.Version} / C# {LanguageVersion.Latest.MapSpecifiedToEffectiveVersion().ToDisplayString()}";
 
-    // 戻り値: 1行目が "OK" か "FAIL"、2行目以降がエラーと警告
-    public static string Compile(string source)
+    static int generation;
+
+    // スクリプト（ファイル名と中身の組）をまとめてコンパイルして読み込む。
+    // 戻り値: 1 行目が "OK" か "FAIL"、2 行目以降がエラーと警告
+    public static string Compile(string[] names, string[] sources)
     {
-        image = null;
-        game = null;
+        Scene.ScriptTypes = new();
         var parse = new CSharpParseOptions(LanguageVersion.Latest);
-        var trees = new[]
-        {
-            CSharpSyntaxTree.ParseText(source, parse, path: "Game.cs", encoding: Encoding.UTF8),
-            CSharpSyntaxTree.ParseText(ImplicitUsings, parse, path: "GlobalUsings.cs", encoding: Encoding.UTF8),
-        };
+        var trees = new List<SyntaxTree>();
+        for (int i = 0; i < names.Length; i++)
+            trees.Add(CSharpSyntaxTree.ParseText(sources[i], parse, path: names[i], encoding: Encoding.UTF8));
+        trees.Add(CSharpSyntaxTree.ParseText(ImplicitUsings, parse, path: "GlobalUsings.cs", encoding: Encoding.UTF8));
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             .WithOptimizationLevel(OptimizationLevel.Release)
             .WithNullableContextOptions(NullableContextOptions.Enable)
             .WithAllowUnsafe(true)
             .WithConcurrentBuild(false); // ブラウザはスレッドなし
-        var compilation = CSharpCompilation.Create("UserGame", trees, References(), options);
+        // 同じ名前のアセンブリを何度も読み込むと古い型と混ざるので、毎回名前を変える
+        var compilation = CSharpCompilation.Create($"Scripts{++generation}", trees, References(), options);
 
         // PDB（行番号の情報）は出さない。ブラウザ版 .NET では PDB を書く処理がスレッド待ちで止まるため
         using var pe = new MemoryStream();
         var result = compilation.Emit(pe);
         var sb = new StringBuilder(result.Success ? "OK\n" : "FAIL\n");
         foreach (var d in result.Diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning)
-                                            .OrderBy(d => d.Location.SourceSpan.Start))
+                                            .OrderBy(d => d.Location.SourceTree?.FilePath).ThenBy(d => d.Location.SourceSpan.Start))
         {
             var pos = d.Location.GetLineSpan();
             var where = d.Location.IsInSource ? $"{pos.Path}({pos.StartLinePosition.Line + 1},{pos.StartLinePosition.Character + 1}): " : "";
             sb.Append(where).Append(d.Severity == DiagnosticSeverity.Error ? "error " : "warning ")
               .Append(d.Id).Append(": ").Append(d.GetMessage()).Append('\n');
         }
-        if (result.Success) image = pe.ToArray();
+        if (!result.Success) return sb.ToString();
+
+        var asm = Assembly.Load(pe.ToArray());
+        foreach (var t in asm.GetTypes())
+        {
+            if (t.IsAbstract || !typeof(Behaviour).IsAssignableFrom(t)) continue;
+            if (Scene.ScriptTypes.ContainsKey(t.Name))
+            {
+                sb.Clear().Append("FAIL\n").Append($"error: スクリプトのクラス名 {t.Name} が 2 つあります\n");
+                Scene.ScriptTypes = new();
+                return sb.ToString();
+            }
+            if (t.GetConstructor(Type.EmptyTypes) == null)
+            {
+                sb.Clear().Append("FAIL\n").Append($"error: {t.Name} に引数なしのコンストラクタがありません\n");
+                Scene.ScriptTypes = new();
+                return sb.ToString();
+            }
+            Scene.ScriptTypes[t.Name] = t;
+        }
         return sb.ToString();
     }
 
-    // コンパイルしたゲームを読み込んで Setup を呼ぶ。戻り値: 空文字なら成功、それ以外はエラーの説明
-    public static string Start(int seed)
+    public static string Scripts() => Scene.DescribeScripts();
+
+    // シーンを読み込む。戻り値: 空文字なら成功、それ以外はエラーの説明
+    public static string Load(string scene, int seed)
     {
-        game = null;
-        Frame.Reset();
-        Frame.Elapsed = 0;
-        Frame.Frames = 0;
-        Frame.KeysDown = Frame.KeysPressed = 0;
-        Frame.MouseFlags = 0;
-        Frame.Rng = new Random(seed);
         Console.SetOut(output);
         Console.SetError(output);
-        if (image == null) return "先にコンパイルしてください";
-        var asm = Assembly.Load(image);
-        var types = asm.GetTypes().Where(t => typeof(Game).IsAssignableFrom(t) && !t.IsAbstract).ToList();
-        if (types.Count == 0) return "Game を継承したクラスが見つかりません（class MyGame : Game { ... } のように書きます）";
-        if (types.Count > 1) return $"Game を継承したクラスが {types.Count} 個あります（{string.Join(", ", types.Select(t => t.Name))}）。1 つにしてください";
-        var ctor = types[0].GetConstructor(Type.EmptyTypes);
-        if (ctor == null) return $"{types[0].Name} に引数なしのコンストラクタがありません";
-        return Guard(() =>
+        try
         {
-            game = (Game)ctor.Invoke(null);
-            game.Setup();
-        }) ? "" : lastError;
+            return Scene.Load(scene, seed);
+        }
+        catch (Exception e)
+        {
+            return Scene.Describe(e, "シーンの読み込み");
+        }
     }
 
-    // 1 フレーム進める。戻り値: 命令（数値）の個数。ゲームの中で例外が出たら -1（説明は Error()）
-    public static int Step(double dt, int down, int pressed, double mx, double my, int mflags)
-    {
-        if (game == null) { lastError = "ゲームが始まっていません"; return -1; }
-        Frame.KeysDown = (uint)down;
-        Frame.KeysPressed = (uint)pressed;
-        Frame.MouseX = (float)mx;
-        Frame.MouseY = (float)my;
-        Frame.MouseFlags = mflags;
-        var g = game;
-        if (!Guard(() => { g.Update((float)dt); g.Draw(); })) { game = null; return -1; }
-        Frame.Elapsed += (float)dt;
-        Frame.Frames++;
-        return Frame.Count;
-    }
+    public static int Step(double dt, int down, int pressed, double mx, double my, int mflags) =>
+        Scene.Step((float)dt, (uint)down, (uint)pressed, (float)mx, (float)my, mflags);
 
-    public static ArraySegment<double> Commands() => new(Frame.Cmds, 0, Frame.Count);
-    public static string Texts() => Frame.Texts.ToString();
-    public static int Overflow() => Frame.Overflow;
-    public static void Reset() => Frame.Reset();
-    public static string Error() => lastError;
+    public static ArraySegment<double> Commands() => new(Scene.Cmds, 0, Scene.Count);
+    public static string Texts() => Scene.Texts.ToString();
+    public static int Overflow() => Scene.Overflow;
+    public static string Error() => Scene.Error;
+    public static string Snapshot(int selected) => Scene.Snapshot(selected);
+    public static void Set(int id, string path, string value) => Scene.Set(id, path, value);
 
     // Console.WriteLine などで出した文字を取り出す（取り出したら空にする）
     public static string TakeOutput()
@@ -139,33 +136,5 @@ public static class Lab
         var s = sb.ToString();
         sb.Clear();
         return s;
-    }
-
-    static bool Guard(Action action)
-    {
-        try
-        {
-            action();
-            return true;
-        }
-        catch (Exception e)
-        {
-            if (e is TargetInvocationException { InnerException: { } inner }) e = inner;
-            lastError = Describe(e);
-            return false;
-        }
-    }
-
-    // 例外の説明。スタックトレースは GameLab（このファイルや Api.cs）の中を除いて、あなたのコードの部分だけ残す
-    static string Describe(Exception e)
-    {
-        var sb = new StringBuilder($"{e.GetType().Name}: {e.Message}");
-        foreach (var line in (e.StackTrace ?? "").Split('\n'))
-        {
-            var t = line.Trim();
-            if (t.Length == 0 || t.Contains("GameDojo.") || t.Contains("System.")) continue;
-            sb.Append("\n  ").Append(t);
-        }
-        return sb.ToString();
     }
 }

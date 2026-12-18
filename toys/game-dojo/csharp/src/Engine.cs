@@ -1,0 +1,592 @@
+// エンジン本体: シーンの読み込み、毎フレームの処理、当たり判定、描画命令、再生中のインスペクター用の値。
+// C++ 版（cpp/engine.cpp）と同じ動きにする。シーンの形と命令の形は README.md を参照。
+//
+// 1 フレームの流れ: 入力 → Start（まだのもの）→ Update → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger）
+//                  → Destroy されたものを消す → 描画命令を作る
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+
+namespace GameDojo;
+
+enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep }
+
+// シーンの文字列から読んだ 1 オブジェクト分の設計図（シーンのオブジェクトとプレハブの両方）
+sealed class ObjectDef
+{
+    public int Id;
+    public string Name = "", Tag = "";
+    public bool Active = true;
+    public float X, Y, Rot, SX = 1, SY = 1;
+    public string[]? Shape, Label, Collider, Rigidbody;          // それぞれの行の値（先頭の記号を除く）
+    public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
+}
+
+static class Scene
+{
+    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    // ---- 入力と時間 ----
+    internal static uint KeysDown, KeysPressed;
+    internal static Vector2 Mouse;
+    internal static int MouseFlags;
+    internal static float DeltaTime, Elapsed;
+    internal static int Frames;
+    internal static Random Rng = new();
+
+    // ---- スクリプトの型（コンパイルしたアセンブリから） ----
+    internal static Dictionary<string, Type> ScriptTypes = new();
+
+    // ---- シーン ----
+    static Color background = Color.Black;
+    static readonly Dictionary<string, ObjectDef> prefabs = new();
+    static readonly List<GameObject> objects = new();
+    static readonly List<GameObject> added = new();          // このフレームに作られたもの（次の Start で加わる）
+    static readonly List<Behaviour> pendingStart = new();
+    static HashSet<long> contacts = new(), nextContacts = new();
+    static int nextId = 100000;
+    internal static string Error = "";
+
+    // ---- 描画命令 ----
+    const int MaxCmds = 1 << 17, MaxText = 1 << 16;
+    internal static readonly double[] Cmds = new double[MaxCmds];
+    internal static int Count, Overflow;
+    internal static readonly StringBuilder Texts = new();
+
+    internal static void ResetBuffer() { Count = 0; Overflow = 0; Texts.Clear(); }
+
+    internal static void Put(Op op, params double[] args)
+    {
+        if (Count + 1 + args.Length > MaxCmds) { Overflow++; return; }
+        Cmds[Count++] = (int)op;
+        foreach (var a in args) Cmds[Count++] = a;
+    }
+    static void PutText(string s, double x, double y, double size, double color, double align)
+    {
+        if (Texts.Length + s.Length > MaxText) { Overflow++; return; }
+        Put(Op.Text, x, y, size, color, align, Texts.Length, s.Length);
+        Texts.Append(s);
+    }
+
+    // ================= 文字列の形 =================
+
+    internal static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\n", "\\n");
+    internal static string Unescape(string s)
+    {
+        if (s.IndexOf('\\') < 0) return s;
+        var sb = new StringBuilder();
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (s[i] != '\\' || i + 1 >= s.Length) { sb.Append(s[i]); continue; }
+            var c = s[++i];
+            sb.Append(c == 't' ? '\t' : c == 'n' ? '\n' : c);
+        }
+        return sb.ToString();
+    }
+    static float F(string s) => float.TryParse(s, NumberStyles.Float, Inv, out var v) && float.IsFinite(v) ? v : 0;
+    static int I(string s) => int.TryParse(s, NumberStyles.Integer, Inv, out var v) ? v : (int)F(s);
+    static string Fmt(float v) => v.ToString("R", Inv);
+
+    // フィールドの値 ←→ 文字列（型ごと）
+    internal static string TypeName(Type t) =>
+        t == typeof(float) ? "float" : t == typeof(int) ? "int" : t == typeof(bool) ? "bool" : t == typeof(string) ? "string" :
+        t == typeof(Color) ? "Color" : t == typeof(Vector2) ? "Vector2" : "";
+    internal static object ParseValue(Type t, string s)
+    {
+        if (t == typeof(float)) return F(s);
+        if (t == typeof(int)) return I(s);
+        if (t == typeof(bool)) return s == "1" || s == "true";
+        if (t == typeof(string)) return Unescape(s);
+        if (t == typeof(Color)) return new Color(I(s));
+        if (t == typeof(Vector2)) { var p = s.Split(','); return new Vector2(F(p[0]), p.Length > 1 ? F(p[1]) : 0); }
+        throw new ArgumentException(t.Name);
+    }
+    internal static string FormatValue(object? v) => v switch
+    {
+        float f => Fmt(f),
+        int i => i.ToString(Inv),
+        bool b => b ? "1" : "0",
+        string s => Escape(s),
+        Color c => c.Rgb.ToString(Inv),
+        Vector2 p => Fmt(p.X) + "," + Fmt(p.Y),
+        _ => "",
+    };
+
+    internal static IEnumerable<FieldInfo> ScriptFields(Type t) =>
+        t.GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => !f.IsInitOnly && TypeName(f.FieldType) != "");
+
+    // スクリプトの一覧（インスペクター用）: B 名前 / F フィールド 型 初期値
+    internal static string DescribeScripts()
+    {
+        var sb = new StringBuilder();
+        foreach (var (name, t) in ScriptTypes.OrderBy(p => p.Key))
+        {
+            sb.Append("B\t").Append(name).Append('\n');
+            object? sample = null;
+            try { sample = Activator.CreateInstance(t); } catch { /* コンストラクタが失敗しても、型だけは出す */ }
+            foreach (var f in ScriptFields(t))
+                sb.Append("F\t").Append(f.Name).Append('\t').Append(TypeName(f.FieldType)).Append('\t')
+                  .Append(sample == null ? "" : FormatValue(f.GetValue(sample))).Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    // ================= 読み込み =================
+
+    internal static string Load(string text, int seed)
+    {
+        objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear();
+        contacts.Clear(); nextContacts.Clear();
+        nextId = 100000; Frames = 0; Elapsed = 0; DeltaTime = 0;
+        KeysDown = KeysPressed = 0; MouseFlags = 0;
+        Rng = new Random(seed);
+        background = Color.Black;
+        Error = "";
+        ResetBuffer();
+
+        var sceneDefs = new List<ObjectDef>();
+        ObjectDef? cur = null;
+        foreach (var raw in text.Split('\n'))
+        {
+            if (raw.Length == 0) continue;
+            var p = raw.Split('\t');
+            switch (p[0])
+            {
+                case "G": background = new Color(I(p[1])); break;
+                case "O":
+                case "P":
+                    cur = new ObjectDef
+                    {
+                        Id = I(p[1]), Name = Unescape(p[2]), Tag = Unescape(p[3]), Active = p[4] == "1",
+                        X = F(p[5]), Y = F(p[6]), Rot = F(p[7]), SX = F(p[8]), SY = F(p[9]),
+                    };
+                    if (p[0] == "O") sceneDefs.Add(cur); else prefabs[cur.Name] = cur;
+                    break;
+                case "S": if (cur != null) cur.Shape = p[1..]; break;
+                case "L": if (cur != null) cur.Label = p[1..]; break;
+                case "C": if (cur != null) cur.Collider = p[1..]; break;
+                case "R": if (cur != null) cur.Rigidbody = p[1..]; break;
+                case "B": cur?.Scripts.Add((p[1], new())); break;
+                case "F": if (cur != null && cur.Scripts.Count > 0) cur.Scripts[^1].Fields.Add((p[1], p.Length > 2 ? p[2] : "")); break;
+            }
+        }
+        foreach (var d in sceneDefs)
+        {
+            var go = Create(d, d.Id);
+            if (go == null) return Error;
+            objects.Add(go);
+        }
+        return "";
+    }
+
+    static GameObject? Create(ObjectDef d, int id)
+    {
+        var go = new GameObject { Id = id, Name = d.Name, Tag = d.Tag, Active = d.Active };
+        go.Transform.Position = new(d.X, d.Y);
+        go.Transform.Rotation = d.Rot;
+        go.Transform.Scale = new(d.SX, d.SY);
+        if (d.Shape is { } s)
+            go.Add(new Shape { Kind = (ShapeKind)I(s[0]), Size = new(F(s[1]), F(s[2])), Color = new Color(I(s[3])), Order = I(s[4]) });
+        if (d.Label is { } l)
+            go.Add(new Label { Size = F(l[0]), Color = new Color(I(l[1])), Order = I(l[2]), Align = (TextAlign)I(l[3]), Text = l.Length > 4 ? Unescape(l[4]) : "" });
+        if (d.Collider is { } c)
+            go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2])), IsTrigger = c[3] == "1" });
+        if (d.Rigidbody is { } r)
+            go.Add(new Rigidbody { Velocity = new(F(r[0]), F(r[1])), Gravity = F(r[2]), Bounciness = F(r[3]) });
+        foreach (var (script, fields) in d.Scripts)
+        {
+            if (!ScriptTypes.TryGetValue(script, out var t))
+            {
+                Error = $"「{d.Name}」に付いているスクリプト {script} が見つかりません（クラス名とスクリプト名は同じにします）";
+                return null;
+            }
+            Behaviour b;
+            try { b = (Behaviour)Activator.CreateInstance(t)!; }
+            catch (Exception e) { Error = Describe(e, $"{script} のコンストラクタ（{d.Name}）"); return null; }
+            foreach (var (name, value) in fields)
+            {
+                var f = t.GetField(name, BindingFlags.Public | BindingFlags.Instance);
+                if (f == null || f.IsInitOnly || TypeName(f.FieldType) == "") continue; // 消えたフィールドは無視する
+                f.SetValue(b, ParseValue(f.FieldType, value));
+            }
+            go.Add(b);
+            pendingStart.Add(b);
+        }
+        return go;
+    }
+
+    // ================= スクリプトから呼ぶもの =================
+
+    internal static GameObject Instantiate(string prefab, Vector2 position)
+    {
+        if (!prefabs.TryGetValue(prefab, out var d))
+            throw new ArgumentException($"プレハブ「{prefab}」がありません（Project の Prefabs にある名前を書きます）");
+        var go = Create(d, nextId++) ?? throw new InvalidOperationException(Error);
+        go.FromPrefab = true;
+        go.Transform.Position = position;
+        added.Add(go);
+        return go;
+    }
+
+    internal static void Destroy(GameObject? obj)
+    {
+        if (obj == null) return;
+        obj.IsDestroyed = true;
+    }
+
+    static IEnumerable<GameObject> Alive() => objects.Concat(added).Where(o => !o.IsDestroyed);
+    internal static GameObject? Find(string name) => Alive().FirstOrDefault(o => o.Name == name);
+    internal static GameObject? FindWithTag(string tag) => Alive().FirstOrDefault(o => o.Tag == tag);
+    internal static List<GameObject> FindAllWithTag(string tag) => Alive().Where(o => o.Tag == tag).ToList();
+
+    // ================= 1 フレーム =================
+
+    // 戻り値: 命令（数値）の個数。スクリプトで例外が出たら -1（説明は Error）
+    internal static int Step(float dt, uint down, uint pressed, float mx, float my, int mflags)
+    {
+        ResetBuffer();
+        KeysDown = down; KeysPressed = pressed; Mouse = new(mx, my); MouseFlags = mflags;
+        DeltaTime = dt;
+        try
+        {
+            objects.AddRange(added);
+            added.Clear();
+            // Start は、そのオブジェクトの最初の Update の前に 1 回
+            while (pendingStart.Count > 0)
+            {
+                var list = pendingStart.ToList();
+                pendingStart.Clear();
+                foreach (var b in list)
+                    if (!b.GameObject.IsDestroyed) Call(b, "Start", () => b.Start());
+            }
+            foreach (var o in objects.ToList())
+            {
+                if (!o.Active || o.IsDestroyed) continue;
+                foreach (var c in o.Components.ToList())
+                    if (c is Behaviour b && !o.IsDestroyed) Call(b, "Update", () => b.Update());
+            }
+            Physics(dt);
+            objects.RemoveAll(o => o.IsDestroyed);
+            added.RemoveAll(o => o.IsDestroyed);
+        }
+        catch (ScriptException e)
+        {
+            Error = e.Message;
+            return -1;
+        }
+        Elapsed += dt;
+        Frames++;
+        Render();
+        return Count;
+    }
+
+    sealed class ScriptException(string message) : Exception(message);
+
+    static void Call(Behaviour b, string what, Action action)
+    {
+        try { action(); }
+        catch (ScriptException) { throw; }
+        catch (Exception e) { throw new ScriptException(Describe(e, $"{b.GetType().Name}.{what}（{b.GameObject.Name}）")); }
+    }
+
+    // 例外の説明。スタックトレースはエンジンの中（GameDojo.）と .NET の中（System.）を除いて、あなたのコードの部分だけ残す
+    internal static string Describe(Exception e, string where)
+    {
+        if (e is TargetInvocationException { InnerException: { } inner }) e = inner;
+        var sb = new StringBuilder($"{where} で {e.GetType().Name}: {e.Message}");
+        foreach (var line in (e.StackTrace ?? "").Split('\n'))
+        {
+            var t = line.Trim();
+            if (t.Length == 0 || t.Contains("GameDojo.") || t.Contains("System.")) continue;
+            sb.Append("\n  ").Append(t);
+        }
+        return sb.ToString();
+    }
+
+    // ================= 物理と当たり判定 =================
+
+    struct Body { public GameObject Obj; public Collider Col; public Rigidbody? Rb; }
+
+    static void Physics(float dt)
+    {
+        foreach (var o in objects)
+        {
+            if (!o.Active || o.IsDestroyed) continue;
+            var rb = o.GetComponent<Rigidbody>();
+            if (rb == null) continue;
+            rb.Grounded = false;
+            rb.Velocity.Y += rb.Gravity * dt;
+            o.Transform.Position += rb.Velocity * dt;
+        }
+
+        var bodies = new List<Body>();
+        foreach (var o in objects)
+        {
+            if (!o.Active || o.IsDestroyed) continue;
+            var col = o.GetComponent<Collider>();
+            if (col != null) bodies.Add(new Body { Obj = o, Col = col, Rb = o.GetComponent<Rigidbody>() });
+        }
+
+        nextContacts.Clear();
+        for (int i = 0; i < bodies.Count; i++)
+        {
+            for (int j = i + 1; j < bodies.Count; j++)
+            {
+                var a = bodies[i];
+                var b = bodies[j];
+                if (a.Obj.IsDestroyed || b.Obj.IsDestroyed || !a.Obj.Active || !b.Obj.Active) continue;
+                if (!Overlap(a, b, out var normal, out var depth)) continue; // normal: b から a へ
+                long key = (long)Math.Min(a.Obj.Id, b.Obj.Id) << 32 | (uint)Math.Max(a.Obj.Id, b.Obj.Id);
+                nextContacts.Add(key);
+                bool isNew = !contacts.Contains(key);
+                if (a.Col.IsTrigger || b.Col.IsTrigger)
+                {
+                    if (!isNew) continue;
+                    Each(a.Obj, s => s.OnTrigger(b.Obj), "OnTrigger");
+                    Each(b.Obj, s => s.OnTrigger(a.Obj), "OnTrigger");
+                    continue;
+                }
+                if (a.Rb != null || b.Rb != null)
+                {
+                    float shareA = a.Rb == null ? 0 : b.Rb == null ? 1 : 0.5f;
+                    a.Obj.Transform.Position += normal * (depth * shareA);
+                    b.Obj.Transform.Position -= normal * (depth * (1 - shareA));
+                    if (a.Rb != null) Bounce(a.Rb, normal);
+                    if (b.Rb != null) Bounce(b.Rb, -normal);
+                }
+                if (!isNew) continue;
+                Each(a.Obj, s => s.OnCollision(new Collision(b.Obj, normal)), "OnCollision");
+                Each(b.Obj, s => s.OnCollision(new Collision(a.Obj, -normal)), "OnCollision");
+            }
+        }
+        (contacts, nextContacts) = (nextContacts, contacts);
+    }
+
+    static void Each(GameObject o, Action<Behaviour> f, string what)
+    {
+        foreach (var c in o.Components.ToList())
+            if (c is Behaviour b && !o.IsDestroyed) Call(b, what, () => f(b));
+    }
+
+    // 相手に向かって進んでいる分の速さを、跳ね返りに合わせて反対に向ける
+    static void Bounce(Rigidbody rb, Vector2 n)
+    {
+        float vn = Vector2.Dot(rb.Velocity, n);
+        if (vn < 0) rb.Velocity -= (1 + rb.Bounciness) * vn * n;
+        if (n.Y < -0.5f) rb.Grounded = true;
+    }
+
+    static Vector2 Half(Body b) =>
+        new(MathF.Abs(b.Col.Size.X * b.Obj.Transform.Scale.X) / 2, MathF.Abs(b.Col.Size.Y * b.Obj.Transform.Scale.Y) / 2);
+
+    // かさなっていれば true。normal は b から a へ向かう向き（長さ 1）、depth はめり込んだ深さ
+    static bool Overlap(Body a, Body b, out Vector2 normal, out float depth)
+    {
+        normal = Vector2.Zero;
+        depth = 0;
+        var pa = a.Obj.Transform.Position;
+        var pb = b.Obj.Transform.Position;
+        var ha = Half(a);
+        var hb = Half(b);
+        bool ca = a.Col.Kind == ColliderKind.Circle, cb = b.Col.Kind == ColliderKind.Circle;
+        if (!ca && !cb) return BoxBox(pa, ha, pb, hb, out normal, out depth);
+        if (ca && cb)
+        {
+            float ra = ha.X, rb = hb.X;
+            var d = pa - pb;
+            float len = d.Length;
+            if (len >= ra + rb) return false;
+            normal = len > 1e-6f ? d / len : Vector2.Up;
+            depth = ra + rb - len;
+            return true;
+        }
+        // 四角と円: 円の側から見た向きにそろえて計算し、必要なら向きを反対にする
+        bool aIsCircle = ca;
+        var pc = aIsCircle ? pa : pb;
+        float r = aIsCircle ? ha.X : hb.X;
+        var pbx = aIsCircle ? pb : pa;
+        var hbx = aIsCircle ? hb : ha;
+        if (!CircleBox(pc, r, pbx, hbx, out var n, out depth)) return false; // n: 四角から円へ
+        normal = aIsCircle ? n : -n;
+        return true;
+    }
+
+    static bool BoxBox(Vector2 pa, Vector2 ha, Vector2 pb, Vector2 hb, out Vector2 normal, out float depth)
+    {
+        normal = Vector2.Zero;
+        depth = 0;
+        float dx = pa.X - pb.X, dy = pa.Y - pb.Y;
+        float ox = ha.X + hb.X - MathF.Abs(dx), oy = ha.Y + hb.Y - MathF.Abs(dy);
+        if (ox <= 0 || oy <= 0) return false;
+        if (ox < oy) { normal = new(dx < 0 ? -1 : 1, 0); depth = ox; }
+        else { normal = new(0, dy < 0 ? -1 : 1); depth = oy; }
+        return true;
+    }
+
+    static bool CircleBox(Vector2 pc, float r, Vector2 pb, Vector2 hb, out Vector2 normal, out float depth)
+    {
+        normal = Vector2.Zero;
+        depth = 0;
+        float nx = Math.Clamp(pc.X, pb.X - hb.X, pb.X + hb.X), ny = Math.Clamp(pc.Y, pb.Y - hb.Y, pb.Y + hb.Y);
+        var d = new Vector2(pc.X - nx, pc.Y - ny);
+        float len = d.Length;
+        if (len > 1e-6f)
+        {
+            if (len >= r) return false;
+            normal = d / len;
+            depth = r - len;
+            return true;
+        }
+        // 円の中心が四角の中にある: いちばん近い辺から外へ
+        return BoxBox(pc, new Vector2(r, r), pb, hb, out normal, out depth);
+    }
+
+    // ================= 描画 =================
+
+    static void Render()
+    {
+        Put(Op.Clear, background.Rgb);
+        var items = new List<(int Order, int Seq, Component C)>();
+        int seq = 0;
+        foreach (var o in objects)
+        {
+            if (!o.Active) continue;
+            foreach (var c in o.Components)
+            {
+                if (c is Shape s) items.Add((s.Order, seq++, s));
+                else if (c is Label l) items.Add((l.Order, seq++, l));
+            }
+        }
+        items.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Seq.CompareTo(y.Seq));
+        foreach (var (_, _, c) in items)
+        {
+            var t = c.Transform;
+            if (c is Shape s)
+                Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, t.Position.X, t.Position.Y,
+                    s.Size.X * t.Scale.X, s.Size.Y * t.Scale.Y, t.Rotation, s.Color.Rgb);
+            else if (c is Label l)
+                PutText(l.Text ?? "", t.Position.X, t.Position.Y, l.Size, l.Color.Rgb, (int)l.Align);
+        }
+    }
+
+    // ================= 再生中のヒエラルキーとインスペクター =================
+
+    // H id 名前 有効 プレハブから / そのあとに選んでいるオブジェクトの全部の値（シーンと同じ形）
+    internal static string Snapshot(int selected)
+    {
+        var sb = new StringBuilder();
+        GameObject? sel = null;
+        foreach (var o in objects.Concat(added))
+        {
+            if (o.IsDestroyed) continue;
+            sb.Append("H\t").Append(o.Id).Append('\t').Append(Escape(o.Name)).Append('\t').Append(o.Active ? 1 : 0)
+              .Append('\t').Append(o.FromPrefab ? 1 : 0).Append('\n');
+            if (o.Id == selected) sel = o;
+        }
+        if (sel != null) WriteObject(sb, sel);
+        return sb.ToString();
+    }
+
+    static void WriteObject(StringBuilder sb, GameObject o)
+    {
+        var t = o.Transform;
+        sb.Append("O\t").Append(o.Id).Append('\t').Append(Escape(o.Name)).Append('\t').Append(Escape(o.Tag)).Append('\t')
+          .Append(o.Active ? 1 : 0).Append('\t').Append(Fmt(t.Position.X)).Append('\t').Append(Fmt(t.Position.Y)).Append('\t')
+          .Append(Fmt(t.Rotation)).Append('\t').Append(Fmt(t.Scale.X)).Append('\t').Append(Fmt(t.Scale.Y)).Append('\n');
+        foreach (var c in o.Components)
+        {
+            switch (c)
+            {
+                case Shape s:
+                    sb.Append($"S\t{(int)s.Kind}\t{Fmt(s.Size.X)}\t{Fmt(s.Size.Y)}\t{s.Color.Rgb}\t{s.Order}\n");
+                    break;
+                case Label l:
+                    sb.Append($"L\t{Fmt(l.Size)}\t{l.Color.Rgb}\t{l.Order}\t{(int)l.Align}\t{Escape(l.Text ?? "")}\n");
+                    break;
+                case Collider k:
+                    sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\n");
+                    break;
+                case Rigidbody r:
+                    sb.Append($"R\t{Fmt(r.Velocity.X)}\t{Fmt(r.Velocity.Y)}\t{Fmt(r.Gravity)}\t{Fmt(r.Bounciness)}\n");
+                    break;
+                case Behaviour b:
+                    sb.Append("B\t").Append(b.GetType().Name).Append('\n');
+                    foreach (var f in ScriptFields(b.GetType()))
+                        sb.Append("F\t").Append(f.Name).Append('\t').Append(FormatValue(f.GetValue(b))).Append('\n');
+                    break;
+            }
+        }
+    }
+
+    // 再生中にインスペクターで値を変えたとき。path は README.md の「再生中に値を変える」
+    internal static void Set(int id, string path, string value)
+    {
+        var o = objects.Concat(added).FirstOrDefault(x => x.Id == id && !x.IsDestroyed);
+        if (o == null) return;
+        var t = o.Transform;
+        var p = path.Split('.');
+        switch (p[0])
+        {
+            case "name": o.Name = Unescape(value); return;
+            case "tag": o.Tag = Unescape(value); return;
+            case "active": o.Active = value == "1"; return;
+            case "tf":
+                switch (p[1])
+                {
+                    case "x": t.Position.X = F(value); break;
+                    case "y": t.Position.Y = F(value); break;
+                    case "rot": t.Rotation = F(value); break;
+                    case "sx": t.Scale.X = F(value); break;
+                    case "sy": t.Scale.Y = F(value); break;
+                }
+                return;
+            case "shape" when o.GetComponent<Shape>() is { } s:
+                switch (p[1])
+                {
+                    case "kind": s.Kind = (ShapeKind)I(value); break;
+                    case "w": s.Size.X = F(value); break;
+                    case "h": s.Size.Y = F(value); break;
+                    case "color": s.Color = new Color(I(value)); break;
+                    case "order": s.Order = I(value); break;
+                }
+                return;
+            case "label" when o.GetComponent<Label>() is { } l:
+                switch (p[1])
+                {
+                    case "text": l.Text = Unescape(value); break;
+                    case "size": l.Size = F(value); break;
+                    case "color": l.Color = new Color(I(value)); break;
+                    case "order": l.Order = I(value); break;
+                    case "align": l.Align = (TextAlign)I(value); break;
+                }
+                return;
+            case "col" when o.GetComponent<Collider>() is { } k:
+                switch (p[1])
+                {
+                    case "kind": k.Kind = (ColliderKind)I(value); break;
+                    case "w": k.Size.X = F(value); break;
+                    case "h": k.Size.Y = F(value); break;
+                    case "trigger": k.IsTrigger = value == "1"; break;
+                }
+                return;
+            case "rb" when o.GetComponent<Rigidbody>() is { } r:
+                switch (p[1])
+                {
+                    case "vx": r.Velocity.X = F(value); break;
+                    case "vy": r.Velocity.Y = F(value); break;
+                    case "gravity": r.Gravity = F(value); break;
+                    case "bounciness": r.Bounciness = F(value); break;
+                }
+                return;
+            case "B" when p.Length == 3:
+                // B.<何番目のスクリプトか>.<フィールド名>
+                var scripts = o.Components.OfType<Behaviour>().ToList();
+                int index = I(p[1]);
+                if (index < 0 || index >= scripts.Count) return;
+                var f = scripts[index].GetType().GetField(p[2], BindingFlags.Public | BindingFlags.Instance);
+                if (f != null && !f.IsInitOnly && TypeName(f.FieldType) != "")
+                    f.SetValue(scripts[index], ParseValue(f.FieldType, value));
+                return;
+        }
+    }
+}
