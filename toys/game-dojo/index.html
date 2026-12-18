@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ゲーム道場（C++ / C# でゲームを作る）</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="modulepreload" href="vendor/codemirror.js" />
+  </head>
+  <body>
+    <header>
+      <a class="back" href="../../">← 一覧</a>
+      <h1>ゲーム道場 <small>C++ / C#</small></h1>
+    </header>
+
+    <main>
+      <section class="card intro">
+        <p>
+          C++ か C# でゲームを書いて、その場で動かします。コンパイルも実行も<strong>ブラウザの中だけ</strong>（サーバーには何も送りません）。
+          書くのは、最初に 1 回呼ばれる <code>setup</code>、毎フレーム呼ばれる <code>update</code>（動かす）と <code>draw</code>（かく）の 3 つです。
+          まずはサンプルを動かして、数字を変えるところから始めてみてください。
+        </p>
+        <p class="note">
+          初回だけ、C++ はコンパイラ（clang、約 100MB）、C# は .NET と Roslyn（約 24MB）を読み込むので時間がかかります。2 回目からはブラウザのキャッシュで速くなります。PC 向け（スマホでも画面下のボタンで遊べます）。
+        </p>
+      </section>
+
+      <section class="workspace">
+        <div class="card editor-card">
+          <div class="toolbar">
+            <nav class="tabs" id="langTabs" aria-label="言語">
+              <button type="button" data-lang="cpp">C++</button>
+              <button type="button" data-lang="csharp">C#</button>
+            </nav>
+            <label class="sample-label">サンプル <select id="sample"></select></label>
+          </div>
+          <p class="sample-note" id="sampleNote"></p>
+          <div id="editor" class="code" aria-label="ソースコード"></div>
+          <div class="actions">
+            <button type="button" id="run" title="Ctrl + Enter">▶ 実行</button>
+            <button type="button" id="stop" class="ghost danger" disabled>■ 停止</button>
+            <button type="button" id="revert" class="ghost" title="いま選んでいるサンプルの最初のコードに戻す">サンプルに戻す</button>
+            <span class="saved" id="saved" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <div class="card game-card">
+          <div class="status" id="status" aria-live="polite"><span>まだ動かしていません</span></div>
+          <div class="screen">
+            <canvas id="screen" tabindex="0" aria-label="ゲーム画面（クリックするとキー操作が効きます）"></canvas>
+          </div>
+          <div class="screen-bar">
+            <span class="muted key-hint">画面をクリックするとキー操作が効きます</span>
+            <label><input type="checkbox" id="mute" /> 音を消す</label>
+          </div>
+          <div class="touchpad" id="touchpad" aria-label="タッチ用ボタン">
+            <div class="dpad">
+              <button type="button" data-key="Up" class="up">↑</button>
+              <button type="button" data-key="Left" class="left">←</button>
+              <button type="button" data-key="Right" class="right">→</button>
+              <button type="button" data-key="Down" class="down">↓</button>
+            </div>
+            <div class="abtns">
+              <button type="button" data-key="Z">Z</button>
+              <button type="button" data-key="X">X</button>
+              <button type="button" data-key="Space" class="wide">スペース</button>
+              <button type="button" data-key="Enter" class="wide">Enter</button>
+            </div>
+          </div>
+          <div class="out-head">
+            <h2>出力</h2>
+            <button type="button" id="clearOut" class="ghost small">消す</button>
+          </div>
+          <pre class="out" id="out" aria-live="polite"></pre>
+        </div>
+      </section>
+
+      <section class="card api">
+        <h2>使える関数（<span id="apiLang"></span>）</h2>
+        <p class="muted" id="apiIntro"></p>
+        <div id="apiList" class="api-list"></div>
+      </section>
+    </main>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
