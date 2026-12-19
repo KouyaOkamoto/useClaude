@@ -127,7 +127,6 @@ body.playing .phead, body.playing .tabs { background: #2e261b; }
 .scene3d canvas.overlay { touch-action: none; outline: none; }
 #sceneCanvas[hidden], #gizmoLabel[hidden] { display: none; }
 body:not(.dim3) .only3d { display: none; }
-#view2dBtn[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--text); }
 /* 新しいプロジェクト（テンプレートを選ぶ） */
 .newproj { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; max-width: 560px; width: calc(100% - 32px); }
 .newproj::backdrop { background: #0008; }

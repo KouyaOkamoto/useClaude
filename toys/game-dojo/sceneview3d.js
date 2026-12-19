@@ -1,9 +1,11 @@
-// 3D のシーンビュー: 3D のプロジェクトで使う（2D の画面に重ねる Shape・Label は、ツールバーの「2D」で sceneview.js に切りかえて編集する）。
+// 3D のシーンビュー: 3D のプロジェクトで使う（2D の画面に重ねる Shape・Label は、「# 2D（画面）」タブの sceneview.js で編集する）。
 //   右ドラッグ（または Alt + 左ドラッグ・指 1 本）: 視点を回す ／ 中ドラッグ（または Shift + 右ドラッグ）: 平行移動 ／ ホイール: 近づく・離れる
 //   左クリック: 選ぶ（Shift / Ctrl で足す・外す） ／ 何もない所を左ドラッグ: 範囲選択
 //   選んだもの: 赤・緑・青の矢印をドラッグでその向き（x・y・z）に動かす。本体をドラッグで床と平行に動かす
+//     矢印のあいだのアーチ（分度器）をドラッグで、その色の軸のまわりに回す（ワールドの x・y・z 軸）
+//     Shift を押している間は、矢印がそのものの向きの「大きさの矢印」になる: 矢印でその向きだけ、中心の四角で全体を同じ割合で大きくする
 // 再生中は、最新のゲーム画面の命令から形を取り出して、エディタのカメラで見る（選べるのはヒエラルキーから）。
-import { Renderer3D, camera, toScreen, ray, rotation, turn, add, sub, scale, dot, length, hitMesh, corners, BOX_EDGES } from './render3d.js';
+import { Renderer3D, camera, toScreen, ray, rotation, turn, add, sub, scale, dot, length, hitMesh, corners, BOX_EDGES, mul3, eulerOf } from './render3d.js';
 import { frame3d } from './runtime.js';
 
 const AXES = [
@@ -11,7 +13,18 @@ const AXES = [
   { key: 'y', dir: [0, 1, 0], color: '#22c55e' },
   { key: 'z', dir: [0, 0, 1], color: '#3b82f6' },
 ];
-const ARROW_PX = 72; // 矢印の長さ（画面のピクセル）
+const ARROW_PX = 88; // 矢印の長さ（画面のピクセル）
+const ARC_R = 0.62; // 回すアーチの半径（矢印の長さに対する割合）
+// 回すアーチ: axis のまわりに回す。a の矢印から b の矢印までの 4 分の 1 の円
+const RINGS = [
+  { key: 'x', axis: 0, a: 1, b: 2 },
+  { key: 'y', axis: 1, a: 2, b: 0 },
+  { key: 'z', axis: 2, a: 0, b: 1 },
+];
+const TF_KEYS = ['x', 'y', 'z', 'rx', 'ry', 'rot', 'sx', 'sy', 'sz'];
+const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
+// ワールドの軸のまわりの回転（rotation と同じ向き。y なら ry を足すのと同じ）
+const axisRotation = (axis, deg) => rotation(axis === 0 ? deg : 0, axis === 1 ? deg : 0, axis === 2 ? deg : 0);
 
 const pos = (o) => [o.tf.x, o.tf.y, o.tf.z ?? 0];
 const rot = (o) => [o.tf.rx ?? 0, o.tf.ry ?? 0, o.tf.rot ?? 0];
@@ -26,8 +39,10 @@ export class SceneView3D {
     this.canvas = root.querySelector('canvas.overlay');
     this.ctx = this.canvas.getContext('2d');
     this.gl = new Renderer3D(this.glCanvas);
+    root.sceneView = this; // 調べるとき用（ブラウザのコンソールや自動テストから）
     this.view = { target: [0, 0.5, 0], yaw: -30, pitch: 25, dist: 12 };
     this.drag = null;
+    this.shift = false; // Shift を押している間は大きさを変える矢印にする
     this.dirty = true;
     this.w = 1;
     this.h = 1;
@@ -39,6 +54,10 @@ export class SceneView3D {
     c.addEventListener('pointercancel', (e) => this.up(e));
     c.addEventListener('contextmenu', (e) => e.preventDefault()); // 右ボタンは視点を回すのに使う
     c.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+    const shift = (e) => { if (this.shift !== e.shiftKey) { this.shift = e.shiftKey; this.dirty = true; } };
+    window.addEventListener('keydown', shift);
+    window.addEventListener('keyup', shift);
+    window.addEventListener('blur', () => { this.shift = false; this.dirty = true; });
     c.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab')) e.preventDefault(); });
     c.addEventListener('drop', (e) => {
       const name = e.dataTransfer.getData('text/x-prefab');
@@ -142,7 +161,8 @@ export class SceneView3D {
   }
 
   // 選んでいるものの矢印（画面の座標）。なければ null
-  arrows() {
+  // scaling: 大きさを変える矢印（そのものの向き）。ふだんは動かす矢印（ワールドの向き）と、回すアーチ
+  arrows(scaling = this.shift) {
     const o = this.selectedObject();
     if (!o || (this.selectedIds().length > 1 && this.opts.isPlaying())) return null;
     const c = this.cam();
@@ -151,10 +171,42 @@ export class SceneView3D {
     if (!s0) return null;
     const unit = (2 * s0.depth * Math.tan((c.fov * Math.PI) / 360)) / this.h; // 1 ピクセルあたりの長さ
     const len = ARROW_PX * unit;
-    return { o, s0, len, list: AXES.map((a) => ({ ...a, end: toScreen(c, add(center, scale(a.dir, len))) })) };
+    const R = rotation(...rot(o));
+    const dirs = AXES.map((a) => (scaling ? turn(R, a.dir) : a.dir));
+    const list = AXES.map((a, i) => ({ ...a, dir: dirs[i], end: toScreen(c, add(center, scale(dirs[i], len))) }));
+    const rings = scaling ? [] : RINGS.map((r) => ({ ...r, color: AXES[r.axis].color, pts: this.ringPoints(c, center, len * ARC_R, r, 0, 90, 16) }));
+    return { o, s0, len, scaling, center, list, rings };
   }
-  arrowAt(p) {
-    const g = this.arrows();
+  // アーチの点（画面の座標）。t0〜t1 度（0 が a の矢印、90 が b の矢印）
+  ringPoints(c, center, r, ring, t0, t1, n) {
+    const out = [];
+    for (let k = 0; k <= n; k++) {
+      const t = ((t0 + ((t1 - t0) * k) / n) * Math.PI) / 180;
+      out.push(toScreen(c, add(center, add(scale(AXES[ring.a].dir, r * Math.cos(t)), scale(AXES[ring.b].dir, r * Math.sin(t))))));
+    }
+    return out;
+  }
+  ringAt(p) {
+    const g = this.arrows(false);
+    if (!g) return null;
+    let best = null, bestD = 8;
+    for (const ring of g.rings) {
+      for (let k = 0; k + 1 < ring.pts.length; k++) {
+        const a = ring.pts[k], b = ring.pts[k + 1];
+        if (!a || !b) continue;
+        const d = distToSegment(p, a, b);
+        if (d < bestD) { bestD = d; best = { ring, t: ((k + 0.5) / (ring.pts.length - 1)) * 90 }; }
+      }
+    }
+    return best ? { ...best, g } : null;
+  }
+  // 大きさを変えるときの中心の四角
+  centerAt(p) {
+    const g = this.arrows(true);
+    return g && Math.max(Math.abs(p.x - g.s0.x), Math.abs(p.y - g.s0.y)) <= 9 ? g : null;
+  }
+  arrowAt(p, scaling = this.shift) {
+    const g = this.arrows(scaling);
     if (!g) return null;
     let best = null, bestD = 9;
     for (const a of g.list) {
@@ -176,11 +228,39 @@ export class SceneView3D {
     if (e.button !== 0) return;
     const ids = this.selectedIds();
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
-    const hitArrow = additive ? null : this.arrowAt(p);
+    this.shift = e.shiftKey;
+    const hitArrow = additive ? null : this.arrowAt(p, false);
+    const snapshot = (o) => ({ id: o.id, p: pos(o), r: rot(o), s: scl(o) });
     const group = () => {
-      if (playing) { const o = this.selectedObject(); return o ? [{ id: o.id, p: pos(o) }] : []; }
-      return this.objects().filter((o) => ids.includes(o.id)).map((o) => ({ id: o.id, p: pos(o) }));
+      if (playing) { const o = this.selectedObject(); return o ? [snapshot(o)] : []; }
+      return this.objects().filter((o) => ids.includes(o.id)).map(snapshot);
     };
+    // Shift + 矢印: その向きの大きさ ／ Shift + 中心: 全体の大きさ（形を保つ）
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      const gc = this.centerAt(p); // 矢印は中心から出ているので、中心の四角を先に見る
+      if (gc) { this.drag = { mode: 'uscale', sx: p.x, sy: p.y, lead: gc.o.id, start: group(), moved: false }; return; }
+      const sa = this.arrowAt(p, true);
+      if (sa) {
+        const { axis, g } = sa;
+        const dx = axis.end.x - g.s0.x, dy = axis.end.y - g.s0.y, l = Math.max(1e-6, Math.hypot(dx, dy));
+        this.drag = { mode: 'scale', axis, u: [dx / l, dy / l], px: Math.max(30, l), sx: p.x, sy: p.y, lead: g.o.id, start: group(), moved: false };
+        return;
+      }
+    }
+    const hitRing = additive ? null : !hitArrow && this.ringAt(p);
+    if (hitRing) {
+      const { ring, t, g } = hitRing;
+      const c = this.cam();
+      // 回す向きと画面の上での回る向きを合わせる（アーチの点を少し回して、画面でどちらに動くかを見る）
+      const r = g.len * ARC_R, rad = (t * Math.PI) / 180;
+      const v0 = add(scale(AXES[ring.a].dir, r * Math.cos(rad)), scale(AXES[ring.b].dir, r * Math.sin(rad)));
+      const q0 = toScreen(c, add(g.center, v0)), q1 = toScreen(c, add(g.center, turn(axisRotation(ring.axis, 5), v0)));
+      const ang = (q) => Math.atan2(q.y - g.s0.y, q.x - g.s0.x);
+      const sign = q0 && q1 && wrap180(((ang(q1) - ang(q0)) * 180) / Math.PI) < 0 ? -1 : 1;
+      const a0 = Math.atan2(p.y - g.s0.y, p.x - g.s0.x);
+      this.drag = { mode: 'rotate', ring, v0, sign, last: a0, total: 0, deg: 0, sx: p.x, sy: p.y, lead: g.o.id, start: group(), moved: false };
+      return;
+    }
     if (hitArrow) {
       const { axis, g } = hitArrow;
       const dx = axis.end.x - g.s0.x, dy = axis.end.y - g.s0.y;
@@ -204,7 +284,7 @@ export class SceneView3D {
     if (hit) {
       if (!ids.includes(hit.id)) this.opts.onSelectMany([hit.id], hit.id);
       const now = this.selectedIds();
-      this.startPlaneDrag(p, hit, this.objects().filter((o) => now.includes(o.id)).map((o) => ({ id: o.id, p: pos(o) })), now.length > 1);
+      this.startPlaneDrag(p, hit, this.objects().filter((o) => now.includes(o.id)).map(snapshot), now.length > 1);
       return;
     }
     // 何もない所: 範囲選択（指では視点を回す。動かさずに離したら選ぶのをやめる）
@@ -222,7 +302,11 @@ export class SceneView3D {
   move(e) {
     const d = this.drag;
     const p = this.local(e);
-    if (!d) { this.updateCursor(p); return; }
+    if (!d) {
+      if (this.shift !== e.shiftKey) { this.shift = e.shiftKey; this.dirty = true; }
+      this.updateCursor(p);
+      return;
+    }
     if (Math.hypot(p.x - d.sx, p.y - d.sy) > 3) d.moved = true;
     if (d.mode === 'orbit') {
       this.view.yaw = d.yaw + (p.x - d.sx) * 0.3;
@@ -251,6 +335,44 @@ export class SceneView3D {
       const i = 'xyz'.indexOf(d.axis.key);
       const delta = this.snapValue(lead.p[i] + along) - lead.p[i];
       this.apply(d, (q) => { const v = [...q.p]; v[i] += delta; return v; });
+    } else if (d.mode === 'rotate') {
+      if (!d.moved) return;
+      const g = this.arrows(false);
+      if (!g) return;
+      const a = Math.atan2(p.y - g.s0.y, p.x - g.s0.x);
+      d.total += wrap180(((a - d.last) * 180) / Math.PI);
+      d.last = a;
+      let deg = d.sign * d.total;
+      if (this.opts.snap()) deg = Math.round(deg / 15) * 15;
+      d.deg = deg;
+      const ax = d.ring.axis;
+      this.applyTf(d, (q) => {
+        const [rx, ry, rz] = q.r;
+        // そのまま 1 つの値を足せばよいとき（y は Ry が外側なのでいつも。x は ry = 0、z は rx = ry = 0 のとき）
+        if (ax === 1) return { ry: ry + deg };
+        if (ax === 0 && Math.abs(ry) < 1e-6) return { rx: rx + deg };
+        if (ax === 2 && Math.abs(ry) < 1e-6 && Math.abs(rx) < 1e-6) return { rot: rz + deg };
+        const e = eulerOf(mul3(axisRotation(ax, deg), rotation(rx, ry, rz)));
+        // 元の値の近くの表し方にする（-170 と 190 なら元に近い方）
+        const near = (v, ref) => v + 360 * Math.round((ref - v) / 360);
+        return { rx: near(e[0], rx), ry: near(e[1], ry), rot: near(e[2], rz) };
+      });
+    } else if (d.mode === 'scale') {
+      if (!d.moved) return;
+      const along = (p.x - d.sx) * d.u[0] + (p.y - d.sy) * d.u[1];
+      const f = 1 + along / d.px; // 矢印の長さだけ引っ張ると 2 倍
+      const i = 'xyz'.indexOf(d.axis.key);
+      const key = ['sx', 'sy', 'sz'][i];
+      this.applyTf(d, (q) => ({ [key]: this.snapScale(q.s[i] * f) }));
+    } else if (d.mode === 'uscale') {
+      if (!d.moved) return;
+      // 右か上へ引っ張ると大きく、左か下で小さく。形を保つので、3 つとも同じ割合にする
+      let f = Math.max(0.02, 1 + ((p.x - d.sx) - (p.y - d.sy)) / (ARROW_PX * 2));
+      const lead = d.start.find((q) => q.id === d.lead) ?? d.start[0];
+      const big = lead.s.reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 1);
+      if (this.opts.snap() && big) f = Math.max(0.1, Math.round(big * f * 10) / 10) / big; // いちばん大きい値を 0.1 ずつに
+      this.applyTf(d, (q) => ({ sx: q.s[0] * f, sy: q.s[1] * f, sz: q.s[2] * f }));
+      d.factor = f;
     } else if (d.mode === 'plane') {
       if (!d.moved) return;
       const h = planeHit(ray(this.cam(), p.x, p.y), d.y);
@@ -262,12 +384,25 @@ export class SceneView3D {
   }
 
   apply(d, f) {
+    this.applyTf(d, (q) => { const v = f(q); return { x: v[0], y: v[1], z: v[2] }; });
+  }
+  // f(q) は Transform の変える値（{ x, ry, sx … }）。再生中は選んでいる 1 つだけ
+  applyTf(d, f) {
     const r = (v) => Math.round(v * 1000) / 1000;
-    const moves = d.start.map((q) => { const v = f(q); return { id: q.id, x: r(v[0]), y: r(v[1]), z: r(v[2]) }; });
+    const moves = d.start.map((q) => {
+      const m = { id: q.id };
+      for (const [k, v] of Object.entries(f(q))) m[k] = r(v);
+      return m;
+    });
     if (this.opts.isPlaying()) {
       const m = moves[0];
-      if (m) this.opts.onEdit(m.id, { 'tf.x': m.x, 'tf.y': m.y, 'tf.z': m.z }, false);
+      if (m) this.opts.onEdit(m.id, Object.fromEntries(TF_KEYS.filter((k) => k in m).map((k) => [`tf.${k}`, m[k]])), false);
     } else this.opts.onMoveMany(moves, false);
+  }
+  // 大きさ: 0.1 ずつ（そろえるとき）。0 にはしない
+  snapScale(v) {
+    const sgn = v < 0 ? -1 : 1, a = Math.abs(v);
+    return sgn * (this.opts.snap() ? Math.max(0.1, Math.round(a * 10) / 10) : Math.max(0.01, a));
   }
 
   up(e) {
@@ -279,7 +414,7 @@ export class SceneView3D {
       if (!d.moved && !d.base.length) this.opts.onSelectMany([]); // 何もない所をクリック: 選ぶのをやめる
       this.dirty = true;
     }
-    if (d.mode === 'axis' || d.mode === 'plane') {
+    if (['axis', 'plane', 'rotate', 'scale', 'uscale'].includes(d.mode)) {
       if (this.opts.isPlaying()) { if (d.moved) this.opts.onEdit(d.lead, {}, true); }
       else if (d.moved) this.opts.onMoveMany([], true);
       else if (d.narrow) this.opts.onSelectMany([d.hit], d.hit); // まとめて選んでいる中の 1 つをクリック: それだけにする
@@ -306,7 +441,8 @@ export class SceneView3D {
 
   updateCursor(p) {
     let c = 'default';
-    if (this.arrowAt(p)) c = 'pointer';
+    if (this.arrowAt(p) || (this.shift && this.centerAt(p))) c = this.shift ? 'nwse-resize' : 'pointer';
+    else if (!this.shift && this.ringAt(p)) c = 'grab';
     else {
       const sel = this.selectedObject();
       if (sel && !this.opts.isPlaying() && this.selectedIds().includes(this.pick(p)?.id)) c = 'move';
@@ -471,32 +607,115 @@ export class SceneView3D {
   }
 
   drawArrows() {
-    const g = this.arrows();
+    const d = this.drag;
+    const scaling = d ? d.mode === 'scale' || d.mode === 'uscale' : this.shift;
+    const g = this.arrows(scaling);
     if (!g) return;
     const c = this.ctx;
-    const active = this.drag?.mode === 'axis' ? this.drag.axis.key : null;
+    const active = d?.mode === 'axis' || d?.mode === 'scale' ? d.axis.key : d?.mode === 'rotate' ? 'ring' : d?.mode === 'uscale' ? 'center' : null;
+    // 回すアーチ（分度器）
+    for (const ring of g.rings) {
+      const on = d?.mode === 'rotate' && d.ring.key === ring.key;
+      if (active && !on) continue;
+      c.strokeStyle = on ? ring.color : ring.color + 'cc';
+      c.lineWidth = on ? 3.5 : 2.5;
+      c.beginPath();
+      ring.pts.forEach((q, k) => { if (q) (k ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); });
+      c.stroke();
+    }
+    if (d?.mode === 'rotate') this.drawProtractor(g, d);
     for (const a of g.list) {
       if (!a.end) continue;
       const dx = a.end.x - g.s0.x, dy = a.end.y - g.s0.y, l = Math.hypot(dx, dy);
       if (l < 4) continue;
       const ux = dx / l, uy = dy / l;
-      c.strokeStyle = c.fillStyle = active && active !== a.key ? a.color + '55' : a.color;
+      const dim = active && active !== a.key;
+      if (dim && d?.mode === 'rotate') continue;
+      c.strokeStyle = c.fillStyle = dim ? a.color + '55' : a.color;
       c.lineWidth = active === a.key ? 4 : 3;
       c.beginPath();
       c.moveTo(g.s0.x, g.s0.y);
       c.lineTo(a.end.x - ux * 8, a.end.y - uy * 8);
       c.stroke();
       c.beginPath();
-      c.moveTo(a.end.x, a.end.y);
-      c.lineTo(a.end.x - ux * 12 - uy * 6, a.end.y - uy * 12 + ux * 6);
-      c.lineTo(a.end.x - ux * 12 + uy * 6, a.end.y - uy * 12 - ux * 6);
-      c.closePath();
+      if (scaling) c.rect(a.end.x - 6, a.end.y - 6, 12, 12); // 大きさの矢印は四角
+      else {
+        c.moveTo(a.end.x, a.end.y);
+        c.lineTo(a.end.x - ux * 12 - uy * 6, a.end.y - uy * 12 + ux * 6);
+        c.lineTo(a.end.x - ux * 12 + uy * 6, a.end.y - uy * 12 - ux * 6);
+        c.closePath();
+      }
       c.fill();
     }
     c.fillStyle = '#fff';
     c.beginPath();
-    c.arc(g.s0.x, g.s0.y, 3, 0, Math.PI * 2);
+    if (scaling) {
+      c.rect(g.s0.x - 7, g.s0.y - 7, 14, 14);
+      c.fill();
+      c.strokeStyle = '#111827';
+      c.lineWidth = 1;
+      c.stroke();
+    } else {
+      c.arc(g.s0.x, g.s0.y, 3, 0, Math.PI * 2);
+      c.fill();
+    }
+    if (d?.moved && (d.mode === 'scale' || d.mode === 'uscale')) {
+      const o = g.o;
+      const text = d.mode === 'uscale' ? `× ${(d.factor ?? 1).toFixed(2)}` : `${d.axis.key.toUpperCase()} ${o.tf['s' + d.axis.key] ?? ''}`;
+      this.label(text, g.s0.x + 14, g.s0.y - 14);
+    }
+  }
+
+  // 回している間の分度器: 回る面の円と 15 度ごとの目盛り、回した分の扇
+  drawProtractor(g, d) {
+    const c = this.ctx, cam = this.cam();
+    const axis = AXES[d.ring.axis];
+    const pt = (v) => toScreen(cam, add(g.center, v));
+    const r = g.len * ARC_R;
+    const u = scale(d.v0, r / Math.max(1e-6, length(d.v0)));
+    c.strokeStyle = axis.color + '99';
+    c.lineWidth = 1;
+    c.beginPath();
+    for (let k = 0; k <= 72; k++) {
+      const q = pt(turn(axisRotation(d.ring.axis, k * 5), u));
+      if (q) (k ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y));
+    }
+    c.stroke();
+    c.beginPath();
+    for (let k = 0; k < 24; k++) {
+      const v = turn(axisRotation(d.ring.axis, k * 15), u);
+      const q0 = pt(scale(v, k % 6 ? 0.9 : 0.8)), q1 = pt(v);
+      if (q0 && q1) { c.moveTo(q0.x, q0.y); c.lineTo(q1.x, q1.y); }
+    }
+    c.stroke();
+    // 回した分の扇
+    const n = Math.max(2, Math.ceil(Math.abs(d.deg) / 5));
+    c.fillStyle = axis.color + '44';
+    c.beginPath();
+    c.moveTo(g.s0.x, g.s0.y);
+    for (let k = 0; k <= n; k++) {
+      const q = pt(turn(axisRotation(d.ring.axis, (d.deg * k) / n), u));
+      if (q) c.lineTo(q.x, q.y);
+    }
+    c.closePath();
     c.fill();
+    const tip = pt(turn(axisRotation(d.ring.axis, d.deg), scale(u, 1.25)));
+    if (tip) this.label(`${axis.key.toUpperCase()} ${d.deg > 0 ? '+' : ''}${Math.round(d.deg * 10) / 10}°`, tip.x, tip.y);
+  }
+
+  // 値の札（ドラッグ中に出す）
+  label(text, x, y) {
+    const c = this.ctx;
+    c.font = '12px system-ui, sans-serif';
+    const w = c.measureText(text).width + 10;
+    c.fillStyle = '#111827dd';
+    c.fillRect(x - w / 2, y - 10, w, 20);
+    c.fillStyle = '#fff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(text, x, y);
+    c.textAlign = 'left';
+    c.textBaseline = 'alphabetic';
   }
 
   // 右上の、いまの向きの印（x 赤・y 緑・z 青）

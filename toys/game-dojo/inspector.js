@@ -206,7 +206,7 @@ export class Inspector {
         ...this.row('Rotation', this.number('tf.rot'), 1),
         ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),
         el('p', { class: 'note' }, target.dim === 3
-          ? '画面に重ねる 2D（ピクセル）。左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。シーンビューの「2D」で動かせます'
+          ? '画面に重ねる 2D（ピクセル）。左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。「# 2D（画面）」タブで動かせます'
           : '位置は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360'),
       ], { removable: false }));
     }
