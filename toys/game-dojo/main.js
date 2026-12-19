@@ -170,7 +170,7 @@ const scriptNames = () => [...new Set([...project.scripts.map((s) => P.className
 // 3D のプロジェクトで、2D の画面に重ねるもの（Shape・Label だけで、3D の部品がないもの）
 const isHud = (o) => !!(o.shape || o.label) && !o.mesh && !o.light && !o.cam;
 const is3dProject = () => P.dimOf(project) === 3;
-// シーンビューに出すもの: 2D のプロジェクトは全部。3D は、3D のビューに 3D のもの、「2D」のビューに重ねるもの
+// シーンビューに出すもの: 2D のプロジェクトは全部。3D は、「# シーン」タブに 3D のもの、「# 2D（画面）」タブに重ねるもの
 const objects2d = () => (is3dProject() ? project.objects.filter(isHud) : project.objects);
 const objects3d = () => project.objects.filter((o) => !isHud(o));
 // 複製したものを少しずらす
@@ -504,8 +504,8 @@ function addObject(kind) {
   if (play) return;
   record();
   const three = kind in KINDS_3D;
-  // 3D のプロジェクトでは、3D のものは 3D のビュー、2D の画面に重ねるものは「2D」のビューで編集する
-  if (is3dProject() && view2d === three) { view2d = !three; applyDim(); }
+  // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
+  if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
   const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
@@ -648,7 +648,7 @@ function sceneSettings() {
   const d3 = is3dProject();
   root.querySelector('.dim-select').value = String(P.dimOf(project));
   root.querySelector('.dim-note').textContent = d3
-    ? '3D: シーンビューで箱・球・板・円柱・カメラ・光を置きます。Shape・Label は画面に重ねてかきます（シーンビューの「2D」で編集）。Collider・Rigidbody は 3D でも使えます（箱と球。回転は効きません）'
+    ? '3D: シーンビューで箱・球・板・円柱・カメラ・光を置きます。Shape・Label は画面に重ねてかきます（「# 2D（画面）」タブで編集）。Collider・Rigidbody は 3D でも使えます（箱と球。回転は効きません）'
     : '2D: 座標は画面のピクセル。Collider・Rigidbody で当たり判定と重力が使えます';
   box.querySelector('.ctitle').textContent = `シーン「${project.scenes[project.scene].name}」`;
   box.querySelector('input[type=color]').value = '#' + (project.background >>> 0).toString(16).padStart(6, '0').slice(-6);
@@ -786,8 +786,11 @@ let codeFile = null;
 
 function renderTabs() {
   openTabs = openTabs.filter((f) => project.scripts.some((s) => s.name === f));
-  const fixed = [['scene', '# シーン'], ['game', '▶ ゲーム']];
-  const btns = fixed.map(([id, label]) => el('button', { type: 'button', role: 'tab', class: activeTab === id ? 'on' : '', onclick: () => showTab(id) }, label));
+  // 3D のプロジェクトは、3D のシーンと、画面に重ねる 2D（スコアなど）を別のタブで編集する
+  const fixed = is3dProject()
+    ? [['scene', '# シーン', '3D のシーン（箱・球・カメラ・光など）'], ['scene2d', '# 2D（画面）', '画面に重ねる 2D（Shape・Label。スコアなどの表示）'], ['game', '▶ ゲーム']]
+    : [['scene', '# シーン'], ['game', '▶ ゲーム']];
+  const btns = fixed.map(([id, label, title]) => el('button', { type: 'button', role: 'tab', class: activeTab === id ? 'on' : '', title: title ?? null, onclick: () => showTab(id) }, label));
   for (const f of openTabs) {
     const s = project.scripts.find((x) => x.name === f);
     const dirty = compiledCode.has(f) ? compiledCode.get(f) !== s.code : false;
@@ -801,9 +804,17 @@ function renderTabs() {
 
 function showTab(id) {
   if (id.startsWith('code:') && !project.scripts.some((s) => `code:${s.name}` === id)) id = 'scene';
+  if (id === 'scene2d' && !is3dProject()) id = 'scene';
   if (codeFile && activeTab.startsWith('code:')) states.set(codeFile, view.state);
+  const wasFlat = view2d();
   activeTab = id;
-  const kind = id.startsWith('code:') ? 'code' : id;
+  // 「シーン」と「2D（画面）」は同じ場所（シーンビュー）を、3D と 2D で切りかえて使う
+  const kind = id.startsWith('code:') ? 'code' : id === 'scene2d' ? 'scene' : id;
+  if (kind === 'scene') {
+    applyDim();
+    // はじめて見るビューだけ全体に合わせる（タブを行き来しても視点は残す）
+    if (wasFlat !== view2d() && !fitted.has(scene.active)) scene.fit();
+  }
   for (const v of document.querySelectorAll('.center .view')) v.hidden = v.dataset.view !== kind;
   if (kind === 'code') {
     const file = id.slice(5);
@@ -1175,9 +1186,12 @@ for (const b of $('touchpad').querySelectorAll('button[data-key]')) {
 }
 
 // ================= シーンビュー =================
-// 2D のビュー（sceneview.js）と 3D のビュー（sceneview3d.js）。3D のプロジェクトでは、ツールバーの「2D」で 2D のビューにする
-let view2d = false;
-const use3d = () => !!project && is3dProject() && !view2d;
+// 2D のビュー（sceneview.js）と 3D のビュー（sceneview3d.js）。3D のプロジェクトでは、「# 2D（画面）」タブで 2D のビューにする
+// 3D のプロジェクトで「2D（画面）」タブを開いているか
+const view2d = () => activeTab === 'scene2d';
+const fitted = new Set(); // このプロジェクトで一度全体に合わせたビュー
+const isSceneTab = () => activeTab === 'scene' || activeTab === 'scene2d';
+const use3d = () => !!project && is3dProject() && !view2d();
 const viewOpts = {
   getBackground: () => project?.background ?? 0,
   getSelected: () => (play ? play.selId : sel?.kind === 'object' ? sel.id : 0),
@@ -1215,12 +1229,12 @@ const scene3d = new SceneView3D($('scene3d'), { ...viewOpts, getObjects: () => (
 const scene = {
   get active() { return use3d() ? scene3d : scene2d; },
   invalidate() { scene2d.invalidate(); scene3d.invalidate(); },
-  fit() { this.active.fit(); },
+  fit() { this.active.fit(); fitted.add(this.active); },
   zoomBy(f) { this.active.zoomBy(f); },
   // 選んでいるものに合わせる（3D のプロジェクトでは、そのものを編集する方のビューにする）
   focusSelected() {
     const o = play ? play.selected : sel?.kind === 'object' ? findSelected() : null;
-    if (o && is3dProject() && view2d !== isHud(o)) { view2d = isHud(o); applyDim(); }
+    if (o && is3dProject() && view2d() !== isHud(o)) showTab(isHud(o) ? 'scene2d' : 'scene');
     this.active.focusSelected();
   },
   spawn2d() { return { x: Math.round(scene2d.cam.x / 8) * 8, y: Math.round(scene2d.cam.y / 8) * 8 }; },
@@ -1231,17 +1245,15 @@ const scene = {
 // 2D / 3D に合わせて、シーンビューとツールバーを切りかえる
 function applyDim() {
   const d3 = !!project && is3dProject();
-  if (!d3) view2d = false;
   const three = use3d();
   document.body.classList.toggle('dim3', d3);
   $('sceneCanvas').hidden = three;
   $('scene3d').hidden = !three;
-  $('view2dBtn').setAttribute('aria-pressed', String(d3 && view2d));
   $('snapText').textContent = three ? '0.5 ずつ動かす' : '8px にそろえる';
   $('gizmoLabel').hidden = d3 && !three; // 画面に重ねる 2D には当たり判定を付けない
   $('sceneHint').textContent = three
     ? 'クリック: 選ぶ ／ 矢印: その向きに移動 ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく'
-    : d3 ? '2D の画面に重ねる Shape・Label（スコアなど）を編集しています。3D のものは「2D」をもう一度押すと出ます'
+    : d3 ? '画面に重ねる 2D の Shape・Label（スコアなど）。左上が (0, 0)、画面は 480 × 360。3D のものは「# シーン」タブで編集します'
       : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム';
   scene.invalidate();
 }
@@ -1251,20 +1263,16 @@ function setDim(d) {
   if (play || P.dimOf(project) === d) return;
   record();
   project.dim = d;
-  view2d = false;
+  if (activeTab === 'scene2d') activeTab = 'scene';
   applyDim();
+  renderTabs();
   changed();
   scene.fit();
   log('info', d === 3
-    ? '3D のプロジェクトにしました。＋ で箱・球・カメラ・光などを置けます。Shape・Label は画面に重ねてかきます（シーンビューの「2D」で編集）'
+    ? '3D のプロジェクトにしました。＋ で箱・球・カメラ・光などを置けます。Shape・Label は画面に重ねてかきます（「# 2D（画面）」タブで編集）'
     : '2D のプロジェクトにしました。Mesh・Light・Camera はかかれません');
 }
 
-$('view2dBtn').addEventListener('click', () => {
-  view2d = !view2d;
-  applyDim();
-  scene.fit();
-});
 $('zoomIn').addEventListener('click', () => scene.zoomBy(1.25));
 $('zoomOut').addEventListener('click', () => scene.zoomBy(0.8));
 $('zoomFit').addEventListener('click', () => scene.fit());
@@ -1550,7 +1558,7 @@ function setProject(p) {
   openTabs = project.scripts.length ? [project.scripts[0].name] : [];
   activeTab = 'scene';
   lastFrame = null;
-  view2d = false;
+  fitted.clear();
   applyDim();
   redrawGame();
   saveNow();
@@ -1617,7 +1625,7 @@ addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
   if (e.key === 'F2' && sel && !play && (sel.kind === 'prefab' || multi.length === 1)) { e.preventDefault(); startRename(sel.kind, sel.id); return; }
   if (e.key === 'Delete' || (e.key === 'Backspace' && (e.target === $('sceneCanvas') || e.target === scene3d.canvas))) { e.preventDefault(); deleteSelected(); return; }
-  if (e.key.toLowerCase() === 'f' && !mod && activeTab === 'scene') scene.focusSelected();
+  if (e.key.toLowerCase() === 'f' && !mod && isSceneTab()) scene.focusSelected();
 });
 
 // スマホ: パネルのタブ
