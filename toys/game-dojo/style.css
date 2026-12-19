@@ -56,6 +56,14 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .menu .sep { height: 1px; background: var(--line); margin: 4px 0; }
 .menu .label { color: var(--muted); font-size: 11px; padding: 4px 10px 2px; }
 .menu small { color: var(--muted); display: block; font-size: 11px; }
+.menu button.row { display: grid; grid-template-columns: 1fr auto; column-gap: 24px; align-items: center; }
+.menu button.row small { grid-column: 1 / -1; }
+.menu button:disabled { opacity: .4; cursor: default; background: transparent; }
+.menu kbd { color: var(--muted); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.menu.ctx { min-width: 220px; }
+.tree li.sel.primary { background: #3a5a8c; }
+input.rename { width: 100%; font: inherit; padding: 1px 4px; margin: -2px 0; background: #111317; color: var(--text); border: 1px solid var(--accent); border-radius: 3px; }
+.assets li input.rename { flex: 1; width: auto; min-width: 0; }
 
 /* ---- エディタの並び ---- */
 .editor {
