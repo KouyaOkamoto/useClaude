@@ -19,9 +19,11 @@ const toColor = (n) => hex(Number(n) | 0);
 const fromColor = (s) => String(Number.parseInt(s.slice(1), 16));
 
 // メニューをボタンの下に出す（画面からはみ出すなら左や上にずらす）。開いたあとに画面がスクロールしたら閉じる
-export function placeMenu(menu, button) {
+// anchor: ボタン（その下に出す）か、{ x, y }（その点に出す。右クリックのメニュー）
+export function placeMenu(menu, anchor) {
   menu.hidden = false;
-  const b = button.getBoundingClientRect();
+  const point = !anchor.getBoundingClientRect;
+  const b = point ? { left: anchor.x, top: anchor.y + 4, bottom: anchor.y - 4 } : anchor.getBoundingClientRect();
   const m = menu.getBoundingClientRect();
   let left = b.left;
   let top = b.bottom + 4;

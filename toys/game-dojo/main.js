@@ -34,7 +34,9 @@ const STORE = 'game-dojo:v2:';
 // ================= 状態 =================
 let lang = localStorage.getItem(STORE + 'lang') === 'csharp' ? 'csharp' : 'cpp';
 let project = null;
-let sel = null; // { kind: 'object' | 'prefab', id }
+let sel = null; // { kind: 'object' | 'prefab', id }（主に選んでいるもの。インスペクターに出る）
+let multi = []; // 選んでいるオブジェクトの id（ヒエラルキー・シーンで複数選べる。sel が object なら sel.id も入る）
+let renaming = null; // { kind: 'object' | 'prefab', id } ヒエラルキー・プロジェクトで名前を書きかえ中
 let play = null; // { session, list, selected, selId, frame, paused }
 let busy = false; // コンパイル中
 let undoStack = [];
@@ -80,6 +82,9 @@ function record() {
 function restore(state) {
   Object.assign(project, JSON.parse(state));
   if (sel && !findSelected()) sel = null;
+  multi = multi.filter((id) => findObject(id));
+  if (sel?.kind === 'object' && !multi.includes(sel.id)) multi = [sel.id];
+  if (sel?.kind !== 'object') multi = [];
   changed();
 }
 function undo() {
@@ -96,6 +101,10 @@ function redo() {
 const findObject = (id) => project.objects.find((o) => o.id === id);
 const findPrefab = (id) => project.prefabs.find((o) => o.id === id);
 const findSelected = () => (!sel ? null : sel.kind === 'prefab' ? findPrefab(sel.id) : findObject(sel.id));
+// 選んでいるオブジェクトの id（再生中は 1 つまで）
+const selectedIds = () => (play ? (play.selId ? [play.selId] : []) : sel?.kind === 'object' ? multi : []);
+// 選んでいるオブジェクト（ヒエラルキーの順）
+const selectedObjects = () => { const ids = selectedIds(); return play ? [] : project.objects.filter((o) => ids.includes(o.id)); };
 // 付けられるスクリプト: ファイル名のクラスと、最後のコンパイルで見つかったクラス
 const scriptNames = () => [...new Set([...project.scripts.map((s) => P.className(s.name)), ...Object.keys(project.meta ?? {})])];
 
@@ -155,11 +164,82 @@ function select(next) {
     play.session.requestSnapshot();
   } else {
     sel = next;
+    multi = next?.kind === 'object' ? [next.id] : [];
   }
   renderHierarchy();
   renderProject();
   renderInspector();
   scene.invalidate();
+}
+
+// 複数のオブジェクトを選ぶ。primary がインスペクターなどで「主に選んでいるもの」
+function selectObjects(ids, primary) {
+  if (play) return select(ids.length ? { kind: 'object', id: primary ?? ids[ids.length - 1] } : null);
+  multi = [...new Set(ids)].filter((id) => findObject(id));
+  sel = multi.length ? { kind: 'object', id: multi.includes(primary) ? primary : multi.includes(sel?.id) ? sel.id : multi[multi.length - 1] } : null;
+  renderHierarchy();
+  renderProject();
+  renderInspector();
+  scene.invalidate();
+}
+
+// ヒエラルキーでのクリック: そのまま / Ctrl で足す・外す / Shift で範囲
+function clickObject(e, id) {
+  if (play || !(e.ctrlKey || e.metaKey || e.shiftKey)) return select({ kind: 'object', id });
+  const ids = selectedIds();
+  if (e.shiftKey && sel?.kind === 'object') {
+    const a = project.objects.findIndex((o) => o.id === sel.id), b = project.objects.findIndex((o) => o.id === id);
+    const range = project.objects.slice(Math.min(a, b), Math.max(a, b) + 1).map((o) => o.id);
+    return selectObjects((e.ctrlKey || e.metaKey) ? [...ids, ...range] : range, sel.id);
+  }
+  if (ids.includes(id)) selectObjects(ids.filter((x) => x !== id));
+  else selectObjects([...ids, id], id);
+}
+
+function selectAll() {
+  if (play || !project.objects.length) return;
+  selectObjects(project.objects.map((o) => o.id), sel?.kind === 'object' ? sel.id : undefined);
+}
+
+// ================= 名前の書きかえ（ヒエラルキー・プロジェクトのその場で） =================
+function startRename(kind, id) {
+  if (play) return;
+  renaming = { kind, id };
+  if (kind === 'object') renderHierarchy();
+  else renderProject();
+}
+function renameInput(kind, o) {
+  const input = el('input', { class: 'rename', value: o.name, spellcheck: 'false', 'aria-label': '新しい名前' });
+  let done = false;
+  const finish = (ok) => {
+    if (done) return;
+    done = true;
+    renaming = null;
+    const name = input.value.trim();
+    if (ok && name && name !== o.name) {
+      if (kind === 'prefab' && project.prefabs.some((p) => p !== o && p.name === name)) {
+        log('warn', `プレハブ「${name}」はもうあります（Instantiate は名前で探すので、同じ名前にはできません）`);
+      } else {
+        record();
+        o.name = name;
+        changed();
+        return;
+      }
+    }
+    if (kind === 'object') renderHierarchy();
+    else renderProject();
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('pointerdown', (e) => e.stopPropagation());
+  input.addEventListener('click', (e) => e.stopPropagation());
+  input.addEventListener('dblclick', (e) => e.stopPropagation());
+  requestAnimationFrame(() => { input.focus(); input.select(); });
+  return input;
 }
 
 // ================= ヒエラルキー =================
@@ -169,16 +249,19 @@ function renderHierarchy() {
   const items = [];
   if (play) {
     for (const o of play.list) {
-      items.push(el('li', { class: [o.id === play.selId ? 'sel' : '', o.active ? '' : 'off'].join(' '), role: 'option', onclick: () => select({ kind: 'object', id: o.id }) },
+      items.push(el('li', { class: [o.id === play.selId ? 'sel' : '', o.active ? '' : 'off'].join(' '), role: 'option', 'data-id': o.id, onclick: () => select({ kind: 'object', id: o.id }) },
         o.name || '（名前なし）', o.fromPrefab ? el('span', { class: 'clone' }, '(Clone)') : null));
     }
     if (!play.list.length) items.push(el('li', { class: 'empty' }, '読み込み中…'));
   } else {
+    const ids = selectedIds();
     project.objects.forEach((o, i) => {
+      const editingName = renaming?.kind === 'object' && renaming.id === o.id;
       const li = el('li', {
-        class: [sel?.kind === 'object' && sel.id === o.id ? 'sel' : '', o.active ? '' : 'off'].join(' '),
-        role: 'option', draggable: 'true', title: 'ドラッグで並べかえ。ダブルクリックでシーンビューの中央へ',
-        onclick: () => select({ kind: 'object', id: o.id }),
+        class: [ids.includes(o.id) ? 'sel' : '', ids.length > 1 && sel?.id === o.id ? 'primary' : '', o.active ? '' : 'off'].join(' '),
+        role: 'option', 'aria-selected': ids.includes(o.id) ? 'true' : 'false', 'data-id': o.id, draggable: editingName ? 'false' : 'true',
+        title: 'ドラッグで並べかえ。Ctrl / Shift + クリックで複数選ぶ。ダブルクリックでシーンビューの中央へ。右クリックでメニュー',
+        onclick: (e) => clickObject(e, o.id),
         ondblclick: () => { showTab('scene'); scene.focusSelected(); },
         ondragstart: (e) => { dragIndex = i; e.dataTransfer.setData('text/x-object', String(o.id)); e.dataTransfer.effectAllowed = 'move'; },
         ondragover: (e) => {
@@ -206,19 +289,20 @@ function renderHierarchy() {
           dragIndex = -1;
         },
         ondragend: () => { dragIndex = -1; },
-      }, o.name || '（名前なし）');
+      }, editingName ? renameInput('object', o) : o.name || '（名前なし）');
       items.push(li);
     });
     if (!project.objects.length) items.push(el('li', { class: 'empty' }, '＋ でオブジェクトを追加します'));
   }
   ul.replaceChildren(...items);
   const editing = !play && sel?.kind === 'object';
-  for (const id of ['upBtn', 'downBtn', 'dupBtn', 'delBtn']) $(id).disabled = !editing;
+  for (const id of ['dupBtn', 'delBtn']) $(id).disabled = !editing;
+  for (const id of ['upBtn', 'downBtn']) $(id).disabled = !editing || multi.length > 1;
   $('addObjBtn').disabled = !!play;
 }
 
 function moveSelected(d) {
-  if (play || sel?.kind !== 'object') return;
+  if (play || sel?.kind !== 'object' || multi.length > 1) return;
   const i = project.objects.findIndex((o) => o.id === sel.id);
   const j = i + d;
   if (i < 0 || j < 0 || j >= project.objects.length) return;
@@ -229,6 +313,23 @@ function moveSelected(d) {
 
 function duplicateSelected() {
   if (play) return;
+  if (sel?.kind === 'object' && multi.length > 1) {
+    record();
+    const copies = [];
+    for (const o of selectedObjects()) {
+      const c = P.clone(o);
+      c.id = project.nextId++;
+      c.name = uniqueName(o.name, project.objects);
+      c.tf.x += 16;
+      c.tf.y += 16;
+      project.objects.splice(project.objects.indexOf(o) + 1, 0, c);
+      copies.push(c.id);
+    }
+    multi = copies;
+    sel = { kind: 'object', id: copies[copies.length - 1] };
+    changed();
+    return;
+  }
   const o = findSelected();
   if (!o) return;
   record();
@@ -239,6 +340,7 @@ function duplicateSelected() {
   if (sel.kind === 'object') { c.tf.x += 16; c.tf.y += 16; }
   list.splice(list.indexOf(o) + 1, 0, c);
   sel = { kind: sel.kind, id: c.id };
+  multi = sel.kind === 'object' ? [c.id] : [];
   changed();
 }
 
@@ -248,15 +350,16 @@ function deleteSelected() {
   if (!o) return;
   record();
   if (sel.kind === 'prefab') project.prefabs = project.prefabs.filter((x) => x !== o);
-  else project.objects = project.objects.filter((x) => x !== o);
+  else project.objects = project.objects.filter((x) => !multi.includes(x.id) && x !== o);
   sel = null;
+  multi = [];
   changed();
 }
 
-function addObject(kind) {
+function addObject(kind, at = scene.cam) {
   if (play) return;
   record();
-  const c = scene.cam;
+  const c = at;
   const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text' };
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), Math.round(c.x / 8) * 8, Math.round(c.y / 8) * 8);
   if (kind === 'rect' || kind === 'circle') {
@@ -267,6 +370,7 @@ function addObject(kind) {
   if (kind === 'text') o.label = P.COMPONENTS.label.make();
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
+  multi = [o.id];
   changed();
 }
 
@@ -308,17 +412,7 @@ const inspector = new Inspector($('inspector'), {
     Object.assign(o.col, { kind: o.shape.kind, w: o.shape.w, h: o.shape.h });
     changed();
   },
-  onMakePrefab: () => {
-    const o = findSelected();
-    if (!o) return;
-    record();
-    const p = P.clone(o);
-    p.id = project.nextId++;
-    p.name = uniqueName(o.name, project.prefabs);
-    project.prefabs.push(p);
-    changed();
-    log('info', `プレハブ「${p.name}」を作りました。スクリプトから Instantiate("${p.name}", 位置) で作れます`);
-  },
+  onMakePrefab: () => makePrefab(),
   onPlacePrefab: () => {
     const p = findSelected();
     if (p && sel.kind === 'prefab') placePrefab(p.name, Math.round(scene.cam.x / 8) * 8, Math.round(scene.cam.y / 8) * 8);
@@ -331,11 +425,27 @@ const inspector = new Inspector($('inspector'), {
   onNewScript: () => newScript(true),
 });
 
+function makePrefab() {
+  const o = findSelected();
+  if (!o || sel.kind !== 'object') return;
+  record();
+  const p = P.clone(o);
+  p.id = project.nextId++;
+  p.name = uniqueName(o.name, project.prefabs);
+  project.prefabs.push(p);
+  changed();
+  log('info', `プレハブ「${p.name}」を作りました。スクリプトから Instantiate("${p.name}", 位置) で作れます`);
+}
+
 function renderInspector() {
   if (play) {
     if (!play.selId) inspector.show(null, '再生中です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。');
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
     else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang });
+    return;
+  }
+  if (sel?.kind === 'object' && multi.length > 1) {
+    inspector.show(null, `${multi.length} 個のオブジェクトを選んでいます。シーンビューでまとめて動かせます。複製（Ctrl + D）と削除（Delete）もまとめてできます。中身を変えるときは 1 つだけ選んでください。`);
     return;
   }
   const o = findSelected();
@@ -373,7 +483,7 @@ function sceneSettings() {
 // ================= プロジェクト（スクリプトとプレハブ） =================
 function renderProject() {
   const ext = LANGS[lang].ext;
-  const scripts = project.scripts.map((s, i) => el('li', { class: activeTab === `code:${s.name}` ? 'sel' : '' },
+  const scripts = project.scripts.map((s, i) => el('li', { class: activeTab === `code:${s.name}` ? 'sel' : '', 'data-file': s.name, title: '右クリックでメニュー' },
     el('span', { class: `ico ${ext}` }, ext === 'cs' ? 'C#' : '++'),
     el('span', { class: 'name', title: 'クリックで開く', onclick: () => openScript(s.name) }, s.name),
     el('span', { class: 'ops' },
@@ -385,17 +495,26 @@ function renderProject() {
   $('scriptList').replaceChildren(...scripts);
 
   const prefabs = project.prefabs.map((p) => el('li', {
-    class: sel?.kind === 'prefab' && sel.id === p.id && !play ? 'sel' : '', draggable: 'true',
+    class: sel?.kind === 'prefab' && sel.id === p.id && !play ? 'sel' : '', draggable: renaming?.kind === 'prefab' && renaming.id === p.id ? 'false' : 'true', 'data-id': p.id, title: '右クリックでメニュー',
     ondragstart: (e) => { e.dataTransfer.setData('text/x-prefab', p.name); e.dataTransfer.effectAllowed = 'copy'; },
   },
   el('span', { class: 'ico pf' }, '◆'),
-  el('span', { class: 'name', title: 'クリックでインスペクターに出す。シーンへドラッグで置く', onclick: () => !play && select({ kind: 'prefab', id: p.id }) }, p.name),
+  renaming?.kind === 'prefab' && renaming.id === p.id ? renameInput('prefab', p)
+    : el('span', { class: 'name', title: 'クリックでインスペクターに出す。シーンへドラッグで置く', onclick: () => !play && select({ kind: 'prefab', id: p.id }) }, p.name),
   el('span', { class: 'ops' },
     el('button', { type: 'button', title: 'シーンに置く', onclick: () => placePrefab(p.name, Math.round(scene.cam.x / 8) * 8, Math.round(scene.cam.y / 8) * 8) }, '＋'),
-    el('button', { type: 'button', title: '削除', onclick: () => { if (play) return; record(); project.prefabs = project.prefabs.filter((x) => x !== p); if (sel?.id === p.id) sel = null; changed(); } }, '🗑'))));
+    el('button', { type: 'button', title: '削除', onclick: () => deletePrefab(p) }, '🗑'))));
   if (!prefabs.length) prefabs.push(el('li', { class: 'empty' }, 'オブジェクトを選んで「プレハブにする」'));
   $('prefabList').replaceChildren(...prefabs);
   $('newPrefabBtn').disabled = !!play;
+}
+
+function deletePrefab(p) {
+  if (play) return;
+  record();
+  project.prefabs = project.prefabs.filter((x) => x !== p);
+  if (sel?.kind === 'prefab' && sel.id === p.id) sel = null;
+  changed();
 }
 
 function placePrefab(name, x, y) {
@@ -411,6 +530,7 @@ function placePrefab(name, x, y) {
   delete o.prefab;
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
+  multi = [o.id];
   changed();
 }
 
@@ -863,8 +983,27 @@ const scene = new SceneView($('sceneCanvas'), {
   getObjects: () => (play || !project ? [] : project.objects),
   getBackground: () => project?.background ?? 0,
   getSelected: () => (play ? play.selId : sel?.kind === 'object' ? sel.id : 0),
+  getSelectedIds: () => (project ? selectedIds() : []),
   getRuntimeSelected: () => play?.selected ?? null,
-  onSelect: (id) => select(id ? { kind: 'object', id } : null),
+  onSelectMany: (ids, primary) => selectObjects(ids, primary),
+  onMoveMany: (moves, final) => {
+    if (play) return;
+    if (moves.length) {
+      if (!pendingUndo) pendingUndo = sceneState();
+      for (const m of moves) {
+        const o = findObject(m.id);
+        if (o) { o.tf.x = m.x; o.tf.y = m.y; }
+      }
+    }
+    if (final && pendingUndo) {
+      undoStack.push(pendingUndo);
+      redoStack = [];
+      pendingUndo = null;
+    }
+    saveSoon();
+    scene.invalidate();
+    inspector.refresh();
+  },
   onEdit: (id, changes, final) => editPaths(changes, final),
   onDropPrefab: (name, x, y) => placePrefab(name, x, y),
   isPlaying: () => !!play,
@@ -878,24 +1017,155 @@ $('zoomFit').addEventListener('click', () => scene.fit());
 $('gizmoChk').addEventListener('change', () => scene.invalidate());
 
 // ================= メニュー =================
+// 項目: '-'（区切り） / '文字'（見出し） / { label, note, key（ショートカットの表示）, disabled, run }
+function fillMenu(box, items) {
+  box.replaceChildren(...items.filter(Boolean).map((it) => {
+    if (it === '-') return el('div', { class: 'sep' });
+    if (typeof it === 'string') return el('div', { class: 'label' }, it);
+    return el('button', { type: 'button', class: it.key !== undefined ? 'row' : '', disabled: !!it.disabled, role: 'menuitem', onclick: () => { closeMenu(); it.run(); } },
+      it.key !== undefined ? el('span', {}, it.label) : it.label,
+      it.key ? el('kbd', {}, it.key) : null,
+      it.note ? el('small', {}, it.note) : null);
+  }));
+}
+
+let closeMenu = () => {};
+// anchor: ボタン（その下に出す）か、{ x, y }（右クリックした所に出す）
+function openMenu(box, anchor, owner) {
+  closeMenu();
+  placeMenu(box, anchor);
+  const close = (ev) => {
+    if (ev?.type === 'keydown' && ev.key !== 'Escape') return;
+    if (ev?.type === 'pointerdown' && (box.contains(ev.target) || (owner && owner.contains(ev.target)))) return;
+    if (ev?.type === 'keydown') { ev.preventDefault(); ev.stopPropagation(); }
+    box.hidden = true;
+    document.removeEventListener('pointerdown', close, true);
+    removeEventListener('keydown', close, true);
+    removeEventListener('blur', close);
+    closeMenu = () => {};
+  };
+  document.addEventListener('pointerdown', close, true);
+  addEventListener('keydown', close, true);
+  addEventListener('blur', close);
+  closeMenu = close;
+}
+
 function menu(button, box, items) {
   button.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (!box.hidden) { box.hidden = true; return; }
-    box.replaceChildren(...items().map((it) => {
-      if (it === '-') return el('div', { class: 'sep' });
-      if (typeof it === 'string') return el('div', { class: 'label' }, it);
-      return el('button', { type: 'button', onclick: () => { box.hidden = true; it.run(); } }, it.label, it.note ? el('small', {}, it.note) : null);
-    }));
-    placeMenu(box, button);
-    const close = (ev) => {
-      if (box.contains(ev.target) || ev.target === button) return;
-      box.hidden = true;
-      document.removeEventListener('pointerdown', close, true);
-    };
-    document.addEventListener('pointerdown', close, true);
+    if (!box.hidden) { closeMenu(); return; }
+    fillMenu(box, items());
+    openMenu(box, button, button);
   });
 }
+
+// 右クリックのメニュー（ひとつを使い回す）
+const ctxBox = el('div', { class: 'menu ctx', role: 'menu', hidden: true });
+document.body.append(ctxBox);
+function contextMenu(e, items) {
+  e.preventDefault();
+  e.stopPropagation();
+  const list = items.filter(Boolean);
+  if (!list.length) return;
+  fillMenu(ctxBox, list);
+  openMenu(ctxBox, { x: e.clientX, y: e.clientY });
+  ctxBox.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+}
+
+const ADD_ITEMS = (at) => [
+  { label: '空のオブジェクト', run: () => addObject('empty', at) },
+  { label: '四角', run: () => addObject('rect', at) },
+  { label: '円', run: () => addObject('circle', at) },
+  { label: 'テキスト', run: () => addObject('text', at) },
+];
+
+// ヒエラルキーの右クリック
+$('hierarchy').addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input')) return;
+  const li = e.target.closest('li[data-id]');
+  const id = li ? Number(li.dataset.id) : 0;
+  if (play) {
+    e.preventDefault();
+    if (id) select({ kind: 'object', id });
+    return;
+  }
+  if (!id) {
+    contextMenu(e, ['オブジェクトを作る', ...ADD_ITEMS(), '-', { label: 'すべて選ぶ', key: 'Ctrl+A', disabled: !project.objects.length, run: selectAll }]);
+    return;
+  }
+  if (!selectedIds().includes(id)) select({ kind: 'object', id });
+  const objs = selectedObjects();
+  const one = objs.length === 1 ? objs[0] : null;
+  const i = one ? project.objects.indexOf(one) : -1;
+  const allOn = objs.every((o) => o.active);
+  contextMenu(e, [
+    objs.length > 1 ? `${objs.length} 個を選んでいます` : null,
+    { label: '名前を変える', key: 'F2', disabled: !one, run: () => startRename('object', one.id) },
+    { label: '複製', key: 'Ctrl+D', run: duplicateSelected },
+    { label: '削除', key: 'Delete', run: deleteSelected },
+    '-',
+    { label: allOn ? '無効にする' : '有効にする', key: '', run: () => { record(); for (const o of objs) o.active = !allOn; changed(); } },
+    { label: '上へ', key: '', disabled: !one || i <= 0, run: () => moveSelected(-1) },
+    { label: '下へ', key: '', disabled: !one || i >= project.objects.length - 1, run: () => moveSelected(1) },
+    '-',
+    { label: 'プレハブにする', key: '', disabled: !one, run: makePrefab },
+    { label: 'シーンビューで見る', key: 'F', disabled: !one, run: () => { showTab('scene'); scene.focusSelected(); } },
+    '-',
+    'オブジェクトを作る',
+    ...ADD_ITEMS(),
+  ]);
+});
+
+// プロジェクト（スクリプト・プレハブ）の右クリック
+$('scriptList').addEventListener('contextmenu', (e) => {
+  const li = e.target.closest('li[data-file]');
+  const newItem = { label: '新しいスクリプト', key: '', run: () => newScript(false) };
+  if (!li) { contextMenu(e, [newItem]); return; }
+  const file = li.dataset.file;
+  const i = project.scripts.findIndex((s) => s.name === file);
+  const cls = P.className(file);
+  const target = !play && sel?.kind && multi.length <= 1 ? findSelected() : null;
+  const attached = target?.scripts.some((b) => b.name === cls);
+  contextMenu(e, [
+    { label: '開く', key: '', run: () => openScript(file) },
+    { label: '名前を変える', key: '', run: () => renameScript(file) },
+    { label: '削除', key: '', run: () => deleteScript(file) },
+    lang === 'cpp' ? '-' : null,
+    lang === 'cpp' ? { label: '上へ（先に #include）', key: '', disabled: i <= 0, run: () => moveScript(i, -1) } : null,
+    lang === 'cpp' ? { label: '下へ', key: '', disabled: i >= project.scripts.length - 1, run: () => moveScript(i, 1) } : null,
+    '-',
+    { label: target ? `「${target.name}」に付ける` : 'オブジェクトに付ける', key: '', disabled: !target || attached,
+      note: !target ? 'ヒエラルキーで 1 つ選ぶと使えます' : attached ? 'もう付いています' : null,
+      run: () => { record(); target.scripts.push({ name: cls, fields: {} }); changed(); } },
+    '-',
+    newItem,
+  ]);
+});
+$('prefabList').addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input')) return;
+  const li = e.target.closest('li[data-id]');
+  const newItem = { label: '新しいプレハブ', key: '', disabled: !!play, run: () => $('newPrefabBtn').click() };
+  if (!li) { contextMenu(e, [newItem]); return; }
+  const p = findPrefab(Number(li.dataset.id));
+  if (!p) return;
+  if (play) { contextMenu(e, ['再生中は変えられません']); return; }
+  select({ kind: 'prefab', id: p.id });
+  contextMenu(e, [
+    { label: 'シーンに置く', key: '', run: () => placePrefab(p.name, Math.round(scene.cam.x / 8) * 8, Math.round(scene.cam.y / 8) * 8) },
+    { label: '名前を変える', key: 'F2', run: () => startRename('prefab', p.id) },
+    { label: '複製', key: 'Ctrl+D', run: duplicateSelected },
+    { label: '削除', key: 'Delete', run: () => deletePrefab(p) },
+    '-',
+    newItem,
+  ]);
+});
+
+// ほかの所では、ブラウザのメニューを出さない（文字を書く所・コード・コンソール・API の説明はそのまま）
+addEventListener('contextmenu', (e) => {
+  if (e.defaultPrevented) return;
+  if (e.target.closest?.('input, textarea, select, .cm-editor, #console, .doc, a')) return;
+  if (e.target.closest?.('#editorRoot, .topbar, header')) e.preventDefault();
+});
 
 menu($('addObjBtn'), $('addObjMenu'), () => [
   { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty') },
@@ -958,6 +1228,8 @@ function setProject(p) {
   project = p;
   project.meta ??= {};
   sel = null;
+  multi = [];
+  renaming = null;
   undoStack = [];
   redoStack = [];
   pendingUndo = null;
@@ -1006,6 +1278,7 @@ $('newPrefabBtn').addEventListener('click', () => {
   p.shape = P.COMPONENTS.shape.make();
   project.prefabs.push(p);
   sel = { kind: 'prefab', id: p.id };
+  multi = [];
   changed();
 });
 $('clearConsole').addEventListener('click', clearConsole);
@@ -1019,6 +1292,8 @@ addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
+  if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
+  if (e.key === 'F2' && sel && !play && (sel.kind === 'prefab' || multi.length === 1)) { e.preventDefault(); startRename(sel.kind, sel.id); return; }
   if (e.key === 'Delete' || (e.key === 'Backspace' && e.target === $('sceneCanvas'))) { e.preventDefault(); deleteSelected(); return; }
   if (e.key.toLowerCase() === 'f' && !mod && activeTab === 'scene') scene.focusSelected();
 });

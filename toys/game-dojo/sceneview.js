@@ -1,4 +1,6 @@
-// シーンビュー: シーンをかいて、オブジェクトを選ぶ・ドラッグで動かす・角で大きさ・○で回転・何もない所のドラッグで視点を動かす。
+// シーンビュー: シーンをかいて、オブジェクトを選ぶ・ドラッグで動かす・角で大きさ・○で回転。
+// 何もない所の左ドラッグで範囲選択、右ドラッグ（または中ボタン・Alt + ドラッグ）で視点を動かす。
+// Shift / Ctrl + クリックで選ぶものを足したり外したりする。選んだものはまとめて動かせる。
 // 再生中は、最新のゲーム画面の上に、選んでいるオブジェクトの枠をかく（再生中に選べるのはヒエラルキーから）。
 import { render, measureText, hex, WIDTH, HEIGHT } from './runtime.js';
 import { OP } from './workers/protocol.js';
@@ -30,7 +32,8 @@ export function sceneCmds(objects, background) {
 }
 
 export class SceneView {
-  // opts: getObjects() / getBackground() / getSelected() → id / onSelect(id) / onEdit(id, changes, final)
+  // opts: getObjects() / getBackground() / getSelected() → id（主に選んでいるもの） / getSelectedIds() → [id]
+  //       onSelectMany(ids, primary) / onMoveMany([{ id, x, y }], final) / onEdit(id, changes, final)（再生中・回転・大きさ）
   //       onDropPrefab(name, x, y) / isPlaying() / getFrame() → { cmds, strings } / getRuntimeSelected() → obj
   //       snap() → bool / gizmos() → bool
   constructor(canvas, opts) {
@@ -46,6 +49,7 @@ export class SceneView {
     canvas.addEventListener('pointermove', (e) => this.move(e));
     canvas.addEventListener('pointerup', (e) => this.up(e));
     canvas.addEventListener('pointercancel', (e) => this.up(e));
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // 右ボタンは視点移動に使う
     canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab')) e.preventDefault(); });
     canvas.addEventListener('drop', (e) => {
@@ -160,16 +164,25 @@ export class SceneView {
   }
 
   // ---- 操作 ----
+  selectedIds() { return this.opts.getSelectedIds(); }
+
   down(e) {
-    if (e.button === 2) return;
     this.canvas.focus();
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* 指が離れたあとなど */ }
     const p = this.local(e);
     const w = this.screenToWorld(p.x, p.y);
+    const playing = this.opts.isPlaying();
+    if (e.button === 2 || e.button === 1 || e.altKey) {
+      this.drag = { mode: 'pan', sx: p.x, sy: p.y, cam: { ...this.cam } };
+      this.canvas.style.cursor = 'grabbing';
+      return;
+    }
+    if (e.button !== 0) return;
+    const ids = this.selectedIds();
     const sel = this.selectedObject();
-    const pan = () => ({ mode: 'pan', sx: p.x, sy: p.y, cam: { ...this.cam }, moved: false });
-    if (e.button === 1 || e.altKey) { this.drag = pan(); return; }
-    if (sel) {
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    // 1 つだけ選んでいるときは、角（大きさ）と ○（回転）がつかめる
+    if (sel && ids.length === 1 && !additive) {
       const b = this.bounds(sel);
       const near = (q) => Math.abs(q.x - p.x) <= HANDLE + 3 && Math.abs(q.y - p.y) <= HANDLE + 3;
       if (b.scalable) {
@@ -180,17 +193,43 @@ export class SceneView {
           return;
         }
       }
-      if (this.inside(sel, w.x, w.y)) { this.drag = { mode: 'move', id: sel.id, ox: w.x - sel.tf.x, oy: w.y - sel.tf.y, moved: false }; return; }
     }
-    if (!this.opts.isPlaying()) {
-      const hit = this.pick(w.x, w.y);
-      if (hit) {
-        this.opts.onSelect(hit.id);
-        this.drag = { mode: 'move', id: hit.id, ox: w.x - hit.tf.x, oy: w.y - hit.tf.y, moved: false };
-        return;
-      }
+    if (playing) {
+      // 再生中に選べるのはヒエラルキーから。選んでいるものはドラッグで動かせる
+      if (sel && this.inside(sel, w.x, w.y)) this.drag = { mode: 'move', id: sel.id, ox: w.x - sel.tf.x, oy: w.y - sel.tf.y, moved: false };
+      return;
     }
-    this.drag = { ...pan(), deselect: true };
+    const hit = this.pick(w.x, w.y);
+    if (hit && additive) {
+      // Shift / Ctrl + クリック: 足す・外す
+      if (ids.includes(hit.id)) this.opts.onSelectMany(ids.filter((id) => id !== hit.id));
+      else this.opts.onSelectMany([...ids, hit.id], hit.id);
+      return;
+    }
+    if (hit) {
+      const group = ids.includes(hit.id) ? ids : [hit.id];
+      if (!ids.includes(hit.id)) this.opts.onSelectMany([hit.id], hit.id);
+      const objs = this.opts.getObjects();
+      const start = group.map((id) => objs.find((o) => o.id === id)).filter(Boolean).map((o) => ({ id: o.id, x: o.tf.x, y: o.tf.y }));
+      this.drag = { mode: 'group', hit: hit.id, wx: w.x, wy: w.y, start, lead: start.find((q) => q.id === hit.id), moved: false, narrow: group.length > 1 };
+      return;
+    }
+    // 何もない所: 範囲選択（指では右ドラッグができないので、これまでどおり視点移動。動かさずに離したら選ぶのをやめる）
+    if (e.pointerType === 'touch') { this.drag = { mode: 'pan', sx: p.x, sy: p.y, cam: { ...this.cam }, deselect: true }; return; }
+    this.drag = { mode: 'box', sx: p.x, sy: p.y, ex: p.x, ey: p.y, base: additive ? ids : [], moved: false };
+  }
+
+  // 画面上の四角（左上・右下）にかかるオブジェクト
+  inBox(x0, y0, x1, y1) {
+    const out = [];
+    for (const o of this.opts.getObjects()) {
+      let pts;
+      if (!o.shape && !o.label) pts = [this.worldToScreen(o.tf.x, o.tf.y)];
+      else pts = this.corners(this.bounds(o));
+      const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+      if (Math.max(...xs) >= x0 && Math.min(...xs) <= x1 && Math.max(...ys) >= y0 && Math.min(...ys) <= y1) out.push(o.id);
+    }
+    return out;
   }
 
   move(e) {
@@ -204,6 +243,25 @@ export class SceneView {
       this.cam.x = d.cam.x - (p.x - d.sx) / this.cam.zoom;
       this.cam.y = d.cam.y - (p.y - d.sy) / this.cam.zoom;
       this.dirty = true;
+    } else if (d.mode === 'box') {
+      d.ex = p.x;
+      d.ey = p.y;
+      if (Math.hypot(d.ex - d.sx, d.ey - d.sy) > 3) d.moved = true;
+      if (d.moved) {
+        const hits = this.inBox(Math.min(d.sx, d.ex), Math.min(d.sy, d.ey), Math.max(d.sx, d.ex), Math.max(d.sy, d.ey));
+        const ids = [...new Set([...d.base, ...hits])];
+        const key = ids.join(',');
+        if (key !== d.key) { d.key = key; this.opts.onSelectMany(ids); }
+      }
+      this.dirty = true;
+    } else if (d.mode === 'group') {
+      const dx0 = w.x - d.wx, dy0 = w.y - d.wy;
+      if (!d.moved && Math.hypot(dx0 * this.cam.zoom, dy0 * this.cam.zoom) < 3) return;
+      d.moved = true;
+      // つかんだものの位置を 8px にそろえて、ほかも同じだけ動かす
+      const dx = this.snapValue(d.lead.x + dx0) - d.lead.x, dy = this.snapValue(d.lead.y + dy0) - d.lead.y;
+      const r = (v) => Math.round(v * 100) / 100;
+      this.opts.onMoveMany(d.start.map((q) => ({ id: q.id, x: r(q.x + dx), y: r(q.y + dy) })), false);
     } else if (d.mode === 'move' && o) {
       d.moved = true;
       this.opts.onEdit(o.id, { 'tf.x': this.snapValue(w.x - d.ox), 'tf.y': this.snapValue(w.y - d.oy) }, false);
@@ -232,7 +290,15 @@ export class SceneView {
     const d = this.drag;
     this.drag = null;
     if (!d) return;
-    if (d.mode === 'pan' && d.deselect && !d.moved && !this.opts.isPlaying()) this.opts.onSelect(0);
+    if (d.mode === 'pan' && d.deselect && !d.moved) this.opts.onSelectMany([]);
+    if (d.mode === 'box') {
+      if (!d.moved && !d.base.length) this.opts.onSelectMany([]); // 何もない所をクリック: 選ぶのをやめる
+      this.dirty = true;
+    }
+    if (d.mode === 'group') {
+      if (d.moved) this.opts.onMoveMany([], true);
+      else if (d.narrow) this.opts.onSelectMany([d.hit], d.hit); // まとめて選んでいる中の 1 つをクリック: それだけにする
+    }
     if (d.id && d.moved) this.opts.onEdit(d.id, {}, true);
     this.updateCursor(this.local(e));
   }
@@ -247,12 +313,16 @@ export class SceneView {
   updateCursor(p) {
     const sel = this.selectedObject();
     let c = 'default';
-    if (sel) {
+    const ids = this.selectedIds();
+    const w = this.screenToWorld(p.x, p.y);
+    if (sel && ids.length === 1) {
       const b = this.bounds(sel);
-      const w = this.screenToWorld(p.x, p.y);
       if (b.scalable && Math.hypot(this.rotHandle(b).x - p.x, this.rotHandle(b).y - p.y) <= 8) c = 'grab';
       else if (b.scalable && this.corners(b).some((q) => Math.abs(q.x - p.x) <= HANDLE + 3 && Math.abs(q.y - p.y) <= HANDLE + 3)) c = 'nwse-resize';
       else if (this.inside(sel, w.x, w.y)) c = 'move';
+    } else if (ids.length > 1 && !this.opts.isPlaying()) {
+      const hit = this.pick(w.x, w.y);
+      if (hit && ids.includes(hit.id)) c = 'move';
     }
     if (this.canvas.style.cursor !== c) this.canvas.style.cursor = c;
   }
@@ -309,9 +379,21 @@ export class SceneView {
       }
     }
     const sel = this.selectedObject();
-    if (sel && this.opts.gizmos() && sel.col) this.collider(sel);
+    const ids = this.selectedIds();
+    const others = playing || ids.length < 2 ? [] : this.opts.getObjects().filter((o) => ids.includes(o.id) && o !== sel);
+    if (this.opts.gizmos()) for (const o of [...others, sel]) if (o?.col) this.collider(o);
     c.restore();
-    if (sel) this.selection(sel);
+    for (const o of others) this.selection(o, false);
+    if (sel) this.selection(sel, ids.length < 2);
+    const d = this.drag;
+    if (d?.mode === 'box' && d.moved) {
+      const x = Math.min(d.sx, d.ex), y = Math.min(d.sy, d.ey), bw = Math.abs(d.ex - d.sx), bh = Math.abs(d.ey - d.sy);
+      c.fillStyle = '#ff9f4322';
+      c.fillRect(x, y, bw, bh);
+      c.strokeStyle = '#ff9f43';
+      c.lineWidth = 1;
+      c.strokeRect(x + 0.5, y + 0.5, bw, bh);
+    }
     c.fillStyle = '#ffffff55';
     c.font = '11px system-ui, sans-serif';
     c.fillText(`${Math.round(z * 100)}%`, 6, this.h - 6);
@@ -342,7 +424,7 @@ export class SceneView {
     c.restore();
   }
 
-  selection(o) {
+  selection(o, handles = true) {
     const c = this.ctx, b = this.bounds(o);
     const pts = this.corners(b);
     c.strokeStyle = '#ff9f43';
@@ -356,7 +438,7 @@ export class SceneView {
     c.beginPath();
     c.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
     c.fill();
-    if (!b.scalable) return;
+    if (!b.scalable || !handles) return;
     c.fillStyle = '#fff';
     for (const q of pts) {
       c.fillRect(q.x - HANDLE, q.y - HANDLE, HANDLE * 2, HANDLE * 2);
