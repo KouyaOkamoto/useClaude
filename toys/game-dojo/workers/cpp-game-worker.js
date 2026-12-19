@@ -4,6 +4,8 @@
 import { CDN } from '../cdn.js';
 import { takeStrings, clip } from './protocol.js';
 
+const escape = (s) => String(s).replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n');
+
 const { WASI, File, OpenFile, ConsoleStdout } = await import(CDN.wasiShim);
 
 const enc = new TextEncoder();
@@ -63,6 +65,7 @@ onmessage = async ({ data }) => {
         const strings = takeStrings(cmds, n, (off, len) => dec.decode(new Uint8Array(e.memory.buffer, base + off, len)));
         const msg = { type: 'frame', cmds, strings, overflow: e.gd_overflow(), out: takeOut() };
         if (data.snap >= 0) msg.snapshot = snapshot(data.snap);
+        if (e.gd_take_save()) msg.save = read();
         postMessage(msg, [cmds.buffer]);
         break;
       }
@@ -72,6 +75,10 @@ onmessage = async ({ data }) => {
       case 'set':
         write(`${data.id}\t${data.path}\t${data.value}`);
         e.gd_set();
+        break;
+      case 'save':
+        write(`${data.op}\t${escape(data.key ?? '')}\t${escape(data.value ?? '')}`);
+        e.gd_set_save();
         break;
     }
   } catch (err) {

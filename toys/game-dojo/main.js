@@ -49,11 +49,68 @@ const sounds = new Sounds();
 
 function loadStored(l) {
   try {
-    const p = JSON.parse(localStorage.getItem(STORE + l) || 'null');
-    return p?.version === 2 ? p : null;
+    return P.migrate(JSON.parse(localStorage.getItem(STORE + l) || 'null'));
   } catch {
     return null;
   }
+}
+
+// ================= セーブ（スクリプトの Save.SetInt など。再生を止めても残す） =================
+// 言語ごとに 1 つ。プロジェクトのファイルには入れない（本物のエディタでも、セーブはプロジェクトの外に置かれる）
+let saveData = {};
+const saveKey = (l) => `${STORE}save:${l}`;
+function loadSaveData(l) {
+  try {
+    const v = JSON.parse(localStorage.getItem(saveKey(l)) || '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+function storeSave() {
+  try {
+    localStorage.setItem(saveKey(lang), JSON.stringify(saveData));
+  } catch (e) {
+    log('warn', `セーブをこのブラウザに保存できませんでした: ${e.message}`);
+  }
+  renderSave();
+}
+function setSaveValue(key, value) {
+  saveData[key] = String(value);
+  storeSave();
+  play?.session.setSave('s', key, value);
+}
+function deleteSaveValue(key) {
+  delete saveData[key];
+  storeSave();
+  play?.session.setSave('d', key);
+}
+function clearSave(quiet = false) {
+  if (!Object.keys(saveData).length) return;
+  saveData = {};
+  storeSave();
+  play?.session.setSave('c');
+  if (quiet) log('info', '前のゲームのセーブを消しました');
+}
+function renderSave() {
+  const ul = $('saveList');
+  const keys = Object.keys(saveData).sort();
+  // 書いている途中の欄は、こわさない
+  if (ul.contains(document.activeElement) && ul.dataset.keys === keys.join('\n')) {
+    for (const input of ul.querySelectorAll('input[data-key]')) if (input !== document.activeElement) input.value = saveData[input.dataset.key];
+    return;
+  }
+  ul.dataset.keys = keys.join('\n');
+  const items = keys.map((k) => {
+    const input = el('input', { value: saveData[k], 'data-key': k, spellcheck: 'false', 'aria-label': `${k} の値` });
+    input.addEventListener('change', () => setSaveValue(k, input.value));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+    return el('li', { title: k }, el('span', { class: 'key' }, k), input,
+      el('button', { type: 'button', title: `${k} を消す`, onclick: () => deleteSaveValue(k) }, '×'));
+  });
+  if (!items.length) items.push(el('li', { class: 'empty' }, 'まだありません（Save.SetInt などで書くとここに出ます）'));
+  ul.replaceChildren(...items);
+  $('clearSaveBtn').disabled = !keys.length;
 }
 let saveTimer = 0;
 function saveSoon() {
@@ -73,7 +130,7 @@ function saveNow() {
 addEventListener('beforeunload', saveNow);
 
 // 元に戻す（シーンとプレハブだけ。コードはエディタ自身の「元に戻す」を使う）
-const sceneState = () => JSON.stringify({ objects: project.objects, prefabs: project.prefabs, background: project.background, nextId: project.nextId });
+const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId });
 function record() {
   undoStack.push(sceneState());
   if (undoStack.length > 200) undoStack.shift();
@@ -219,10 +276,16 @@ function renameInput(kind, o) {
     if (ok && name && name !== o.name) {
       if (kind === 'prefab' && project.prefabs.some((p) => p !== o && p.name === name)) {
         log('warn', `プレハブ「${name}」はもうあります（Instantiate は名前で探すので、同じ名前にはできません）`);
+      } else if (kind === 'scene' && project.scenes.some((x) => x !== o && x.name === name)) {
+        log('warn', `シーン「${name}」はもうあります（LoadScene は名前で探すので、同じ名前にはできません）`);
+      } else if (kind === 'scene' && !P.validSceneName(name)) {
+        log('warn', 'シーンの名前に使えない文字があります（タブ・改行・\\）');
       } else {
+        const old = o.name;
         record();
         o.name = name;
         changed();
+        if (kind === 'scene') log('info', `シーン「${old}」を「${name}」にしました。スクリプトの LoadScene("${old}") は自動では変わらないので、書きかえてください`);
         return;
       }
     }
@@ -242,15 +305,82 @@ function renameInput(kind, o) {
   return input;
 }
 
+// ================= シーン（Project の Scenes） =================
+function openScene(i) {
+  if (play) { status('再生中はシーンを開けません（■ で止めてから）'); return; }
+  if (i === project.scene || !project.scenes[i]) return;
+  project.scene = i;
+  sel = sel?.kind === 'prefab' ? sel : null;
+  multi = [];
+  renaming = null;
+  pendingUndo = null;
+  saveSoon();
+  changed();
+  showTab('scene');
+}
+
+function addScene() {
+  if (play) return;
+  record();
+  project.scenes.push({ name: uniqueName('Scene', project.scenes), background: project.background, objects: [] });
+  project.scene = project.scenes.length - 1;
+  sel = null;
+  multi = [];
+  changed();
+  showTab('scene');
+  startRename('scene', project.scene);
+}
+
+function duplicateScene(i) {
+  if (play) return;
+  const src = project.scenes[i];
+  record();
+  const copy = P.clone(src);
+  copy.name = uniqueName(src.name, project.scenes);
+  for (const o of copy.objects) o.id = project.nextId++;
+  project.scenes.splice(i + 1, 0, copy);
+  project.scene = i + 1;
+  sel = null;
+  multi = [];
+  changed();
+}
+
+function deleteScene(i) {
+  if (play || project.scenes.length <= 1) return;
+  const name = project.scenes[i].name;
+  record();
+  project.scenes.splice(i, 1);
+  if (project.scene >= i && project.scene > 0) project.scene--;
+  sel = sel?.kind === 'prefab' ? sel : null;
+  multi = [];
+  changed();
+  log('info', `シーン「${name}」を削除しました（Ctrl + Z で元に戻せます）`);
+}
+
+function moveScene(i, d) {
+  const j = i + d;
+  if (play || j < 0 || j >= project.scenes.length) return;
+  record();
+  const cur = project.scenes[project.scene];
+  [project.scenes[i], project.scenes[j]] = [project.scenes[j], project.scenes[i]];
+  project.scene = project.scenes.indexOf(cur);
+  changed();
+}
+
 // ================= ヒエラルキー =================
 let dragIndex = -1;
 function renderHierarchy() {
   const ul = $('hierarchy');
   const items = [];
+  $('sceneName').textContent = play ? `▶ ${play.scene || '…'}` : `— ${project.scenes[project.scene].name}`;
   if (play) {
-    for (const o of play.list) {
-      items.push(el('li', { class: [o.id === play.selId ? 'sel' : '', o.active ? '' : 'off'].join(' '), role: 'option', 'data-id': o.id, onclick: () => select({ kind: 'object', id: o.id }) },
-        o.name || '（名前なし）', o.fromPrefab ? el('span', { class: 'clone' }, '(Clone)') : null));
+    const row = (o) => el('li', { class: [o.id === play.selId ? 'sel' : '', o.active ? '' : 'off', o.persistent ? 'kept' : ''].join(' '), role: 'option', 'data-id': o.id, onclick: () => select({ kind: 'object', id: o.id }) },
+      o.name || '（名前なし）', o.fromPrefab ? el('span', { class: 'clone' }, '(Clone)') : null);
+    for (const o of play.list) if (!o.persistent) items.push(row(o));
+    const kept = play.list.filter((o) => o.persistent);
+    if (kept.length) {
+      items.push(el('li', { class: 'group', title: 'DontDestroyOnLoad したもの。シーンを切りかえても残る' }, 'DontDestroyOnLoad'));
+      for (const o of kept) items.push(row(o));
     }
     if (!play.list.length) items.push(el('li', { class: 'empty' }, '読み込み中…'));
   } else {
@@ -477,11 +607,22 @@ function sceneSettings() {
         el('p', { class: 'note' }, 'ゲーム画面は 480 × 360。オブジェクトを選ぶと、ここにその中身が出ます。')));
     root.replaceChildren(box);
   }
+  box.querySelector('.ctitle').textContent = `シーン「${project.scenes[project.scene].name}」`;
   box.querySelector('input[type=color]').value = '#' + (project.background >>> 0).toString(16).padStart(6, '0').slice(-6);
 }
 
 // ================= プロジェクト（スクリプトとプレハブ） =================
 function renderProject() {
+  const scenes = project.scenes.map((sc, i) => {
+    const editing = renaming?.kind === 'scene' && renaming.id === i;
+    return el('li', { class: i === project.scene ? 'sel' : '', 'data-index': i, title: 'クリックで開く。右クリックでメニュー' },
+      el('span', { class: 'ico sc' }, '#'),
+      editing ? renameInput('scene', sc) : el('span', { class: 'name', onclick: () => openScene(i), ondblclick: () => startRename('scene', i) }, sc.name),
+      i === 0 && !editing ? el('span', { class: 'badge', title: '▾ の「最初のシーンから再生」はここから始まります' }, '最初') : null);
+  });
+  $('sceneList').replaceChildren(...scenes);
+  $('newSceneBtn').disabled = !!play;
+  renderSave();
   const ext = LANGS[lang].ext;
   const scripts = project.scripts.map((s, i) => el('li', { class: activeTab === `code:${s.name}` ? 'sel' : '', 'data-file': s.name, title: '右クリックでメニュー' },
     el('span', { class: `ico ${ext}` }, ext === 'cs' ? 'C#' : '++'),
@@ -788,8 +929,11 @@ async function compile() {
     }
   }
   // 付いているのに見つからないスクリプト
-  for (const o of [...project.objects, ...project.prefabs]) {
-    for (const b of o.scripts) if (!project.meta[b.name]) log('warn', `「${o.name}」に付いているスクリプト ${b.name} がありません`);
+  for (const sc of project.scenes) {
+    for (const o of sc.objects) for (const b of o.scripts) if (!project.meta[b.name]) log('warn', `シーン「${sc.name}」の「${o.name}」に付いているスクリプト ${b.name} がありません`);
+  }
+  for (const o of project.prefabs) {
+    for (const b of o.scripts) if (!project.meta[b.name]) log('warn', `プレハブ「${o.name}」に付いているスクリプト ${b.name} がありません`);
   }
   saveSoon();
   renderTabs();
@@ -809,7 +953,8 @@ async function compileOnly() {
   }
 }
 
-async function startPlay() {
+// start: 再生を始めるシーンの番号（ふだんは開いているシーン）
+async function startPlay(start = project.scene) {
   if (play || busy) return;
   busy = true;
   updatePlayButtons();
@@ -826,7 +971,7 @@ async function startPlay() {
       status('起動できませんでした', 'err');
       return;
     }
-    play = { session: null, list: [], selected: null, selId: sel?.kind === 'object' ? sel.id : 0, frame: null, paused: false, listKey: '' };
+    play = { session: null, list: [], scene: '', selected: null, selId: sel?.kind === 'object' ? sel.id : 0, frame: null, paused: false, listKey: '' };
     play.session = new GameSession(handle, {
       onFrame: (cmds, strings) => {
         play.frame = { cmds, strings };
@@ -835,6 +980,7 @@ async function startPlay() {
       },
       onOutput: output,
       onSnapshot: onSnapshot,
+      onSave: (text) => { saveData = P.parseSave(text); storeSave(); },
       onFps: (fps) => { if (!play?.paused) status(`再生中（${fps} fps）`, 'run'); },
       onStop: ({ error }) => {
         flushOutput();
@@ -850,7 +996,8 @@ async function startPlay() {
     status('再生中', 'run');
     showTab('game');
     $('gameCanvas').focus();
-    play.session.load(P.toSceneText(project), (Math.random() * 2 ** 31) | 0);
+    play.session.load(P.toSceneText(project, start, saveData), (Math.random() * 2 ** 31) | 0);
+    if (project.scenes.length > 1) log('info', `シーン「${project.scenes[start].name}」から再生します`);
     renderHierarchy();
     renderProject();
     renderInspector();
@@ -863,10 +1010,11 @@ async function startPlay() {
 function onSnapshot(text) {
   if (!play) return;
   const snap = P.parseSnapshot(text);
-  const key = JSON.stringify(snap.list);
+  const key = snap.scene + JSON.stringify(snap.list);
   if (key !== play.listKey) {
     play.listKey = key;
     play.list = snap.list;
+    play.scene = snap.scene;
     renderHierarchy();
   }
   play.selected = snap.selected && snap.selected.id === play.selId ? snap.selected : null;
@@ -898,7 +1046,7 @@ function stopPlay() {
 
 function togglePlay() {
   if (play) stopPlay();
-  else startPlay();
+  else startPlay(project.scene);
 }
 
 function togglePause() {
@@ -1167,6 +1315,34 @@ addEventListener('contextmenu', (e) => {
   if (e.target.closest?.('#editorRoot, .topbar, header')) e.preventDefault();
 });
 
+menu($('playMenuBtn'), $('playMenu'), () => [
+  '再生のしかた',
+  { label: '開いているシーンから再生', key: 'Ctrl+P', note: `「${project.scenes[project.scene].name}」`, disabled: !!play || busy, run: () => startPlay(project.scene) },
+  { label: '最初のシーンから再生', key: '', note: `「${project.scenes[0].name}」（Scenes の一番上）`, disabled: !!play || busy, run: () => startPlay(0) },
+]);
+
+$('sceneList').addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input')) return;
+  const li = e.target.closest('li[data-index]');
+  const newItem = { label: '新しいシーン', key: '', disabled: !!play, run: addScene };
+  if (!li) { contextMenu(e, [newItem]); return; }
+  const i = Number(li.dataset.index);
+  const n = project.scenes.length;
+  contextMenu(e, [
+    { label: '開く', key: '', disabled: !!play || i === project.scene, run: () => openScene(i) },
+    { label: 'このシーンから再生', key: '', disabled: !!play || busy, run: () => startPlay(i) },
+    '-',
+    { label: '名前を変える', key: '', disabled: !!play, run: () => startRename('scene', i) },
+    { label: '複製', key: '', disabled: !!play, run: () => duplicateScene(i) },
+    { label: '削除', key: '', disabled: !!play || n <= 1, note: n <= 1 ? 'シーンは 1 つは要ります' : null, run: () => deleteScene(i) },
+    '-',
+    { label: '上へ（一番上が最初のシーン）', key: '', disabled: !!play || i <= 0, run: () => moveScene(i, -1) },
+    { label: '下へ', key: '', disabled: !!play || i >= n - 1, run: () => moveScene(i, 1) },
+    '-',
+    newItem,
+  ]);
+});
+
 menu($('addObjBtn'), $('addObjMenu'), () => [
   { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty') },
   { label: '四角', run: () => addObject('rect') },
@@ -1178,7 +1354,7 @@ menu($('fileBtn'), $('fileMenu'), () => [
   'サンプルを開く（今のプロジェクトは置きかわります）',
   ...SAMPLES.map((s) => ({ label: s.title, note: s.note, run: () => openSample(s.id) })),
   '-',
-  { label: '新しい空のプロジェクト', run: () => { if (confirmReplace()) setProject(P.emptyProject(lang)); } },
+  { label: '新しい空のプロジェクト', run: () => { if (confirmReplace()) { setProject(P.emptyProject(lang)); clearSave(true); } } },
   '-',
   { label: 'ファイルに書き出す（.json）', run: exportProject },
   { label: 'ファイルから読み込む…', run: () => $('importFile').click() },
@@ -1193,6 +1369,7 @@ async function openSample(id, ask = true) {
   if (!entry || (ask && !confirmReplace())) return;
   try {
     setProject(await P.loadSample(entry, lang));
+    clearSave(true);
     log('info', `サンプル「${entry.title}」を開きました。▶ で再生できます。${entry.note}`);
   } catch (e) {
     log('error', String(e.message || e));
@@ -1211,11 +1388,13 @@ $('importFile').addEventListener('change', async () => {
   $('importFile').value = '';
   if (!f) return;
   try {
-    const p = JSON.parse(await f.text());
-    if (p?.version !== 2 || !Array.isArray(p.objects) || !Array.isArray(p.scripts)) throw new Error('ゲーム開発道場のプロジェクトではないようです');
+    const p = P.migrate(JSON.parse(await f.text()));
+    if (!p || !Array.isArray(p.scripts)) throw new Error('ゲーム開発道場のプロジェクトではないようです');
     if (p.lang && p.lang !== lang) await switchLang(p.lang);
     if (!confirmReplace()) return;
-    setProject({ ...p, lang });
+    p.lang = lang;
+    setProject(p);
+    clearSave(true);
     log('info', `${f.name} を読み込みました`);
   } catch (e) {
     log('error', `読み込めませんでした: ${e.message}`);
@@ -1253,6 +1432,7 @@ async function switchLang(l) {
   localStorage.setItem(STORE + 'lang', l);
   document.body.classList.toggle('lang-cpp', l === 'cpp');
   for (const b of $('langTabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.lang === l);
+  saveData = loadSaveData(l);
   const stored = loadStored(l);
   if (stored) setProject(stored);
   else await openSample(SAMPLES[0].id, false);
@@ -1282,6 +1462,14 @@ $('newPrefabBtn').addEventListener('click', () => {
   changed();
 });
 $('clearConsole').addEventListener('click', clearConsole);
+$('newSceneBtn').addEventListener('click', addScene);
+$('newSaveBtn').addEventListener('click', () => {
+  const key = prompt('セーブのキー（スクリプトの Save.GetInt("キー") などで読む名前）', '');
+  if (!key?.trim()) return;
+  setSaveValue(key.trim(), saveData[key.trim()] ?? '0');
+  $('saveList').querySelector(`input[data-key="${CSS.escape(key.trim())}"]`)?.focus();
+});
+$('clearSaveBtn').addEventListener('click', () => { if (confirm('セーブを全部消しますか？（元に戻せません）')) clearSave(); });
 
 const typing = (t) => t.closest?.('input, textarea, select, .cm-editor');
 addEventListener('keydown', (e) => {

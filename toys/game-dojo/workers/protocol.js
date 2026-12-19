@@ -5,8 +5,10 @@
 //   { type: 'frame', dt, down, pressed, mx, my, mflags, snap }  1 フレーム進める。snap が 0 以上なら、そのあとの様子も返す
 //   { type: 'snapshot', snap }                            いまの様子だけ返す（一時停止中に選びなおしたとき）
 //   { type: 'set', id, path, value }                      再生中のオブジェクトの値を書きかえる（インスペクター）
+//   { type: 'save', op, key, value }                      セーブを書きかえる（op: s 書く / d 消す / c 全部消す）
 // Worker → メインスレッド
-//   { type: 'loaded', out } / { type: 'frame', cmds, strings, overflow, out, snapshot? } / { type: 'snapshot', snapshot }
+//   { type: 'loaded', out } / { type: 'frame', cmds, strings, overflow, out, snapshot?, save? } / { type: 'snapshot', snapshot }
+//   save はセーブが変わったときだけ付く（キー 値 の行。project.js の parseSave で読む）
 //   { type: 'error', message, out }
 //
 // 命令（cmds）の形。数はすべて Float32。文字は (位置, 長さ) を strings の番号に置きかえて送る

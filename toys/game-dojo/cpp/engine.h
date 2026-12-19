@@ -210,6 +210,7 @@ class GameObject {
   int id_ = 0;
   bool destroyed_ = false;
   bool from_prefab_ = false;
+  bool persistent_ = false;  // dont_destroy_on_load したもの
   std::vector<std::unique_ptr<Component>> components_;
   Transform* transform_ = nullptr;
 };
@@ -224,6 +225,28 @@ void destroy(GameObject* obj);                                          // フ�
 GameObject* find(const std::string& name);                              // なければ nullptr
 GameObject* find_with_tag(const std::string& tag);
 std::vector<GameObject*> find_all_with_tag(const std::string& tag);
+void dont_destroy_on_load(GameObject* obj);  // シーンを切りかえても消さない（スコアやクリアの記録を持つオブジェクトなど）
+
+// ---- シーンとセーブ ----
+
+namespace SceneManager {
+// シーン（Project の Scenes）を切りかえる。このフレームの終わりに、dont_destroy_on_load したもの以外を消して読み込む
+void load_scene(const std::string& name);
+const std::string& current_scene();  // いまのシーンの名前
+}  // namespace SceneManager
+
+// 再生を止めても、ページを読み直しても残る値（ブラウザに保存する）。エディタの「Save」で見たり変えたりできる
+namespace Save {
+void set_int(const std::string& key, int value);
+int get_int(const std::string& key, int default_value = 0);
+void set_float(const std::string& key, float value);
+float get_float(const std::string& key, float default_value = 0);
+void set_string(const std::string& key, const std::string& value);
+std::string get_string(const std::string& key, const std::string& default_value = "");
+bool has_key(const std::string& key);
+void delete_key(const std::string& key);
+void delete_all();
+}  // namespace Save
 
 // ---- 入力・時間・音など ----
 

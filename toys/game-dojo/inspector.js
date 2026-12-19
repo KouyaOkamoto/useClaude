@@ -31,8 +31,10 @@ export function placeMenu(menu, anchor) {
   if (top + m.height > innerHeight - 8) top = Math.max(8, b.top - 4 - m.height);
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
+  const opened = performance.now();
   const close = (e) => {
-    if (e.type === 'scroll' && menu.contains(e.target)) return;
+    // メニューの中のスクロールと、開いた直後のスクロール（右クリックした所を見えるようにする動きなど）では閉じない
+    if (e.type === 'scroll' && (menu.contains(e.target) || performance.now() - opened < 200)) return;
     menu.hidden = true;
     removeEventListener('scroll', close, true);
     removeEventListener('resize', close);

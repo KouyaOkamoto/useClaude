@@ -114,6 +114,7 @@ public sealed class GameObject
     public bool IsDestroyed { get; internal set; }
     internal readonly List<Component> Components = new();
     internal bool FromPrefab;
+    internal bool Persistent; // DontDestroyOnLoad したもの
 
     internal GameObject()
     {
@@ -216,6 +217,32 @@ public abstract class Behaviour : Component
     public static GameObject? Find(string name) => Scene.Find(name);
     public static GameObject? FindWithTag(string tag) => Scene.FindWithTag(tag);
     public static List<GameObject> FindAllWithTag(string tag) => Scene.FindAllWithTag(tag);
+    /// <summary>シーンを切りかえても消さないようにする（スコアやクリアの記録を持つオブジェクトなど）</summary>
+    public static void DontDestroyOnLoad(GameObject obj) => Scene.DontDestroyOnLoad(obj);
+}
+
+// ---- シーンとセーブ ----
+
+public static class SceneManager
+{
+    /// <summary>シーン（Project の Scenes）を切りかえる。このフレームの終わりに、DontDestroyOnLoad したもの以外を消して読み込む</summary>
+    public static void LoadScene(string name) => Scene.LoadScene(name);
+    /// <summary>いまのシーンの名前</summary>
+    public static string CurrentScene => Scene.CurrentScene;
+}
+
+/// <summary>再生を止めても、ページを読み直しても残る値（ブラウザに保存する）。エディタの「Save」で見たり変えたりできる</summary>
+public static class Save
+{
+    public static void SetInt(string key, int value) => Scene.SaveSet(key, Scene.FormatInt(value));
+    public static int GetInt(string key, int defaultValue = 0) => Scene.SaveGet(key) is { } s ? Scene.ParseInt(s, defaultValue) : defaultValue;
+    public static void SetFloat(string key, float value) => Scene.SaveSet(key, Scene.FormatFloat(value));
+    public static float GetFloat(string key, float defaultValue = 0) => Scene.SaveGet(key) is { } s ? Scene.ParseFloat(s, defaultValue) : defaultValue;
+    public static void SetString(string key, string value) => Scene.SaveSet(key, value ?? "");
+    public static string GetString(string key, string defaultValue = "") => Scene.SaveGet(key) ?? defaultValue;
+    public static bool HasKey(string key) => Scene.SaveGet(key) != null;
+    public static void DeleteKey(string key) => Scene.SaveDelete(key);
+    public static void DeleteAll() => Scene.SaveClear();
 }
 
 // ---- 入力・時間・音など ----

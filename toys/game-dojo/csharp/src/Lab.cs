@@ -128,6 +128,16 @@ public static class Lab
     public static string Snapshot(int selected) => Scene.Snapshot(selected);
     public static void Set(int id, string path, string value) => Scene.Set(id, path, value);
 
+    // セーブの中身（変わっていなければ空。変わっていれば 1 行目が "S"、そのあと キー 値 の行）
+    public static string TakeSave() => Scene.TakeSave() is { } s ? "S\n" + s : "";
+    // エディタの「Save」から変える。op: s 書く / d 消す / c 全部消す
+    public static void SetSave(string op, string key, string value)
+    {
+        if (op == "s") Scene.SaveSet(key, value);
+        else if (op == "d") Scene.SaveDelete(key);
+        else if (op == "c") Scene.SaveClear();
+    }
+
     // Console.WriteLine などで出した文字を取り出す（取り出したら空にする）
     public static string TakeOutput()
     {

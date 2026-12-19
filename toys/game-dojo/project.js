@@ -1,13 +1,16 @@
 // プロジェクト（シーン・プレハブ・スクリプト）の形と、エンジンに渡す「シーンの形」への書き出し。
 //
 // project = {
-//   version: 2, lang: 'cpp' | 'csharp', sample, background,
-//   objects: [GameObject...]   シーンのオブジェクト（ヒエラルキーの並び順）
-//   prefabs: [GameObject...]   Instantiate("名前") で作れるもの
+//   version: 3, lang: 'cpp' | 'csharp', sample,
+//   scenes: [{ name, background, objects: [GameObject...] }]   シーン（objects はヒエラルキーの並び順）。一番上が「最初のシーン」
+//   scene: 開いているシーンの番号
+//   （project.objects / project.background は、開いているシーンのものを指す。attachScenes で付ける）
+//   prefabs: [GameObject...]   Instantiate("名前") で作れるもの（どのシーンからでも使える）
 //   scripts: [{ name: 'Player.cs', code }]   C++ はこの順に #include する
 //   meta: { Player: [{ name, type, def }] }  最後にコンパイルしたときのスクリプトのフィールド（インスペクター用）
-//   nextId
+//   nextId      オブジェクトの番号はシーンをまたいでかさならない
 // }
+// version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
 // GameObject = { id, name, tag, active, tf: { x, y, rot, sx, sy }, shape?, label?, col?, rb?, scripts: [{ name, fields: { 名前: 値の文字列 } }] }
 //   shape = { kind: 0 四角 | 1 円, w, h, color, order }   label = { text, size, color, order, align: 0 左 | 1 中央 }
 //   col = { kind: 0 四角 | 1 円, w, h, trigger }          rb = { vx, vy, gravity, bounciness }
@@ -29,6 +32,38 @@ const PATH_TYPES = {
   'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.trigger': 'bool',
   'rb.vx': 'float', 'rb.vy': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
 };
+
+// project.objects / project.background を、開いているシーンのものにつなぐ（JSON には出ない）
+export function attachScenes(project) {
+  for (const key of ['objects', 'background']) {
+    Object.defineProperty(project, key, {
+      configurable: true, enumerable: false,
+      get() { return this.scenes[this.scene][key]; },
+      set(v) { this.scenes[this.scene][key] = v; },
+    });
+  }
+  return project;
+}
+
+// 古い形（version 2）やファイルから読んだものを、今の形にする。おかしければ null
+export function migrate(p) {
+  if (!p || typeof p !== 'object') return null;
+  if (p.version === 2 && Array.isArray(p.objects)) {
+    p.scenes = [{ name: 'Main', background: p.background ?? 0, objects: p.objects }];
+    p.scene = 0;
+    delete p.objects;
+    delete p.background;
+    p.version = 3;
+  }
+  if (p.version !== 3 || !Array.isArray(p.scenes) || !p.scenes.length) return null;
+  p.scene = Math.min(Math.max(0, p.scene | 0), p.scenes.length - 1);
+  p.prefabs ??= [];
+  p.scripts ??= [];
+  p.meta ??= {};
+  return attachScenes(p);
+}
+
+export const validSceneName = (s) => !!s && !/[\t\n\\]/.test(s) && s.trim() === s;
 
 export function newObject(id, name, x = 240, y = 180) {
   return { id, name, tag: '', active: true, tf: { x, y, rot: 0, sx: 1, sy: 1 }, scripts: [] };
@@ -102,11 +137,28 @@ function writeObject(lines, head, o) {
   }
 }
 
-export function toSceneText(project) {
-  const lines = [`G\t${project.background}`];
-  for (const o of project.objects) writeObject(lines, 'O', o);
+// start: 再生を始めるシーンの番号 / save: セーブの中身 { キー: 値 }
+export function toSceneText(project, start = project.scene ?? 0, save = {}) {
+  const lines = [`M\t${escape(project.scenes[start]?.name ?? '')}`];
+  for (const sc of project.scenes) {
+    lines.push(`N\t${escape(sc.name)}\t${sc.background}`);
+    for (const o of sc.objects) writeObject(lines, 'O', o);
+  }
   for (const o of project.prefabs) writeObject(lines, 'P', o);
+  for (const [k, v] of Object.entries(save)) lines.push(`V\t${escape(k)}\t${escape(v)}`);
   return lines.join('\n') + '\n';
+}
+
+// セーブの中身（エンジンから: キー 値 の行）
+export function parseSave(text) {
+  const out = {};
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    const i = line.indexOf('\t');
+    if (i < 0) continue;
+    out[unescape(line.slice(0, i))] = unescape(line.slice(i + 1));
+  }
+  return out;
 }
 
 // シーンの形 → オブジェクト（再生中の様子 snapshot の読み取りにも使う）
@@ -133,17 +185,19 @@ export function parseObjects(text) {
   return out;
 }
 
-// 再生中の様子: H id 名前 有効 プレハブから / そのあと選んでいるオブジェクトの全部の値
+// 再生中の様子: Z いまのシーン / H id 名前 有効 プレハブから 残す / そのあと選んでいるオブジェクトの全部の値
 export function parseSnapshot(text) {
   const list = [];
   const rest = [];
+  let scene = '';
   for (const line of text.split('\n')) {
     if (line.startsWith('H\t')) {
       const p = line.split('\t');
-      list.push({ id: +p[1], name: unescape(p[2] ?? ''), active: p[3] === '1', fromPrefab: p[4] === '1' });
-    } else if (line) rest.push(line);
+      list.push({ id: +p[1], name: unescape(p[2] ?? ''), active: p[3] === '1', fromPrefab: p[4] === '1', persistent: p[5] === '1' });
+    } else if (line.startsWith('Z\t')) scene = unescape(line.slice(2));
+    else if (line) rest.push(line);
   }
-  return { list, selected: parseObjects(rest.join('\n'))[0] ?? null };
+  return { scene, list, selected: parseObjects(rest.join('\n'))[0] ?? null };
 }
 
 // スクリプトの一覧: B 名前 / F フィールド 型 初期値
@@ -205,10 +259,11 @@ export function emptyProject(lang) {
   const cam = newObject(1, 'Main');
   cam.label = { text: 'Hello!', size: 24, color: 0xffffff, order: 100, align: 1 };
   cam.tf.y = 160;
-  return { version: 2, lang, sample: '', background: 0x1e293b, objects: [cam], prefabs: [], scripts: [], meta: {}, nextId: 2 };
+  return attachScenes({ version: 3, lang, sample: '', scenes: [{ name: 'Main', background: 0x1e293b, objects: [cam] }], scene: 0, prefabs: [], scripts: [], meta: {}, nextId: 2 });
 }
 
 // サンプル: samples/<id>/scene.json（両方の言語で共通）と、samples/<id>/<クラス名>.cs / .cpp
+// scene.json は { scenes: [{ name, background, objects }], prefabs, scripts } か、シーン 1 つなら { background, objects, prefabs, scripts }
 export async function loadSample(entry, lang) {
   const ext = lang === 'cpp' ? 'cpp' : 'cs';
   const base = new URL(`./samples/${entry.id}/`, import.meta.url);
@@ -220,7 +275,8 @@ export async function loadSample(entry, lang) {
     if (!r.ok) throw new Error(`サンプルのスクリプト ${name}.${ext} を読み込めませんでした`);
     return { name: `${name}.${ext}`, code: await r.text() };
   }));
-  const all = [...scene.objects, ...scene.prefabs];
+  const scenes = scene.scenes ?? [{ name: 'Main', background: scene.background, objects: scene.objects }];
+  const all = [...scenes.flatMap((sc) => sc.objects), ...scene.prefabs];
   // 色は "#rrggbb" でも書ける
   const color = (c) => (typeof c === 'string' ? Number.parseInt(c.replace('#', ''), 16) : c);
   const fill = (o) => {
@@ -229,9 +285,10 @@ export async function loadSample(entry, lang) {
     for (const s of v.scripts) s.fields = Object.fromEntries(Object.entries(s.fields ?? {}).map(([k, x]) => [k, String(x)]));
     return v;
   };
-  return {
-    version: 2, lang, sample: entry.id, background: color(scene.background),
-    objects: scene.objects.map(fill), prefabs: scene.prefabs.map(fill), scripts, meta: {},
+  return attachScenes({
+    version: 3, lang, sample: entry.id,
+    scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), objects: sc.objects.map(fill) })), scene: 0,
+    prefabs: scene.prefabs.map(fill), scripts, meta: {},
     nextId: Math.max(0, ...all.map((o) => o.id)) + 1,
-  };
+  });
 }

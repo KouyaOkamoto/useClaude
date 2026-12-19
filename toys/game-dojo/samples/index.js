@@ -5,4 +5,5 @@ export const SAMPLES = [
   { id: 'platformer', title: 'ジャンプアクション', note: '重力・地面に乗っているか（Grounded）・動く足場・ゴール' },
   { id: 'breakout', title: 'ブロック崩し', note: '跳ね返り（Bounciness）・プレハブを並べる・スクリプトどうしの呼び出し' },
   { id: 'shooter', title: 'シューティング', note: 'Instantiate で弾と敵を作る・Destroy・だんだん難しく' },
+  { id: 'stages', title: 'ステージセレクト', note: 'シーンの切りかえ（LoadScene）・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く' },
 ];

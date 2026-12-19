@@ -1,0 +1,699 @@
+{
+ "scripts": [
+  "GameManager",
+  "StageSelect",
+  "Runner",
+  "Goal"
+ ],
+ "scenes": [
+  {
+   "name": "StageSelect",
+   "background": "#1e293b",
+   "objects": [
+    {
+     "id": 1,
+     "name": "GameManager",
+     "tag": "GameManager",
+     "tf": {
+      "x": 24,
+      "y": 24
+     },
+     "scripts": [
+      {
+       "name": "GameManager",
+       "fields": {
+        "cleared": 0,
+        "unlockAll": false
+       }
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Title",
+     "tf": {
+      "x": 240,
+      "y": 40
+     },
+     "label": {
+      "text": "ステージをえらぶ",
+      "size": 28,
+      "color": "#ffffff",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 3,
+     "name": "Button1",
+     "tf": {
+      "x": 120,
+      "y": 170
+     },
+     "shape": {
+      "kind": 0,
+      "w": 72,
+      "h": 72,
+      "color": "#1e88e5",
+      "order": 0
+     }
+    },
+    {
+     "id": 4,
+     "name": "Button2",
+     "tf": {
+      "x": 240,
+      "y": 170
+     },
+     "shape": {
+      "kind": 0,
+      "w": 72,
+      "h": 72,
+      "color": "#1e88e5",
+      "order": 0
+     }
+    },
+    {
+     "id": 5,
+     "name": "Button3",
+     "tf": {
+      "x": 360,
+      "y": 170
+     },
+     "shape": {
+      "kind": 0,
+      "w": 72,
+      "h": 72,
+      "color": "#1e88e5",
+      "order": 0
+     }
+    },
+    {
+     "id": 6,
+     "name": "ButtonText1",
+     "tf": {
+      "x": 120,
+      "y": 158
+     },
+     "label": {
+      "text": "1",
+      "size": 22,
+      "color": "#ffffff",
+      "order": 110,
+      "align": 1
+     }
+    },
+    {
+     "id": 7,
+     "name": "ButtonText2",
+     "tf": {
+      "x": 240,
+      "y": 158
+     },
+     "label": {
+      "text": "2",
+      "size": 22,
+      "color": "#ffffff",
+      "order": 110,
+      "align": 1
+     }
+    },
+    {
+     "id": 8,
+     "name": "ButtonText3",
+     "tf": {
+      "x": 360,
+      "y": 158
+     },
+     "label": {
+      "text": "3",
+      "size": 22,
+      "color": "#ffffff",
+      "order": 110,
+      "align": 1
+     }
+    },
+    {
+     "id": 9,
+     "name": "Cursor",
+     "tf": {
+      "x": 120,
+      "y": 222
+     },
+     "shape": {
+      "kind": 0,
+      "w": 40,
+      "h": 8,
+      "color": "#fb8c00",
+      "order": 5
+     }
+    },
+    {
+     "id": 10,
+     "name": "Progress",
+     "tf": {
+      "x": 240,
+      "y": 262
+     },
+     "label": {
+      "text": "クリア 0 / 3",
+      "size": 16,
+      "color": "#cbd5e1",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 11,
+     "name": "Info",
+     "tf": {
+      "x": 240,
+      "y": 300
+     },
+     "label": {
+      "text": "←→ でえらぶ ／ スペースではじめる",
+      "size": 14,
+      "color": "#94a3b8",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 12,
+     "name": "Menu",
+     "tf": {
+      "x": 24,
+      "y": 48
+     },
+     "scripts": [
+      {
+       "name": "StageSelect",
+       "fields": {
+        "stageCount": 3
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Stage1",
+   "background": "#7dd3fc",
+   "objects": [
+    {
+     "id": 13,
+     "name": "Title",
+     "tf": {
+      "x": 240,
+      "y": 10
+     },
+     "label": {
+      "text": "ステージ 1",
+      "size": 18,
+      "color": "#0f172a",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 14,
+     "name": "Message",
+     "tf": {
+      "x": 240,
+      "y": 36
+     },
+     "label": {
+      "text": "←→ 移動 ／ スペース ジャンプ ／ Esc でもどる",
+      "size": 14,
+      "color": "#1e293b",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 15,
+     "name": "Ground",
+     "tf": {
+      "x": 240,
+      "y": 344
+     },
+     "shape": {
+      "kind": 0,
+      "w": 480,
+      "h": 32,
+      "color": "#65a30d",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 480,
+      "h": 32,
+      "trigger": false
+     }
+    },
+    {
+     "id": 16,
+     "name": "Step",
+     "tf": {
+      "x": 256,
+      "y": 280
+     },
+     "shape": {
+      "kind": 0,
+      "w": 96,
+      "h": 16,
+      "color": "#a16207",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 96,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 17,
+     "name": "Goal",
+     "tag": "Goal",
+     "tf": {
+      "x": 448,
+      "y": 304
+     },
+     "shape": {
+      "kind": 0,
+      "w": 12,
+      "h": 48,
+      "color": "#16a34a",
+      "order": 2
+     },
+     "col": {
+      "kind": 0,
+      "w": 12,
+      "h": 48,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Goal",
+       "fields": {
+        "stage": 1
+       }
+      }
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Player",
+     "tag": "Player",
+     "tf": {
+      "x": 40,
+      "y": 300
+     },
+     "shape": {
+      "kind": 0,
+      "w": 20,
+      "h": 28,
+      "color": "#dc2626",
+      "order": 10
+     },
+     "col": {
+      "kind": 0,
+      "w": 20,
+      "h": 28,
+      "trigger": false
+     },
+     "rb": {
+      "vx": 0,
+      "vy": 0,
+      "gravity": 1200,
+      "bounciness": 0
+     },
+     "scripts": [
+      {
+       "name": "Runner",
+       "fields": {
+        "speed": 180,
+        "jump": 520
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Stage2",
+   "background": "#fdba74",
+   "objects": [
+    {
+     "id": 19,
+     "name": "Title",
+     "tf": {
+      "x": 240,
+      "y": 10
+     },
+     "label": {
+      "text": "ステージ 2",
+      "size": 18,
+      "color": "#0f172a",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 20,
+     "name": "Message",
+     "tf": {
+      "x": 240,
+      "y": 36
+     },
+     "label": {
+      "text": "←→ 移動 ／ スペース ジャンプ ／ Esc でもどる",
+      "size": 14,
+      "color": "#1e293b",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 21,
+     "name": "Ground",
+     "tf": {
+      "x": 100,
+      "y": 344
+     },
+     "shape": {
+      "kind": 0,
+      "w": 200,
+      "h": 32,
+      "color": "#65a30d",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 200,
+      "h": 32,
+      "trigger": false
+     }
+    },
+    {
+     "id": 22,
+     "name": "Ground (1)",
+     "tf": {
+      "x": 392,
+      "y": 344
+     },
+     "shape": {
+      "kind": 0,
+      "w": 176,
+      "h": 32,
+      "color": "#65a30d",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 176,
+      "h": 32,
+      "trigger": false
+     }
+    },
+    {
+     "id": 23,
+     "name": "Step",
+     "tf": {
+      "x": 250,
+      "y": 272
+     },
+     "shape": {
+      "kind": 0,
+      "w": 56,
+      "h": 16,
+      "color": "#a16207",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 56,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 24,
+     "name": "Goal",
+     "tag": "Goal",
+     "tf": {
+      "x": 456,
+      "y": 304
+     },
+     "shape": {
+      "kind": 0,
+      "w": 12,
+      "h": 48,
+      "color": "#16a34a",
+      "order": 2
+     },
+     "col": {
+      "kind": 0,
+      "w": 12,
+      "h": 48,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Goal",
+       "fields": {
+        "stage": 2
+       }
+      }
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Player",
+     "tag": "Player",
+     "tf": {
+      "x": 40,
+      "y": 300
+     },
+     "shape": {
+      "kind": 0,
+      "w": 20,
+      "h": 28,
+      "color": "#dc2626",
+      "order": 10
+     },
+     "col": {
+      "kind": 0,
+      "w": 20,
+      "h": 28,
+      "trigger": false
+     },
+     "rb": {
+      "vx": 0,
+      "vy": 0,
+      "gravity": 1200,
+      "bounciness": 0
+     },
+     "scripts": [
+      {
+       "name": "Runner",
+       "fields": {
+        "speed": 180,
+        "jump": 520
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Stage3",
+   "background": "#c4b5fd",
+   "objects": [
+    {
+     "id": 26,
+     "name": "Title",
+     "tf": {
+      "x": 240,
+      "y": 10
+     },
+     "label": {
+      "text": "ステージ 3",
+      "size": 18,
+      "color": "#0f172a",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 27,
+     "name": "Message",
+     "tf": {
+      "x": 240,
+      "y": 36
+     },
+     "label": {
+      "text": "←→ 移動 ／ スペース ジャンプ ／ Esc でもどる",
+      "size": 14,
+      "color": "#1e293b",
+      "order": 100,
+      "align": 1
+     }
+    },
+    {
+     "id": 28,
+     "name": "Ground",
+     "tf": {
+      "x": 64,
+      "y": 344
+     },
+     "shape": {
+      "kind": 0,
+      "w": 128,
+      "h": 32,
+      "color": "#65a30d",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 128,
+      "h": 32,
+      "trigger": false
+     }
+    },
+    {
+     "id": 29,
+     "name": "Step",
+     "tf": {
+      "x": 184,
+      "y": 280
+     },
+     "shape": {
+      "kind": 0,
+      "w": 80,
+      "h": 16,
+      "color": "#a16207",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 80,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 30,
+     "name": "Step (1)",
+     "tf": {
+      "x": 300,
+      "y": 224
+     },
+     "shape": {
+      "kind": 0,
+      "w": 80,
+      "h": 16,
+      "color": "#a16207",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 80,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 31,
+     "name": "Step (2)",
+     "tf": {
+      "x": 424,
+      "y": 168
+     },
+     "shape": {
+      "kind": 0,
+      "w": 96,
+      "h": 16,
+      "color": "#a16207",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 96,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 32,
+     "name": "Goal",
+     "tag": "Goal",
+     "tf": {
+      "x": 448,
+      "y": 120
+     },
+     "shape": {
+      "kind": 0,
+      "w": 12,
+      "h": 48,
+      "color": "#16a34a",
+      "order": 2
+     },
+     "col": {
+      "kind": 0,
+      "w": 12,
+      "h": 48,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Goal",
+       "fields": {
+        "stage": 3
+       }
+      }
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Player",
+     "tag": "Player",
+     "tf": {
+      "x": 40,
+      "y": 300
+     },
+     "shape": {
+      "kind": 0,
+      "w": 20,
+      "h": 28,
+      "color": "#dc2626",
+      "order": 10
+     },
+     "col": {
+      "kind": 0,
+      "w": 20,
+      "h": 28,
+      "trigger": false
+     },
+     "rb": {
+      "vx": 0,
+      "vy": 0,
+      "gravity": 1200,
+      "bounciness": 0
+     },
+     "scripts": [
+      {
+       "name": "Runner",
+       "fields": {
+        "speed": 180,
+        "jump": 520
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "prefabs": []
+}
