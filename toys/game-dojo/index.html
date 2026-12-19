@@ -30,6 +30,27 @@
       <label class="tb mute"><input type="checkbox" id="mute" /> 音を消す</label>
     </header>
 
+    <dialog class="newproj" id="newProjectDlg" aria-labelledby="newProjectTitle">
+      <form method="dialog">
+        <h2 id="newProjectTitle">新しいプロジェクト</h2>
+        <p class="note">テンプレートを選びます。どちらも同じエンジンで、あとからプロジェクトの設定（何も選んでいないときのインスペクター）で切りかえられます。</p>
+        <div class="cards">
+          <button type="submit" value="2" class="card">
+            <span class="thumb t2d" aria-hidden="true"><i></i><b></b></span>
+            <strong>2D</strong>
+            <small>画面のピクセルで考える平面のゲーム。四角・円・文字と、当たり判定・重力が使えます</small>
+          </button>
+          <button type="submit" value="3" class="card">
+            <span class="thumb t3d" aria-hidden="true"><i></i><b></b></span>
+            <strong>3D</strong>
+            <small>カメラ・光・床・箱の入ったシーンから始めます。箱・球・板・円柱を置いて、上から 2D の文字を重ねられます</small>
+          </button>
+        </div>
+        <p class="note">今の言語（<span id="newProjectLang"></span>）のプロジェクトが置きかわります。残したいときは先に「ファイルに書き出す」を使ってください。</p>
+        <div class="foot"><button type="submit" value="" class="tb">やめる</button></div>
+      </form>
+    </dialog>
+
     <div class="play-banner" id="playBanner" hidden>再生中です。ここで変えた値は、停止すると元に戻ります</div>
 
 
@@ -55,21 +76,29 @@
         <div class="tabs" id="centerTabs" role="tablist"></div>
         <div class="view" id="sceneView" data-view="scene">
           <div class="vbar">
+            <button type="button" class="mini only3d" id="view2dBtn" aria-pressed="false" title="2D の画面に重ねる Shape・Label（スコアなどの表示）を編集する。もう一度押すと 3D にもどる">2D</button>
             <button type="button" class="mini" id="zoomOut" title="縮小">－</button>
             <button type="button" class="mini" id="zoomFit" title="全体を表示（F で選んだものに合わせる）">全体</button>
             <button type="button" class="mini" id="zoomIn" title="拡大">＋</button>
-            <label class="mini-label"><input type="checkbox" id="snapChk" checked /> 8px にそろえる</label>
-            <label class="mini-label"><input type="checkbox" id="gizmoChk" checked /> 当たり判定を表示</label>
-            <span class="hint">クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム</span>
+            <label class="mini-label"><input type="checkbox" id="snapChk" checked /> <span id="snapText">8px にそろえる</span></label>
+            <label class="mini-label" id="gizmoLabel"><input type="checkbox" id="gizmoChk" checked /> 当たり判定を表示</label>
+            <span class="hint" id="sceneHint"></span>
           </div>
           <canvas id="sceneCanvas" tabindex="0" aria-label="シーンビュー"></canvas>
+          <div class="scene3d" id="scene3d" hidden>
+            <canvas class="gl"></canvas>
+            <canvas class="overlay" tabindex="0" aria-label="3D のシーンビュー"></canvas>
+          </div>
         </div>
         <div class="view" id="gameView" data-view="game" hidden>
           <div class="vbar">
             <span class="hint" id="gameHint">画面をクリックするとキー操作が効きます（矢印・WASD・スペース・Z/X など）</span>
           </div>
           <div class="screen" id="screenWrap">
-            <canvas id="gameCanvas" tabindex="0" aria-label="ゲーム画面"></canvas>
+            <div class="game-stack">
+              <canvas id="gameGL" aria-hidden="true"></canvas>
+              <canvas id="gameCanvas" tabindex="0" aria-label="ゲーム画面"></canvas>
+            </div>
           </div>
           <div class="touchpad" id="touchpad" aria-label="タッチ用ボタン">
             <div class="dpad">

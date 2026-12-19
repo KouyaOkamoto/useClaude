@@ -43,7 +43,9 @@ export function placeMenu(menu, anchor) {
   addEventListener('resize', close);
 }
 
-const ICON = { tf: '✥', shape: '■', label: 'T', col: '▢', rb: '⬇', script: '{}' };
+const ICON = { tf: '✥', shape: '■', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
+// 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
+const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label) && !obj.mesh && !obj.light && !obj.cam);
 
 export class Inspector {
   constructor(root, handlers) {
@@ -68,8 +70,9 @@ export class Inspector {
     this.refresh();
   }
 
-  signature({ mode, obj, meta }) {
-    const parts = [mode, obj.id, ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name)];
+  signature(target) {
+    const { mode, obj, meta } = target;
+    const parts = [mode, obj.id, transform3d(target) ? '3d' : '2d', ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name)];
     for (const s of obj.scripts) parts.push(JSON.stringify(meta[s.name] ?? Object.keys(s.fields)));
     return parts.join('|');
   }
@@ -157,6 +160,15 @@ export class Inspector {
   pair(text, a, b, la = 'X', lb = 'Y', step = 1) {
     return [this.label(text, a, step), el('div', { class: 'pair' }, this.label(la, a, step), a, this.label(lb, b, step), b)];
   }
+  // x・y・z（色つきの名前）
+  triple(text, inputs, step = 1) {
+    const parts = inputs.flatMap((input, i) => {
+      const l = this.label('XYZ'[i], input, step);
+      l.classList.add('xyz'[i]);
+      return [l, input];
+    });
+    return [this.label(text, inputs[0], step), el('div', { class: 'pair three' }, parts)];
+  }
 
   comp(key, title, rows, { removable = true, extra, script = false, index } = {}) {
     const head = el('header', {},
@@ -180,12 +192,24 @@ export class Inspector {
       Object.assign(this.text('tag'), { placeholder: 'なし（例: Player, Enemy）' })));
 
     const pair = (text, px, py, step = 1, la, lb) => this.pair(text, this.number(px, { step }), this.number(py, { step }), la, lb, step);
-    out.push(this.comp('tf', 'Transform', [
-      ...pair('Position', 'tf.x', 'tf.y'),
-      ...this.row('Rotation', this.number('tf.rot'), 1),
-      ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),
-      el('p', { class: 'note' }, '位置は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360'),
-    ], { removable: false }));
+    if (transform3d(target)) {
+      const three = (text, paths, step) => this.triple(text, paths.map((p) => this.number(p, { step })), step);
+      out.push(this.comp('tf', 'Transform', [
+        ...three('Position', ['tf.x', 'tf.y', 'tf.z'], 0.1),
+        ...three('Rotation', ['tf.rx', 'tf.ry', 'tf.rot'], 1),
+        ...three('Scale', ['tf.sx', 'tf.sy', 'tf.sz'], 0.1),
+        el('p', { class: 'note' }, '3D: 右が +X、上が +Y、奥が +Z。回転は度（Z → X → Y の順にまわす）。形の大きさは 1 × Scale'),
+      ], { removable: false }));
+    } else {
+      out.push(this.comp('tf', 'Transform', [
+        ...pair('Position', 'tf.x', 'tf.y'),
+        ...this.row('Rotation', this.number('tf.rot'), 1),
+        ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),
+        el('p', { class: 'note' }, target.dim === 3
+          ? '画面に重ねる 2D（ピクセル）。左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。シーンビューの「2D」で動かせます'
+          : '位置は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360'),
+      ], { removable: false }));
+    }
 
     if (obj.shape) {
       out.push(this.comp('shape', 'Shape（形）', [
@@ -223,6 +247,28 @@ export class Inspector {
         el('p', { class: 'note' }, 'Gravity は下向きの加速度（ピクセル/秒²。例: 900）。Bounciness は 0 で止まり 1 でそのまま跳ね返る'),
       ]));
     }
+    if (obj.mesh) {
+      out.push(this.comp('mesh', 'Mesh（3D の形）', [
+        ...this.row('Kind', this.select('mesh.kind', [['0', '箱'], ['1', '球'], ['2', '板（床）'], ['3', '円柱']])),
+        ...this.row('Color', this.color('mesh.color')),
+        el('p', { class: 'note' }, target.dim === 3 ? '大きさ 1 の形を Transform の Scale で伸ばします。板は横 1 × 奥 1 の床' : '2D のプロジェクトではかかれません（プロジェクトの設定で 3D にします）'),
+      ]));
+    }
+    if (obj.light) {
+      out.push(this.comp('light', 'Light（光）', [
+        ...this.row('Color', this.color('light.color')),
+        ...this.row('Intensity', this.number('light.intensity', { step: 0.1 }), 0.05),
+        el('p', { class: 'note' }, '太陽のように、どこでも同じ向き（この Transform の前 = 青い Z の向き）から当たります。4 つまで'),
+      ]));
+    }
+    if (obj.cam) {
+      out.push(this.comp('cam', 'Camera（カメラ）', [
+        ...this.row('Fov', this.number('cam.fov'), 1),
+        ...this.row('Near', this.number('cam.near', { step: 0.1 }), 0.05),
+        ...this.row('Far', this.number('cam.far', { step: 10 }), 10),
+        el('p', { class: 'note' }, 'ヒエラルキーでいちばん上の（有効な）カメラから見た様子が、ゲーム画面になります。Fov は縦に見える角度（度）'),
+      ]));
+    }
     obj.scripts.forEach((s, i) => out.push(this.scriptComp(s, i, meta, target)));
 
     // 追加のボタン
@@ -240,11 +286,11 @@ export class Inspector {
     return out;
   }
 
-  fillAddMenu(menu, { obj, scriptNames }) {
+  fillAddMenu(menu, { obj, scriptNames, dim }) {
     const items = [];
     items.push(el('div', { class: 'label' }, 'コンポーネント'));
     for (const [key, c] of Object.entries(COMPONENTS)) {
-      if (obj[key]) continue;
+      if (obj[key] || !c.dims.includes(dim ?? 2)) continue;
       items.push(el('button', { type: 'button', onclick: () => { menu.hidden = true; this.h.onAddComponent(key); } }, c.title));
     }
     items.push(el('div', { class: 'sep' }), el('div', { class: 'label' }, 'スクリプト'));
@@ -275,27 +321,29 @@ export class Inspector {
             break;
           case 'bool': rows.push(...this.row(f.name, this.check(path(f.name), { get: cur }))); break;
           case 'Color': rows.push(...this.row(f.name, this.color(path(f.name), { get: cur }))); break;
-          case 'Vector2': {
+          case 'Vector2':
+          case 'Vector3': {
+            const n = f.type === 'Vector3' ? 3 : 2;
             const part = (k) => {
-              const input = el('input', { type: 'number', step: 1 });
+              const input = el('input', { type: 'number', step: n === 3 ? 0.1 : 1 });
               const read = () => fmt(+(String(cur()).split(',')[k] ?? 0) || 0);
               const send = (final) => {
                 const v = String(cur()).split(',');
                 v[k] = input.value || '0';
-                this.edit(path(f.name), `${v[0] ?? 0},${v[1] ?? 0}`, final);
+                this.edit(path(f.name), Array.from({ length: n }, (_, i) => v[i] ?? 0).join(','), final);
               };
               input.addEventListener('input', () => send(false));
               input.addEventListener('change', () => send(true));
               this.inputs.push({ input, get: read });
               return input;
             };
-            rows.push(...this.pair(f.name, part(0), part(1)));
+            rows.push(...(n === 3 ? this.triple(f.name, [part(0), part(1), part(2)], 0.1) : this.pair(f.name, part(0), part(1))));
             break;
           }
           default: rows.push(...this.row(f.name, this.text(path(f.name), { get: cur })));
         }
       }
-      if (!fields.length) rows.push(el('p', { class: 'note' }, target.lang === 'cpp' ? 'インスペクターで変えるフィールドは REGISTER_SCRIPT(クラス名, フィールド…) に書きます' : 'public のフィールド（float・int・bool・string・Color・Vector2）がここに出ます'));
+      if (!fields.length) rows.push(el('p', { class: 'note' }, target.lang === 'cpp' ? 'インスペクターで変えるフィールドは REGISTER_SCRIPT(クラス名, フィールド…) に書きます' : 'public のフィールド（float・int・bool・string・Color・Vector2・Vector3）がここに出ます'));
     } else {
       for (const name of Object.keys(s.fields)) rows.push(...this.row(name, this.text(path(name))));
       rows.push(el('p', { class: 'note' }, '▶ 再生か Ctrl + S（コンパイル）のあとで、フィールドの一覧が出ます'));

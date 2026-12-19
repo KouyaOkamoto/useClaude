@@ -4,6 +4,7 @@
 //   - 言語ごとのコンパイル（C++: cpp-compile-worker、C#: csharp-game-worker）と、再生（GameSession）
 //     1 フレームの返事が来るまで次のフレームは送らない。WATCHDOG_MS 以上返事がなければ止まったとみなして Worker を捨てる
 import { OP, LEN } from './workers/protocol.js';
+import { camera } from './render3d.js';
 
 export const WIDTH = 480;
 export const HEIGHT = 360;
@@ -131,9 +132,28 @@ export class Sounds {
 export const hex = (c) => '#' + ((c >>> 0) & 0xffffff).toString(16).padStart(6, '0');
 export const FONT = 'system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif';
 
+// 命令の中の 3D の部分（VIEW・LIGHT・MESH）を、Renderer3D.draw に渡す形にする。3D でなければ null
+export function frame3d(cmds, w, h) {
+  let f = null;
+  for (let i = 0; i < cmds.length && LEN[cmds[i]];) {
+    const c = (k) => cmds[i + k];
+    switch (cmds[i]) {
+      case OP.VIEW:
+        f = { bg: c(1), cam: camera({ pos: [c(2), c(3), c(4)], rot: [c(5), c(6), c(7)], fov: c(8), near: c(9), far: c(10) }, w, h), lights: [], meshes: [] };
+        break;
+      case OP.LIGHT: f?.lights.push({ rot: [c(1), c(2), c(3)], color: c(4), intensity: c(5) }); break;
+      case OP.MESH: f?.meshes.push({ kind: c(1), pos: [c(2), c(3), c(4)], rot: [c(5), c(6), c(7)], scale: [c(8), c(9), c(10)], color: c(11) }); break;
+    }
+    i += LEN[cmds[i]];
+  }
+  return f;
+}
+
 // 命令を ctx にかく。ctx の変換（拡大・移動）はそのまま使う（シーンビューは自分で変換してから呼ぶ）。
-// sounds が null なら音の命令は飛ばす。clip: CLEAR でぬる範囲（ふつうはゲーム画面の大きさ）
-export function render(ctx, cmds, strings, sounds) {
+// sounds が null なら音の命令は飛ばす。
+// gl（Renderer3D）があれば 3D の部分をそこにかいて、ctx は透明にしてから 2D の命令を重ねる（ctx のキャンバスを gl のキャンバスの上に置いておく）。
+// gl がなければ 3D の部分は背景色でぬるだけ
+export function render(ctx, cmds, strings, sounds, gl = null) {
   let played = 0;
   for (let i = 0; i < cmds.length;) {
     const op = cmds[i];
@@ -142,6 +162,18 @@ export function render(ctx, cmds, strings, sounds) {
         ctx.fillStyle = hex(cmds[i + 1]);
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
         break;
+      case OP.VIEW:
+        if (gl?.ok) {
+          ctx.clearRect(0, 0, WIDTH, HEIGHT);
+          gl.draw(frame3d(cmds, gl.canvas.width, gl.canvas.height));
+        } else {
+          ctx.fillStyle = hex(cmds[i + 1]);
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        }
+        break;
+      case OP.LIGHT:
+      case OP.MESH:
+        break; // VIEW のところでまとめてかいた
       case OP.RECT:
       case OP.ELLIPSE: {
         const [x, y, w, h, rot, c] = [cmds[i + 1], cmds[i + 2], Math.abs(cmds[i + 3]), Math.abs(cmds[i + 4]), cmds[i + 5], cmds[i + 6]];

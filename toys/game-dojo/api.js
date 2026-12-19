@@ -53,6 +53,20 @@ const CS = {
       ['Rigidbody.Velocity / Gravity / Bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['Rigidbody.Grounded', '下にあるものに乗っているか（ジャンプの判定に）'],
     ]],
+    ['3D（新しいプロジェクトで 3D を選んだとき）', [
+      ['座標', '右が +X、上が +Y、奥が +Z（2D と上下が反対）。大きさは 1 = 1 メートルくらい'],
+      ['Transform.Position / Scale', 'Vector3。2D のスクリプトの Vector2 とも足し引きできる'],
+      ['Transform.EulerAngles', '回転（度）。X: 上下を向く / Y: 左右を向く / Z: かたむける（= Rotation）'],
+      ['Transform.Rotate(x, y, z) / Translate(v)', '回す / v だけ動かす'],
+      ['Transform.Forward / Right / Up', 'いま向いている前 / 右 / 上（長さ 1）。前に進む: Position += Transform.Forward * speed * Time.DeltaTime'],
+      ['Transform.LookAt(target)', 'target（Vector3）のほうを向く。追いかけるカメラに'],
+      ['Mesh.Kind / Color', '形（MeshKind.Box・Sphere・Plane・Cylinder）/ 色。大きさは Transform.Scale'],
+      ['Light.Color / Intensity', '光の色 / 明るさ。向きは Transform（太陽のように、どこでも同じ向き）'],
+      ['Camera.Fov / Near / Far', '縦の見える角度（度）/ これより近い・遠いものはかかない。いちばん上の有効なカメラから見る'],
+      ['new Vector3(x, y, z) / Vector3.Up / Forward …', 'Zero One Up Down Left Right Forward Back。Distance Dot Cross Lerp MoveTowards'],
+      ['Shape・Label のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
+      ['いまできないこと', '3D の当たり判定と物理（Collider・Rigidbody）はまだありません。近さは Vector3.Distance で調べます'],
+    ]],
     ['入力', [
       ['Input.GetKey(Key.Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape）'],
       ['Input.GetKeyDown(Key.Space)', '押した瞬間のフレームだけ true'],
@@ -133,6 +147,20 @@ REGISTER_SCRIPT(Player, speed);`,
       ['rigidbody->velocity / gravity / bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['rigidbody->grounded()', '下にあるものに乗っているか（ジャンプの判定に）'],
     ]],
+    ['3D（新しいプロジェクトで 3D を選んだとき）', [
+      ['座標', '右が +x、上が +y、奥が +z（2D と上下が反対）。大きさは 1 = 1 メートルくらい'],
+      ['transform().position / scale', 'Vector3。2D のスクリプトの Vector2 とも足し引きできる'],
+      ['transform().euler_angles() / set_euler_angles(v)', '回転（度）。x: 上下を向く / y: 左右を向く / z: かたむける（= rotation）'],
+      ['transform().rotate(x, y, z) / translate(v)', '回す / v だけ動かす'],
+      ['transform().forward() / right() / up()', 'いま向いている前 / 右 / 上（長さ 1）。前に進む: position += transform().forward() * speed * Time::delta_time()'],
+      ['transform().look_at(target)', 'target（Vector3）のほうを向く。追いかけるカメラに'],
+      ['mesh->kind / color', '形（MeshKind::Box・Sphere・Plane・Cylinder）/ 色。大きさは transform().scale'],
+      ['light->color / intensity', '光の色 / 明るさ。向きは transform()（太陽のように、どこでも同じ向き）'],
+      ['camera->fov / near / far', '縦の見える角度（度）/ これより近い・遠いものはかかない。いちばん上の有効なカメラから見る'],
+      ['Vector3{x, y, z} / Vector3::up() / forward() …', 'zero one up down left right forward back。distance dot cross lerp move_towards'],
+      ['Shape・Label のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
+      ['いまできないこと', '3D の当たり判定と物理（Collider・Rigidbody）はまだありません。近さは Vector3::distance で調べます'],
+    ]],
     ['入力', [
       ['Input::get_key(Key::Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape）'],
       ['Input::get_key_down(Key::Space)', '押した瞬間のフレームだけ true'],
@@ -171,7 +199,7 @@ export function renderApi(root, lang) {
     <h3>しくみ</h3>
     <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
     1 フレームの順番は「入力 → Start（初めてのもの）→ Update → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ Destroy したものを消す → かく」。
-    座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です。</p>
+    座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
     <pre><code>${esc(a.example)}</code></pre>
     ${a.groups.map(([title, rows]) => `<h3>${esc(title)}</h3><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`).join('')}
@@ -183,6 +211,7 @@ export function renderApi(root, lang) {
       <tr><td>Ctrl + Z / Ctrl + Y</td><td>シーンの変更を元に戻す / やり直す（コードはエディタの中で）</td></tr>
       <tr><td>Ctrl + D / Delete</td><td>選んでいるオブジェクトを複製 / 削除</td></tr>
       <tr><td>F</td><td>シーンビューで、選んでいるオブジェクトに寄る</td></tr>
+      <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 本体のドラッグ: 床と平行に動かす。「2D」で画面に重ねる文字などを編集</td></tr>
       <tr><td>インスペクターの項目名</td><td>左右にドラッグすると数が変わる（Shift で 10 倍）</td></tr>
     </table>`;
 }

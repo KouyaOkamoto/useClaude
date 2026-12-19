@@ -1,0 +1,461 @@
+{
+ "dim": 3,
+ "background": "#9cc7e8",
+ "scripts": [
+  "ScoreBoard",
+  "PlayerMove",
+  "CameraFollow",
+  "Coin"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Main Camera",
+   "tf": {
+    "x": 0,
+    "y": 4,
+    "z": -9,
+    "rx": 20
+   },
+   "cam": {
+    "fov": 60,
+    "near": 0.1,
+    "far": 200
+   },
+   "scripts": [
+    {
+     "name": "CameraFollow",
+     "fields": {
+      "target": "Player",
+      "distance": 7,
+      "height": 4,
+      "smooth": 5
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Light",
+   "tf": {
+    "x": 0,
+    "y": 6,
+    "z": 0,
+    "rx": 50,
+    "ry": -30
+   },
+   "light": {
+    "color": "#ffffff",
+    "intensity": 1
+   }
+  },
+  {
+   "id": 3,
+   "name": "Ground",
+   "tf": {
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "sx": 20,
+    "sz": 20
+   },
+   "mesh": {
+    "kind": 2,
+    "color": "#6b8f71"
+   }
+  },
+  {
+   "id": 4,
+   "name": "Player",
+   "tf": {
+    "x": 0,
+    "y": 0.5,
+    "z": -2
+   },
+   "tag": "Player",
+   "mesh": {
+    "kind": 0,
+    "color": "#60a5fa"
+   },
+   "scripts": [
+    {
+     "name": "PlayerMove",
+     "fields": {
+      "speed": 4,
+      "turn": 150,
+      "area": 9.5
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Nose",
+   "tf": {
+    "x": 0,
+    "y": 0.6,
+    "z": -1.45,
+    "sx": 0.3,
+    "sy": 0.3,
+    "sz": 0.3
+   },
+   "mesh": {
+    "kind": 0,
+    "color": "#1e3a8a"
+   }
+  },
+  {
+   "id": 6,
+   "name": "Coin 1",
+   "tf": {
+    "x": 3,
+    "y": 0.7,
+    "z": 2,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Coin 2",
+   "tf": {
+    "x": -4,
+    "y": 0.7,
+    "z": 4,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Coin 3",
+   "tf": {
+    "x": 6,
+    "y": 0.7,
+    "z": -3,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "name": "Coin 4",
+   "tf": {
+    "x": -6,
+    "y": 0.7,
+    "z": -5,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Coin 5",
+   "tf": {
+    "x": 0,
+    "y": 0.7,
+    "z": 7,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Coin 6",
+   "tf": {
+    "x": -2,
+    "y": 0.7,
+    "z": -7,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Tree 1 Trunk",
+   "tf": {
+    "x": -7,
+    "y": 0.8,
+    "z": 7,
+    "sx": 0.4,
+    "sy": 1.6,
+    "sz": 0.4
+   },
+   "mesh": {
+    "kind": 3,
+    "color": "#795548"
+   }
+  },
+  {
+   "id": 13,
+   "name": "Tree 1 Leaves",
+   "tf": {
+    "x": -7,
+    "y": 2.2,
+    "z": 7,
+    "sx": 1.6,
+    "sy": 1.6,
+    "sz": 1.6
+   },
+   "mesh": {
+    "kind": 1,
+    "color": "#43a047"
+   }
+  },
+  {
+   "id": 14,
+   "name": "Tree 2 Trunk",
+   "tf": {
+    "x": 7,
+    "y": 0.8,
+    "z": 7,
+    "sx": 0.4,
+    "sy": 1.6,
+    "sz": 0.4
+   },
+   "mesh": {
+    "kind": 3,
+    "color": "#795548"
+   }
+  },
+  {
+   "id": 15,
+   "name": "Tree 2 Leaves",
+   "tf": {
+    "x": 7,
+    "y": 2.2,
+    "z": 7,
+    "sx": 1.6,
+    "sy": 1.6,
+    "sz": 1.6
+   },
+   "mesh": {
+    "kind": 1,
+    "color": "#43a047"
+   }
+  },
+  {
+   "id": 16,
+   "name": "Tree 3 Trunk",
+   "tf": {
+    "x": 7,
+    "y": 0.8,
+    "z": -7,
+    "sx": 0.4,
+    "sy": 1.6,
+    "sz": 0.4
+   },
+   "mesh": {
+    "kind": 3,
+    "color": "#795548"
+   }
+  },
+  {
+   "id": 17,
+   "name": "Tree 3 Leaves",
+   "tf": {
+    "x": 7,
+    "y": 2.2,
+    "z": -7,
+    "sx": 1.6,
+    "sy": 1.6,
+    "sz": 1.6
+   },
+   "mesh": {
+    "kind": 1,
+    "color": "#43a047"
+   }
+  },
+  {
+   "id": 18,
+   "name": "Tree 4 Trunk",
+   "tf": {
+    "x": -7,
+    "y": 0.8,
+    "z": -7,
+    "sx": 0.4,
+    "sy": 1.6,
+    "sz": 0.4
+   },
+   "mesh": {
+    "kind": 3,
+    "color": "#795548"
+   }
+  },
+  {
+   "id": 19,
+   "name": "Tree 4 Leaves",
+   "tf": {
+    "x": -7,
+    "y": 2.2,
+    "z": -7,
+    "sx": 1.6,
+    "sy": 1.6,
+    "sz": 1.6
+   },
+   "mesh": {
+    "kind": 1,
+    "color": "#43a047"
+   }
+  },
+  {
+   "id": 20,
+   "name": "Tree 5 Trunk",
+   "tf": {
+    "x": 4,
+    "y": 0.8,
+    "z": 5,
+    "sx": 0.4,
+    "sy": 1.6,
+    "sz": 0.4
+   },
+   "mesh": {
+    "kind": 3,
+    "color": "#795548"
+   }
+  },
+  {
+   "id": 21,
+   "name": "Tree 5 Leaves",
+   "tf": {
+    "x": 4,
+    "y": 2.2,
+    "z": 5,
+    "sx": 1.6,
+    "sy": 1.6,
+    "sz": 1.6
+   },
+   "mesh": {
+    "kind": 1,
+    "color": "#43a047"
+   }
+  },
+  {
+   "id": 22,
+   "name": "Score",
+   "tf": {
+    "x": 14,
+    "y": 10
+   },
+   "label": {
+    "text": "コイン 0 / 6",
+    "size": 20,
+    "color": "#ffffff",
+    "order": 100,
+    "align": 0
+   },
+   "scripts": [
+    {
+     "name": "ScoreBoard",
+     "fields": {}
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "name": "Help",
+   "tf": {
+    "x": 240,
+    "y": 334
+   },
+   "label": {
+    "text": "←→ で向きを変える ／ ↑↓ で進む ／ コインを集めよう",
+    "size": 14,
+    "color": "#1f2937",
+    "order": 100,
+    "align": 1
+   }
+  }
+ ],
+ "prefabs": []
+}

@@ -17,7 +17,7 @@
 struct EngineAccess;
 
 namespace {
-enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP };
+enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH };
 
 struct ScriptInfo {
   Behaviour* (*make)();
@@ -33,8 +33,8 @@ struct ObjectDef {
   int id = 0;
   std::string name, tag;
   bool active = true;
-  float x = 0, y = 0, rot = 0, sx = 1, sy = 1;
-  std::vector<std::string> shape, label, collider, rigidbody;  // それぞれの行の値（先頭の記号を除く）
+  float x = 0, y = 0, rot = 0, sx = 1, sy = 1, z = 0, rx = 0, ry = 0, sz = 1;
+  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera;  // それぞれの行の値（先頭の記号を除く）
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
@@ -55,6 +55,7 @@ std::uint32_t rng = 2463534242u;
 
 // ---- シーン ----
 Color background = BLACK;
+bool is_3d = false;  // D 行が 3 なら 3D のプロジェクト
 std::vector<SceneDef> scenes;
 int current = -1;        // いまのシーン（scenes の番号）
 int pending_scene = -1;  // load_scene で次に読むシーン（フレームの終わりに切りかえる）
@@ -158,6 +159,8 @@ struct EngineAccess {
   static bool& from_prefab(GameObject& o) { return o.from_prefab_; }
   static bool& persistent(GameObject& o) { return o.persistent_; }
   static void set_grounded(Rigidbody& r, bool g) { r.grounded_ = g; }
+  static float& rx(Transform& t) { return t.rx_; }
+  static float& ry(Transform& t) { return t.ry_; }
   static std::string& script_name(Behaviour& b) { return b.script_name_; }
 };
 
@@ -180,6 +183,11 @@ std::string Vector2::to_string() const {
   std::snprintf(b, sizeof b, "(%.2f, %.2f)", double(x), double(y));
   return b;
 }
+std::string Vector3::to_string() const {
+  char b[96];
+  std::snprintf(b, sizeof b, "(%.2f, %.2f, %.2f)", double(x), double(y), double(z));
+  return b;
+}
 
 namespace gd {
 std::string format_value(float v) { return fmt(v); }
@@ -188,6 +196,7 @@ std::string format_value(bool v) { return v ? "1" : "0"; }
 std::string format_value(const std::string& v) { return escape(v); }
 std::string format_value(Color v) { return std::to_string(v.rgb); }
 std::string format_value(Vector2 v) { return fmt(v.x) + "," + fmt(v.y); }
+std::string format_value(Vector3 v) { return fmt(v.x) + "," + fmt(v.y) + "," + fmt(v.z); }
 void parse_value(const std::string& s, float& v) { v = to_f(s); }
 void parse_value(const std::string& s, int& v) { v = to_i(s); }
 void parse_value(const std::string& s, bool& v) { v = s == "1" || s == "true"; }
@@ -196,6 +205,10 @@ void parse_value(const std::string& s, Color& v) { v = Color(std::uint32_t(to_i(
 void parse_value(const std::string& s, Vector2& v) {
   auto p = split(s, ',');
   v = {to_f(at(p, 0)), to_f(at(p, 1))};
+}
+void parse_value(const std::string& s, Vector3& v) {
+  auto p = split(s, ',');
+  v = {to_f(at(p, 0)), to_f(at(p, 1)), to_f(at(p, 2))};
 }
 Registrar::Registrar(const char* name, Behaviour* (*make)(), std::vector<FieldInfo> fields) {
   registry()[name] = ScriptInfo{make, std::move(fields)};
@@ -210,9 +223,9 @@ GameObject* create(const ObjectDef& d, int id) {
   go->name = d.name;
   go->tag = d.tag;
   go->active = d.active;
-  go->transform().position = {d.x, d.y};
-  go->transform().rotation = d.rot;
-  go->transform().scale = {d.sx, d.sy};
+  go->transform().position = {d.x, d.y, d.z};
+  go->transform().set_euler_angles({d.rx, d.ry, d.rot});
+  go->transform().scale = {d.sx, d.sy, d.sz};
   if (!d.shape.empty()) {
     auto* s = new Shape();
     s->kind = ShapeKind(to_i(at(d.shape, 0)));
@@ -243,6 +256,25 @@ GameObject* create(const ObjectDef& d, int id) {
     r->gravity = to_f(at(d.rigidbody, 2));
     r->bounciness = to_f(at(d.rigidbody, 3));
     EngineAccess::add(*go, r);
+  }
+  if (!d.mesh.empty()) {
+    auto* m = new Mesh();
+    m->kind = MeshKind(to_i(at(d.mesh, 0)));
+    m->color = Color(std::uint32_t(to_i(at(d.mesh, 1))));
+    EngineAccess::add(*go, m);
+  }
+  if (!d.light.empty()) {
+    auto* l = new Light();
+    l->color = Color(std::uint32_t(to_i(at(d.light, 0))));
+    l->intensity = to_f(at(d.light, 1));
+    EngineAccess::add(*go, l);
+  }
+  if (!d.camera.empty()) {
+    auto* c = new Camera();
+    c->fov = to_f(at(d.camera, 0));
+    c->near = to_f(at(d.camera, 1));
+    c->far = to_f(at(d.camera, 2));
+    EngineAccess::add(*go, c);
   }
   for (auto& [script, fields] : d.scripts) {
     auto it = registry().find(script);
@@ -304,6 +336,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
   keys_down = keys_pressed = 0; mouse_flags = 0;
   rng = seed ? seed : 2463534242u;
   background = BLACK;
+  is_3d = false;
   error.clear();
   reset_buffer();
 
@@ -321,13 +354,15 @@ std::string load(const std::string& text, std::uint32_t seed) {
     if (k == "G") {
       background = Color(std::uint32_t(to_i(at(p, 1))));
       if (!scenes.empty()) scenes.back().background = background;
-    } else if (k == "M") start = unescape(at(p, 1));
+    } else if (k == "D") is_3d = to_i(at(p, 1)) == 3;
+    else if (k == "M") start = unescape(at(p, 1));
     else if (k == "N") { scenes.push_back({unescape(at(p, 1)), Color(std::uint32_t(to_i(at(p, 2)))), {}}); cur = nullptr; }
     else if (k == "V") save_data[unescape(at(p, 1))] = unescape(at(p, 2));
     else if (k == "O" || k == "P") {
       ObjectDef d;
       d.id = to_i(at(p, 1)); d.name = unescape(at(p, 2)); d.tag = unescape(at(p, 3)); d.active = at(p, 4) == "1";
       d.x = to_f(at(p, 5)); d.y = to_f(at(p, 6)); d.rot = to_f(at(p, 7)); d.sx = to_f(at(p, 8)); d.sy = to_f(at(p, 9));
+      if (p.size() > 13) { d.z = to_f(at(p, 10)); d.rx = to_f(at(p, 11)); d.ry = to_f(at(p, 12)); d.sz = to_f(at(p, 13)); }
       if (k == "O") { auto& sc = scene0(); sc.objects.push_back(d); cur = &sc.objects.back(); }
       else { prefabs[d.name] = d; cur = &prefabs[d.name]; }
     } else if (!cur) continue;
@@ -335,6 +370,9 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "L") cur->label = rest;
     else if (k == "C") cur->collider = rest;
     else if (k == "R") cur->rigidbody = rest;
+    else if (k == "W") cur->mesh = rest;
+    else if (k == "T") cur->light = rest;
+    else if (k == "A") cur->camera = rest;
     else if (k == "B") cur->scripts.push_back({at(p, 1), {}});
     else if (k == "F" && !cur->scripts.empty()) cur->scripts.back().second.push_back({at(p, 1), at(p, 2)});
   }
@@ -371,7 +409,7 @@ template <class F> void call(Behaviour* b, const char* what, F&& f) {
 
 // ================= スクリプトから呼ぶもの =================
 
-GameObject* instantiate(const std::string& prefab, Vector2 position) {
+GameObject* instantiate(const std::string& prefab, Vector3 position) {
   auto it = prefabs.find(prefab);
   if (it == prefabs.end()) fail("プレハブ「" + prefab + "」がありません（Project の Prefabs にある名前を書きます）");
   std::string saved = where_now;
@@ -551,7 +589,7 @@ bool circle_box(Vector2 pc, float r, Vector2 pb, Vector2 hb, Vector2& normal, fl
 
 // かさなっていれば true。normal は b から a へ向かう向き（長さ 1）、depth はめり込んだ深さ
 bool overlap(const Body& a, const Body& b, Vector2& normal, float& depth) {
-  Vector2 pa = a.obj->transform().position, pb = b.obj->transform().position;
+  Vector2 pa = a.obj->transform().position, pb = b.obj->transform().position;  // 2D の当たり判定（z は使わない）
   Vector2 ha = half(a), hb = half(b);
   bool ca = a.col->kind == ColliderKind::Circle, cb = b.col->kind == ColliderKind::Circle;
   if (!ca && !cb) return box_box(pa, ha, pb, hb, normal, depth);
@@ -626,8 +664,35 @@ void physics(float dt) {
 
 // ================= 描画 =================
 
+// 3D: カメラ（いちばん上の有効なもの。なければ決まった位置）→ 光 → 形。そのあとの 2D の命令は画面に重ねてかく
+void render_3d() {
+  Camera* cam = nullptr;
+  for (auto* o : objects)
+    if (o->active)
+      if (auto* c = o->get_component<Camera>()) { cam = c; break; }
+  if (cam) {
+    auto& t = cam->transform();
+    put({OP_VIEW, float(background.rgb), t.position.x, t.position.y, t.position.z, EngineAccess::rx(t), EngineAccess::ry(t),
+         t.rotation, cam->fov, cam->near, cam->far});
+  } else {
+    put({OP_VIEW, float(background.rgb), 0, 1, -10, 0, 0, 0, 60, 0.1f, 1000});
+  }
+  for (auto* o : objects) {
+    if (!o->active) continue;
+    auto& t = o->transform();
+    for (auto& c : EngineAccess::components(*o)) {
+      if (auto* l = dynamic_cast<Light*>(c.get()))
+        put({OP_LIGHT, EngineAccess::rx(t), EngineAccess::ry(t), t.rotation, float(l->color.rgb), l->intensity});
+      else if (auto* m = dynamic_cast<Mesh*>(c.get()))
+        put({OP_MESH, float(int(m->kind)), t.position.x, t.position.y, t.position.z, EngineAccess::rx(t), EngineAccess::ry(t),
+             t.rotation, t.scale.x, t.scale.y, t.scale.z, float(m->color.rgb)});
+    }
+  }
+}
+
 void render() {
-  put({OP_CLEAR, float(background.rgb)});
+  if (is_3d) render_3d();
+  else put({OP_CLEAR, float(background.rgb)});
   struct Item { int order, seq; Component* c; };
   std::vector<Item> items;
   int seq = 0;
@@ -673,7 +738,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
     for (auto* b : list)
       if (!o->is_destroyed()) call(b, "update", [&] { b->update(); });
   }
-  physics(dt);
+  if (!is_3d) physics(dt);  // 3D の当たり判定はまだない（README）
   where_now.clear();
   auto gone = [](GameObject* o) { return o->is_destroyed(); };
   objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
@@ -696,7 +761,8 @@ void write_object(std::string& s, GameObject* o) {
   auto& t = o->transform();
   s += "O\t" + std::to_string(o->id()) + "\t" + escape(o->name) + "\t" + escape(o->tag) + "\t" + (o->active ? "1" : "0") +
        "\t" + fmt(t.position.x) + "\t" + fmt(t.position.y) + "\t" + fmt(t.rotation) + "\t" + fmt(t.scale.x) + "\t" +
-       fmt(t.scale.y) + "\n";
+       fmt(t.scale.y) + "\t" + fmt(t.position.z) + "\t" + fmt(EngineAccess::rx(t)) + "\t" + fmt(EngineAccess::ry(t)) + "\t" +
+       fmt(t.scale.z) + "\n";
   for (auto& c : EngineAccess::components(*o)) {
     if (auto* sh = dynamic_cast<Shape*>(c.get()))
       s += "S\t" + std::to_string(int(sh->kind)) + "\t" + fmt(sh->size.x) + "\t" + fmt(sh->size.y) + "\t" +
@@ -709,6 +775,12 @@ void write_object(std::string& s, GameObject* o) {
            (k->is_trigger ? "1" : "0") + "\n";
     else if (auto* r = dynamic_cast<Rigidbody*>(c.get()))
       s += "R\t" + fmt(r->velocity.x) + "\t" + fmt(r->velocity.y) + "\t" + fmt(r->gravity) + "\t" + fmt(r->bounciness) + "\n";
+    else if (auto* m = dynamic_cast<Mesh*>(c.get()))
+      s += "W\t" + std::to_string(int(m->kind)) + "\t" + std::to_string(m->color.rgb) + "\n";
+    else if (auto* li = dynamic_cast<Light*>(c.get()))
+      s += "T\t" + std::to_string(li->color.rgb) + "\t" + fmt(li->intensity) + "\n";
+    else if (auto* cm = dynamic_cast<Camera*>(c.get()))
+      s += "A\t" + fmt(cm->fov) + "\t" + fmt(cm->near) + "\t" + fmt(cm->far) + "\n";
     else if (auto* b = dynamic_cast<Behaviour*>(c.get())) {
       s += "B\t" + b->script_name() + "\n";
       for (auto& f : registry()[b->script_name()].fields) s += std::string("F\t") + f.name + "\t" + f.get(b) + "\n";
@@ -749,6 +821,26 @@ void set_value(int id, const std::string& path, const std::string& value) {
     else if (b == "rot") t.rotation = to_f(value);
     else if (b == "sx") t.scale.x = to_f(value);
     else if (b == "sy") t.scale.y = to_f(value);
+    else if (b == "z") t.position.z = to_f(value);
+    else if (b == "rx") EngineAccess::rx(t) = to_f(value);
+    else if (b == "ry") EngineAccess::ry(t) = to_f(value);
+    else if (b == "sz") t.scale.z = to_f(value);
+  } else if (a == "mesh") {
+    if (auto* m = o->get_component<Mesh>()) {
+      if (b == "kind") m->kind = MeshKind(to_i(value));
+      else if (b == "color") m->color = Color(std::uint32_t(to_i(value)));
+    }
+  } else if (a == "light") {
+    if (auto* l = o->get_component<Light>()) {
+      if (b == "color") l->color = Color(std::uint32_t(to_i(value)));
+      else if (b == "intensity") l->intensity = to_f(value);
+    }
+  } else if (a == "cam") {
+    if (auto* c = o->get_component<Camera>()) {
+      if (b == "fov") c->fov = to_f(value);
+      else if (b == "near") c->near = to_f(value);
+      else if (b == "far") c->far = to_f(value);
+    }
   } else if (a == "shape") {
     if (auto* s = o->get_component<Shape>()) {
       if (b == "kind") s->kind = ShapeKind(to_i(value));

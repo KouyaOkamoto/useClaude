@@ -9,6 +9,8 @@ import {
 import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT } from './runtime.js';
 import * as P from './project.js';
 import { SceneView } from './sceneview.js';
+import { SceneView3D } from './sceneview3d.js';
+import { Renderer3D } from './render3d.js';
 import { Inspector, placeMenu } from './inspector.js';
 import { SAMPLES } from './samples/index.js';
 import { renderApi } from './api.js';
@@ -164,6 +166,18 @@ const selectedIds = () => (play ? (play.selId ? [play.selId] : []) : sel?.kind =
 const selectedObjects = () => { const ids = selectedIds(); return play ? [] : project.objects.filter((o) => ids.includes(o.id)); };
 // 付けられるスクリプト: ファイル名のクラスと、最後のコンパイルで見つかったクラス
 const scriptNames = () => [...new Set([...project.scripts.map((s) => P.className(s.name)), ...Object.keys(project.meta ?? {})])];
+
+// 3D のプロジェクトで、2D の画面に重ねるもの（Shape・Label だけで、3D の部品がないもの）
+const isHud = (o) => !!(o.shape || o.label) && !o.mesh && !o.light && !o.cam;
+const is3dProject = () => P.dimOf(project) === 3;
+// シーンビューに出すもの: 2D のプロジェクトは全部。3D は、3D のビューに 3D のもの、「2D」のビューに重ねるもの
+const objects2d = () => (is3dProject() ? project.objects.filter(isHud) : project.objects);
+const objects3d = () => project.objects.filter((o) => !isHud(o));
+// 複製したものを少しずらす
+function nudge(o) {
+  if (is3dProject() && !isHud(o)) o.tf.x += 1;
+  else { o.tf.x += 16; o.tf.y += 16; }
+}
 
 function uniqueName(base, list) {
   const names = new Set(list.map((o) => o.name));
@@ -450,8 +464,7 @@ function duplicateSelected() {
       const c = P.clone(o);
       c.id = project.nextId++;
       c.name = uniqueName(o.name, project.objects);
-      c.tf.x += 16;
-      c.tf.y += 16;
+      nudge(c);
       project.objects.splice(project.objects.indexOf(o) + 1, 0, c);
       copies.push(c.id);
     }
@@ -467,7 +480,7 @@ function duplicateSelected() {
   c.id = project.nextId++;
   const list = sel.kind === 'prefab' ? project.prefabs : project.objects;
   c.name = uniqueName(o.name, list);
-  if (sel.kind === 'object') { c.tf.x += 16; c.tf.y += 16; }
+  if (sel.kind === 'object') nudge(c);
   list.splice(list.indexOf(o) + 1, 0, c);
   sel = { kind: sel.kind, id: c.id };
   multi = sel.kind === 'object' ? [c.id] : [];
@@ -486,12 +499,28 @@ function deleteSelected() {
   changed();
 }
 
-function addObject(kind, at = scene.cam) {
+const KINDS_3D = { empty3: 'GameObject', cube: 'Cube', sphere: 'Sphere', plane: 'Plane', cylinder: 'Cylinder', camera: 'Camera', light: 'Light' };
+function addObject(kind) {
   if (play) return;
   record();
-  const c = at;
-  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text' };
-  const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), Math.round(c.x / 8) * 8, Math.round(c.y / 8) * 8);
+  const three = kind in KINDS_3D;
+  // 3D のプロジェクトでは、3D のものは 3D のビュー、2D の画面に重ねるものは「2D」のビューで編集する
+  if (is3dProject() && view2d === three) { view2d = !three; applyDim(); }
+  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', ...KINDS_3D };
+  const c = scene.spawn();
+  const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
+  if (three) {
+    const meshKind = { cube: 0, sphere: 1, plane: 2, cylinder: 3 }[kind];
+    if (meshKind !== undefined) {
+      o.mesh = P.COMPONENTS.mesh.make();
+      o.mesh.kind = meshKind;
+      o.mesh.color = [0x60a5fa, 0xfbbf24, 0x94a3b8, 0x34d399][meshKind];
+      if (meshKind === 2) Object.assign(o.tf, { sx: 10, sz: 10 });
+      else o.tf.y = 0.5;
+    }
+    if (kind === 'camera') { o.cam = P.COMPONENTS.cam.make(); Object.assign(o.tf, { y: 2, z: o.tf.z - 8, rx: 10 }); }
+    if (kind === 'light') { o.light = P.COMPONENTS.light.make(); Object.assign(o.tf, { y: 4, rx: 50, ry: -30 }); }
+  }
   if (kind === 'rect' || kind === 'circle') {
     o.shape = P.COMPONENTS.shape.make();
     o.shape.kind = kind === 'circle' ? 1 : 0;
@@ -545,7 +574,7 @@ const inspector = new Inspector($('inspector'), {
   onMakePrefab: () => makePrefab(),
   onPlacePrefab: () => {
     const p = findSelected();
-    if (p && sel.kind === 'prefab') placePrefab(p.name, Math.round(scene.cam.x / 8) * 8, Math.round(scene.cam.y / 8) * 8);
+    if (p && sel.kind === 'prefab') placePrefab(p.name);
   },
   onOpenScript: (name) => {
     const s = project.scripts.find((x) => P.className(x.name) === name);
@@ -571,7 +600,7 @@ function renderInspector() {
   if (play) {
     if (!play.selId) inspector.show(null, '再生中です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。');
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
-    else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang });
+    else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project) });
     return;
   }
   if (sel?.kind === 'object' && multi.length > 1) {
@@ -584,7 +613,7 @@ function renderInspector() {
     sceneSettings();
     return;
   }
-  inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang });
+  inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project) });
 }
 
 // 何も選んでいないとき: シーンの設定
@@ -606,7 +635,19 @@ function sceneSettings() {
         el('span', { class: 'field-label' }, '背景色'), color,
         el('p', { class: 'note' }, 'ゲーム画面は 480 × 360。オブジェクトを選ぶと、ここにその中身が出ます。')));
     root.replaceChildren(box);
+    const dim = el('select', { class: 'dim-select', title: '2D か 3D か（プロジェクト全体）' }, el('option', { value: '2' }, '2D'), el('option', { value: '3' }, '3D'));
+    dim.addEventListener('change', () => setDim(+dim.value));
+    box.after(el('section', { class: 'comp project-settings' },
+      el('header', {}, el('span', { class: 'cicon' }, '⚙'), el('span', { class: 'ctitle' }, 'プロジェクト')),
+      el('div', { class: 'rows' },
+        el('span', { class: 'field-label' }, '種類'), dim,
+        el('p', { class: 'note dim-note' }))));
   }
+  const d3 = is3dProject();
+  root.querySelector('.dim-select').value = String(P.dimOf(project));
+  root.querySelector('.dim-note').textContent = d3
+    ? '3D: シーンビューで箱・球・板・円柱・カメラ・光を置きます。Shape・Label は画面に重ねてかきます（シーンビューの「2D」で編集）。3D の当たり判定はまだありません'
+    : '2D: 座標は画面のピクセル。Collider・Rigidbody で当たり判定と重力が使えます';
   box.querySelector('.ctitle').textContent = `シーン「${project.scenes[project.scene].name}」`;
   box.querySelector('input[type=color]').value = '#' + (project.background >>> 0).toString(16).padStart(6, '0').slice(-6);
 }
@@ -643,7 +684,7 @@ function renderProject() {
   renaming?.kind === 'prefab' && renaming.id === p.id ? renameInput('prefab', p)
     : el('span', { class: 'name', title: 'クリックでインスペクターに出す。シーンへドラッグで置く', onclick: () => !play && select({ kind: 'prefab', id: p.id }) }, p.name),
   el('span', { class: 'ops' },
-    el('button', { type: 'button', title: 'シーンに置く', onclick: () => placePrefab(p.name, Math.round(scene.cam.x / 8) * 8, Math.round(scene.cam.y / 8) * 8) }, '＋'),
+    el('button', { type: 'button', title: 'シーンに置く', onclick: () => placePrefab(p.name) }, '＋'),
     el('button', { type: 'button', title: '削除', onclick: () => deletePrefab(p) }, '🗑'))));
   if (!prefabs.length) prefabs.push(el('li', { class: 'empty' }, 'オブジェクトを選んで「プレハブにする」'));
   $('prefabList').replaceChildren(...prefabs);
@@ -658,7 +699,8 @@ function deletePrefab(p) {
   changed();
 }
 
-function placePrefab(name, x, y) {
+// x, y, z を省くと、いま見ている所に置く（3D のものは 3D のビューの中心の床、2D のものは 2D のビューの中心）
+function placePrefab(name, x, y, z) {
   if (play) return;
   const p = project.prefabs.find((q) => q.name === name);
   if (!p) return;
@@ -666,8 +708,10 @@ function placePrefab(name, x, y) {
   const o = P.clone(p);
   o.id = project.nextId++;
   o.name = uniqueName(p.name, project.objects);
-  o.tf.x = x;
-  o.tf.y = y;
+  const at = x === undefined ? (is3dProject() && !isHud(p) ? scene3d.spawnPoint() : scene.spawn2d()) : { x, y, z };
+  o.tf.x = at.x;
+  o.tf.y = at.y;
+  if (at.z !== undefined && is3dProject() && !isHud(p)) o.tf.z = at.z;
   delete o.prefab;
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
@@ -690,7 +734,7 @@ function newScript(attach = false) {
   const name = askScriptName('スクリプトの名前（クラス名になります）', 'NewScript');
   if (!name) return;
   const file = `${name}.${LANGS[lang].ext}`;
-  project.scripts.push({ name: file, code: P.scriptTemplate(lang, name) });
+  project.scripts.push({ name: file, code: P.scriptTemplate(lang, name, P.dimOf(project)) });
   if (attach && !play) {
     const o = findSelected();
     if (o) { record(); o.scripts.push({ name, fields: {} }); }
@@ -1073,6 +1117,7 @@ function updatePlayButtons() {
 // ================= ゲーム画面 =================
 const gameCanvas = $('gameCanvas');
 const gctx = gameCanvas.getContext('2d');
+const gameGL = new Renderer3D($('gameGL')); // 3D のプロジェクトの形をかく（2D の命令は gameCanvas に重ねる）
 let lastFrame = null;
 
 function fitGame() {
@@ -1086,6 +1131,7 @@ function fitGame() {
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   gameCanvas.width = Math.round(w * dpr);
   gameCanvas.height = Math.round(h * dpr);
+  gameGL.size(gameCanvas.width, gameCanvas.height);
   redrawGame();
 }
 new ResizeObserver(fitGame).observe($('screenWrap'));
@@ -1094,12 +1140,12 @@ function drawGame(cmds, strings) {
   lastFrame = { cmds, strings };
   const k = gameCanvas.width / WIDTH;
   gctx.setTransform(k, 0, 0, k, 0, 0);
-  render(gctx, cmds, strings, sounds);
+  render(gctx, cmds, strings, sounds, gameGL);
 }
 function redrawGame() {
   const k = gameCanvas.width / WIDTH;
   gctx.setTransform(k, 0, 0, k, 0, 0);
-  if (lastFrame) { render(gctx, lastFrame.cmds, lastFrame.strings, null); return; }
+  if (lastFrame) { render(gctx, lastFrame.cmds, lastFrame.strings, null, gameGL); return; }
   gctx.fillStyle = '#111827';
   gctx.fillRect(0, 0, WIDTH, HEIGHT);
   gctx.fillStyle = '#9ca3af';
@@ -1127,8 +1173,10 @@ for (const b of $('touchpad').querySelectorAll('button[data-key]')) {
 }
 
 // ================= シーンビュー =================
-const scene = new SceneView($('sceneCanvas'), {
-  getObjects: () => (play || !project ? [] : project.objects),
+// 2D のビュー（sceneview.js）と 3D のビュー（sceneview3d.js）。3D のプロジェクトでは、ツールバーの「2D」で 2D のビューにする
+let view2d = false;
+const use3d = () => !!project && is3dProject() && !view2d;
+const viewOpts = {
   getBackground: () => project?.background ?? 0,
   getSelected: () => (play ? play.selId : sel?.kind === 'object' ? sel.id : 0),
   getSelectedIds: () => (project ? selectedIds() : []),
@@ -1140,7 +1188,7 @@ const scene = new SceneView($('sceneCanvas'), {
       if (!pendingUndo) pendingUndo = sceneState();
       for (const m of moves) {
         const o = findObject(m.id);
-        if (o) { o.tf.x = m.x; o.tf.y = m.y; }
+        if (o) { o.tf.x = m.x; o.tf.y = m.y; if (m.z !== undefined) o.tf.z = m.z; }
       }
     }
     if (final && pendingUndo) {
@@ -1158,6 +1206,62 @@ const scene = new SceneView($('sceneCanvas'), {
   getFrame: () => play?.frame ?? null,
   snap: () => $('snapChk').checked,
   gizmos: () => $('gizmoChk').checked,
+};
+const scene2d = new SceneView($('sceneCanvas'), { ...viewOpts, getObjects: () => (play || !project ? [] : objects2d()) });
+const scene3d = new SceneView3D($('scene3d'), { ...viewOpts, getObjects: () => (play || !project ? [] : objects3d()) });
+// いま見えている方のビューにまとめて伝える
+const scene = {
+  get active() { return use3d() ? scene3d : scene2d; },
+  invalidate() { scene2d.invalidate(); scene3d.invalidate(); },
+  fit() { this.active.fit(); },
+  zoomBy(f) { this.active.zoomBy(f); },
+  // 選んでいるものに合わせる（3D のプロジェクトでは、そのものを編集する方のビューにする）
+  focusSelected() {
+    const o = play ? play.selected : sel?.kind === 'object' ? findSelected() : null;
+    if (o && is3dProject() && view2d !== isHud(o)) { view2d = isHud(o); applyDim(); }
+    this.active.focusSelected();
+  },
+  spawn2d() { return { x: Math.round(scene2d.cam.x / 8) * 8, y: Math.round(scene2d.cam.y / 8) * 8 }; },
+  // 新しいオブジェクトを置く所
+  spawn() { return use3d() ? scene3d.spawnPoint() : { ...this.spawn2d(), z: 0 }; },
+};
+
+// 2D / 3D に合わせて、シーンビューとツールバーを切りかえる
+function applyDim() {
+  const d3 = !!project && is3dProject();
+  if (!d3) view2d = false;
+  const three = use3d();
+  document.body.classList.toggle('dim3', d3);
+  $('sceneCanvas').hidden = three;
+  $('scene3d').hidden = !three;
+  $('view2dBtn').setAttribute('aria-pressed', String(d3 && view2d));
+  $('snapText').textContent = three ? '0.5 ずつ動かす' : '8px にそろえる';
+  $('gizmoLabel').hidden = d3;
+  $('sceneHint').textContent = three
+    ? 'クリック: 選ぶ ／ 矢印: その向きに移動 ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく'
+    : d3 ? '2D の画面に重ねる Shape・Label（スコアなど）を編集しています。3D のものは「2D」をもう一度押すと出ます'
+      : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム';
+  scene.invalidate();
+}
+
+// プロジェクトを 2D / 3D にする（シーンのオブジェクトはそのまま）
+function setDim(d) {
+  if (play || P.dimOf(project) === d) return;
+  record();
+  project.dim = d;
+  view2d = false;
+  applyDim();
+  changed();
+  scene.fit();
+  log('info', d === 3
+    ? '3D のプロジェクトにしました。＋ で箱・球・カメラ・光などを置けます。Shape・Label は画面に重ねてかきます（シーンビューの「2D」で編集）'
+    : '2D のプロジェクトにしました。Mesh・Light・Camera はかかれません');
+}
+
+$('view2dBtn').addEventListener('click', () => {
+  view2d = !view2d;
+  applyDim();
+  scene.fit();
 });
 $('zoomIn').addEventListener('click', () => scene.zoomBy(1.25));
 $('zoomOut').addEventListener('click', () => scene.zoomBy(0.8));
@@ -1220,12 +1324,25 @@ function contextMenu(e, items) {
   ctxBox.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
 }
 
-const ADD_ITEMS = (at) => [
-  { label: '空のオブジェクト', run: () => addObject('empty', at) },
-  { label: '四角', run: () => addObject('rect', at) },
-  { label: '円', run: () => addObject('circle', at) },
-  { label: 'テキスト', run: () => addObject('text', at) },
-];
+// 作れるオブジェクト（3D のプロジェクトでは、3D のものと、画面に重ねる 2D のもの）
+const ADD_ITEMS = () => (is3dProject() ? [
+  { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty3') },
+  { label: '箱', run: () => addObject('cube') },
+  { label: '球', run: () => addObject('sphere') },
+  { label: '板（床）', run: () => addObject('plane') },
+  { label: '円柱', run: () => addObject('cylinder') },
+  { label: 'カメラ', note: 'いちばん上のカメラから見た様子がゲーム画面になる', run: () => addObject('camera') },
+  { label: '光', run: () => addObject('light') },
+  '画面に重ねる 2D（スコアなど）',
+  { label: '四角', run: () => addObject('rect') },
+  { label: '円', run: () => addObject('circle') },
+  { label: 'テキスト', run: () => addObject('text') },
+] : [
+  { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty') },
+  { label: '四角', run: () => addObject('rect') },
+  { label: '円', run: () => addObject('circle') },
+  { label: 'テキスト', run: () => addObject('text') },
+]);
 
 // ヒエラルキーの右クリック
 $('hierarchy').addEventListener('contextmenu', (e) => {
@@ -1299,7 +1416,7 @@ $('prefabList').addEventListener('contextmenu', (e) => {
   if (play) { contextMenu(e, ['再生中は変えられません']); return; }
   select({ kind: 'prefab', id: p.id });
   contextMenu(e, [
-    { label: 'シーンに置く', key: '', run: () => placePrefab(p.name, Math.round(scene.cam.x / 8) * 8, Math.round(scene.cam.y / 8) * 8) },
+    { label: 'シーンに置く', key: '', run: () => placePrefab(p.name) },
     { label: '名前を変える', key: 'F2', run: () => startRename('prefab', p.id) },
     { label: '複製', key: 'Ctrl+D', run: duplicateSelected },
     { label: '削除', key: 'Delete', run: () => deletePrefab(p) },
@@ -1343,22 +1460,35 @@ $('sceneList').addEventListener('contextmenu', (e) => {
   ]);
 });
 
-menu($('addObjBtn'), $('addObjMenu'), () => [
-  { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty') },
-  { label: '四角', run: () => addObject('rect') },
-  { label: '円', run: () => addObject('circle') },
-  { label: 'テキスト', run: () => addObject('text') },
-]);
+menu($('addObjBtn'), $('addObjMenu'), ADD_ITEMS);
 
 menu($('fileBtn'), $('fileMenu'), () => [
   'サンプルを開く（今のプロジェクトは置きかわります）',
   ...SAMPLES.map((s) => ({ label: s.title, note: s.note, run: () => openSample(s.id) })),
   '-',
-  { label: '新しい空のプロジェクト', run: () => { if (confirmReplace()) { setProject(P.emptyProject(lang)); clearSave(true); } } },
+  { label: '新しいプロジェクト…', note: '2D か 3D を選んで、空のプロジェクトから始める', run: newProjectDialog },
   '-',
   { label: 'ファイルに書き出す（.json）', run: exportProject },
   { label: 'ファイルから読み込む…', run: () => $('importFile').click() },
 ]);
+
+// 新しいプロジェクト: テンプレート（2D / 3D）を選ぶ
+function newProjectDialog() {
+  const dlg = $('newProjectDlg');
+  $('newProjectLang').textContent = LANGS[lang].name;
+  dlg.returnValue = '';
+  dlg.showModal();
+  dlg.querySelector('.card')?.focus();
+}
+$('newProjectDlg').addEventListener('close', () => {
+  const d = Number($('newProjectDlg').returnValue);
+  if (d !== 2 && d !== 3) return;
+  setProject(P.emptyProject(lang, d));
+  clearSave(true);
+  log('info', d === 3
+    ? '3D のプロジェクトを作りました。右ドラッグで視点を回し、ヒエラルキーの ＋ で箱・球などを置けます。▶ でカメラから見た様子が動きます'
+    : '2D のプロジェクトを作りました。ヒエラルキーの ＋ で四角・円・文字を置けます');
+});
 
 function confirmReplace() {
   return confirm(`今の ${LANGS[lang].name} のプロジェクトは置きかわります（元に戻せません）。よろしいですか？\n残したいときは先に「ファイルに書き出す」を使ってください。`);
@@ -1418,6 +1548,8 @@ function setProject(p) {
   openTabs = project.scripts.length ? [project.scripts[0].name] : [];
   activeTab = 'scene';
   lastFrame = null;
+  view2d = false;
+  applyDim();
   redrawGame();
   saveNow();
   changed();
@@ -1482,7 +1614,7 @@ addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
   if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
   if (e.key === 'F2' && sel && !play && (sel.kind === 'prefab' || multi.length === 1)) { e.preventDefault(); startRename(sel.kind, sel.id); return; }
-  if (e.key === 'Delete' || (e.key === 'Backspace' && e.target === $('sceneCanvas'))) { e.preventDefault(); deleteSelected(); return; }
+  if (e.key === 'Delete' || (e.key === 'Backspace' && (e.target === $('sceneCanvas') || e.target === scene3d.canvas))) { e.preventDefault(); deleteSelected(); return; }
   if (e.key.toLowerCase() === 'f' && !mod && activeTab === 'scene') scene.focusSelected();
 });
 
