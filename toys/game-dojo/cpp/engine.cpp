@@ -246,13 +246,13 @@ GameObject* create(const ObjectDef& d, int id) {
   if (!d.collider.empty()) {
     auto* c = new Collider();
     c->kind = ColliderKind(to_i(at(d.collider, 0)));
-    c->size = {to_f(at(d.collider, 1)), to_f(at(d.collider, 2))};
+    c->size = {to_f(at(d.collider, 1)), to_f(at(d.collider, 2)), d.collider.size() > 4 ? to_f(at(d.collider, 4)) : 32.0f};
     c->is_trigger = at(d.collider, 3) == "1";
     EngineAccess::add(*go, c);
   }
   if (!d.rigidbody.empty()) {
     auto* r = new Rigidbody();
-    r->velocity = {to_f(at(d.rigidbody, 0)), to_f(at(d.rigidbody, 1))};
+    r->velocity = {to_f(at(d.rigidbody, 0)), to_f(at(d.rigidbody, 1)), to_f(at(d.rigidbody, 4))};
     r->gravity = to_f(at(d.rigidbody, 2));
     r->bounciness = to_f(at(d.rigidbody, 3));
     EngineAccess::add(*go, r);
@@ -553,29 +553,42 @@ void each(GameObject* o, const char* what, const std::function<void(Behaviour*)>
 }
 
 // 相手に向かって進んでいる分の速さを、跳ね返りに合わせて反対に向ける
-void bounce(Rigidbody* rb, Vector2 n) {
-  float vn = Vector2::dot(rb->velocity, n);
+void bounce(Rigidbody* rb, Vector3 n) {
+  float vn = Vector3::dot(rb->velocity, n);
   if (vn < 0) rb->velocity -= n * ((1 + rb->bounciness) * vn);
-  if (n.y < -0.5f) EngineAccess::set_grounded(*rb, true);
+  if (is_3d ? n.y > 0.5f : n.y < -0.5f) EngineAccess::set_grounded(*rb, true);  // 下から押し返された
 }
 
-Vector2 half(const Body& b) {
+// 2D では z の向きにはいつも重なっているものとして、同じ計算で済ませる
+constexpr float kFlat = 1e9f;
+
+Vector3 half(const Body& b) {
   auto& s = b.obj->transform().scale;
-  return {std::fabs(b.col->size.x * s.x) / 2, std::fabs(b.col->size.y * s.y) / 2};
+  auto& z = b.col->size;
+  return {std::fabs(z.x * s.x) / 2, std::fabs(z.y * s.y) / 2, is_3d ? std::fabs(z.z * s.z) / 2 : kFlat};
 }
 
-bool box_box(Vector2 pa, Vector2 ha, Vector2 pb, Vector2 hb, Vector2& normal, float& depth) {
-  float dx = pa.x - pb.x, dy = pa.y - pb.y;
-  float ox = ha.x + hb.x - std::fabs(dx), oy = ha.y + hb.y - std::fabs(dy);
-  if (ox <= 0 || oy <= 0) return false;
-  if (ox < oy) { normal = {dx < 0 ? -1.0f : 1.0f, 0}; depth = ox; }
-  else { normal = {0, dy < 0 ? -1.0f : 1.0f}; depth = oy; }
+Vector3 pos(const Body& b) {
+  Vector3 p = b.obj->transform().position;
+  if (!is_3d) p.z = 0;
+  return p;
+}
+
+// いちばん浅い軸の向きに押し返す
+bool box_box(Vector3 pa, Vector3 ha, Vector3 pb, Vector3 hb, Vector3& normal, float& depth) {
+  Vector3 d = pa - pb;
+  float ox = ha.x + hb.x - std::fabs(d.x), oy = ha.y + hb.y - std::fabs(d.y), oz = ha.z + hb.z - std::fabs(d.z);
+  if (ox <= 0 || oy <= 0 || oz <= 0) return false;
+  if (ox <= oy && ox <= oz) { normal = {d.x < 0 ? -1.0f : 1.0f, 0, 0}; depth = ox; }
+  else if (oy <= oz) { normal = {0, d.y < 0 ? -1.0f : 1.0f, 0}; depth = oy; }
+  else { normal = {0, 0, d.z < 0 ? -1.0f : 1.0f}; depth = oz; }
   return true;
 }
 
-bool circle_box(Vector2 pc, float r, Vector2 pb, Vector2 hb, Vector2& normal, float& depth) {
-  float nx = std::clamp(pc.x, pb.x - hb.x, pb.x + hb.x), ny = std::clamp(pc.y, pb.y - hb.y, pb.y + hb.y);
-  Vector2 d{pc.x - nx, pc.y - ny};
+bool circle_box(Vector3 pc, float r, Vector3 pb, Vector3 hb, Vector3& normal, float& depth) {
+  Vector3 nearest{std::clamp(pc.x, pb.x - hb.x, pb.x + hb.x), std::clamp(pc.y, pb.y - hb.y, pb.y + hb.y),
+                  std::clamp(pc.z, pb.z - hb.z, pb.z + hb.z)};
+  Vector3 d = pc - nearest;
   float len = d.length();
   if (len > 1e-6f) {
     if (len >= r) return false;
@@ -583,27 +596,27 @@ bool circle_box(Vector2 pc, float r, Vector2 pb, Vector2 hb, Vector2& normal, fl
     depth = r - len;
     return true;
   }
-  // 円の中心が四角の中にある: いちばん近い辺から外へ
-  return box_box(pc, {r, r}, pb, hb, normal, depth);
+  // 球の中心が箱の中にある: いちばん近い面から外へ
+  return box_box(pc, {r, r, is_3d ? r : kFlat}, pb, hb, normal, depth);
 }
 
 // かさなっていれば true。normal は b から a へ向かう向き（長さ 1）、depth はめり込んだ深さ
-bool overlap(const Body& a, const Body& b, Vector2& normal, float& depth) {
-  Vector2 pa = a.obj->transform().position, pb = b.obj->transform().position;  // 2D の当たり判定（z は使わない）
-  Vector2 ha = half(a), hb = half(b);
+bool overlap(const Body& a, const Body& b, Vector3& normal, float& depth) {
+  Vector3 pa = pos(a), pb = pos(b);
+  Vector3 ha = half(a), hb = half(b);
   bool ca = a.col->kind == ColliderKind::Circle, cb = b.col->kind == ColliderKind::Circle;
   if (!ca && !cb) return box_box(pa, ha, pb, hb, normal, depth);
   if (ca && cb) {
     float ra = ha.x, rb = hb.x;
-    Vector2 d = pa - pb;
+    Vector3 d = pa - pb;
     float len = d.length();
     if (len >= ra + rb) return false;
-    normal = len > 1e-6f ? d / len : Vector2::up();
+    normal = len > 1e-6f ? d / len : is_3d ? Vector3::up() : Vector3{0, -1, 0};
     depth = ra + rb - len;
     return true;
   }
-  // 四角と円: 円の側から見た向きにそろえて計算し、必要なら向きを反対にする
-  Vector2 n;
+  // 箱と球: 球の側から見た向きにそろえて計算し、必要なら向きを反対にする
+  Vector3 n;
   if (ca) {
     if (!circle_box(pa, ha.x, pb, hb, n, depth)) return false;
     normal = n;
@@ -620,7 +633,7 @@ void physics(float dt) {
     auto* rb = o->get_component<Rigidbody>();
     if (!rb) continue;
     EngineAccess::set_grounded(*rb, false);
-    rb->velocity.y += rb->gravity * dt;
+    rb->velocity.y += (is_3d ? -rb->gravity : rb->gravity) * dt;  // 2D は画面の下（+y）、3D は下（-y）
     o->transform().position += rb->velocity * dt;
   }
 
@@ -635,7 +648,7 @@ void physics(float dt) {
     for (size_t j = i + 1; j < bodies.size(); j++) {
       Body a = bodies[i], b = bodies[j];
       if (a.obj->is_destroyed() || b.obj->is_destroyed() || !a.obj->active || !b.obj->active) continue;
-      Vector2 normal;
+      Vector3 normal;
       float depth = 0;
       if (!overlap(a, b, normal, depth)) continue;
       long long key = (long long)std::min(a.obj->id(), b.obj->id()) << 32 | unsigned(std::max(a.obj->id(), b.obj->id()));
@@ -738,7 +751,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
     for (auto* b : list)
       if (!o->is_destroyed()) call(b, "update", [&] { b->update(); });
   }
-  if (!is_3d) physics(dt);  // 3D の当たり判定はまだない（README）
+  physics(dt);
   where_now.clear();
   auto gone = [](GameObject* o) { return o->is_destroyed(); };
   objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
@@ -772,9 +785,10 @@ void write_object(std::string& s, GameObject* o) {
            std::to_string(int(l->align)) + "\t" + escape(l->text) + "\n";
     else if (auto* k = dynamic_cast<Collider*>(c.get()))
       s += "C\t" + std::to_string(int(k->kind)) + "\t" + fmt(k->size.x) + "\t" + fmt(k->size.y) + "\t" +
-           (k->is_trigger ? "1" : "0") + "\n";
+           (k->is_trigger ? "1" : "0") + "\t" + fmt(k->size.z) + "\n";
     else if (auto* r = dynamic_cast<Rigidbody*>(c.get()))
-      s += "R\t" + fmt(r->velocity.x) + "\t" + fmt(r->velocity.y) + "\t" + fmt(r->gravity) + "\t" + fmt(r->bounciness) + "\n";
+      s += "R\t" + fmt(r->velocity.x) + "\t" + fmt(r->velocity.y) + "\t" + fmt(r->gravity) + "\t" + fmt(r->bounciness) + "\t" +
+           fmt(r->velocity.z) + "\n";
     else if (auto* m = dynamic_cast<Mesh*>(c.get()))
       s += "W\t" + std::to_string(int(m->kind)) + "\t" + std::to_string(m->color.rgb) + "\n";
     else if (auto* li = dynamic_cast<Light*>(c.get()))
@@ -862,12 +876,14 @@ void set_value(int id, const std::string& path, const std::string& value) {
       if (b == "kind") k->kind = ColliderKind(to_i(value));
       else if (b == "w") k->size.x = to_f(value);
       else if (b == "h") k->size.y = to_f(value);
+      else if (b == "d") k->size.z = to_f(value);
       else if (b == "trigger") k->is_trigger = value == "1";
     }
   } else if (a == "rb") {
     if (auto* r = o->get_component<Rigidbody>()) {
       if (b == "vx") r->velocity.x = to_f(value);
       else if (b == "vy") r->velocity.y = to_f(value);
+      else if (b == "vz") r->velocity.z = to_f(value);
       else if (b == "gravity") r->gravity = to_f(value);
       else if (b == "bounciness") r->bounciness = to_f(value);
     }

@@ -160,7 +160,7 @@ constexpr Color BLACK{0x000000u}, WHITE{0xffffffu}, GRAY{0x808080u}, DARKGRAY{0x
 enum class Key { Left, Right, Up, Down, Space, Enter, Z, X, C, A, S, D, W, Shift, Escape };
 enum class Sound { Coin, Jump, Hit, Explode, Shoot, Select };
 enum class ShapeKind { Rect, Circle };
-enum class ColliderKind { Box, Circle };
+enum class ColliderKind { Box, Circle, Sphere = Circle };
 enum class TextAlign { Left, Center };
 enum class MeshKind { Box, Sphere, Plane, Cylinder };
 
@@ -263,19 +263,19 @@ class Camera : public Component {
   float near = 0.1f, far = 1000;  // これより近い・遠いものはかかない
 };
 
-// 当たり判定の形。回転は無視する（いつも軸にそろった四角・円）
+// 当たり判定の形。回転は無視する（いつも軸にそろった四角・円。3D では箱・球）
 class Collider : public Component {
  public:
   ColliderKind kind = ColliderKind::Box;
-  Vector2 size{32, 32};
+  Vector3 size{32, 32, 32};  // 大きさ（× transform().scale）。2D では z を使わない
   bool is_trigger = false;  // true ならすり抜けて、on_trigger だけ呼ばれる
 };
 
 // 速さと重力で動く。Collider があれば、ほかの（トリガーでない）Collider に押し返される
 class Rigidbody : public Component {
  public:
-  Vector2 velocity;
-  float gravity = 0;     // 下向きの重力（1 秒あたりに速さが増える量）
+  Vector3 velocity;
+  float gravity = 0;     // 下向きの重力（1 秒あたりに速さが増える量）。2D は +y、3D は -y の向きにかかる
   float bounciness = 0;  // 跳ね返り（0: 止まる 〜 1: 同じ速さで跳ね返る）
   bool grounded() const { return grounded_; }  // このフレームで、下にあるものの上に乗ったら true
 
@@ -287,7 +287,7 @@ class Rigidbody : public Component {
 // ぶつかった相手と、相手からこちらへ向かう向き（長さ 1）
 struct Collision {
   GameObject* other;
-  Vector2 normal;
+  Vector3 normal;
 };
 
 // あなたのスクリプトの元になるクラス

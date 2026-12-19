@@ -243,9 +243,9 @@ static class Scene
         if (d.Label is { } l)
             go.Add(new Label { Size = F(l[0]), Color = new Color(I(l[1])), Order = I(l[2]), Align = (TextAlign)I(l[3]), Text = l.Length > 4 ? Unescape(l[4]) : "" });
         if (d.Collider is { } c)
-            go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2])), IsTrigger = c[3] == "1" });
+            go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2]), c.Length > 4 ? F(c[4]) : 32), IsTrigger = c[3] == "1" });
         if (d.Rigidbody is { } r)
-            go.Add(new Rigidbody { Velocity = new(F(r[0]), F(r[1])), Gravity = F(r[2]), Bounciness = F(r[3]) });
+            go.Add(new Rigidbody { Velocity = new(F(r[0]), F(r[1]), r.Length > 4 ? F(r[4]) : 0), Gravity = F(r[2]), Bounciness = F(r[3]) });
         if (d.Mesh is { } m)
             go.Add(new Mesh { Kind = (MeshKind)I(m[0]), Color = new Color(I(m[1])) });
         if (d.Light is { } lt)
@@ -360,7 +360,7 @@ static class Scene
                 foreach (var c in o.Components.ToList())
                     if (c is Behaviour b && !o.IsDestroyed) Call(b, "Update", () => b.Update());
             }
-            if (!Is3D) Physics(dt); // 3D の当たり判定はまだない（README）
+            Physics(dt);
             objects.RemoveAll(o => o.IsDestroyed);
             added.RemoveAll(o => o.IsDestroyed);
             if (pendingScene != null)
@@ -416,7 +416,7 @@ static class Scene
             var rb = o.GetComponent<Rigidbody>();
             if (rb == null) continue;
             rb.Grounded = false;
-            rb.Velocity.Y += rb.Gravity * dt;
+            rb.Velocity.Y += (Is3D ? -rb.Gravity : rb.Gravity) * dt; // 2D は画面の下（+Y）、3D は下（-Y）
             o.Transform.Position += rb.Velocity * dt;
         }
 
@@ -470,23 +470,36 @@ static class Scene
     }
 
     // 相手に向かって進んでいる分の速さを、跳ね返りに合わせて反対に向ける
-    static void Bounce(Rigidbody rb, Vector2 n)
+    static void Bounce(Rigidbody rb, Vector3 n)
     {
-        float vn = Vector2.Dot(rb.Velocity, n);
-        if (vn < 0) rb.Velocity -= (1 + rb.Bounciness) * vn * n;
-        if (n.Y < -0.5f) rb.Grounded = true;
+        float vn = Vector3.Dot(rb.Velocity, n);
+        if (vn < 0) rb.Velocity -= n * ((1 + rb.Bounciness) * vn);
+        if (Is3D ? n.Y > 0.5f : n.Y < -0.5f) rb.Grounded = true; // 下から押し返された
     }
 
-    static Vector2 Half(Body b) =>
-        new(MathF.Abs(b.Col.Size.X * b.Obj.Transform.Scale.X) / 2, MathF.Abs(b.Col.Size.Y * b.Obj.Transform.Scale.Y) / 2);
+    // 2D では Z の向きにはいつも重なっているものとして、同じ計算で済ませる
+    const float Flat = 1e9f;
+
+    static Vector3 Half(Body b)
+    {
+        var s = b.Col.Size;
+        var k = b.Obj.Transform.Scale;
+        return new(MathF.Abs(s.X * k.X) / 2, MathF.Abs(s.Y * k.Y) / 2, Is3D ? MathF.Abs(s.Z * k.Z) / 2 : Flat);
+    }
+
+    static Vector3 Pos(Body b)
+    {
+        var p = b.Obj.Transform.Position;
+        return Is3D ? p : new Vector3(p.X, p.Y, 0);
+    }
 
     // かさなっていれば true。normal は b から a へ向かう向き（長さ 1）、depth はめり込んだ深さ
-    static bool Overlap(Body a, Body b, out Vector2 normal, out float depth)
+    static bool Overlap(Body a, Body b, out Vector3 normal, out float depth)
     {
-        normal = Vector2.Zero;
+        normal = Vector3.Zero;
         depth = 0;
-        Vector2 pa = a.Obj.Transform.Position; // 2D の当たり判定（Z は使わない）
-        Vector2 pb = b.Obj.Transform.Position;
+        var pa = Pos(a);
+        var pb = Pos(b);
         var ha = Half(a);
         var hb = Half(b);
         bool ca = a.Col.Kind == ColliderKind.Circle, cb = b.Col.Kind == ColliderKind.Circle;
@@ -497,39 +510,42 @@ static class Scene
             var d = pa - pb;
             float len = d.Length;
             if (len >= ra + rb) return false;
-            normal = len > 1e-6f ? d / len : Vector2.Up;
+            normal = len > 1e-6f ? d / len : Is3D ? Vector3.Up : new Vector3(0, -1, 0);
             depth = ra + rb - len;
             return true;
         }
-        // 四角と円: 円の側から見た向きにそろえて計算し、必要なら向きを反対にする
+        // 箱と球: 球の側から見た向きにそろえて計算し、必要なら向きを反対にする
         bool aIsCircle = ca;
         var pc = aIsCircle ? pa : pb;
         float r = aIsCircle ? ha.X : hb.X;
         var pbx = aIsCircle ? pb : pa;
         var hbx = aIsCircle ? hb : ha;
-        if (!CircleBox(pc, r, pbx, hbx, out var n, out depth)) return false; // n: 四角から円へ
+        if (!CircleBox(pc, r, pbx, hbx, out var n, out depth)) return false; // n: 箱から球へ
         normal = aIsCircle ? n : -n;
         return true;
     }
 
-    static bool BoxBox(Vector2 pa, Vector2 ha, Vector2 pb, Vector2 hb, out Vector2 normal, out float depth)
+    // いちばん浅い軸の向きに押し返す
+    static bool BoxBox(Vector3 pa, Vector3 ha, Vector3 pb, Vector3 hb, out Vector3 normal, out float depth)
     {
-        normal = Vector2.Zero;
+        normal = Vector3.Zero;
         depth = 0;
-        float dx = pa.X - pb.X, dy = pa.Y - pb.Y;
-        float ox = ha.X + hb.X - MathF.Abs(dx), oy = ha.Y + hb.Y - MathF.Abs(dy);
-        if (ox <= 0 || oy <= 0) return false;
-        if (ox < oy) { normal = new(dx < 0 ? -1 : 1, 0); depth = ox; }
-        else { normal = new(0, dy < 0 ? -1 : 1); depth = oy; }
+        var d = pa - pb;
+        float ox = ha.X + hb.X - MathF.Abs(d.X), oy = ha.Y + hb.Y - MathF.Abs(d.Y), oz = ha.Z + hb.Z - MathF.Abs(d.Z);
+        if (ox <= 0 || oy <= 0 || oz <= 0) return false;
+        if (ox <= oy && ox <= oz) { normal = new(d.X < 0 ? -1 : 1, 0, 0); depth = ox; }
+        else if (oy <= oz) { normal = new(0, d.Y < 0 ? -1 : 1, 0); depth = oy; }
+        else { normal = new(0, 0, d.Z < 0 ? -1 : 1); depth = oz; }
         return true;
     }
 
-    static bool CircleBox(Vector2 pc, float r, Vector2 pb, Vector2 hb, out Vector2 normal, out float depth)
+    static bool CircleBox(Vector3 pc, float r, Vector3 pb, Vector3 hb, out Vector3 normal, out float depth)
     {
-        normal = Vector2.Zero;
+        normal = Vector3.Zero;
         depth = 0;
-        float nx = Math.Clamp(pc.X, pb.X - hb.X, pb.X + hb.X), ny = Math.Clamp(pc.Y, pb.Y - hb.Y, pb.Y + hb.Y);
-        var d = new Vector2(pc.X - nx, pc.Y - ny);
+        var near = new Vector3(Math.Clamp(pc.X, pb.X - hb.X, pb.X + hb.X), Math.Clamp(pc.Y, pb.Y - hb.Y, pb.Y + hb.Y),
+            Math.Clamp(pc.Z, pb.Z - hb.Z, pb.Z + hb.Z));
+        var d = pc - near;
         float len = d.Length;
         if (len > 1e-6f)
         {
@@ -538,8 +554,8 @@ static class Scene
             depth = r - len;
             return true;
         }
-        // 円の中心が四角の中にある: いちばん近い辺から外へ
-        return BoxBox(pc, new Vector2(r, r), pb, hb, out normal, out depth);
+        // 球の中心が箱の中にある: いちばん近い面から外へ
+        return BoxBox(pc, new Vector3(r, r, Is3D ? r : Flat), pb, hb, out normal, out depth);
     }
 
     // ================= 描画 =================
@@ -634,10 +650,10 @@ static class Scene
                     sb.Append($"L\t{Fmt(l.Size)}\t{l.Color.Rgb}\t{l.Order}\t{(int)l.Align}\t{Escape(l.Text ?? "")}\n");
                     break;
                 case Collider k:
-                    sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\n");
+                    sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\n");
                     break;
                 case Rigidbody r:
-                    sb.Append($"R\t{Fmt(r.Velocity.X)}\t{Fmt(r.Velocity.Y)}\t{Fmt(r.Gravity)}\t{Fmt(r.Bounciness)}\n");
+                    sb.Append($"R\t{Fmt(r.Velocity.X)}\t{Fmt(r.Velocity.Y)}\t{Fmt(r.Gravity)}\t{Fmt(r.Bounciness)}\t{Fmt(r.Velocity.Z)}\n");
                     break;
                 case Mesh m:
                     sb.Append($"W\t{(int)m.Kind}\t{m.Color.Rgb}\n");
@@ -722,6 +738,7 @@ static class Scene
                     case "kind": k.Kind = (ColliderKind)I(value); break;
                     case "w": k.Size.X = F(value); break;
                     case "h": k.Size.Y = F(value); break;
+                    case "d": k.Size.Z = F(value); break;
                     case "trigger": k.IsTrigger = value == "1"; break;
                 }
                 return;
@@ -730,6 +747,7 @@ static class Scene
                 {
                     case "vx": r.Velocity.X = F(value); break;
                     case "vy": r.Velocity.Y = F(value); break;
+                    case "vz": r.Velocity.Z = F(value); break;
                     case "gravity": r.Gravity = F(value); break;
                     case "bounciness": r.Bounciness = F(value); break;
                 }

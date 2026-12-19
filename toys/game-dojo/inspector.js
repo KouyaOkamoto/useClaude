@@ -230,9 +230,15 @@ export class Inspector {
       ]));
     }
     if (obj.col) {
-      const fitBtn = obj.shape && mode !== 'runtime'
-        ? el('button', { type: 'button', class: 'mini', title: 'Shape と同じ大きさ・形にする', onclick: () => this.h.onFitCollider() }, 'Shape に合わせる') : null;
-      out.push(this.comp('col', 'Collider（当たり判定）', [
+      const is3d = transform3d(target);
+      const fitBtn = (is3d ? obj.mesh : obj.shape) && mode !== 'runtime'
+        ? el('button', { type: 'button', class: 'mini', title: is3d ? 'Mesh の形に合わせる' : 'Shape と同じ大きさ・形にする', onclick: () => this.h.onFitCollider() }, is3d ? 'Mesh に合わせる' : 'Shape に合わせる') : null;
+      out.push(this.comp('col', 'Collider（当たり判定）', is3d ? [
+        ...this.row('Kind', this.select('col.kind', [['0', '箱'], ['1', '球']])),
+        ...this.triple('Size', ['col.w', 'col.h', 'col.d'].map((p) => this.number(p, { step: 0.1 })), 0.1),
+        ...this.row('Is Trigger', this.check('col.trigger')),
+        el('p', { class: 'note' }, '大きさは Size × Transform の Scale（1 なら形と同じ）。回転は効きません（いつも軸にそろった箱）。球の半径は X の半分。Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます'),
+      ] : [
         ...this.row('Kind', this.select('col.kind', [['0', '四角'], ['1', '円']])),
         ...pair('Size', 'col.w', 'col.h', 1, 'W', 'H'),
         ...this.row('Is Trigger', this.check('col.trigger')),
@@ -240,7 +246,13 @@ export class Inspector {
       ], { extra: fitBtn }));
     }
     if (obj.rb) {
-      out.push(this.comp('rb', 'Rigidbody（動き）', [
+      const is3d = transform3d(target);
+      out.push(this.comp('rb', 'Rigidbody（動き）', is3d ? [
+        ...this.triple('Velocity', ['rb.vx', 'rb.vy', 'rb.vz'].map((p) => this.number(p, { step: 0.1 })), 0.1),
+        ...this.row('Gravity', this.number('rb.gravity', { step: 1 }), 0.5),
+        ...this.row('Bounciness', this.number('rb.bounciness', { step: 0.1 }), 0.1),
+        el('p', { class: 'note' }, '3D: Gravity は下（-Y）向きの加速度（メートル/秒²。地球は 9.8、ゲームでは 20 くらいがきびきび）。速さはメートル/秒'),
+      ] : [
         ...pair('Velocity', 'rb.vx', 'rb.vy'),
         ...this.row('Gravity', this.number('rb.gravity', { step: 10 }), 10),
         ...this.row('Bounciness', this.number('rb.bounciness', { step: 0.1 }), 0.1),

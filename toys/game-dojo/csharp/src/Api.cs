@@ -160,7 +160,7 @@ public readonly struct Color : IEquatable<Color>
 public enum Key { Left, Right, Up, Down, Space, Enter, Z, X, C, A, S, D, W, Shift, Escape }
 public enum Sound { Coin, Jump, Hit, Explode, Shoot, Select }
 public enum ShapeKind { Rect, Circle }
-public enum ColliderKind { Box, Circle }
+public enum ColliderKind { Box, Circle, Sphere = Circle }
 public enum TextAlign { Left, Center }
 public enum MeshKind { Box, Sphere, Plane, Cylinder }
 
@@ -299,11 +299,12 @@ public sealed class Camera : Component
     public float Near = 0.1f, Far = 1000;
 }
 
-/// <summary>当たり判定の形。回転は無視する（いつも軸にそろった四角・円）</summary>
+/// <summary>当たり判定の形。回転は無視する（いつも軸にそろった四角・円。3D では箱・球）</summary>
 public sealed class Collider : Component
 {
     public ColliderKind Kind = ColliderKind.Box;
-    public Vector2 Size = new(32, 32);
+    /// <summary>大きさ（× Transform.Scale）。2D では Z を使わない</summary>
+    public Vector3 Size = new(32, 32, 32);
     /// <summary>true ならすり抜けて、OnTrigger だけ呼ばれる</summary>
     public bool IsTrigger;
 }
@@ -311,8 +312,8 @@ public sealed class Collider : Component
 /// <summary>速さと重力で動く。Collider があれば、ほかの（トリガーでない）Collider に押し返される</summary>
 public sealed class Rigidbody : Component
 {
-    public Vector2 Velocity;
-    /// <summary>下向きの重力（1 秒あたりに速さが増える量）</summary>
+    public Vector3 Velocity;
+    /// <summary>下向きの重力（1 秒あたりに速さが増える量）。2D は +Y、3D は -Y の向きにかかる</summary>
     public float Gravity;
     /// <summary>跳ね返り（0: 止まる 〜 1: 同じ速さで跳ね返る）</summary>
     public float Bounciness;
@@ -324,8 +325,8 @@ public sealed class Rigidbody : Component
 public sealed class Collision
 {
     public GameObject Other { get; }
-    public Vector2 Normal { get; }
-    internal Collision(GameObject other, Vector2 normal) { Other = other; Normal = normal; }
+    public Vector3 Normal { get; }
+    internal Collision(GameObject other, Vector3 normal) { Other = other; Normal = normal; }
 }
 
 /// <summary>あなたのスクリプトの元になるクラス。public なフィールドはインスペクターで値を変えられる</summary>

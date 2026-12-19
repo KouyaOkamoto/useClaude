@@ -517,6 +517,7 @@ function addObject(kind) {
       o.mesh.color = [0x60a5fa, 0xfbbf24, 0x94a3b8, 0x34d399][meshKind];
       if (meshKind === 2) Object.assign(o.tf, { sx: 10, sz: 10 });
       else o.tf.y = 0.5;
+      o.col = P.meshCollider(o.mesh); // 3D の形には当たり判定も付ける（Rigidbody は自分で足す）
     }
     if (kind === 'camera') { o.cam = P.COMPONENTS.cam.make(); Object.assign(o.tf, { y: 2, z: o.tf.z - 8, rx: 10 }); }
     if (kind === 'light') { o.light = P.COMPONENTS.light.make(); Object.assign(o.tf, { y: 4, rx: 50, ry: -30 }); }
@@ -540,7 +541,7 @@ const inspector = new Inspector($('inspector'), {
     const o = findSelected();
     if (!o || o[key]) return;
     record();
-    o[key] = P.COMPONENTS[key].make(o);
+    o[key] = P.COMPONENTS[key].make(o, P.dimOf(project));
     changed();
   },
   onRemoveComponent: (key) => {
@@ -566,9 +567,10 @@ const inspector = new Inspector($('inspector'), {
   },
   onFitCollider: () => {
     const o = findSelected();
-    if (!o?.shape || !o.col) return;
+    if (!o?.col || !(o.shape || o.mesh)) return;
     record();
-    Object.assign(o.col, { kind: o.shape.kind, w: o.shape.w, h: o.shape.h });
+    if (o.mesh && P.dimOf(project) === 3) Object.assign(o.col, P.meshCollider(o.mesh), { trigger: o.col.trigger });
+    else if (o.shape) Object.assign(o.col, { kind: o.shape.kind, w: o.shape.w, h: o.shape.h });
     changed();
   },
   onMakePrefab: () => makePrefab(),
@@ -646,7 +648,7 @@ function sceneSettings() {
   const d3 = is3dProject();
   root.querySelector('.dim-select').value = String(P.dimOf(project));
   root.querySelector('.dim-note').textContent = d3
-    ? '3D: シーンビューで箱・球・板・円柱・カメラ・光を置きます。Shape・Label は画面に重ねてかきます（シーンビューの「2D」で編集）。3D の当たり判定はまだありません'
+    ? '3D: シーンビューで箱・球・板・円柱・カメラ・光を置きます。Shape・Label は画面に重ねてかきます（シーンビューの「2D」で編集）。Collider・Rigidbody は 3D でも使えます（箱と球。回転は効きません）'
     : '2D: 座標は画面のピクセル。Collider・Rigidbody で当たり判定と重力が使えます';
   box.querySelector('.ctitle').textContent = `シーン「${project.scenes[project.scene].name}」`;
   box.querySelector('input[type=color]').value = '#' + (project.background >>> 0).toString(16).padStart(6, '0').slice(-6);
@@ -1236,7 +1238,7 @@ function applyDim() {
   $('scene3d').hidden = !three;
   $('view2dBtn').setAttribute('aria-pressed', String(d3 && view2d));
   $('snapText').textContent = three ? '0.5 ずつ動かす' : '8px にそろえる';
-  $('gizmoLabel').hidden = d3;
+  $('gizmoLabel').hidden = d3 && !three; // 画面に重ねる 2D には当たり判定を付けない
   $('sceneHint').textContent = three
     ? 'クリック: 選ぶ ／ 矢印: その向きに移動 ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく'
     : d3 ? '2D の画面に重ねる Shape・Label（スコアなど）を編集しています。3D のものは「2D」をもう一度押すと出ます'

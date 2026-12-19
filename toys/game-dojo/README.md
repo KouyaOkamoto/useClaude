@@ -19,7 +19,7 @@ learning-platform の「ゲーム開発道場」にする前の試作で、ま�
 
 - **ヒエラルキー**: 開いているシーンの GameObject の一覧（見出しの横にシーンの名前）。追加（空・四角・円・テキスト）、複製、削除、ドラッグで並べかえ。Ctrl + クリックで足す・外す、Shift + クリックで範囲を選ぶ。右クリックでメニュー（名前を変える・複製・削除・有効/無効・上へ/下へ・プレハブにする・シーンビューで見る・オブジェクトを作る）。再生中は、動いているオブジェクト（Instantiate したものは `(Clone)`）と、いまのシーンの名前が出る。DontDestroyOnLoad したものは「DontDestroyOnLoad」の下にまとめて出る（選ぶとインスペクターで値を変えられるので、クリアの記録などのデバッグに使える）。
 - **シーンビュー**: クリックで選ぶ（Shift / Ctrl + クリックで足す・外す）、ドラッグで移動（複数選んでいればまとめて）、何もない所のドラッグで範囲選択、角で大きさ、○で回転（1 つだけ選んでいるとき）、右ドラッグ（中ボタン・Alt + ドラッグでも）で視点移動、ホイールでズーム。指で操作するときは、何もない所のドラッグが視点移動。複数選ぶと、インスペクターには個数が出る。8px にそろえる、当たり判定の表示。プレハブをドロップすると置ける。再生中は最新のゲーム画面の上に、選んだものの枠が出る（ドラッグで動かせる）。
-- **3D のシーンビュー**（3D のプロジェクト）: クリックで選ぶ、赤緑青の矢印のドラッグでその軸の向きに動かす、本体のドラッグで床と平行に動かす（0.5 ずつそろえられる）、何もない所のドラッグで範囲選択、右ドラッグ（Alt + ドラッグでも）で視点を回す、中ドラッグ（Shift + 右）で平行移動、ホイールで近づく。指のドラッグは視点を回す。カメラ（四角すい）・光（太陽と向きの線）・空のオブジェクト（十字）は線でかく。左上の「2D」を押すと、画面に重ねるもの（Shape か Label があって、Mesh・Light・Camera のないオブジェクト）を 2D のシーンビューで編集する。
+- **3D のシーンビュー**（3D のプロジェクト）: クリックで選ぶ、赤緑青の矢印のドラッグでその軸の向きに動かす、本体のドラッグで床と平行に動かす（0.5 ずつそろえられる）、何もない所のドラッグで範囲選択、右ドラッグ（Alt + ドラッグでも）で視点を回す、中ドラッグ（Shift + 右）で平行移動、ホイールで近づく。指のドラッグは視点を回す。カメラ（四角すい）・光（太陽と向きの線）・空のオブジェクト（十字）は線でかく。「当たり判定を表示」で Collider を緑の線（Trigger は点線）でかく。箱・球・板・円柱を置くと Collider も付く（板は厚さ 0 の箱、円柱は箱で近似）。左上の「2D」を押すと、画面に重ねるもの（Shape か Label があって、Mesh・Light・Camera のないオブジェクト）を 2D のシーンビューで編集する。
 - **インスペクター**: 名前・Tag・有効、Transform、各コンポーネント、スクリプトの public フィールド（C++ は `REGISTER_SCRIPT` に書いたもの）。項目名を左右にドラッグすると数が変わる。何も選ばないとシーンの背景色。
 - **プロジェクト**: Scenes（クリックで開く。右クリックで このシーンから再生・名前を変える・複製・削除・上へ/下へ。一番上が「最初のシーン」）、Scripts（作る・開く・名前を変える・削除。C++ は並び順が `#include` の順）と Prefabs（インスペクターで編集、シーンへドラッグ、`Instantiate("名前", 位置)` で作る）。どちらも右クリックでメニューが出る（スクリプトは、選んでいるオブジェクトに付けることもできる）。Save（スクリプトの `Save` で書いた値の一覧。書きかえ・消す・全部消す。再生中に変えるとゲームにすぐ届く。本物のエディタには標準でない、この道場だけの手助け）。
 - **コンソール**: `Debug.Log` / `Debug::log`、コンパイルのエラー（クリックでその行へ）、実行時のエラー。同じ行が続くと回数でまとめる。
@@ -68,10 +68,10 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 - シーンをまたいで値を持つには、`DontDestroyOnLoad` したオブジェクトのフィールドか、`Save`（再生を止めても残る）。DontDestroyOnLoad したオブジェクトがいるシーンに戻ると、そのシーンのものがもう 1 つ作られるので、サンプル（stages の GameManager）のように「前からいるなら自分を消す」を書く。
 - C# の static フィールドは、スクリプトを変えずに再生しなおすと前の再生の値が残ることがある（コンパイルの結果を使い回すため）。前の再生のオブジェクトは `IsDestroyed` が true になる。
 
-- 物理: Rigidbody は `Velocity` と `Gravity`（下向き）で動く。Collider どうしが重なると、どちらかに Rigidbody があれば押し返して（`Bounciness` で跳ね返る）、重なった瞬間に `OnCollision`。どちらかが Trigger なら押し返さずに `OnTrigger`。下から押し返されたら `Grounded`。
+- 物理: Rigidbody は `Velocity` と `Gravity`（下向き。3D では -Y）で動く。`Collider.Size`・`Rigidbody.Velocity`・`Collision.Normal` は `Vector3`（2D では Z を使わず、`Vector2` のままでも書ける）。Collider どうしが重なると、どちらかに Rigidbody があれば押し返して（`Bounciness` で跳ね返る）、重なった瞬間に `OnCollision`。どちらかが Trigger なら押し返さずに `OnTrigger`。下から押し返されたら `Grounded`。
 - 当たり判定は軸にそろった四角と円（回転は効かない）。大きさは Size × Transform.Scale、円の半径は幅の半分。
 - 座標は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。回転は度で時計回り。
-- 3D（`D 3` の行があるとき）: 右が +X、上が +Y、奥が +Z（左手系。2D と上下が反対）。回転は度で、z → x → y の順にまわす（`Transform.EulerAngles`）。`Transform.Rotation` は 2D の回転のままで、3D では z 軸のまわり。Position / Scale は `Vector3` で、`Vector2` とは暗黙に変換できる（2D のスクリプトもそのままコンパイルできる）。いちばん上の有効な Camera から見てかき、Light（最大 4 つ）はどこでも同じ向きから当たる光。Shape・Label は画面に重ねてかく（座標は 2D のまま）。**3D では物理と当たり判定はまだ動かない**（次の段階）。
+- 3D（`D 3` の行があるとき）: 右が +X、上が +Y、奥が +Z（左手系。2D と上下が反対）。回転は度で、z → x → y の順にまわす（`Transform.EulerAngles`）。`Transform.Rotation` は 2D の回転のままで、3D では z 軸のまわり。Position / Scale は `Vector3` で、`Vector2` とは暗黙に変換できる（2D のスクリプトもそのままコンパイルできる）。いちばん上の有効な Camera から見てかき、Light（最大 4 つ）はどこでも同じ向きから当たる光。Shape・Label は画面に重ねてかく（座標は 2D のまま）。物理と当たり判定は 2D と同じ計算を 3 次元にしたもの（軸にそろった箱と球。回転は効かない）で、重力は -Y の向き、`Grounded` は下（+Y の向き）から押し返されたとき。大きさの単位はだいたいメートル（2D の 900 px/s² のかわりに Gravity 20 くらい）。
 - C++ で nullptr を使ってしまっても止まらないことがある（WebAssembly ではアドレス 0 の近くも読み書きできるため）。エンジンが見つけたまちがい（ないプレハブなど）はコンソールに出して止める。
 
 ## しくみ
@@ -107,8 +107,8 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | `P …` | プレハブ（O と同じ形。名前で Instantiate する） |
 | `S 形 w h 色 Order` | Shape（形は 0 四角 / 1 円） |
 | `L 大きさ 色 Order そろえ 文字` | Label（そろえは 0 左 / 1 中央） |
-| `C 形 w h Trigger` | Collider |
-| `R vx vy 重力 跳ね返り` | Rigidbody |
+| `C 形 w h Trigger d` | Collider（d は 3D の奥行き。なければ 32） |
+| `R vx vy 重力 跳ね返り vz` | Rigidbody（vz は 3D 用） |
 | `W 形 色` | Mesh（形は 0 箱 / 1 球 / 2 板 / 3 円柱。大きさ 1 が Scale 1） |
 | `T 色 明るさ` | Light |
 | `A 視野角 near far` | Camera |
@@ -125,8 +125,8 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 インスペクターとシーンビューは、編集中も再生中も同じ「パス」で値を書きかえる（編集中は `project.js` の `setPath`、再生中はエンジンの `Set` / `gd_set`）。
 
 `name` `tag` `active` / `tf.x` `tf.y` `tf.rot` `tf.sx` `tf.sy` / `shape.kind` `shape.w` `shape.h` `shape.color` `shape.order` /
-`label.text` `label.size` `label.color` `label.order` `label.align` / `col.kind` `col.w` `col.h` `col.trigger` /
-`rb.vx` `rb.vy` `rb.gravity` `rb.bounciness` / `tf.z` `tf.rx` `tf.ry` `tf.sz` / `mesh.kind` `mesh.color` / `light.color` `light.intensity` / `cam.fov` `cam.near` `cam.far` / `B.<スクリプトの番号>.<フィールド>`
+`label.text` `label.size` `label.color` `label.order` `label.align` / `col.kind` `col.w` `col.h` `col.d` `col.trigger` /
+`rb.vx` `rb.vy` `rb.vz` `rb.gravity` `rb.bounciness` / `tf.z` `tf.rx` `tf.ry` `tf.sz` / `mesh.kind` `mesh.color` / `light.color` `light.intensity` / `cam.fov` `cam.near` `cam.far` / `B.<スクリプトの番号>.<フィールド>`
 
 ### 描く命令の形（エンジン → 画面）
 
@@ -178,6 +178,7 @@ C++ 版と C# 版は同じ動き。
 | breakout | ブロック崩し（Bounciness・プレハブを並べる・スクリプトどうしの呼び出し） |
 | shooter | シューティング（Instantiate で弾と敵・Destroy・だんだん難しく） |
 | walk3d | 3D のはじめの一歩（箱・球・板・円柱・カメラ・光。Transform.Forward で進む・LookAt で追いかけるカメラ・Distance でコインを拾う・2D の文字を重ねる） |
+| jump3d | 3D ジャンプアクション（Rigidbody で重力・Grounded でジャンプ・壁・段差・エレベーターに乗る・Trigger でコインとゴール・跳ねる球・落ちたら LoadScene でやりなおし） |
 | stages | ステージセレクト（シーンが 4 つ。LoadScene・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く。GameManager の unlockAll で全部開けるデバッグ） |
 
 ## ビルド（GitHub Actions）
