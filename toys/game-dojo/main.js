@@ -9,7 +9,7 @@ import {
 import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT } from './runtime.js';
 import * as P from './project.js';
 import { SceneView } from './sceneview.js';
-import { Inspector } from './inspector.js';
+import { Inspector, placeMenu } from './inspector.js';
 import { SAMPLES } from './samples/index.js';
 import { renderApi } from './api.js';
 
@@ -887,7 +887,7 @@ function menu(button, box, items) {
       if (typeof it === 'string') return el('div', { class: 'label' }, it);
       return el('button', { type: 'button', onclick: () => { box.hidden = true; it.run(); } }, it.label, it.note ? el('small', {}, it.note) : null);
     }));
-    box.hidden = false;
+    placeMenu(box, button);
     const close = (ev) => {
       if (box.contains(ev.target) || ev.target === button) return;
       box.hidden = true;

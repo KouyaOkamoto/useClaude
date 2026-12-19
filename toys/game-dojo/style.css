@@ -49,8 +49,8 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 
 /* ---- メニュー ---- */
 .menu-wrap { position: relative; }
-.menu { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 210px; background: #23272e; border: 1px solid #424955; border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px #0008; }
-.menu.right { left: auto; right: 0; }
+/* メニューは画面に対して置く（パネルの overflow で切られないように）。位置は placeMenu（inspector.js）で決める */
+.menu { position: fixed; z-index: 50; max-height: calc(100vh - 16px); overflow: auto; min-width: 210px; background: #23272e; border: 1px solid #424955; border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px #0008; }
 .menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 6px 10px; border-radius: 4px; }
 .menu button:hover, .menu button:focus-visible { background: var(--accent-bg); outline: none; }
 .menu .sep { height: 1px; background: var(--line); margin: 4px 0; }

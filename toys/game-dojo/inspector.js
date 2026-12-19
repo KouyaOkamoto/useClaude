@@ -18,6 +18,27 @@ const el = (tag, attrs = {}, ...children) => {
 const toColor = (n) => hex(Number(n) | 0);
 const fromColor = (s) => String(Number.parseInt(s.slice(1), 16));
 
+// メニューをボタンの下に出す（画面からはみ出すなら左や上にずらす）。開いたあとに画面がスクロールしたら閉じる
+export function placeMenu(menu, button) {
+  menu.hidden = false;
+  const b = button.getBoundingClientRect();
+  const m = menu.getBoundingClientRect();
+  let left = b.left;
+  let top = b.bottom + 4;
+  if (left + m.width > innerWidth - 8) left = Math.max(8, innerWidth - 8 - m.width);
+  if (top + m.height > innerHeight - 8) top = Math.max(8, b.top - 4 - m.height);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  const close = (e) => {
+    if (e.type === 'scroll' && menu.contains(e.target)) return;
+    menu.hidden = true;
+    removeEventListener('scroll', close, true);
+    removeEventListener('resize', close);
+  };
+  addEventListener('scroll', close, true);
+  addEventListener('resize', close);
+}
+
 const ICON = { tf: '✥', shape: '■', label: 'T', col: '▢', rb: '⬇', script: '{}' };
 
 export class Inspector {
@@ -204,7 +225,7 @@ export class Inspector {
     const actions = el('div', { class: 'actions' });
     if (mode !== 'runtime') {
       const menu = el('div', { class: 'menu', hidden: true });
-      const add = el('button', { type: 'button', class: 'tb', onclick: (e) => { e.stopPropagation(); this.fillAddMenu(menu, target); menu.hidden = !menu.hidden; } }, 'コンポーネントを追加 ▾');
+      const add = el('button', { type: 'button', class: 'tb', onclick: (e) => { e.stopPropagation(); if (!menu.hidden) { menu.hidden = true; return; } this.fillAddMenu(menu, target); placeMenu(menu, add); } }, 'コンポーネントを追加 ▾');
       actions.append(el('div', { class: 'menu-wrap' }, add, menu));
       if (mode === 'object') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onMakePrefab() }, 'プレハブにする'));
       if (mode === 'prefab') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onPlacePrefab() }, 'シーンに置く'));
