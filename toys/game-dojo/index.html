@@ -126,8 +126,8 @@
       <nav class="mobile-tabs" id="mobileTabs" aria-label="パネル">
         <button type="button" data-panel="hierarchy">ヒエラルキー</button>
         <button type="button" data-panel="inspector">インスペクター</button>
-        <button type="button" data-panel="project">プロジェクト</button>
-        <button type="button" data-panel="console">コンソール</button>
+        <button type="button" data-panel="bottom" data-btab="content">コンテンツ</button>
+        <button type="button" data-panel="bottom" data-btab="console">コンソール</button>
       </nav>
 
       <section class="panel inspector" data-panel="inspector">
@@ -135,53 +135,31 @@
         <div class="insp" id="inspector"></div>
       </section>
 
-      <section class="panel project" data-panel="project">
-        <div class="phead"><h2>プロジェクト</h2></div>
-        <div class="proj">
-          <div class="group">
-            <div class="ghead">
-              <h3>Scenes</h3>
-              <button type="button" class="icon" id="newSceneBtn" title="シーンを作る">＋</button>
-            </div>
-            <ul class="assets" id="sceneList"></ul>
-            <p class="small-note">クリックで開く。▶ は開いているシーンから再生します（▾ で一番上のシーンから）。スクリプトから SceneManager.LoadScene で切りかえます</p>
-          </div>
-          <div class="group">
-            <div class="ghead">
-              <h3>Scripts</h3>
-              <button type="button" class="icon" id="newScriptBtn" title="スクリプトを作る">＋</button>
-            </div>
-            <ul class="assets" id="scriptList"></ul>
-            <p class="cpp-only small-note">C++ は上から順に #include します（↑↓ で並べかえ）</p>
-          </div>
-          <div class="group">
-            <div class="ghead">
-              <h3>Prefabs</h3>
-              <button type="button" class="icon" id="newPrefabBtn" title="プレハブを作る">＋</button>
-            </div>
-            <ul class="assets" id="prefabList"></ul>
-            <p class="small-note">シーンへドラッグすると置けます。スクリプトからは Instantiate で作ります（どのシーンからでも）</p>
-          </div>
-          <div class="group">
-            <div class="ghead">
-              <h3>Save</h3>
-              <button type="button" class="icon" id="newSaveBtn" title="値を足す">＋</button>
-              <button type="button" class="icon" id="clearSaveBtn" title="セーブを全部消す">🗑</button>
-            </div>
-            <ul class="assets save" id="saveList"></ul>
-            <p class="small-note">スクリプトの Save で書いた値。再生を止めても、ページを読み直しても残ります。再生中に書きかえるとゲームにすぐ届きます。（中身を見たり変えたりできるのは、この道場だけの手助けです）</p>
-          </div>
+      <section class="panel bottom" data-panel="bottom" id="bottomPanel">
+        <div class="phead btabs" role="tablist" aria-label="下のパネル">
+          <button type="button" role="tab" data-btab="content" title="アセット（シーン・スクリプト・プレハブ）をフォルダで整理する。Ctrl + Space でドロワーを開く">コンテンツブラウザ</button>
+          <button type="button" role="tab" data-btab="console">コンソール <span class="tab-count" id="consoleBadge"></span></button>
+          <button type="button" role="tab" data-btab="save" title="スクリプトの Save で書いた値">セーブ</button>
+          <span class="bspacer"></span>
+          <span class="btools" data-for="console">
+            <span class="counts" id="consoleCounts"></span>
+            <label class="mini-label"><input type="checkbox" id="clearOnPlay" checked /> 再生時にクリア</label>
+            <button type="button" class="mini" id="clearConsole">クリア</button>
+          </span>
+          <span class="btools" data-for="save">
+            <button type="button" class="mini" id="newSaveBtn" title="値を足す">＋ 値を足す</button>
+            <button type="button" class="mini" id="clearSaveBtn" title="セーブを全部消す">全部消す</button>
+          </span>
+          <button type="button" class="mini drawer-close" id="drawerClose" title="ドロワーを閉じる（Ctrl + Space / Esc）">▾ 閉じる</button>
         </div>
-      </section>
-
-      <section class="panel console" data-panel="console">
-        <div class="phead">
-          <h2>コンソール</h2>
-          <span class="counts" id="consoleCounts"></span>
-          <label class="mini-label"><input type="checkbox" id="clearOnPlay" checked /> 再生時にクリア</label>
-          <button type="button" class="mini" id="clearConsole">クリア</button>
+        <div class="bview cb" data-bview="content" id="contentBrowser" tabindex="-1"></div>
+        <div class="bview" data-bview="console" hidden>
+          <ol class="log" id="console" aria-live="polite"></ol>
         </div>
-        <ol class="log" id="console" aria-live="polite"></ol>
+        <div class="bview savev" data-bview="save" hidden>
+          <ul class="assets save" id="saveList"></ul>
+          <p class="small-note">スクリプトの Save で書いた値。再生を止めても、ページを読み直しても残ります。再生中に書きかえるとゲームにすぐ届きます。（中身を見たり変えたりできるのは、この道場だけの手助けです）</p>
+        </div>
       </section>
     </main>
 

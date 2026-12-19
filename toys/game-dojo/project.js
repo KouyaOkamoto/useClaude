@@ -7,6 +7,9 @@
 //   （project.objects / project.background は、開いているシーンのものを指す。attachScenes で付ける）
 //   prefabs: [GameObject...]   Instantiate("名前") で作れるもの（どのシーンからでも使える）
 //   scripts: [{ name: 'Player.cs', code }]   C++ はこの順に #include する
+//   folders: ['Scenes', 'Scenes/Stages', ...]  コンテンツブラウザのフォルダ（整理のためだけ。'' がいちばん上の「コンテンツ」）
+//   シーン・スクリプト・プレハブは folder: 'Scenes/Stages' のように、入っているフォルダを持つ（'' は「コンテンツ」の直下）
+//   名前はフォルダをまたいでも同じにはできない（LoadScene・Instantiate・クラス名は名前だけで探すので、フォルダを動かしてもスクリプトは変えなくてよい）
 //   meta: { Player: [{ name, type, def }] }  最後にコンパイルしたときのスクリプトのフィールド（インスペクター用）
 //   nextId      オブジェクトの番号はシーンをまたいでかさならない
 // }
@@ -73,7 +76,28 @@ export function migrate(p) {
   p.prefabs ??= [];
   p.scripts ??= [];
   p.meta ??= {};
+  fillFolders(p);
   return attachScenes(p);
+}
+
+// フォルダの名前（/ で区切った 1 つ分）
+export const validFolderName = (s) => !!s && !/[\t\n\\/]/.test(s) && s.trim() === s && s !== '.' && s !== '..';
+export const parentFolder = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+export const folderName = (path) => path.slice(path.lastIndexOf('/') + 1);
+// path が folder の中（下の下も含む）か。folder 自身も入る
+export const inFolder = (path, folder) => !folder || path === folder || path.startsWith(folder + '/');
+
+// フォルダがない（古い）プロジェクトは、全部「コンテンツ」の直下に置く。親のフォルダが抜けていれば足す
+export function fillFolders(p) {
+  const set = new Set((Array.isArray(p.folders) ? p.folders : []).filter((f) => typeof f === 'string' && f && f.split('/').every(validFolderName)));
+  const items = [...p.scenes, ...p.scripts, ...p.prefabs];
+  for (const it of items) {
+    if (typeof it.folder !== 'string' || (it.folder && !it.folder.split('/').every(validFolderName))) it.folder = '';
+    if (it.folder) set.add(it.folder);
+  }
+  for (const f of [...set]) for (let q = parentFolder(f); q; q = parentFolder(q)) set.add(q);
+  p.folders = [...set].sort();
+  return p;
 }
 
 export const validSceneName = (s) => !!s && !/[\t\n\\]/.test(s) && s.trim() === s;
@@ -335,7 +359,7 @@ REGISTER_SCRIPT(${name}, speed, turn);
 
 // 新しい空のプロジェクト。3D なら、カメラ・光・床・箱の入ったシーンから始める
 export function emptyProject(lang, dim = 2) {
-  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {} };
+  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {}, folders: [] };
   if (dim === 3) {
     const cam = newObject(1, 'Main Camera', 0, 3, -8);
     cam.tf.rx = 15;
@@ -350,16 +374,17 @@ export function emptyProject(lang, dim = 2) {
     const cube = newObject(4, 'Cube', 0, 0.5, 0);
     cube.mesh = { kind: 0, color: 0x60a5fa };
     cube.col = meshCollider(cube.mesh);
-    return attachScenes({ ...base, scenes: [{ name: 'Main', background: 0x9cc7e8, objects: [cam, light, ground, cube] }], nextId: 5 });
+    return attachScenes({ ...base, scenes: [{ name: 'Main', background: 0x9cc7e8, objects: [cam, light, ground, cube], folder: '' }], nextId: 5 });
   }
   const hello = newObject(1, 'Main');
   hello.label = { text: 'Hello!', size: 24, color: 0xffffff, order: 100, align: 1 };
   hello.tf.y = 160;
-  return attachScenes({ ...base, scenes: [{ name: 'Main', background: 0x1e293b, objects: [hello] }], nextId: 2 });
+  return attachScenes({ ...base, scenes: [{ name: 'Main', background: 0x1e293b, objects: [hello], folder: '' }], nextId: 2 });
 }
 
 // サンプル: samples/<id>/scene.json（両方の言語で共通）と、samples/<id>/<クラス名>.cs / .cpp
 // scene.json は { scenes: [{ name, background, objects }], prefabs, scripts } か、シーン 1 つなら { background, objects, prefabs, scripts }
+// フォルダ: ふつうは Scenes / Scripts / Prefabs に分ける。layout: { 'Scenes/Stages': ['Stage1', ...] } で名前ごとに変えられる
 export async function loadSample(entry, lang) {
   const ext = lang === 'cpp' ? 'cpp' : 'cs';
   const base = new URL(`./samples/${entry.id}/`, import.meta.url);
@@ -381,10 +406,14 @@ export async function loadSample(entry, lang) {
     for (const s of v.scripts) s.fields = Object.fromEntries(Object.entries(s.fields ?? {}).map(([k, x]) => [k, String(x)]));
     return fillTransform(v);
   };
-  return attachScenes({
+  const p = {
     version: 3, lang, sample: entry.id, dim: scene.dim === 3 ? 3 : 2,
-    scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), objects: sc.objects.map(fill) })), scene: 0,
-    prefabs: scene.prefabs.map(fill), scripts, meta: {},
+    scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
+    prefabs: scene.prefabs.map((o) => ({ ...fill(o), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
     nextId: Math.max(0, ...all.map((o) => o.id)) + 1,
-  });
+  };
+  for (const [folder, names] of Object.entries(scene.layout ?? {})) {
+    for (const it of [...p.scenes, ...p.prefabs, ...p.scripts]) if (names.includes(it.name) || names.includes(className(it.name))) it.folder = folder;
+  }
+  return attachScenes(fillFolders(p));
 }
