@@ -345,6 +345,7 @@ export class SceneView3D {
       c.fillText('このブラウザでは WebGL が使えないので、3D のシーンをかけません', 12, 24);
     }
     if (!playing) for (const o of objs) if (!o.mesh) this.icon(cam, o);
+    if (!playing && this.opts.gizmos?.()) for (const o of objs) if (o.col) this.collider(cam, o);
     const sel = this.selectedObject();
     const ids = this.selectedIds();
     const others = playing ? [] : objs.filter((o) => ids.includes(o.id) && o !== sel);
@@ -416,6 +417,37 @@ export class SceneView3D {
       c.stroke();
     }
     c.restore();
+  }
+
+  // 当たり判定（緑）。エンジンと同じく回転は効かず、大きさは Size × Scale（README）
+  collider(cam, o) {
+    const c = this.ctx;
+    const p = pos(o), k = scl(o);
+    const h = [o.col.w * k[0], o.col.h * k[1], (o.col.d ?? 1) * k[2]].map((v) => Math.abs(v) / 2);
+    c.strokeStyle = o.col.trigger ? '#4ade80aa' : '#4ade80';
+    c.setLineDash(o.col.trigger ? [4, 3] : []);
+    c.lineWidth = 1;
+    c.beginPath();
+    const seg = (a, b) => {
+      const sa = toScreen(cam, a), sb = toScreen(cam, b);
+      if (sa && sb) { c.moveTo(sa.x, sa.y); c.lineTo(sb.x, sb.y); }
+    };
+    if (o.col.kind === 1) {
+      // 球: 3 つの輪
+      const r = h[0], n = 32;
+      for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+        for (let t = 0; t < n; t++) {
+          const q = (a) => { const v = [...p]; v[i] += r * Math.cos(a); v[j] += r * Math.sin(a); return v; };
+          seg(q((t / n) * Math.PI * 2), q(((t + 1) / n) * Math.PI * 2));
+        }
+      }
+    } else {
+      const pts = [];
+      for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) pts.push([p[0] + x * h[0], p[1] + y * h[1], p[2] + z * h[2]]);
+      for (const [a, b] of BOX_EDGES) seg(pts[a], pts[b]);
+    }
+    c.stroke();
+    c.setLineDash([]);
   }
 
   // 選んだものの枠（形の外側の箱）

@@ -10,7 +10,7 @@ class Coin : public Behaviour {
 
   void update() override {
     transform().rotate(0, spin * Time::delta_time(), 0);
-    // 3D の当たり判定はまだエンジンにないので、プレイヤーとの距離で調べる
+    // 当たり判定を使わずに、プレイヤーとの距離で調べる（Trigger を使うやり方はサンプル jump3d）
     if (player && Vector3::distance(transform().position, player->transform().position) < 1) {
       if (auto* score = find("Score"))
         if (auto* board = score->get_component<ScoreBoard>()) board->add(1);

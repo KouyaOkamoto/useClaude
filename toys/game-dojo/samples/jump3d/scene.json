@@ -1,0 +1,582 @@
+{
+ "dim": 3,
+ "background": "#9cc7e8",
+ "scripts": [
+  "ScoreBoard",
+  "Jumper",
+  "FollowCamera",
+  "Coin",
+  "Elevator",
+  "Goal"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Main Camera",
+   "tf": {
+    "x": 0,
+    "y": 5,
+    "z": -10,
+    "rx": 30
+   },
+   "cam": {
+    "fov": 60,
+    "near": 0.1,
+    "far": 200
+   },
+   "scripts": [
+    {
+     "name": "FollowCamera",
+     "fields": {
+      "target": "Player",
+      "offset": "0,5,-8",
+      "smooth": 4
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Light",
+   "tf": {
+    "x": 0,
+    "y": 8,
+    "z": 0,
+    "rx": 50,
+    "ry": -30
+   },
+   "light": {
+    "color": "#ffffff",
+    "intensity": 1
+   }
+  },
+  {
+   "id": 3,
+   "name": "Ground",
+   "tf": {
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "sx": 8,
+    "sz": 8
+   },
+   "mesh": {
+    "kind": 2,
+    "color": "#6b8f71"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 0,
+    "d": 1,
+    "trigger": false
+   }
+  },
+  {
+   "id": 4,
+   "name": "Wall",
+   "tf": {
+    "x": -4.5,
+    "y": 1,
+    "z": 0,
+    "sx": 1,
+    "sy": 2,
+    "sz": 8
+   },
+   "mesh": {
+    "kind": 0,
+    "color": "#a8a29e"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   }
+  },
+  {
+   "id": 5,
+   "name": "Player",
+   "tf": {
+    "x": 0,
+    "y": 0.4,
+    "z": -2,
+    "sx": 0.8,
+    "sy": 0.8,
+    "sz": 0.8
+   },
+   "tag": "Player",
+   "mesh": {
+    "kind": 0,
+    "color": "#60a5fa"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "vz": 0,
+    "gravity": 20,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Jumper",
+     "fields": {
+      "speed": 5,
+      "jump": 9,
+      "fallY": -6
+     }
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Ball 1",
+   "tf": {
+    "x": -2.5,
+    "y": 3,
+    "z": 1,
+    "sx": 0.8,
+    "sy": 0.8,
+    "sz": 0.8
+   },
+   "mesh": {
+    "kind": 1,
+    "color": "#f87171"
+   },
+   "col": {
+    "kind": 1,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "vz": 0,
+    "gravity": 20,
+    "bounciness": 0.8
+   }
+  },
+  {
+   "id": 7,
+   "name": "Ball 2",
+   "tf": {
+    "x": 2.5,
+    "y": 5,
+    "z": -1,
+    "sx": 0.6,
+    "sy": 0.6,
+    "sz": 0.6
+   },
+   "mesh": {
+    "kind": 1,
+    "color": "#c084fc"
+   },
+   "col": {
+    "kind": 1,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   },
+   "rb": {
+    "vx": -1,
+    "vy": 0,
+    "vz": 0.5,
+    "gravity": 20,
+    "bounciness": 0.8
+   }
+  },
+  {
+   "id": 8,
+   "name": "Step 1",
+   "tf": {
+    "x": 0,
+    "y": 0.5,
+    "z": 6,
+    "sx": 3,
+    "sy": 1,
+    "sz": 3
+   },
+   "mesh": {
+    "kind": 0,
+    "color": "#d6b98c"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   }
+  },
+  {
+   "id": 9,
+   "name": "Step 2",
+   "tf": {
+    "x": 3,
+    "y": 1.25,
+    "z": 10,
+    "sx": 3,
+    "sy": 0.5,
+    "sz": 3
+   },
+   "mesh": {
+    "kind": 0,
+    "color": "#d6b98c"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   }
+  },
+  {
+   "id": 10,
+   "name": "Elevator",
+   "tf": {
+    "x": 3,
+    "y": 1,
+    "z": 14,
+    "sx": 2.5,
+    "sy": 0.4,
+    "sz": 2.5
+   },
+   "mesh": {
+    "kind": 0,
+    "color": "#f59e0b"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "Elevator",
+     "fields": {
+      "low": 1,
+      "high": 4,
+      "speed": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Top",
+   "tf": {
+    "x": 0,
+    "y": 3.75,
+    "z": 18,
+    "sx": 4,
+    "sy": 0.5,
+    "sz": 4
+   },
+   "mesh": {
+    "kind": 0,
+    "color": "#d6b98c"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 1,
+    "d": 1,
+    "trigger": false
+   }
+  },
+  {
+   "id": 12,
+   "name": "Goal Pole",
+   "tf": {
+    "x": 0.8,
+    "y": 4.8,
+    "z": 19,
+    "sx": 0.1,
+    "sy": 1.6,
+    "sz": 0.1
+   },
+   "mesh": {
+    "kind": 3,
+    "color": "#e5e7eb"
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 1,
+    "d": 8,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Goal",
+     "fields": {}
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "Goal Flag",
+   "tf": {
+    "x": 1.15,
+    "y": 5.35,
+    "z": 19,
+    "sx": 0.6,
+    "sy": 0.4,
+    "sz": 0.05
+   },
+   "mesh": {
+    "kind": 0,
+    "color": "#ef4444"
+   }
+  },
+  {
+   "id": 14,
+   "name": "Coin 1",
+   "tf": {
+    "x": -2,
+    "y": 0.8,
+    "z": 1,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 6,
+    "d": 1,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "name": "Coin 2",
+   "tf": {
+    "x": 2,
+    "y": 0.8,
+    "z": -1,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 6,
+    "d": 1,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Coin 3",
+   "tf": {
+    "x": 0,
+    "y": 1.8,
+    "z": 6,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 6,
+    "d": 1,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "name": "Coin 4",
+   "tf": {
+    "x": 3,
+    "y": 2.3,
+    "z": 10,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 6,
+    "d": 1,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "name": "Coin 5",
+   "tf": {
+    "x": 3,
+    "y": 5.3,
+    "z": 14,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 6,
+    "d": 1,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "name": "Coin 6",
+   "tf": {
+    "x": -1.2,
+    "y": 4.8,
+    "z": 18,
+    "rx": 90,
+    "sx": 0.6,
+    "sy": 0.1,
+    "sz": 0.6
+   },
+   "tag": "Coin",
+   "mesh": {
+    "kind": 3,
+    "color": "#fbbf24"
+   },
+   "col": {
+    "kind": 0,
+    "w": 1,
+    "h": 6,
+    "d": 1,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Coin",
+     "fields": {
+      "spin": 180
+     }
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "name": "Score",
+   "tf": {
+    "x": 14,
+    "y": 10
+   },
+   "label": {
+    "text": "コイン 0 / 6",
+    "size": 22,
+    "color": "#1f2937",
+    "order": 100,
+    "align": 0
+   },
+   "scripts": [
+    {
+     "name": "ScoreBoard",
+     "fields": {}
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "name": "Help",
+   "tf": {
+    "x": 240,
+    "y": 334
+   },
+   "label": {
+    "text": "←→↑↓ で歩く ／ スペースでジャンプ ／ 上の旗まで行こう",
+    "size": 15,
+    "color": "#1f2937",
+    "order": 100,
+    "align": 1
+   }
+  }
+ ],
+ "prefabs": []
+}

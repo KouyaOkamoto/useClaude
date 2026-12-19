@@ -13,7 +13,7 @@ public class Coin : Behaviour
     public override void Update()
     {
         Transform.Rotate(0, spin * Time.DeltaTime, 0);
-        // 3D の当たり判定はまだエンジンにないので、プレイヤーとの距離で調べる
+        // 当たり判定を使わずに、プレイヤーとの距離で調べる（Trigger を使うやり方はサンプル jump3d）
         if (player != null && Vector3.Distance(Transform.Position, player.Transform.Position) < 1)
         {
             Find("Score")?.GetComponent<ScoreBoard>()?.Add(1);

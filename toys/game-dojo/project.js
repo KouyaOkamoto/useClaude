@@ -15,16 +15,16 @@
 //               scripts: [{ name, fields: { 名前: 値の文字列 } }] }
 //   tf.rot は 2D の回転（3D では z 軸のまわり）。rx・ry は 3D の x・y 軸のまわりの回転。2D では z・rx・ry・sz は使わない
 //   shape = { kind: 0 四角 | 1 円, w, h, color, order }   label = { text, size, color, order, align: 0 左 | 1 中央 }
-//   col = { kind: 0 四角 | 1 円, w, h, trigger }          rb = { vx, vy, gravity, bounciness }
+//   col = { kind: 0 四角（箱）| 1 円（球）, w, h, d, trigger }   rb = { vx, vy, vz, gravity, bounciness }（d・vz は 3D 用）
 //   mesh = { kind: 0 箱 | 1 球 | 2 板 | 3 円柱, color }  light = { color, intensity }  cam = { fov, near, far }（この 3 つは 3D だけ）
 // 値の書きかえはインスペクターと同じ「パス」で行う（再生中は同じパスをエンジンに送る）。README の「パス」を参照
 
-// dims: どちらのプロジェクトで付けられるか（3D の当たり判定はまだないので、Collider と Rigidbody は 2D だけ）
+// dims: どちらのプロジェクトで付けられるか。make(o, dim) は付けるオブジェクトとプロジェクトの次元から初めの値を作る
 export const COMPONENTS = {
   shape: { title: 'Shape', dims: [2, 3], make: () => ({ kind: 0, w: 32, h: 32, color: 0xffffff, order: 0 }) },
   label: { title: 'Label', dims: [2, 3], make: () => ({ text: 'テキスト', size: 16, color: 0xffffff, order: 100, align: 0 }) },
-  col: { title: 'Collider', dims: [2], make: (o) => ({ kind: o?.shape?.kind ?? 0, w: o?.shape?.w ?? 32, h: o?.shape?.h ?? 32, trigger: false }) },
-  rb: { title: 'Rigidbody', dims: [2], make: () => ({ vx: 0, vy: 0, gravity: 0, bounciness: 0 }) },
+  col: { title: 'Collider', dims: [2, 3], make: (o, dim = 2) => (dim === 3 ? meshCollider(o?.mesh) : { kind: o?.shape?.kind ?? 0, w: o?.shape?.w ?? 32, h: o?.shape?.h ?? 32, d: 32, trigger: false }) },
+  rb: { title: 'Rigidbody', dims: [2, 3], make: (o, dim = 2) => ({ vx: 0, vy: 0, vz: 0, gravity: dim === 3 ? 20 : 0, bounciness: 0 }) },
   mesh: { title: 'Mesh', dims: [3], make: () => ({ kind: 0, color: 0xd1d5db }) },
   light: { title: 'Light', dims: [3], make: () => ({ color: 0xffffff, intensity: 1 }) },
   cam: { title: 'Camera', dims: [3], make: () => ({ fov: 60, near: 0.1, far: 1000 }) },
@@ -40,8 +40,8 @@ const PATH_TYPES = {
   'cam.fov': 'float', 'cam.near': 'float', 'cam.far': 'float',
   'shape.kind': 'int', 'shape.w': 'float', 'shape.h': 'float', 'shape.color': 'Color', 'shape.order': 'int',
   'label.text': 'string', 'label.size': 'float', 'label.color': 'Color', 'label.order': 'int', 'label.align': 'int',
-  'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.trigger': 'bool',
-  'rb.vx': 'float', 'rb.vy': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
+  'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.d': 'float', 'col.trigger': 'bool',
+  'rb.vx': 'float', 'rb.vy': 'float', 'rb.vz': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
 };
 
 // project.objects / project.background を、開いているシーンのものにつなぐ（JSON には出ない）
@@ -78,10 +78,18 @@ export function migrate(p) {
 
 export const validSceneName = (s) => !!s && !/[\t\n\\]/.test(s) && s.trim() === s;
 
-// 3D の値がない（古い）Transform に足す
+// 3D の値がない（古い）Transform・Collider・Rigidbody に足す
 export function fillTransform(o) {
   o.tf = { x: 0, y: 0, z: 0, rot: 0, rx: 0, ry: 0, sx: 1, sy: 1, sz: 1, ...o.tf };
+  if (o.col) o.col = { d: 32, ...o.col };
+  if (o.rb) o.rb = { vz: 0, ...o.rb };
   return o;
+}
+
+// 3D の形に合う当たり判定（大きさ 1 × Scale。球は球、板は厚さ 0 の箱、円柱は箱で近似）
+export function meshCollider(mesh) {
+  const kind = mesh?.kind ?? 0;
+  return { kind: kind === 1 ? 1 : 0, w: 1, h: kind === 2 ? 0 : 1, d: 1, trigger: false };
 }
 
 export function newObject(id, name, x = 240, y = 180, z = 0) {
@@ -149,8 +157,8 @@ function writeObject(lines, head, o) {
     fmt(t.z ?? 0), fmt(t.rx ?? 0), fmt(t.ry ?? 0), fmt(t.sz ?? 1)].join('\t'));
   if (o.shape) lines.push(['S', o.shape.kind, fmt(o.shape.w), fmt(o.shape.h), o.shape.color, o.shape.order].join('\t'));
   if (o.label) lines.push(['L', fmt(o.label.size), o.label.color, o.label.order, o.label.align, escape(o.label.text)].join('\t'));
-  if (o.col) lines.push(['C', o.col.kind, fmt(o.col.w), fmt(o.col.h), o.col.trigger ? 1 : 0].join('\t'));
-  if (o.rb) lines.push(['R', fmt(o.rb.vx), fmt(o.rb.vy), fmt(o.rb.gravity), fmt(o.rb.bounciness)].join('\t'));
+  if (o.col) lines.push(['C', o.col.kind, fmt(o.col.w), fmt(o.col.h), o.col.trigger ? 1 : 0, fmt(o.col.d ?? 32)].join('\t'));
+  if (o.rb) lines.push(['R', fmt(o.rb.vx), fmt(o.rb.vy), fmt(o.rb.gravity), fmt(o.rb.bounciness), fmt(o.rb.vz ?? 0)].join('\t'));
   if (o.mesh) lines.push(['W', o.mesh.kind, o.mesh.color].join('\t'));
   if (o.light) lines.push(['T', o.light.color, fmt(o.light.intensity)].join('\t'));
   if (o.cam) lines.push(['A', fmt(o.cam.fov), fmt(o.cam.near), fmt(o.cam.far)].join('\t'));
@@ -200,8 +208,8 @@ export function parseObjects(text) {
         break;
       case 'S': if (cur) cur.shape = { kind: +p[1], w: num(p[2]), h: num(p[3]), color: +p[4], order: +p[5] }; break;
       case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p.slice(5).join('\t')) }; break;
-      case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), trigger: p[4] === '1' }; break;
-      case 'R': if (cur) cur.rb = { vx: num(p[1]), vy: num(p[2]), gravity: num(p[3]), bounciness: num(p[4]) }; break;
+      case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1' }; break;
+      case 'R': if (cur) cur.rb = { vx: num(p[1]), vy: num(p[2]), vz: p.length > 5 ? num(p[5]) : 0, gravity: num(p[3]), bounciness: num(p[4]) }; break;
       case 'W': if (cur) cur.mesh = { kind: +p[1], color: +p[2] }; break;
       case 'T': if (cur) cur.light = { color: +p[1], intensity: num(p[2]) }; break;
       case 'A': if (cur) cur.cam = { fov: num(p[1]), near: num(p[2]), far: num(p[3]) }; break;
@@ -338,8 +346,10 @@ export function emptyProject(lang, dim = 2) {
     const ground = newObject(3, 'Ground', 0, 0, 0);
     Object.assign(ground.tf, { sx: 10, sz: 10 });
     ground.mesh = { kind: 2, color: 0x6b8f71 };
+    ground.col = meshCollider(ground.mesh);
     const cube = newObject(4, 'Cube', 0, 0.5, 0);
     cube.mesh = { kind: 0, color: 0x60a5fa };
+    cube.col = meshCollider(cube.mesh);
     return attachScenes({ ...base, scenes: [{ name: 'Main', background: 0x9cc7e8, objects: [cam, light, ground, cube] }], nextId: 5 });
   }
   const hello = newObject(1, 'Main');
@@ -369,7 +379,7 @@ export async function loadSample(entry, lang) {
     const v = clone({ tag: '', active: true, scripts: [], ...o, tf: { x: 240, y: 180, z: 0, rot: 0, rx: 0, ry: 0, sx: 1, sy: 1, sz: 1, ...o.tf } });
     for (const k of ['shape', 'label', 'mesh', 'light']) if (v[k]) v[k].color = color(v[k].color);
     for (const s of v.scripts) s.fields = Object.fromEntries(Object.entries(s.fields ?? {}).map(([k, x]) => [k, String(x)]));
-    return v;
+    return fillTransform(v);
   };
   return attachScenes({
     version: 3, lang, sample: entry.id, dim: scene.dim === 3 ? 3 : 2,
