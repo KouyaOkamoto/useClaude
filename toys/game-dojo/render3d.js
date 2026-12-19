@@ -22,6 +22,19 @@ export function rotation(rx, ry, rz) {
     -sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx,
   ];
 }
+// 3 × 3 の回転どうしのかけ算（A · B。B のあとに A をする）
+export function mul3(A, B) {
+  const out = new Array(9);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out[r * 3 + c] = A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c];
+  return out;
+}
+// rotation の逆: 回転から [rx, ry, rz]（度）を取り出す
+export function eulerOf(R) {
+  const sx = Math.max(-1, Math.min(1, -R[5]));
+  const rx = Math.asin(sx);
+  if (Math.abs(sx) > 0.99999) return [rx / DEG, Math.atan2(-R[6], R[0]) / DEG, 0]; // 真上・真下を向いた: z の回転は y にまとめる
+  return [rx / DEG, Math.atan2(R[2], R[8]) / DEG, Math.atan2(R[3], R[4]) / DEG];
+}
 export const turn = (R, v) => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
 export const unturn = (R, v) => [R[0] * v[0] + R[3] * v[1] + R[6] * v[2], R[1] * v[0] + R[4] * v[1] + R[7] * v[2], R[2] * v[0] + R[5] * v[1] + R[8] * v[2]];
 export const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];

@@ -1204,7 +1204,8 @@ const viewOpts = {
       if (!pendingUndo) pendingUndo = sceneState();
       for (const m of moves) {
         const o = findObject(m.id);
-        if (o) { o.tf.x = m.x; o.tf.y = m.y; if (m.z !== undefined) o.tf.z = m.z; }
+        // 位置（2D・3D）と、3D のビューでは回転・大きさも
+        if (o) for (const k of ['x', 'y', 'z', 'rx', 'ry', 'rot', 'sx', 'sy', 'sz']) if (m[k] !== undefined) o.tf[k] = m[k];
       }
     }
     if (final && pendingUndo) {
@@ -1252,7 +1253,7 @@ function applyDim() {
   $('snapText').textContent = three ? '0.5 ずつ動かす' : '8px にそろえる';
   $('gizmoLabel').hidden = d3 && !three; // 画面に重ねる 2D には当たり判定を付けない
   $('sceneHint').textContent = three
-    ? 'クリック: 選ぶ ／ 矢印: その向きに移動 ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく'
+    ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく'
     : d3 ? '画面に重ねる 2D の Shape・Label（スコアなど）。左上が (0, 0)、画面は 480 × 360。3D のものは「# シーン」タブで編集します'
       : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム';
   scene.invalidate();
