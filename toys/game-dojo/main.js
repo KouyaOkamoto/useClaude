@@ -14,6 +14,7 @@ import { Renderer3D } from './render3d.js';
 import { Inspector, placeMenu } from './inspector.js';
 import { SAMPLES } from './samples/index.js';
 import { renderApi } from './api.js';
+import { ContentBrowser } from './contentbrowser.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, attrs = {}, ...children) => {
@@ -38,7 +39,9 @@ let lang = localStorage.getItem(STORE + 'lang') === 'csharp' ? 'csharp' : 'cpp';
 let project = null;
 let sel = null; // { kind: 'object' | 'prefab', id }（主に選んでいるもの。インスペクターに出る）
 let multi = []; // 選んでいるオブジェクトの id（ヒエラルキー・シーンで複数選べる。sel が object なら sel.id も入る）
-let renaming = null; // { kind: 'object' | 'prefab', id } ヒエラルキー・プロジェクトで名前を書きかえ中
+let bottomTab = 'content'; // 下のパネルで見ているタブ
+let mobilePanel = 'hierarchy'; // スマホで見ているパネル
+let renaming = null; // { kind: 'object', id } ヒエラルキーで名前を書きかえ中（シーン・スクリプト・プレハブはコンテンツブラウザが持つ）
 let play = null; // { session, list, selected, selId, frame, paused }
 let busy = false; // コンパイル中
 let undoStack = [];
@@ -131,15 +134,18 @@ function saveNow() {
 }
 addEventListener('beforeunload', saveNow);
 
-// 元に戻す（シーンとプレハブだけ。コードはエディタ自身の「元に戻す」を使う）
-const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId });
+// 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
+const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId,
+  folders: project.folders, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']) });
 function record() {
   undoStack.push(sceneState());
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
 }
 function restore(state) {
-  Object.assign(project, JSON.parse(state));
+  const { scriptFolders, ...rest } = JSON.parse(state);
+  Object.assign(project, rest);
+  for (const [name, folder] of scriptFolders ?? []) { const x = project.scripts.find((q) => q.name === name); if (x) x.folder = folder; }
   if (sel && !findSelected()) sel = null;
   multi = multi.filter((id) => findObject(id));
   if (sel?.kind === 'object' && !multi.includes(sel.id)) multi = [sel.id];
@@ -275,9 +281,24 @@ function selectAll() {
 // ================= 名前の書きかえ（ヒエラルキー・プロジェクトのその場で） =================
 function startRename(kind, id) {
   if (play) return;
+  if (kind === 'prefab') { const p = findPrefab(id); if (p) { browser.reveal('prefab', p); browser.startRename(`prefab:${id}`); } return; }
+  if (kind === 'scene') { const sc = project.scenes[id]; if (sc) { browser.reveal('scene', sc); browser.startRename(`scene:${sc.name}`); } return; }
   renaming = { kind, id };
-  if (kind === 'object') renderHierarchy();
-  else renderProject();
+  renderHierarchy();
+}
+
+// コンテンツブラウザでの名前の書きかえ。直せないときは理由を返す
+function renameItem(kind, o, name) {
+  if (kind === 'script') return renameScript(o.name, name);
+  if (kind === 'prefab' && project.prefabs.some((p) => p !== o && p.name === name)) return `プレハブ「${name}」はもうあります（Instantiate は名前で探すので、フォルダがちがっても同じ名前にはできません）`;
+  if (kind === 'scene' && project.scenes.some((x) => x !== o && x.name === name)) return `シーン「${name}」はもうあります（LoadScene は名前で探すので、フォルダがちがっても同じ名前にはできません）`;
+  if (kind === 'scene' && !P.validSceneName(name)) return 'シーンの名前に使えない文字があります（タブ・改行・\\）';
+  const old = o.name;
+  record();
+  o.name = name;
+  changed();
+  if (kind === 'scene') log('info', `シーン「${old}」を「${name}」にしました。スクリプトの LoadScene("${old}") は自動では変わらないので、書きかえてください`);
+  return null;
 }
 function renameInput(kind, o) {
   const input = el('input', { class: 'rename', value: o.name, spellcheck: 'false', 'aria-label': '新しい名前' });
@@ -288,23 +309,12 @@ function renameInput(kind, o) {
     renaming = null;
     const name = input.value.trim();
     if (ok && name && name !== o.name) {
-      if (kind === 'prefab' && project.prefabs.some((p) => p !== o && p.name === name)) {
-        log('warn', `プレハブ「${name}」はもうあります（Instantiate は名前で探すので、同じ名前にはできません）`);
-      } else if (kind === 'scene' && project.scenes.some((x) => x !== o && x.name === name)) {
-        log('warn', `シーン「${name}」はもうあります（LoadScene は名前で探すので、同じ名前にはできません）`);
-      } else if (kind === 'scene' && !P.validSceneName(name)) {
-        log('warn', 'シーンの名前に使えない文字があります（タブ・改行・\\）');
-      } else {
-        const old = o.name;
-        record();
-        o.name = name;
-        changed();
-        if (kind === 'scene') log('info', `シーン「${old}」を「${name}」にしました。スクリプトの LoadScene("${old}") は自動では変わらないので、書きかえてください`);
-        return;
-      }
+      record();
+      o.name = name;
+      changed();
+      return;
     }
-    if (kind === 'object') renderHierarchy();
-    else renderProject();
+    renderHierarchy();
   };
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -319,7 +329,7 @@ function renameInput(kind, o) {
   return input;
 }
 
-// ================= シーン（Project の Scenes） =================
+// ================= シーン（コンテンツブラウザのシーン） =================
 function openScene(i) {
   if (play) { status('再生中はシーンを開けません（■ で止めてから）'); return; }
   if (i === project.scene || !project.scenes[i]) return;
@@ -333,16 +343,29 @@ function openScene(i) {
   showTab('scene');
 }
 
-function addScene() {
+function addScene(folder = browser.cur) {
   if (play) return;
   record();
-  project.scenes.push({ name: uniqueName('Scene', project.scenes), background: project.background, objects: [] });
+  project.scenes.push({ name: uniqueName('Scene', project.scenes), background: project.background, objects: [], folder });
   project.scene = project.scenes.length - 1;
   sel = null;
   multi = [];
   changed();
   showTab('scene');
+  showBottom('content');
   startRename('scene', project.scene);
+}
+
+// 一番上（最初のシーン）にする
+function setFirstScene(i) {
+  if (play || i <= 0 || !project.scenes[i]) return;
+  record();
+  const cur = project.scenes[project.scene];
+  const [m] = project.scenes.splice(i, 1);
+  project.scenes.unshift(m);
+  project.scene = project.scenes.indexOf(cur);
+  changed();
+  log('info', `「${m.name}」を最初のシーンにしました（ゲームはここから始まります）`);
 }
 
 function duplicateScene(i) {
@@ -409,6 +432,7 @@ function renderHierarchy() {
         ondblclick: () => { showTab('scene'); scene.focusSelected(); },
         ondragstart: (e) => { dragIndex = i; e.dataTransfer.setData('text/x-object', String(o.id)); e.dataTransfer.effectAllowed = 'move'; },
         ondragover: (e) => {
+          if (dragIndex < 0 && e.dataTransfer.types.includes('text/x-script')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; li.classList.add('drop-script'); return; }
           if (dragIndex < 0) return;
           e.preventDefault();
           const r = li.getBoundingClientRect();
@@ -416,9 +440,12 @@ function renderHierarchy() {
           li.classList.toggle('drop-before', !after);
           li.classList.toggle('drop-after', after);
         },
-        ondragleave: () => li.classList.remove('drop-before', 'drop-after'),
+        ondragleave: () => li.classList.remove('drop-before', 'drop-after', 'drop-script'),
         ondrop: (e) => {
           e.preventDefault();
+          li.classList.remove('drop-script');
+          const cls = e.dataTransfer.getData('text/x-script');
+          if (cls && dragIndex < 0) { attachScript(o, cls); return; }
           const after = li.classList.contains('drop-after');
           li.classList.remove('drop-before', 'drop-after');
           if (dragIndex < 0) return;
@@ -443,6 +470,18 @@ function renderHierarchy() {
   for (const id of ['dupBtn', 'delBtn']) $(id).disabled = !editing;
   for (const id of ['upBtn', 'downBtn']) $(id).disabled = !editing || multi.length > 1;
   $('addObjBtn').disabled = !!play;
+}
+
+// スクリプトを付ける（コンテンツブラウザからヒエラルキーへドラッグ）
+function attachScript(o, cls) {
+  if (play) return;
+  if (o.scripts.some((b) => b.name === cls)) { log('warn', `「${o.name}」にはもう ${cls} が付いています`); return; }
+  record();
+  o.scripts.push({ name: cls, fields: {} });
+  sel = { kind: 'object', id: o.id };
+  multi = [o.id];
+  changed();
+  log('info', `「${o.name}」に ${cls} を付けました`);
 }
 
 function moveSelected(d) {
@@ -581,21 +620,38 @@ const inspector = new Inspector($('inspector'), {
   onOpenScript: (name) => {
     const s = project.scripts.find((x) => P.className(x.name) === name);
     if (s) openScript(s.name);
-    else log('warn', `スクリプト ${name} が Project にありません`);
+    else log('warn', `スクリプト ${name} がコンテンツブラウザにありません`);
   },
   onNewScript: () => newScript(true),
 });
 
-function makePrefab() {
+function makePrefab(folder = browser.cur) {
   const o = findSelected();
   if (!o || sel.kind !== 'object') return;
   record();
   const p = P.clone(o);
   p.id = project.nextId++;
   p.name = uniqueName(o.name, project.prefabs);
+  p.folder = folder;
   project.prefabs.push(p);
   changed();
-  log('info', `プレハブ「${p.name}」を作りました。スクリプトから Instantiate("${p.name}", 位置) で作れます`);
+  browser.reveal('prefab', p);
+  showBottom('content');
+  log('info', `プレハブ「${p.name}」を作りました（${folder || 'コンテンツ'}）。スクリプトから Instantiate("${p.name}", 位置) で作れます`);
+}
+
+function newPrefab(folder = browser.cur) {
+  if (play) return;
+  record();
+  const p = P.newObject(project.nextId++, uniqueName('Prefab', project.prefabs), 0, 0);
+  if (is3dProject()) { p.mesh = P.COMPONENTS.mesh.make(); p.col = P.meshCollider(p.mesh); } else p.shape = P.COMPONENTS.shape.make();
+  p.folder = folder;
+  project.prefabs.push(p);
+  sel = { kind: 'prefab', id: p.id };
+  multi = [];
+  changed();
+  browser.reveal('prefab', p);
+  browser.startRename(`prefab:${p.id}`);
 }
 
 function renderInspector() {
@@ -643,7 +699,20 @@ function sceneSettings() {
       el('header', {}, el('span', { class: 'cicon' }, '⚙'), el('span', { class: 'ctitle' }, 'プロジェクト')),
       el('div', { class: 'rows' },
         el('span', { class: 'field-label' }, '種類'), dim,
-        el('p', { class: 'note dim-note' }))));
+        el('p', { class: 'note dim-note' }),
+        el('span', { class: 'field-label cpp-order' }, 'スクリプトの順番'),
+        el('ol', { class: 'order-list cpp-order' }),
+        el('p', { class: 'note cpp-order' }, 'C++ はこの順に #include します。ほかのスクリプトのクラスを使うときは、使われる方を上にします（コンテンツブラウザのフォルダとは関係ありません）'))));
+  }
+  const cpp = lang === 'cpp';
+  for (const n of root.querySelectorAll('.cpp-order')) n.hidden = !cpp;
+  if (cpp) {
+    const n = project.scripts.length;
+    root.querySelector('.order-list').replaceChildren(...project.scripts.map((x, i) => el('li', { title: x.folder ? `${x.folder}/${x.name}` : x.name },
+      el('span', { class: 'n' }, String(i + 1)), el('span', { class: 'f' }, x.name),
+      el('button', { type: 'button', title: '上へ（先に #include）', disabled: i === 0, onclick: () => moveScript(i, -1) }, '↑'),
+      el('button', { type: 'button', title: '下へ', disabled: i === n - 1, onclick: () => moveScript(i, 1) }, '↓'))));
+    if (!n) root.querySelector('.order-list').replaceChildren(el('li', {}, el('span', { class: 'f' }, '（スクリプトはまだありません）')));
   }
   const d3 = is3dProject();
   root.querySelector('.dim-select').value = String(P.dimOf(project));
@@ -654,43 +723,103 @@ function sceneSettings() {
   box.querySelector('input[type=color]').value = '#' + (project.background >>> 0).toString(16).padStart(6, '0').slice(-6);
 }
 
-// ================= プロジェクト（スクリプトとプレハブ） =================
+// ================= コンテンツブラウザ（シーン・スクリプト・プレハブをフォルダで整理する） =================
 function renderProject() {
-  const scenes = project.scenes.map((sc, i) => {
-    const editing = renaming?.kind === 'scene' && renaming.id === i;
-    return el('li', { class: i === project.scene ? 'sel' : '', 'data-index': i, title: 'クリックで開く。右クリックでメニュー' },
-      el('span', { class: 'ico sc' }, '#'),
-      editing ? renameInput('scene', sc) : el('span', { class: 'name', onclick: () => openScene(i), ondblclick: () => startRename('scene', i) }, sc.name),
-      i === 0 && !editing ? el('span', { class: 'badge', title: '▾ の「最初のシーンから再生」はここから始まります' }, '最初') : null);
-  });
-  $('sceneList').replaceChildren(...scenes);
-  $('newSceneBtn').disabled = !!play;
+  browser.render();
   renderSave();
-  const ext = LANGS[lang].ext;
-  const scripts = project.scripts.map((s, i) => el('li', { class: activeTab === `code:${s.name}` ? 'sel' : '', 'data-file': s.name, title: '右クリックでメニュー' },
-    el('span', { class: `ico ${ext}` }, ext === 'cs' ? 'C#' : '++'),
-    el('span', { class: 'name', title: 'クリックで開く', onclick: () => openScript(s.name) }, s.name),
-    el('span', { class: 'ops' },
-      lang === 'cpp' ? el('button', { type: 'button', title: '上へ', onclick: () => moveScript(i, -1) }, '↑') : null,
-      lang === 'cpp' ? el('button', { type: 'button', title: '下へ', onclick: () => moveScript(i, 1) }, '↓') : null,
-      el('button', { type: 'button', title: '名前を変える', onclick: () => renameScript(s.name) }, '✎'),
-      el('button', { type: 'button', title: '削除', onclick: () => deleteScript(s.name) }, '🗑'))));
-  if (!scripts.length) scripts.push(el('li', { class: 'empty' }, '＋ でスクリプトを作ります'));
-  $('scriptList').replaceChildren(...scripts);
+}
 
-  const prefabs = project.prefabs.map((p) => el('li', {
-    class: sel?.kind === 'prefab' && sel.id === p.id && !play ? 'sel' : '', draggable: renaming?.kind === 'prefab' && renaming.id === p.id ? 'false' : 'true', 'data-id': p.id, title: '右クリックでメニュー',
-    ondragstart: (e) => { e.dataTransfer.setData('text/x-prefab', p.name); e.dataTransfer.effectAllowed = 'copy'; },
-  },
-  el('span', { class: 'ico pf' }, '◆'),
-  renaming?.kind === 'prefab' && renaming.id === p.id ? renameInput('prefab', p)
-    : el('span', { class: 'name', title: 'クリックでインスペクターに出す。シーンへドラッグで置く', onclick: () => !play && select({ kind: 'prefab', id: p.id }) }, p.name),
-  el('span', { class: 'ops' },
-    el('button', { type: 'button', title: 'シーンに置く', onclick: () => placePrefab(p.name) }, '＋'),
-    el('button', { type: 'button', title: '削除', onclick: () => deletePrefab(p) }, '🗑'))));
-  if (!prefabs.length) prefabs.push(el('li', { class: 'empty' }, 'オブジェクトを選んで「プレハブにする」'));
-  $('prefabList').replaceChildren(...prefabs);
-  $('newPrefabBtn').disabled = !!play;
+const browser = new ContentBrowser($('contentBrowser'), {
+  project: () => project,
+  playing: () => !!play,
+  lang: () => lang,
+  openFile: () => (activeTab.startsWith('code:') ? activeTab.slice(5) : null),
+  editingPrefab: () => (!play && sel?.kind === 'prefab' ? sel.id : null),
+  el,
+  contextMenu,
+  popup: (button, items) => { fillMenu(cbMenu, items); openMenu(cbMenu, button, button); },
+  record,
+  changed,
+  log,
+  openScene: (i) => openScene(i),
+  playScene: (i) => startPlay(i),
+  openScript: (file) => openScript(file),
+  editPrefab: (p) => { if (!play) select({ kind: 'prefab', id: p.id }); },
+  placePrefab: (name) => placePrefab(name),
+  newScene: (folder) => addScene(folder),
+  newScript: (folder) => newScript(false, folder),
+  newPrefab: (folder) => newPrefab(folder),
+  prefabFromSelection: (folder) => makePrefab(folder),
+  canMakePrefab: () => !play && sel?.kind === 'object' && multi.length === 1,
+  attachTarget: () => (!play && sel?.kind === 'object' && multi.length === 1 ? findSelected() : null),
+  attach: (o, cls) => attachScript(o, cls),
+  renameItem,
+  duplicate: duplicateAssets,
+  remove: removeAssets,
+  setFirstScene,
+});
+const cbMenu = el('div', { class: 'menu', role: 'menu', hidden: true });
+document.body.append(cbMenu);
+
+// コンテンツブラウザの「複製」
+function duplicateAssets(list) {
+  if (play || !list.length) return;
+  const scripts = list.filter((a) => a.kind === 'script');
+  const rest = list.filter((a) => a.kind === 'scene' || a.kind === 'prefab');
+  const keys = [];
+  if (rest.length) {
+    record();
+    for (const a of rest) {
+      const c = P.clone(a.item);
+      if (a.kind === 'scene') {
+        c.name = uniqueName(a.item.name, project.scenes);
+        for (const o of c.objects) o.id = project.nextId++;
+        project.scenes.splice(project.scenes.indexOf(a.item) + 1, 0, c);
+        if (project.scenes.indexOf(a.item) < project.scene) project.scene++;
+        keys.push(`scene:${c.name}`);
+      } else {
+        c.id = project.nextId++;
+        c.name = uniqueName(a.item.name, project.prefabs);
+        project.prefabs.splice(project.prefabs.indexOf(a.item) + 1, 0, c);
+        keys.push(`prefab:${c.id}`);
+      }
+    }
+  }
+  for (const a of scripts) {
+    const old = P.className(a.item.name);
+    let name = `${old}2`;
+    for (let i = 3; scriptNames().includes(name); i++) name = `${old}${i}`;
+    const file = `${name}.${LANGS[lang].ext}`;
+    project.scripts.splice(project.scripts.indexOf(a.item) + 1, 0, { name: file, code: a.item.code.replace(new RegExp(`\\b${old}\\b`, 'g'), name), folder: a.item.folder || '' });
+    keys.push(`script:${file}`);
+  }
+  browser.sel = new Set(keys);
+  changed();
+}
+
+// コンテンツブラウザの「削除」（フォルダは中身ごと）
+function removeAssets({ folders, scenes, scripts, prefabs }) {
+  if (play) return;
+  if (scenes.length && scenes.length >= project.scenes.length) { alert('シーンは 1 つは要ります。全部のシーンは消せません'); return; }
+  const n = folders.length + scenes.length + scripts.length + prefabs.length;
+  if (!n) return;
+  // スクリプト（コード）は元に戻せないので、たずねる。フォルダの中身もたずねる
+  const parts = [folders.length && `フォルダ ${folders.length}`, scenes.length && `シーン ${scenes.length}`, scripts.length && `スクリプト ${scripts.length}`, prefabs.length && `プレハブ ${prefabs.length}`].filter(Boolean).join('・');
+  const inside = scenes.length + scripts.length + prefabs.length;
+  if (scripts.length && !confirm(`${parts} 個を削除しますか？\nスクリプト（${scripts.map((x) => x.name).join(', ')}）は元に戻せません`)) return;
+  if (!scripts.length && folders.length && inside && !confirm(`${parts} 個を削除しますか？（フォルダの中身もいっしょに消えます。Ctrl + Z で元に戻せます）`)) return;
+  record();
+  const cur = project.scenes[project.scene];
+  project.scenes = project.scenes.filter((x) => !scenes.includes(x));
+  project.scene = Math.max(0, project.scenes.indexOf(cur));
+  project.prefabs = project.prefabs.filter((x) => !prefabs.includes(x));
+  project.folders = project.folders.filter((f) => !folders.includes(f));
+  for (const x of scripts) { states.delete(x.name); closeTab(x.name); }
+  project.scripts = project.scripts.filter((x) => !scripts.includes(x));
+  if (sel?.kind === 'prefab' && !findPrefab(sel.id)) sel = null;
+  if (scenes.includes(cur)) { sel = sel?.kind === 'prefab' ? sel : null; multi = []; showTab('scene'); }
+  changed();
+  log('info', `${parts} 個を削除しました${scripts.length ? '' : '（Ctrl + Z で元に戻せます）'}`);
 }
 
 function deletePrefab(p) {
@@ -710,6 +839,7 @@ function placePrefab(name, x, y, z) {
   const o = P.clone(p);
   o.id = project.nextId++;
   o.name = uniqueName(p.name, project.objects);
+  delete o.folder;
   const at = x === undefined ? (is3dProject() && !isHud(p) ? scene3d.spawnPoint() : scene.spawn2d()) : { x, y, z };
   o.tf.x = at.x;
   o.tf.y = at.y;
@@ -732,23 +862,30 @@ function askScriptName(message, initial = '') {
   }
 }
 
-function newScript(attach = false) {
+function newScript(attach = false, folder = browser.cur) {
   const name = askScriptName('スクリプトの名前（クラス名になります）', 'NewScript');
   if (!name) return;
   const file = `${name}.${LANGS[lang].ext}`;
-  project.scripts.push({ name: file, code: P.scriptTemplate(lang, name, P.dimOf(project)) });
+  project.scripts.push({ name: file, code: P.scriptTemplate(lang, name, P.dimOf(project)), folder });
   if (attach && !play) {
     const o = findSelected();
     if (o) { record(); o.scripts.push({ name, fields: {} }); }
   }
   changed();
   openScript(file);
+  browser.reveal('script', project.scripts.at(-1));
 }
 
-function renameScript(file) {
+// newName を渡すと、たずねずにその名前にする（コンテンツブラウザ）。直せないときは理由を返す
+function renameScript(file, newName) {
   const old = P.className(file);
-  const name = askScriptName(`${file} の新しい名前`, old);
-  if (!name || name === old) return;
+  let name = newName;
+  if (name !== undefined) {
+    name = name.replace(/\.(cs|cpp)$/, '');
+    if (!P.validName(name)) return '英字で始まる、英数字と _ だけの名前にします（例: Player, EnemySpawner）';
+    if (name !== old && scriptNames().includes(name)) return `${name} はもうあります（クラス名は名前で探すので、フォルダがちがっても同じ名前にはできません）`;
+  } else name = askScriptName(`${file} の新しい名前`, old);
+  if (!name || name === old) return null;
   const s = project.scripts.find((x) => x.name === file);
   if (codeFile === file) { states.delete(file); codeFile = null; }
   s.code = s.code.replace(new RegExp(`\\b${old}\\b`, 'g'), name);
@@ -761,6 +898,7 @@ function renameScript(file) {
   changed();
   if (activeTab === `code:${s.name}`) showTab(activeTab);
   log('info', `${file} を ${s.name} にしました（クラス名と、付いているオブジェクトも変えました）`);
+  return null;
 }
 
 function deleteScript(file) {
@@ -910,11 +1048,22 @@ function log(kind, text, loc) {
   consoleCount[k]++;
   $('consoleCounts').textContent = `ログ ${consoleCount.log} ・ 警告 ${consoleCount.warn} ・ エラー ${consoleCount.error}`;
   ol.scrollTop = ol.scrollHeight;
+  if (kind === 'error' && bottomTab !== 'console' && !document.body.classList.contains('drawer')) showBottom('console'); // エラーは見のがさないように
+  updateConsoleBadge();
+}
+// 「コンソール」タブの数（見ていないときの警告・エラー）
+function updateConsoleBadge() {
+  const b = $('consoleBadge');
+  if (!b) return;
+  const n = consoleCount.error || consoleCount.warn;
+  b.textContent = n ? String(n) : '';
+  b.className = 'tab-count ' + (consoleCount.error ? 'error' : consoleCount.warn ? 'warn' : '');
 }
 function clearConsole() {
   $('console').replaceChildren();
   consoleCount = { log: 0, warn: 0, error: 0 };
   $('consoleCounts').textContent = '';
+  updateConsoleBadge();
 }
 
 // 再生中の出力（Debug.Log など）。途中で切れた行は次の分とつなぐ
@@ -1392,50 +1541,6 @@ $('hierarchy').addEventListener('contextmenu', (e) => {
   ]);
 });
 
-// プロジェクト（スクリプト・プレハブ）の右クリック
-$('scriptList').addEventListener('contextmenu', (e) => {
-  const li = e.target.closest('li[data-file]');
-  const newItem = { label: '新しいスクリプト', key: '', run: () => newScript(false) };
-  if (!li) { contextMenu(e, [newItem]); return; }
-  const file = li.dataset.file;
-  const i = project.scripts.findIndex((s) => s.name === file);
-  const cls = P.className(file);
-  const target = !play && sel?.kind && multi.length <= 1 ? findSelected() : null;
-  const attached = target?.scripts.some((b) => b.name === cls);
-  contextMenu(e, [
-    { label: '開く', key: '', run: () => openScript(file) },
-    { label: '名前を変える', key: '', run: () => renameScript(file) },
-    { label: '削除', key: '', run: () => deleteScript(file) },
-    lang === 'cpp' ? '-' : null,
-    lang === 'cpp' ? { label: '上へ（先に #include）', key: '', disabled: i <= 0, run: () => moveScript(i, -1) } : null,
-    lang === 'cpp' ? { label: '下へ', key: '', disabled: i >= project.scripts.length - 1, run: () => moveScript(i, 1) } : null,
-    '-',
-    { label: target ? `「${target.name}」に付ける` : 'オブジェクトに付ける', key: '', disabled: !target || attached,
-      note: !target ? 'ヒエラルキーで 1 つ選ぶと使えます' : attached ? 'もう付いています' : null,
-      run: () => { record(); target.scripts.push({ name: cls, fields: {} }); changed(); } },
-    '-',
-    newItem,
-  ]);
-});
-$('prefabList').addEventListener('contextmenu', (e) => {
-  if (e.target.closest('input')) return;
-  const li = e.target.closest('li[data-id]');
-  const newItem = { label: '新しいプレハブ', key: '', disabled: !!play, run: () => $('newPrefabBtn').click() };
-  if (!li) { contextMenu(e, [newItem]); return; }
-  const p = findPrefab(Number(li.dataset.id));
-  if (!p) return;
-  if (play) { contextMenu(e, ['再生中は変えられません']); return; }
-  select({ kind: 'prefab', id: p.id });
-  contextMenu(e, [
-    { label: 'シーンに置く', key: '', run: () => placePrefab(p.name) },
-    { label: '名前を変える', key: 'F2', run: () => startRename('prefab', p.id) },
-    { label: '複製', key: 'Ctrl+D', run: duplicateSelected },
-    { label: '削除', key: 'Delete', run: () => deletePrefab(p) },
-    '-',
-    newItem,
-  ]);
-});
-
 // ほかの所では、ブラウザのメニューを出さない（文字を書く所・コード・コンソール・API の説明はそのまま）
 addEventListener('contextmenu', (e) => {
   if (e.defaultPrevented) return;
@@ -1446,30 +1551,8 @@ addEventListener('contextmenu', (e) => {
 menu($('playMenuBtn'), $('playMenu'), () => [
   '再生のしかた',
   { label: '開いているシーンから再生', key: 'Ctrl+P', note: `「${project.scenes[project.scene].name}」`, disabled: !!play || busy, run: () => startPlay(project.scene) },
-  { label: '最初のシーンから再生', key: '', note: `「${project.scenes[0].name}」（Scenes の一番上）`, disabled: !!play || busy, run: () => startPlay(0) },
+  { label: '最初のシーンから再生', key: '', note: `「${project.scenes[0].name}」（最初のシーン。コンテンツブラウザの右クリックで変えられる）`, disabled: !!play || busy, run: () => startPlay(0) },
 ]);
-
-$('sceneList').addEventListener('contextmenu', (e) => {
-  if (e.target.closest('input')) return;
-  const li = e.target.closest('li[data-index]');
-  const newItem = { label: '新しいシーン', key: '', disabled: !!play, run: addScene };
-  if (!li) { contextMenu(e, [newItem]); return; }
-  const i = Number(li.dataset.index);
-  const n = project.scenes.length;
-  contextMenu(e, [
-    { label: '開く', key: '', disabled: !!play || i === project.scene, run: () => openScene(i) },
-    { label: 'このシーンから再生', key: '', disabled: !!play || busy, run: () => startPlay(i) },
-    '-',
-    { label: '名前を変える', key: '', disabled: !!play, run: () => startRename('scene', i) },
-    { label: '複製', key: '', disabled: !!play, run: () => duplicateScene(i) },
-    { label: '削除', key: '', disabled: !!play || n <= 1, note: n <= 1 ? 'シーンは 1 つは要ります' : null, run: () => deleteScene(i) },
-    '-',
-    { label: '上へ（一番上が最初のシーン）', key: '', disabled: !!play || i <= 0, run: () => moveScene(i, -1) },
-    { label: '下へ', key: '', disabled: !!play || i >= n - 1, run: () => moveScene(i, 1) },
-    '-',
-    newItem,
-  ]);
-});
 
 menu($('addObjBtn'), $('addObjMenu'), ADD_ITEMS);
 
@@ -1593,19 +1676,7 @@ $('upBtn').addEventListener('click', () => moveSelected(-1));
 $('downBtn').addEventListener('click', () => moveSelected(1));
 $('dupBtn').addEventListener('click', duplicateSelected);
 $('delBtn').addEventListener('click', deleteSelected);
-$('newScriptBtn').addEventListener('click', () => newScript(false));
-$('newPrefabBtn').addEventListener('click', () => {
-  if (play) return;
-  record();
-  const p = P.newObject(project.nextId++, uniqueName('Prefab', project.prefabs), 0, 0);
-  p.shape = P.COMPONENTS.shape.make();
-  project.prefabs.push(p);
-  sel = { kind: 'prefab', id: p.id };
-  multi = [];
-  changed();
-});
 $('clearConsole').addEventListener('click', clearConsole);
-$('newSceneBtn').addEventListener('click', addScene);
 $('newSaveBtn').addEventListener('click', () => {
   const key = prompt('セーブのキー（スクリプトの Save.GetInt("キー") などで読む名前）', '');
   if (!key?.trim()) return;
@@ -1619,7 +1690,11 @@ addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); if (e.shiftKey) togglePause(); else togglePlay(); return; }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); compileOnly(); return; }
+  // コードの中の Ctrl + Space は補完なので、ドロワーは開かない
+  if (mod && e.code === 'Space' && !e.target.closest?.('.cm-editor')) { e.preventDefault(); toggleDrawer(); return; }
+  if (e.key === 'Escape' && document.body.classList.contains('drawer') && !e.target.closest?.('input')) { toggleDrawer(false); return; }
   if (typing(e.target) || e.target === gameCanvas) return;
+  if (e.target.closest?.('#contentBrowser') && ['Delete', 'F2', 'Enter'].includes(e.key)) return; // コンテンツブラウザが自分で受ける
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
@@ -1629,13 +1704,55 @@ addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'f' && !mod && isSceneTab()) scene.focusSelected();
 });
 
-// スマホ: パネルのタブ
-function showMobilePanel(name) {
-  for (const p of document.querySelectorAll('.panel:not(.center)')) p.classList.toggle('m-hidden', p.dataset.panel !== name);
-  for (const b of $('mobileTabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.panel === name);
+// 下のパネルのタブ（コンテンツブラウザ・コンソール・セーブ）
+function showBottom(name) {
+  bottomTab = name;
+  for (const b of document.querySelectorAll('.btabs > button[role=tab]')) {
+    b.classList.toggle('on', b.dataset.btab === name);
+    b.setAttribute('aria-selected', String(b.dataset.btab === name));
+  }
+  for (const v of document.querySelectorAll('.bottom .bview')) v.hidden = v.dataset.bview !== name;
+  for (const t of document.querySelectorAll('.btools')) t.classList.toggle('on', t.dataset.for === name);
+  if (name === 'console') { const ol = $('console'); ol.scrollTop = ol.scrollHeight; }
+  updateConsoleBadge();
+  syncMobileTabs();
 }
-for (const b of $('mobileTabs').querySelectorAll('button')) b.addEventListener('click', () => showMobilePanel(b.dataset.panel));
+for (const b of document.querySelectorAll('.btabs > button[role=tab]')) b.addEventListener('click', () => showBottom(b.dataset.btab));
+
+// コンテンツドロワー（Ctrl + Space）: 下のパネルを大きくせり上げて、コンテンツブラウザを出す
+let drawerReturn = null;
+function toggleDrawer(open = !document.body.classList.contains('drawer')) {
+  document.body.classList.toggle('drawer', open);
+  if (open) {
+    drawerReturn = { tab: bottomTab, focus: document.activeElement };
+    showBottom('content');
+    if (mobilePanel !== 'bottom') document.querySelector('.bottom').classList.remove('m-hidden');
+    browser.focusSearch();
+  } else if (drawerReturn) {
+    showBottom(drawerReturn.tab);
+    showMobilePanel(mobilePanel);
+    drawerReturn.focus?.focus?.({ preventScroll: true });
+    drawerReturn = null;
+  }
+}
+$('drawerClose').addEventListener('click', () => toggleDrawer(false));
+document.addEventListener('pointerdown', (e) => {
+  if (document.body.classList.contains('drawer') && !e.target.closest('.bottom, .menu')) toggleDrawer(false);
+});
+
+// スマホ: パネルのタブ（「コンテンツ」「コンソール」は下のパネルのタブも切りかえる）
+function showMobilePanel(name, btab) {
+  mobilePanel = name;
+  for (const p of document.querySelectorAll('.panel:not(.center)')) p.classList.toggle('m-hidden', p.dataset.panel !== name);
+  if (btab) showBottom(btab);
+  syncMobileTabs();
+}
+function syncMobileTabs() {
+  for (const b of $('mobileTabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.panel === mobilePanel && (!b.dataset.btab || b.dataset.btab === bottomTab || (bottomTab === 'save' && b.dataset.btab === 'console')));
+}
+for (const b of $('mobileTabs').querySelectorAll('button')) b.addEventListener('click', () => showMobilePanel(b.dataset.panel, b.dataset.btab));
 showMobilePanel('hierarchy');
+showBottom('content');
 
 // ================= はじめ =================
 updatePlayButtons();
