@@ -51,6 +51,8 @@ onmessage = ({ data }) => {
         const strings = takeStrings(cmds, n, (off, len) => text.substr(off, len));
         const msg = { type: 'frame', cmds, strings, overflow: lab.Overflow(), out: takeOut() };
         if (data.snap >= 0) msg.snapshot = lab.Snapshot(data.snap | 0);
+        const save = lab.TakeSave();
+        if (save) msg.save = save.slice(2); // 1 行目の "S" を外す
         postMessage(msg, [cmds.buffer]);
         break;
       }
@@ -59,6 +61,9 @@ onmessage = ({ data }) => {
         break;
       case 'set':
         lab.Set(data.id | 0, data.path, String(data.value));
+        break;
+      case 'save':
+        lab.SetSave(data.op, String(data.key ?? ''), String(data.value ?? ''));
         break;
     }
   } catch (e) {

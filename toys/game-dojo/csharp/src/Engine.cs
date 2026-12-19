@@ -2,7 +2,7 @@
 // C++ 版（cpp/engine.cpp）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
 // 1 フレームの流れ: 入力 → Start（まだのもの）→ Update → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger）
-//                  → Destroy されたものを消す → 描画命令を作る
+//                  → Destroy されたものを消す → （LoadScene されていれば）シーンを切りかえる → 描画命令を作る
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -22,6 +22,14 @@ sealed class ObjectDef
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
+// シーン 1 つ分（名前・背景色・最初にあるオブジェクト）
+sealed class SceneDef
+{
+    public string Name = "";
+    public Color Background = Color.Black;
+    public readonly List<ObjectDef> Objects = new();
+}
+
 static class Scene
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -39,6 +47,9 @@ static class Scene
 
     // ---- シーン ----
     static Color background = Color.Black;
+    static readonly List<SceneDef> scenes = new();
+    static SceneDef? current;
+    static string? pendingScene;                              // LoadScene で次に読むシーン（フレームの終わりに切りかえる）
     static readonly Dictionary<string, ObjectDef> prefabs = new();
     static readonly List<GameObject> objects = new();
     static readonly List<GameObject> added = new();          // このフレームに作られたもの（次の Start で加わる）
@@ -46,6 +57,10 @@ static class Scene
     static HashSet<long> contacts = new(), nextContacts = new();
     static int nextId = 100000;
     internal static string Error = "";
+
+    // ---- セーブ（Save.SetInt など）。再生を止めても残すため、変わったら JS に渡す ----
+    internal static readonly Dictionary<string, string> SaveData = new();
+    internal static bool SaveDirty;
 
     // ---- 描画命令 ----
     const int MaxCmds = 1 << 17, MaxText = 1 << 16;
@@ -135,7 +150,11 @@ static class Scene
 
     internal static string Load(string text, int seed)
     {
-        objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear();
+        // 前の再生のオブジェクトは消えたことにする（static なフィールドに残っていても、IsDestroyed でわかるように）
+        foreach (var o in objects.Concat(added)) o.IsDestroyed = true;
+        objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear(); scenes.Clear();
+        current = null; pendingScene = null;
+        SaveData.Clear(); SaveDirty = false;
         contacts.Clear(); nextContacts.Clear();
         nextId = 100000; Frames = 0; Elapsed = 0; DeltaTime = 0;
         KeysDown = KeysPressed = 0; MouseFlags = 0;
@@ -144,15 +163,23 @@ static class Scene
         Error = "";
         ResetBuffer();
 
-        var sceneDefs = new List<ObjectDef>();
+        string start = "";
         ObjectDef? cur = null;
+        SceneDef Scene0() // N 行より前に O 行があったとき（古い形）
+        {
+            if (scenes.Count == 0) scenes.Add(new SceneDef { Name = "Main", Background = background });
+            return scenes[^1];
+        }
         foreach (var raw in text.Split('\n'))
         {
             if (raw.Length == 0) continue;
             var p = raw.Split('\t');
             switch (p[0])
             {
-                case "G": background = new Color(I(p[1])); break;
+                case "G": background = new Color(I(p[1])); if (scenes.Count > 0) scenes[^1].Background = background; break;
+                case "M": start = Unescape(p[1]); break;
+                case "N": scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0) }); break;
+                case "V": SaveData[Unescape(p[1])] = p.Length > 2 ? Unescape(p[2]) : ""; break;
                 case "O":
                 case "P":
                     cur = new ObjectDef
@@ -160,7 +187,7 @@ static class Scene
                         Id = I(p[1]), Name = Unescape(p[2]), Tag = Unescape(p[3]), Active = p[4] == "1",
                         X = F(p[5]), Y = F(p[6]), Rot = F(p[7]), SX = F(p[8]), SY = F(p[9]),
                     };
-                    if (p[0] == "O") sceneDefs.Add(cur); else prefabs[cur.Name] = cur;
+                    if (p[0] == "O") Scene0().Objects.Add(cur); else prefabs[cur.Name] = cur;
                     break;
                 case "S": if (cur != null) cur.Shape = p[1..]; break;
                 case "L": if (cur != null) cur.Label = p[1..]; break;
@@ -170,13 +197,30 @@ static class Scene
                 case "F": if (cur != null && cur.Scripts.Count > 0) cur.Scripts[^1].Fields.Add((p[1], p.Length > 2 ? p[2] : "")); break;
             }
         }
-        foreach (var d in sceneDefs)
+        if (scenes.Count == 0) scenes.Add(new SceneDef { Name = "Main", Background = background });
+        var first = scenes.FirstOrDefault(x => x.Name == start) ?? scenes[0];
+        return Enter(first) ? "" : Error;
+    }
+
+    // シーンに入る: DontDestroyOnLoad していないオブジェクトを全部消して、そのシーンのオブジェクトを作る
+    static bool Enter(SceneDef scene)
+    {
+        foreach (var o in objects.Concat(added)) if (!o.Persistent) o.IsDestroyed = true;
+        objects.RemoveAll(o => o.IsDestroyed);
+        added.RemoveAll(o => o.IsDestroyed);
+        pendingStart.RemoveAll(b => b.GameObject.IsDestroyed);
+        contacts.Clear();
+        current = scene;
+        background = scene.Background;
+        var used = objects.Concat(added).Select(o => o.Id).ToHashSet();
+        foreach (var d in scene.Objects)
         {
-            var go = Create(d, d.Id);
-            if (go == null) return Error;
+            // 残したオブジェクトと番号がかさなるとき（同じシーンを読み直したときなど）は、新しい番号にする
+            var go = Create(d, used.Contains(d.Id) ? nextId++ : d.Id);
+            if (go == null) return false;
             objects.Add(go);
         }
-        return "";
+        return true;
     }
 
     static GameObject? Create(ObjectDef d, int id)
@@ -234,6 +278,42 @@ static class Scene
         obj.IsDestroyed = true;
     }
 
+    internal static void LoadScene(string name)
+    {
+        if (!scenes.Any(x => x.Name == name))
+            throw new ArgumentException($"シーン「{name}」がありません（Project の Scenes にある名前を書きます。いまあるのは {string.Join("・", scenes.Select(x => x.Name))}）");
+        pendingScene = name;
+    }
+    internal static string CurrentScene => current?.Name ?? "";
+
+    internal static void DontDestroyOnLoad(GameObject? obj)
+    {
+        if (obj != null) obj.Persistent = true;
+    }
+
+    internal static void SaveSet(string key, string value)
+    {
+        SaveData[key] = value;
+        SaveDirty = true;
+    }
+    internal static void SaveDelete(string key) { if (SaveData.Remove(key)) SaveDirty = true; }
+    internal static void SaveClear() { if (SaveData.Count > 0) SaveDirty = true; SaveData.Clear(); }
+    internal static string? SaveGet(string key) => SaveData.TryGetValue(key, out var v) ? v : null;
+    internal static int ParseInt(string s, int def) => int.TryParse(s, NumberStyles.Integer, Inv, out var v) ? v : float.TryParse(s, NumberStyles.Float, Inv, out var f) && float.IsFinite(f) ? (int)f : def;
+    internal static float ParseFloat(string s, float def) => float.TryParse(s, NumberStyles.Float, Inv, out var v) && float.IsFinite(v) ? v : def;
+    internal static string FormatInt(int v) => v.ToString(Inv);
+    internal static string FormatFloat(float v) => Fmt(v);
+
+    // セーブの中身（変わっていなければ null）: キー 値 の行
+    internal static string? TakeSave()
+    {
+        if (!SaveDirty) return null;
+        SaveDirty = false;
+        var sb = new StringBuilder();
+        foreach (var (k, v) in SaveData) sb.Append(Escape(k)).Append('\t').Append(Escape(v)).Append('\n');
+        return sb.ToString();
+    }
+
     static IEnumerable<GameObject> Alive() => objects.Concat(added).Where(o => !o.IsDestroyed);
     internal static GameObject? Find(string name) => Alive().FirstOrDefault(o => o.Name == name);
     internal static GameObject? FindWithTag(string tag) => Alive().FirstOrDefault(o => o.Tag == tag);
@@ -268,6 +348,12 @@ static class Scene
             Physics(dt);
             objects.RemoveAll(o => o.IsDestroyed);
             added.RemoveAll(o => o.IsDestroyed);
+            if (pendingScene != null)
+            {
+                var next = scenes.First(x => x.Name == pendingScene);
+                pendingScene = null;
+                if (!Enter(next)) throw new ScriptException(Error);
+            }
         }
         catch (ScriptException e)
         {
@@ -471,16 +557,17 @@ static class Scene
 
     // ================= 再生中のヒエラルキーとインスペクター =================
 
-    // H id 名前 有効 プレハブから / そのあとに選んでいるオブジェクトの全部の値（シーンと同じ形）
+    // Z いまのシーン / H id 名前 有効 プレハブから 残す（DontDestroyOnLoad） / そのあとに選んでいるオブジェクトの全部の値（シーンと同じ形）
     internal static string Snapshot(int selected)
     {
         var sb = new StringBuilder();
+        sb.Append("Z\t").Append(Escape(CurrentScene)).Append('\n');
         GameObject? sel = null;
         foreach (var o in objects.Concat(added))
         {
             if (o.IsDestroyed) continue;
             sb.Append("H\t").Append(o.Id).Append('\t').Append(Escape(o.Name)).Append('\t').Append(o.Active ? 1 : 0)
-              .Append('\t').Append(o.FromPrefab ? 1 : 0).Append('\n');
+              .Append('\t').Append(o.FromPrefab ? 1 : 0).Append('\t').Append(o.Persistent ? 1 : 0).Append('\n');
             if (o.Id == selected) sel = o;
         }
         if (sel != null) WriteObject(sb, sel);

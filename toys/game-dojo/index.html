@@ -23,6 +23,8 @@
         <button type="button" id="playBtn" class="pbtn" title="再生 / 停止（Ctrl + P）">▶</button>
         <button type="button" id="pauseBtn" class="pbtn" title="一時停止（Ctrl + Shift + P）">⏸</button>
         <button type="button" id="stepBtn" class="pbtn" title="1 フレーム進める（一時停止中）">⏭</button>
+        <button type="button" id="playMenuBtn" class="pbtn narrow" title="どのシーンから再生するか" aria-haspopup="true">▾</button>
+        <div class="menu" id="playMenu" hidden></div>
       </div>
       <span class="status" id="status" aria-live="polite"></span>
       <label class="tb mute"><input type="checkbox" id="mute" /> 音を消す</label>
@@ -34,7 +36,7 @@
     <main class="editor" id="editorRoot">
       <section class="panel hierarchy" data-panel="hierarchy">
         <div class="phead">
-          <h2>ヒエラルキー</h2>
+          <h2>ヒエラルキー <span class="scene-name" id="sceneName"></span></h2>
           <div class="menu-wrap">
             <button type="button" class="icon" id="addObjBtn" title="オブジェクトを追加">＋</button>
             <div class="menu" id="addObjMenu" hidden></div>
@@ -110,6 +112,14 @@
         <div class="proj">
           <div class="group">
             <div class="ghead">
+              <h3>Scenes</h3>
+              <button type="button" class="icon" id="newSceneBtn" title="シーンを作る">＋</button>
+            </div>
+            <ul class="assets" id="sceneList"></ul>
+            <p class="small-note">クリックで開く。▶ は開いているシーンから再生します（▾ で一番上のシーンから）。スクリプトから SceneManager.LoadScene で切りかえます</p>
+          </div>
+          <div class="group">
+            <div class="ghead">
               <h3>Scripts</h3>
               <button type="button" class="icon" id="newScriptBtn" title="スクリプトを作る">＋</button>
             </div>
@@ -122,7 +132,16 @@
               <button type="button" class="icon" id="newPrefabBtn" title="プレハブを作る">＋</button>
             </div>
             <ul class="assets" id="prefabList"></ul>
-            <p class="small-note">シーンへドラッグすると置けます。スクリプトからは Instantiate で作ります</p>
+            <p class="small-note">シーンへドラッグすると置けます。スクリプトからは Instantiate で作ります（どのシーンからでも）</p>
+          </div>
+          <div class="group">
+            <div class="ghead">
+              <h3>Save</h3>
+              <button type="button" class="icon" id="newSaveBtn" title="値を足す">＋</button>
+              <button type="button" class="icon" id="clearSaveBtn" title="セーブを全部消す">🗑</button>
+            </div>
+            <ul class="assets save" id="saveList"></ul>
+            <p class="small-note">スクリプトの Save で書いた値。再生を止めても、ページを読み直しても残ります。再生中に書きかえるとゲームにすぐ届きます。（中身を見たり変えたりできるのは、この道場だけの手助けです）</p>
           </div>
         </div>
       </section>

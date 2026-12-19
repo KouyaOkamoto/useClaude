@@ -2,7 +2,7 @@
 // C# 版（csharp/src/Engine.cs）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
 // 1 フレームの流れ: 入力 → start（まだのもの）→ update → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger）
-//                  → destroy されたものを外す → 描画命令を作る
+//                  → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる → 描画命令を作る
 // destroy したオブジェクトのメモリは、再生を止めるまで解放しない（ポインタを持ち続けても壊れないように）
 #include "engine.h"
 
@@ -38,6 +38,13 @@ struct ObjectDef {
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
+// シーン 1 つ分（名前・背景色・最初にあるオブジェクト）
+struct SceneDef {
+  std::string name;
+  Color background = BLACK;
+  std::vector<ObjectDef> objects;
+};
+
 // ---- 入力と時間 ----
 std::uint32_t keys_down = 0, keys_pressed = 0;
 Vector2 mouse;
@@ -48,7 +55,13 @@ std::uint32_t rng = 2463534242u;
 
 // ---- シーン ----
 Color background = BLACK;
+std::vector<SceneDef> scenes;
+int current = -1;        // いまのシーン（scenes の番号）
+int pending_scene = -1;  // load_scene で次に読むシーン（フレームの終わりに切りかえる）
 std::map<std::string, ObjectDef> prefabs;
+// セーブ（Save::set_int など）。再生を止めても残すため、変わったら JS に渡す
+std::map<std::string, std::string> save_data;
+bool save_dirty = false;
 std::vector<GameObject*> objects, added;
 std::vector<std::unique_ptr<GameObject>> owned;  // 作ったものすべて（止めるまで解放しない）
 std::vector<Behaviour*> pending_start;
@@ -143,6 +156,7 @@ struct EngineAccess {
   static void set_transform(GameObject& o, Transform* t) { o.transform_ = t; }
   static void destroy(GameObject& o) { o.destroyed_ = true; }
   static bool& from_prefab(GameObject& o) { return o.from_prefab_; }
+  static bool& persistent(GameObject& o) { return o.persistent_; }
   static void set_grounded(Rigidbody& r, bool g) { r.grounded_ = g; }
   static std::string& script_name(Behaviour& b) { return b.script_name_; }
 };
@@ -249,8 +263,42 @@ GameObject* create(const ObjectDef& d, int id) {
   return go;
 }
 
+// シーンに入る: dont_destroy_on_load していないオブジェクトを全部消して、そのシーンのオブジェクトを作る
+bool enter(int index) {
+  for (auto* list : {&objects, &added})
+    for (auto* o : *list)
+      if (!EngineAccess::persistent(*o)) EngineAccess::destroy(*o);
+  auto gone = [](GameObject* o) { return o->is_destroyed(); };
+  objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
+  added.erase(std::remove_if(added.begin(), added.end(), gone), added.end());
+  pending_start.erase(std::remove_if(pending_start.begin(), pending_start.end(),
+                                     [](Behaviour* b) { return b->game_object().is_destroyed(); }),
+                      pending_start.end());
+  contacts.clear();
+  current = index;
+  background = scenes[index].background;
+  std::set<int> used;
+  for (auto* list : {&objects, &added})
+    for (auto* o : *list) used.insert(o->id());
+  for (auto& d : scenes[index].objects) {
+    // 残したオブジェクトと番号がかさなるとき（同じシーンを読み直したときなど）は、新しい番号にする
+    GameObject* go = create(d, used.count(d.id) ? next_id++ : d.id);
+    if (!go) return false;
+    objects.push_back(go);
+  }
+  return true;
+}
+
+int scene_index(const std::string& name) {
+  for (size_t i = 0; i < scenes.size(); i++)
+    if (scenes[i].name == name) return int(i);
+  return -1;
+}
+
 std::string load(const std::string& text, std::uint32_t seed) {
   objects.clear(); added.clear(); pending_start.clear(); prefabs.clear(); owned.clear();
+  scenes.clear(); current = pending_scene = -1;
+  save_data.clear(); save_dirty = false;
   contacts.clear(); next_contacts.clear();
   next_id = 100000; frames = 0; elapsed_time = 0; delta = 0;
   keys_down = keys_pressed = 0; mouse_flags = 0;
@@ -259,19 +307,28 @@ std::string load(const std::string& text, std::uint32_t seed) {
   error.clear();
   reset_buffer();
 
-  std::vector<ObjectDef> scene_defs;
+  std::string start;
   ObjectDef* cur = nullptr;
+  auto scene0 = [&]() -> SceneDef& {  // N 行より前に O 行があったとき（古い形）
+    if (scenes.empty()) scenes.push_back({"Main", background, {}});
+    return scenes.back();
+  };
   for (auto& raw : split(text, '\n')) {
     if (raw.empty()) continue;
     auto p = split(raw, '\t');
     const std::string& k = p[0];
     std::vector<std::string> rest(p.begin() + 1, p.end());
-    if (k == "G") background = Color(std::uint32_t(to_i(at(p, 1))));
+    if (k == "G") {
+      background = Color(std::uint32_t(to_i(at(p, 1))));
+      if (!scenes.empty()) scenes.back().background = background;
+    } else if (k == "M") start = unescape(at(p, 1));
+    else if (k == "N") { scenes.push_back({unescape(at(p, 1)), Color(std::uint32_t(to_i(at(p, 2)))), {}}); cur = nullptr; }
+    else if (k == "V") save_data[unescape(at(p, 1))] = unescape(at(p, 2));
     else if (k == "O" || k == "P") {
       ObjectDef d;
       d.id = to_i(at(p, 1)); d.name = unescape(at(p, 2)); d.tag = unescape(at(p, 3)); d.active = at(p, 4) == "1";
       d.x = to_f(at(p, 5)); d.y = to_f(at(p, 6)); d.rot = to_f(at(p, 7)); d.sx = to_f(at(p, 8)); d.sy = to_f(at(p, 9));
-      if (k == "O") { scene_defs.push_back(d); cur = &scene_defs.back(); }
+      if (k == "O") { auto& sc = scene0(); sc.objects.push_back(d); cur = &sc.objects.back(); }
       else { prefabs[d.name] = d; cur = &prefabs[d.name]; }
     } else if (!cur) continue;
     else if (k == "S") cur->shape = rest;
@@ -281,11 +338,9 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "B") cur->scripts.push_back({at(p, 1), {}});
     else if (k == "F" && !cur->scripts.empty()) cur->scripts.back().second.push_back({at(p, 1), at(p, 2)});
   }
-  for (auto& d : scene_defs) {
-    GameObject* go = create(d, d.id);
-    if (!go) return error;
-    objects.push_back(go);
-  }
+  if (scenes.empty()) scenes.push_back({"Main", background, {}});
+  int first = scene_index(start);
+  if (!enter(first < 0 ? 0 : first)) return error;
   where_now.clear();
   return "";
 }
@@ -331,6 +386,67 @@ GameObject* instantiate(const std::string& prefab, Vector2 position) {
 void destroy(GameObject* obj) {
   if (obj) EngineAccess::destroy(*obj);
 }
+void dont_destroy_on_load(GameObject* obj) {
+  if (obj) EngineAccess::persistent(*obj) = true;
+}
+
+namespace SceneManager {
+void load_scene(const std::string& name) {
+  int i = scene_index(name);
+  if (i < 0) {
+    std::string names;
+    for (auto& sc : scenes) names += (names.empty() ? "" : "・") + sc.name;
+    fail("シーン「" + name + "」がありません（Project の Scenes にある名前を書きます。いまあるのは " + names + "）");
+  }
+  pending_scene = i;
+}
+const std::string& current_scene() {
+  static const std::string none;
+  return current < 0 ? none : scenes[current].name;
+}
+}  // namespace SceneManager
+
+namespace Save {
+namespace {
+const std::string* get(const std::string& key) {
+  auto it = save_data.find(key);
+  return it == save_data.end() ? nullptr : &it->second;
+}
+void put_value(const std::string& key, const std::string& value) {
+  save_data[key] = value;
+  save_dirty = true;
+}
+}  // namespace
+void set_int(const std::string& key, int value) { put_value(key, std::to_string(value)); }
+int get_int(const std::string& key, int default_value) {
+  auto* s = get(key);
+  if (!s) return default_value;
+  char* end = nullptr;
+  double v = std::strtod(s->c_str(), &end);
+  return end != s->c_str() && std::isfinite(v) ? int(v) : default_value;
+}
+void set_float(const std::string& key, float value) { put_value(key, fmt(value)); }
+float get_float(const std::string& key, float default_value) {
+  auto* s = get(key);
+  if (!s) return default_value;
+  char* end = nullptr;
+  float v = std::strtof(s->c_str(), &end);
+  return end != s->c_str() && std::isfinite(v) ? v : default_value;
+}
+void set_string(const std::string& key, const std::string& value) { put_value(key, value); }
+std::string get_string(const std::string& key, const std::string& default_value) {
+  auto* s = get(key);
+  return s ? *s : default_value;
+}
+bool has_key(const std::string& key) { return get(key) != nullptr; }
+void delete_key(const std::string& key) {
+  if (save_data.erase(key)) save_dirty = true;
+}
+void delete_all() {
+  if (!save_data.empty()) save_dirty = true;
+  save_data.clear();
+}
+}  // namespace Save
 GameObject* find(const std::string& name) {
   for (auto* o : alive()) if (o->name == name) return o;
   return nullptr;
@@ -562,6 +678,12 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
   auto gone = [](GameObject* o) { return o->is_destroyed(); };
   objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
   added.erase(std::remove_if(added.begin(), added.end(), gone), added.end());
+  if (pending_scene >= 0) {
+    int next = pending_scene;
+    pending_scene = -1;
+    if (!enter(next)) fail(error);
+    where_now.clear();
+  }
   elapsed_time += dt;
   frames++;
   render();
@@ -595,13 +717,13 @@ void write_object(std::string& s, GameObject* o) {
 }
 
 std::string snapshot(int selected) {
-  std::string s;
+  std::string s = "Z\t" + escape(SceneManager::current_scene()) + "\n";
   GameObject* sel = nullptr;
   for (auto* list : {&objects, &added})
     for (auto* o : *list) {
       if (o->is_destroyed()) continue;
       s += "H\t" + std::to_string(o->id()) + "\t" + escape(o->name) + "\t" + (o->active ? "1" : "0") + "\t" +
-           (EngineAccess::from_prefab(*o) ? "1" : "0") + "\n";
+           (EngineAccess::from_prefab(*o) ? "1" : "0") + "\t" + (EngineAccess::persistent(*o) ? "1" : "0") + "\n";
       if (o->id() == selected) sel = o;
     }
   if (sel) write_object(s, sel);
@@ -709,6 +831,22 @@ __attribute__((export_name("gd_snapshot"))) void gd_snapshot(int selected) { out
 __attribute__((export_name("gd_set"))) void gd_set() {
   auto p = split(input_buf, '\t');
   set_value(to_i(at(p, 0)), at(p, 1), at(p, 2));
+}
+// セーブの中身。変わっていなければ 0（gd_output は空）。変わっていれば 1 で、gd_output に キー 値 の行
+__attribute__((export_name("gd_take_save"))) int gd_take_save() {
+  output_buf.clear();
+  if (!save_dirty) return 0;
+  save_dirty = false;
+  for (auto& [k, v] : save_data) output_buf += escape(k) + "\t" + escape(v) + "\n";
+  return 1;
+}
+// エディタの「Save」から変える。入力: "op\tkey\tvalue"（op: s 書く / d 消す / c 全部消す。key と value は escape 済み）
+__attribute__((export_name("gd_set_save"))) void gd_set_save() {
+  auto p = split(input_buf, '\t');
+  const std::string& op = at(p, 0);
+  if (op == "s") Save::set_string(unescape(at(p, 1)), unescape(at(p, 2)));
+  else if (op == "d") Save::delete_key(unescape(at(p, 1)));
+  else if (op == "c") Save::delete_all();
 }
 // トラップ（プログラムの異常終了）のあとで、どのスクリプトの関数の中だったかを読む
 __attribute__((export_name("gd_where"))) void gd_where() { output_buf = where_now; }

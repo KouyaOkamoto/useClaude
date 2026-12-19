@@ -21,6 +21,8 @@ static partial class Interop
     [JSExport] internal static string Snapshot(int selected) => Lab.Snapshot(selected);
     [JSExport] internal static void Set(int id, string path, string value) => Lab.Set(id, path, value);
     [JSExport] internal static string TakeOutput() => Lab.TakeOutput();
+    [JSExport] internal static string TakeSave() => Lab.TakeSave();
+    [JSExport] internal static void SetSave(string op, string key, string value) => Lab.SetSave(op, key, value);
 
     public static void Main()
     {

@@ -393,6 +393,7 @@ export class GameSession {
         this.waiting = false;
         this.events.onFrame(data.cmds, data.strings);
         if (data.snapshot !== undefined) this.events.onSnapshot(data.snapshot);
+        if (data.save !== undefined) this.events.onSave?.(data.save);
         if (data.overflow && !this.warnedOverflow) {
           this.warnedOverflow = true;
           this.events.onOutput('（1 フレームでかく命令が多すぎるので、あふれた分をかきませんでした）\n');
@@ -444,6 +445,11 @@ export class GameSession {
 
   set(id, path, value) {
     if (this.alive) this.worker.postMessage({ type: 'set', id, path, value: String(value) });
+  }
+
+  // セーブを書きかえる（op: s 書く / d 消す / c 全部消す）
+  setSave(op, key = '', value = '') {
+    if (this.alive) this.worker.postMessage({ type: 'save', op, key, value: String(value) });
   }
 
   checkWatchdog() {

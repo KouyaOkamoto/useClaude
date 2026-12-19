@@ -178,6 +178,18 @@ body.playing .phead, body.playing .tabs { background: #2e261b; }
 .proj .group:last-child { border-bottom: 0; }
 .ghead { display: flex; align-items: center; padding: 4px 8px; }
 .ghead h3 { font-size: 12px; flex: 1; color: var(--muted); }
+.phead h2 .scene-name { color: var(--muted); font-weight: 400; font-size: 11px; margin-left: 4px; }
+.pbtn.narrow { width: 20px; min-width: 0; padding: 0; }
+.assets li .ico.sc { color: #fbbf24; }
+.assets li .badge { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-left: 4px; }
+.assets.save li { gap: 4px; }
+.assets.save li .key { flex: 0 1 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.assets.save li input { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: #111317; color: var(--text); border: 1px solid var(--line); border-radius: 3px; padding: 1px 4px; }
+.assets.save li button { background: transparent; border: 0; color: var(--muted); padding: 0 3px; }
+.assets.save li button:hover { color: var(--text); }
+.tree li.group { color: var(--muted); font-size: 11px; padding-top: 6px; border-left: 0; }
+.tree li.group:hover { background: transparent; }
+.tree li.kept { padding-left: 18px; }
 .assets { list-style: none; margin: 0; padding: 0 0 4px; }
 .assets li { display: flex; align-items: center; gap: 6px; padding: 3px 8px; user-select: none; position: relative; }
 .assets li:hover { background: #2a2f37; }
