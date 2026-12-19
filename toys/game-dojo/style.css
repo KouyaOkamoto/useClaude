@@ -117,7 +117,36 @@ body.playing .phead, body.playing .tabs { background: #2e261b; }
 .hint { color: var(--muted); font-size: 11px; }
 #sceneCanvas { flex: 1; min-height: 0; width: 100%; display: block; touch-action: none; outline: none; cursor: default; }
 .screen { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #0d0f12; overflow: hidden; }
-#gameCanvas { display: block; outline: none; image-rendering: auto; touch-action: none; }
+#gameCanvas { display: block; outline: none; image-rendering: auto; touch-action: none; position: relative; }
+/* 3D のゲーム画面: WebGL のキャンバス（下）に、2D の命令をかくキャンバス（上・透明）を重ねる */
+.game-stack { position: relative; }
+#gameGL { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.scene3d { flex: 1; min-height: 0; position: relative; }
+.scene3d[hidden] { display: none; }
+.scene3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.scene3d canvas.overlay { touch-action: none; outline: none; }
+#sceneCanvas[hidden], #gizmoLabel[hidden] { display: none; }
+body:not(.dim3) .only3d { display: none; }
+#view2dBtn[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--text); }
+/* 新しいプロジェクト（テンプレートを選ぶ） */
+.newproj { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; max-width: 560px; width: calc(100% - 32px); }
+.newproj::backdrop { background: #0008; }
+.newproj h2 { margin: 0 0 6px; font-size: 16px; }
+.newproj .note { color: var(--muted); font-size: 12px; margin: 6px 0; }
+.newproj .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+.newproj .card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 10px; color: var(--text); cursor: pointer; }
+.newproj .card:hover, .newproj .card:focus-visible { border-color: var(--accent); }
+.newproj .card strong { font-size: 15px; }
+.newproj .card small { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.newproj .thumb { width: 100%; height: 72px; border-radius: 4px; position: relative; overflow: hidden; }
+.newproj .t2d { background: #1e293b; }
+.newproj .t2d i { position: absolute; left: 18%; bottom: 14px; width: 18px; height: 18px; background: #60a5fa; }
+.newproj .t2d b { position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: #64748b; }
+.newproj .t3d { background: linear-gradient(#9cc7e8, #cfe3f2); }
+.newproj .t3d b { position: absolute; left: -20%; right: -20%; bottom: -30px; height: 60px; background: #6b8f71; transform: perspective(80px) rotateX(55deg); }
+.newproj .t3d i { position: absolute; left: 44%; bottom: 16px; width: 22px; height: 22px; background: linear-gradient(135deg, #93c5fd, #3b82f6); box-shadow: 6px -6px 0 -1px #60a5fa; }
+.newproj .foot { display: flex; justify-content: flex-end; }
+@media (max-width: 520px) { .newproj .cards { grid-template-columns: 1fr; } }
 #gameCanvas:focus { box-shadow: 0 0 0 2px var(--accent); }
 .code { flex: 1; min-height: 0; overflow: hidden; }
 .code .cm-editor { height: 100%; font-size: 13px; }
@@ -161,6 +190,9 @@ body.playing .phead, body.playing .tabs { background: #2e261b; }
 .field-label.scrub:hover { color: var(--text); }
 .pair { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 4px; align-items: center; }
 .pair span { color: var(--muted); font-size: 11px; }
+.pair.three { grid-template-columns: auto 1fr auto 1fr auto 1fr; }
+.pair.three input { min-width: 0; }
+.pair .x { color: #f87171; } .pair .y { color: #4ade80; } .pair .z { color: #60a5fa; }
 .insp input[type=text], .insp input[type=number], .insp select, .insp textarea {
   width: 100%; min-width: 0; background: var(--input); border: 1px solid var(--line); border-radius: 3px; padding: 3px 5px;
 }

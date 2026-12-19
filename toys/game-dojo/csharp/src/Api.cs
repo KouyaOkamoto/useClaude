@@ -10,7 +10,9 @@
 //       public override void OnTrigger(GameObject other) { } // トリガーに入った瞬間
 //   }
 //
-// 座標はピクセル。画面の左上が (0, 0)、右が x のプラス、下が y のプラス。回転は度（時計回り）。
+// 2D: 座標はピクセル。画面の左上が (0, 0)、右が x のプラス、下が y のプラス。回転は度（時計回り）。
+// 3D: 座標はメートルのつもりの単位。右が x、上が y、奥が z のプラス。回転は度（x・y・z 軸のまわり）。
+//     Shape と Label は 3D でも画面に重ねてかく（位置はピクセル。スコアなどの表示に使う）。
 using System.Globalization;
 
 namespace GameDojo;
@@ -70,6 +72,67 @@ public struct Vector2 : IEquatable<Vector2>
         $"({X.ToString("0.##", CultureInfo.InvariantCulture)}, {Y.ToString("0.##", CultureInfo.InvariantCulture)})";
 }
 
+/// <summary>3 次元のベクトル（3D の位置・向き・大きさ）。Vector2 とはそのまま入れかえられる（Vector2 にすると Z は消える）</summary>
+public struct Vector3 : IEquatable<Vector3>
+{
+    public float X, Y, Z;
+    public Vector3(float x, float y, float z = 0) { X = x; Y = y; Z = z; }
+
+    public static Vector3 Zero => new(0, 0, 0);
+    public static Vector3 One => new(1, 1, 1);
+    public static Vector3 Up => new(0, 1, 0);       // 3D の上（2D の Vector2.Up とは向きが反対）
+    public static Vector3 Down => new(0, -1, 0);
+    public static Vector3 Left => new(-1, 0, 0);
+    public static Vector3 Right => new(1, 0, 0);
+    public static Vector3 Forward => new(0, 0, 1);  // 奥
+    public static Vector3 Back => new(0, 0, -1);
+
+    public readonly float Length => MathF.Sqrt(X * X + Y * Y + Z * Z);
+    /// <summary>向きはそのままで長さを 1 にしたもの（長さ 0 なら Zero）</summary>
+    public readonly Vector3 Normalized { get { var l = Length; return l > 1e-6f ? new(X / l, Y / l, Z / l) : Zero; } }
+
+    public static implicit operator Vector3(Vector2 v) => new(v.X, v.Y, 0);
+    public static implicit operator Vector2(Vector3 v) => new(v.X, v.Y);
+
+    public static Vector3 operator +(Vector3 a, Vector3 b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+    public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+    // Vector2 とまぜたとき（2D のスクリプトの Transform.Position + new Vector2(...) など）は Vector3 にする
+    public static Vector3 operator +(Vector3 a, Vector2 b) => new(a.X + b.X, a.Y + b.Y, a.Z);
+    public static Vector3 operator +(Vector2 a, Vector3 b) => new(a.X + b.X, a.Y + b.Y, b.Z);
+    public static Vector3 operator -(Vector3 a, Vector2 b) => new(a.X - b.X, a.Y - b.Y, a.Z);
+    public static Vector3 operator -(Vector2 a, Vector3 b) => new(a.X - b.X, a.Y - b.Y, -b.Z);
+    public static Vector3 operator -(Vector3 a) => new(-a.X, -a.Y, -a.Z);
+    public static Vector3 operator *(Vector3 a, float k) => new(a.X * k, a.Y * k, a.Z * k);
+    public static Vector3 operator *(float k, Vector3 a) => new(a.X * k, a.Y * k, a.Z * k);
+    public static Vector3 operator /(Vector3 a, float k) => new(a.X / k, a.Y / k, a.Z / k);
+    public static bool operator ==(Vector3 a, Vector3 b) => a.X == b.X && a.Y == b.Y && a.Z == b.Z;
+    public static bool operator !=(Vector3 a, Vector3 b) => !(a == b);
+    public static bool operator ==(Vector3 a, Vector2 b) => a == (Vector3)b;
+    public static bool operator !=(Vector3 a, Vector2 b) => !(a == (Vector3)b);
+    public static bool operator ==(Vector2 a, Vector3 b) => (Vector3)a == b;
+    public static bool operator !=(Vector2 a, Vector3 b) => !((Vector3)a == b);
+
+    public static float Dot(Vector3 a, Vector3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
+    /// <summary>a と b の両方に直角な向き（外積）</summary>
+    public static Vector3 Cross(Vector3 a, Vector3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+    public static float Distance(Vector3 a, Vector3 b) => (a - b).Length;
+    /// <summary>a から b へ t（0〜1）の割合だけ進んだ点</summary>
+    public static Vector3 Lerp(Vector3 a, Vector3 b, float t) => a + (b - a) * Math.Clamp(t, 0f, 1f);
+    /// <summary>a から b へ、最大 maxDistance だけ近づいた点</summary>
+    public static Vector3 MoveTowards(Vector3 a, Vector3 b, float maxDistance)
+    {
+        var d = b - a;
+        var l = d.Length;
+        return l <= maxDistance || l < 1e-6f ? b : a + d / l * maxDistance;
+    }
+
+    public readonly bool Equals(Vector3 o) => this == o;
+    public override readonly bool Equals(object? o) => o is Vector3 v && this == v;
+    public override readonly int GetHashCode() => HashCode.Combine(X, Y, Z);
+    public override readonly string ToString() =>
+        $"({X.ToString("0.##", CultureInfo.InvariantCulture)}, {Y.ToString("0.##", CultureInfo.InvariantCulture)}, {Z.ToString("0.##", CultureInfo.InvariantCulture)})";
+}
+
 /// <summary>色。new Color(255, 128, 0) か、Color.Red のように書く。</summary>
 public readonly struct Color : IEquatable<Color>
 {
@@ -99,6 +162,7 @@ public enum Sound { Coin, Jump, Hit, Explode, Shoot, Select }
 public enum ShapeKind { Rect, Circle }
 public enum ColliderKind { Box, Circle }
 public enum TextAlign { Left, Center }
+public enum MeshKind { Box, Sphere, Plane, Cylinder }
 
 // ---- ゲームオブジェクトとコンポーネント ----
 
@@ -146,11 +210,50 @@ public abstract class Component
 
 public sealed class Transform : Component
 {
-    public Vector2 Position;
-    /// <summary>回転（度。時計回り）</summary>
+    /// <summary>位置。2D では X・Y だけ使う</summary>
+    public Vector3 Position;
+    /// <summary>2D の回転（度。時計回り）。3D では z 軸のまわりの回転（EulerAngles.Z と同じ）</summary>
     public float Rotation;
-    public Vector2 Scale = Vector2.One;
-    public void Translate(Vector2 delta) => Position += delta;
+    internal float RotX, RotY;
+    /// <summary>大きさの倍率。2D では X・Y だけ使う</summary>
+    public Vector3 Scale = Vector3.One;
+
+    /// <summary>3D の回転（度）。z 軸 → x 軸 → y 軸の順にまわす。Transform.EulerAngles = new Vector3(0, 90, 0) のように書く</summary>
+    public Vector3 EulerAngles
+    {
+        get => new(RotX, RotY, Rotation);
+        set { RotX = value.X; RotY = value.Y; Rotation = value.Z; }
+    }
+    public void Translate(Vector3 delta) => Position += delta;
+    /// <summary>いまの向きから、さらに x・y・z 軸のまわりにまわす（度）</summary>
+    public void Rotate(float x, float y, float z) { RotX += x; RotY += y; Rotation += z; }
+    /// <summary>3D で target の方を向く（z 軸のまわりの回転は 0 にする）</summary>
+    public void LookAt(Vector3 target)
+    {
+        var d = target - Position;
+        float h = MathF.Sqrt(d.X * d.X + d.Z * d.Z);
+        if (h < 1e-6f && MathF.Abs(d.Y) < 1e-6f) return;
+        RotY = MathF.Atan2(d.X, d.Z) * 180 / MathF.PI;
+        RotX = MathF.Atan2(-d.Y, h) * 180 / MathF.PI;
+        Rotation = 0;
+    }
+
+    /// <summary>3D でこのオブジェクトが向いている前（回転 0 なら Vector3.Forward）</summary>
+    public Vector3 Forward => Turn(Vector3.Forward);
+    public Vector3 Right => Turn(Vector3.Right);
+    public Vector3 Up => Turn(Vector3.Up);
+
+    // ベクトルを EulerAngles の向きにまわす（z → x → y の順）
+    Vector3 Turn(Vector3 v)
+    {
+        const float k = MathF.PI / 180;
+        float cz = MathF.Cos(Rotation * k), sz = MathF.Sin(Rotation * k);
+        v = new(v.X * cz - v.Y * sz, v.X * sz + v.Y * cz, v.Z);
+        float cx = MathF.Cos(RotX * k), sx = MathF.Sin(RotX * k);
+        v = new(v.X, v.Y * cx - v.Z * sx, v.Y * sx + v.Z * cx);
+        float cy = MathF.Cos(RotY * k), sy = MathF.Sin(RotY * k);
+        return new(v.X * cy + v.Z * sy, v.Y, -v.X * sy + v.Z * cy);
+    }
 }
 
 /// <summary>四角か円をかく。大きさは Size × Transform.Scale。Order が大きいほど手前</summary>
@@ -170,6 +273,30 @@ public sealed class Label : Component
     public Color Color = Color.White;
     public int Order = 100;
     public TextAlign Align = TextAlign.Left;
+}
+
+/// <summary>3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × Transform.Scale（Plane は横 1 × 奥 1 の床）</summary>
+public sealed class Mesh : Component
+{
+    public MeshKind Kind = MeshKind.Box;
+    public Color Color = Color.White;
+}
+
+/// <summary>3D の光（太陽のように、どこでも同じ向きから当たる）。向きは Transform の前（Forward）</summary>
+public sealed class Light : Component
+{
+    public Color Color = Color.White;
+    /// <summary>明るさ（1 がふつう）</summary>
+    public float Intensity = 1;
+}
+
+/// <summary>3D のカメラ。いちばん上の（有効な）カメラから見た様子をかく。向きは Transform の前（Forward）</summary>
+public sealed class Camera : Component
+{
+    /// <summary>縦の見える角度（度）</summary>
+    public float Fov = 60;
+    /// <summary>これより近い・遠いものはかかない</summary>
+    public float Near = 0.1f, Far = 1000;
 }
 
 /// <summary>当たり判定の形。回転は無視する（いつも軸にそろった四角・円）</summary>
@@ -210,7 +337,7 @@ public abstract class Behaviour : Component
     public virtual void OnTrigger(GameObject other) { }
 
     /// <summary>プレハブ（Project の Prefabs）から新しいオブジェクトを作る</summary>
-    public static GameObject Instantiate(string prefab, Vector2 position) => Scene.Instantiate(prefab, position);
+    public static GameObject Instantiate(string prefab, Vector3 position) => Scene.Instantiate(prefab, position);
     /// <summary>オブジェクトを消す（フレームの終わりに消える）</summary>
     public static void Destroy(GameObject obj) => Scene.Destroy(obj);
     /// <summary>名前でオブジェクトを探す。なければ null</summary>

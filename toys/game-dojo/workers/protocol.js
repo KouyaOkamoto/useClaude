@@ -13,8 +13,10 @@
 //
 // 命令（cmds）の形。数はすべて Float32。文字は (位置, 長さ) を strings の番号に置きかえて送る
 //   1 CLEAR c / 2 RECT cx cy w h rot c / 3 ELLIPSE cx cy w h rot c / 4 TEXT x y size c align str 0 / 5 SOUND id / 6 BEEP freq sec
-export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6 };
-export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3 }; // 命令ごとの数の個数（命令の番号を含む）
+//   3D（D 行が 3 のときだけ。CLEAR のかわりに VIEW から始まる。そのあとの 2D の命令は 3D の上に重ねてかく）:
+//   7 VIEW bg x y z rx ry rz fov near far（カメラ） / 8 LIGHT rx ry rz c intensity / 9 MESH kind x y z rx ry rz sx sy sz c
+export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6, VIEW: 7, LIGHT: 8, MESH: 9 };
+export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3, 7: 11, 8: 6, 9: 12 }; // 命令ごとの数の個数（命令の番号を含む）
 export const MAX_OUT = 20000; // 1 回に送る出力の上限（出しすぎで固まらないように）
 
 // cmds の TEXT の (位置, 長さ) を strings の番号に置きかえる。text(off, len) が文字列を返す

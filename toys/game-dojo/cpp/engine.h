@@ -13,7 +13,9 @@
 //   };
 //   REGISTER_SCRIPT(Player, speed);                        // クラス名と、インスペクターに出すフィールド
 //
-// 座標はピクセル。画面の左上が (0, 0)、右が x のプラス、下が y のプラス。回転は度（時計回り）。
+// 2D: 座標はピクセル。画面の左上が (0, 0)、右が x のプラス、下が y のプラス。回転は度（時計回り）。
+// 3D: 座標はメートルのつもりの単位。右が x、上が y、奥が z のプラス。回転は度（x・y・z 軸のまわり）。
+//     Shape と Label は 3D でも画面に重ねてかく（位置はピクセル。スコアなどの表示に使う）。
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -78,6 +80,65 @@ struct Vector2 {
 };
 constexpr Vector2 operator*(float k, Vector2 v) { return v * k; }
 
+// 3 次元のベクトル（3D の位置・向き・大きさ）。Vector2 とはそのまま入れかえられる（Vector2 にすると z は消える）
+struct Vector3 {
+  float x = 0, y = 0, z = 0;
+  constexpr Vector3() = default;
+  constexpr Vector3(float x_, float y_, float z_ = 0) : x(x_), y(y_), z(z_) {}
+  constexpr Vector3(Vector2 v) : x(v.x), y(v.y), z(0) {}
+  constexpr operator Vector2() const { return {x, y}; }
+
+  static constexpr Vector3 zero() { return {0, 0, 0}; }
+  static constexpr Vector3 one() { return {1, 1, 1}; }
+  static constexpr Vector3 up() { return {0, 1, 0}; }  // 3D の上（2D の Vector2::up() とは向きが反対）
+  static constexpr Vector3 down() { return {0, -1, 0}; }
+  static constexpr Vector3 left() { return {-1, 0, 0}; }
+  static constexpr Vector3 right() { return {1, 0, 0}; }
+  static constexpr Vector3 forward() { return {0, 0, 1}; }  // 奥
+  static constexpr Vector3 back() { return {0, 0, -1}; }
+
+  float length() const { return std::sqrt(x * x + y * y + z * z); }
+  // 向きはそのままで長さを 1 にしたもの（長さ 0 なら zero）
+  Vector3 normalized() const {
+    float l = length();
+    return l > 1e-6f ? Vector3{x / l, y / l, z / l} : zero();
+  }
+
+  constexpr Vector3 operator+(Vector3 o) const { return {x + o.x, y + o.y, z + o.z}; }
+  constexpr Vector3 operator-(Vector3 o) const { return {x - o.x, y - o.y, z - o.z}; }
+  constexpr Vector3 operator-() const { return {-x, -y, -z}; }
+  constexpr Vector3 operator*(float k) const { return {x * k, y * k, z * k}; }
+  constexpr Vector3 operator/(float k) const { return {x / k, y / k, z / k}; }
+  Vector3& operator+=(Vector3 o) { x += o.x; y += o.y; z += o.z; return *this; }
+  Vector3& operator-=(Vector3 o) { x -= o.x; y -= o.y; z -= o.z; return *this; }
+  Vector3& operator*=(float k) { x *= k; y *= k; z *= k; return *this; }
+  constexpr bool operator==(const Vector3&) const = default;
+
+  static float dot(Vector3 a, Vector3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+  // a と b の両方に直角な向き（外積）
+  static Vector3 cross(Vector3 a, Vector3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+  static float distance(Vector3 a, Vector3 b) { return (a - b).length(); }
+  // a から b へ t（0〜1）の割合だけ進んだ点
+  static Vector3 lerp(Vector3 a, Vector3 b, float t) {
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return a + (b - a) * t;
+  }
+  // a から b へ、最大 max_distance だけ近づいた点
+  static Vector3 move_towards(Vector3 a, Vector3 b, float max_distance) {
+    Vector3 d = b - a;
+    float l = d.length();
+    return l <= max_distance || l < 1e-6f ? b : a + d / l * max_distance;
+  }
+  std::string to_string() const;
+};
+constexpr Vector3 operator*(float k, Vector3 v) { return v * k; }
+// Vector2 とまぜたとき（2D のスクリプトの transform().position + Vector2{...} など）は Vector3 にする
+constexpr Vector3 operator+(Vector3 a, Vector2 b) { return a + Vector3(b); }
+constexpr Vector3 operator+(Vector2 a, Vector3 b) { return Vector3(a) + b; }
+constexpr Vector3 operator-(Vector3 a, Vector2 b) { return a - Vector3(b); }
+constexpr Vector3 operator-(Vector2 a, Vector3 b) { return Vector3(a) - b; }
+constexpr bool operator==(Vector3 a, Vector2 b) { return a == Vector3(b); }
+
 // 色。Color(255, 128, 0) か、RED のような名前で書く
 struct Color {
   std::uint32_t rgb = 0;  // 0xRRGGBB
@@ -101,6 +162,7 @@ enum class Sound { Coin, Jump, Hit, Explode, Shoot, Select };
 enum class ShapeKind { Rect, Circle };
 enum class ColliderKind { Box, Circle };
 enum class TextAlign { Left, Center };
+enum class MeshKind { Box, Sphere, Plane, Cylinder };
 
 // ---- ゲームオブジェクトとコンポーネント ----
 
@@ -122,10 +184,43 @@ class Component {
 
 class Transform : public Component {
  public:
-  Vector2 position;
-  float rotation = 0;  // 回転（度。時計回り）
-  Vector2 scale{1, 1};
-  void translate(Vector2 delta) { position += delta; }
+  Vector3 position;        // 位置。2D では x・y だけ使う
+  float rotation = 0;      // 2D の回転（度。時計回り）。3D では z 軸のまわりの回転（euler_angles().z と同じ）
+  Vector3 scale{1, 1, 1};  // 大きさの倍率。2D では x・y だけ使う
+
+  // 3D の回転（度）。z 軸 → x 軸 → y 軸の順にまわす
+  Vector3 euler_angles() const { return {rx_, ry_, rotation}; }
+  void set_euler_angles(Vector3 e) { rx_ = e.x; ry_ = e.y; rotation = e.z; }
+  void translate(Vector3 delta) { position += delta; }
+  // いまの向きから、さらに x・y・z 軸のまわりにまわす（度）
+  void rotate(float x, float y, float z) { rx_ += x; ry_ += y; rotation += z; }
+  // 3D で target の方を向く（z 軸のまわりの回転は 0 にする）
+  void look_at(Vector3 target) {
+    Vector3 d = target - position;
+    float h = std::sqrt(d.x * d.x + d.z * d.z);
+    if (h < 1e-6f && std::fabs(d.y) < 1e-6f) return;
+    ry_ = std::atan2(d.x, d.z) * 180 / 3.14159265f;
+    rx_ = std::atan2(-d.y, h) * 180 / 3.14159265f;
+    rotation = 0;
+  }
+  // 3D でこのオブジェクトが向いている前（回転 0 なら Vector3::forward()）
+  Vector3 forward() const { return turn(Vector3::forward()); }
+  Vector3 right() const { return turn(Vector3::right()); }
+  Vector3 up() const { return turn(Vector3::up()); }
+
+ private:
+  friend struct EngineAccess;
+  float rx_ = 0, ry_ = 0;
+  // ベクトルを euler_angles の向きにまわす（z → x → y の順）
+  Vector3 turn(Vector3 v) const {
+    const float k = 3.14159265f / 180;
+    float cz = std::cos(rotation * k), sz = std::sin(rotation * k);
+    v = {v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z};
+    float cx = std::cos(rx_ * k), sx = std::sin(rx_ * k);
+    v = {v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx};
+    float cy = std::cos(ry_ * k), sy = std::sin(ry_ * k);
+    return {v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy};
+  }
 };
 
 // 四角か円をかく。大きさは size × transform().scale。order が大きいほど手前
@@ -145,6 +240,27 @@ class Label : public Component {
   Color color = WHITE;
   int order = 100;
   TextAlign align = TextAlign::Left;
+};
+
+// 3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × transform().scale（Plane は横 1 × 奥 1 の床）
+class Mesh : public Component {
+ public:
+  MeshKind kind = MeshKind::Box;
+  Color color = WHITE;
+};
+
+// 3D の光（太陽のように、どこでも同じ向きから当たる）。向きは transform().forward()
+class Light : public Component {
+ public:
+  Color color = WHITE;
+  float intensity = 1;  // 明るさ（1 がふつう）
+};
+
+// 3D のカメラ。いちばん上の（有効な）カメラから見た様子をかく。向きは transform().forward()
+class Camera : public Component {
+ public:
+  float fov = 60;                  // 縦の見える角度（度）
+  float near = 0.1f, far = 1000;  // これより近い・遠いものはかかない
 };
 
 // 当たり判定の形。回転は無視する（いつも軸にそろった四角・円）
@@ -220,7 +336,7 @@ template <class T> T* Component::get_component() const { return owner_->get_comp
 
 // ---- シーンの操作 ----
 
-GameObject* instantiate(const std::string& prefab, Vector2 position);  // プレハブ（Project の Prefabs）から作る
+GameObject* instantiate(const std::string& prefab, Vector3 position);  // プレハブ（Project の Prefabs）から作る
 void destroy(GameObject* obj);                                          // フレームの終わりに消える
 GameObject* find(const std::string& name);                              // なければ nullptr
 GameObject* find_with_tag(const std::string& tag);
@@ -291,6 +407,7 @@ inline void log(float v) { log(std::to_string(v)); }
 inline void log(double v) { log(std::to_string(v)); }
 inline void log(bool v) { log(std::string(v ? "true" : "false")); }
 inline void log(Vector2 v) { log(v.to_string()); }
+inline void log(Vector3 v) { log(v.to_string()); }
 }  // namespace Debug
 
 // ---- スクリプトの登録（エンジンが使う部分。ふつうは読まなくてよい） ----
@@ -308,12 +425,14 @@ std::string format_value(bool v);
 std::string format_value(const std::string& v);
 std::string format_value(Color v);
 std::string format_value(Vector2 v);
+std::string format_value(Vector3 v);
 void parse_value(const std::string& s, float& v);
 void parse_value(const std::string& s, int& v);
 void parse_value(const std::string& s, bool& v);
 void parse_value(const std::string& s, std::string& v);
 void parse_value(const std::string& s, Color& v);
 void parse_value(const std::string& s, Vector2& v);
+void parse_value(const std::string& s, Vector3& v);
 template <class V> constexpr const char* type_name();
 template <> constexpr const char* type_name<float>() { return "float"; }
 template <> constexpr const char* type_name<int>() { return "int"; }
@@ -321,6 +440,7 @@ template <> constexpr const char* type_name<bool>() { return "bool"; }
 template <> constexpr const char* type_name<std::string>() { return "string"; }
 template <> constexpr const char* type_name<Color>() { return "Color"; }
 template <> constexpr const char* type_name<Vector2>() { return "Vector2"; }
+template <> constexpr const char* type_name<Vector3>() { return "Vector3"; }
 
 template <class T, class V, V T::*M> FieldInfo make_field(const char* name) {
   return FieldInfo{name, type_name<V>(),
@@ -343,7 +463,7 @@ struct Registrar {
 #define GD_FIELD(T, f) ::gd::make_field<T, decltype(T::f), &T::f>(#f),
 
 // REGISTER_SCRIPT(クラス名, インスペクターに出すフィールド...)
-// フィールドは public で、型は float・int・bool・std::string・Color・Vector2 のどれか
+// フィールドは public で、型は float・int・bool・std::string・Color・Vector2・Vector3 のどれか
 #define REGISTER_SCRIPT(T, ...)                                                                 \
   static ::gd::Registrar gd_registrar_##T(#T, []() -> ::Behaviour* { return new T(); }, \
                                            std::vector<::gd::FieldInfo>{GD_FOR_EACH(GD_FIELD, T, __VA_ARGS__)})

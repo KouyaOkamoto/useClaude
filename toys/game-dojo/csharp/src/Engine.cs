@@ -9,7 +9,7 @@ using System.Text;
 
 namespace GameDojo;
 
-enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep }
+enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh }
 
 // シーンの文字列から読んだ 1 オブジェクト分の設計図（シーンのオブジェクトとプレハブの両方）
 sealed class ObjectDef
@@ -17,8 +17,8 @@ sealed class ObjectDef
     public int Id;
     public string Name = "", Tag = "";
     public bool Active = true;
-    public float X, Y, Rot, SX = 1, SY = 1;
-    public string[]? Shape, Label, Collider, Rigidbody;          // それぞれの行の値（先頭の記号を除く）
+    public float X, Y, Rot, SX = 1, SY = 1, Z, RX, RY, SZ = 1;
+    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera; // それぞれの行の値（先頭の記号を除く）
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
@@ -47,6 +47,7 @@ static class Scene
 
     // ---- シーン ----
     static Color background = Color.Black;
+    internal static bool Is3D;                                // D 行が 3 なら 3D のプロジェクト
     static readonly List<SceneDef> scenes = new();
     static SceneDef? current;
     static string? pendingScene;                              // LoadScene で次に読むシーン（フレームの終わりに切りかえる）
@@ -105,7 +106,7 @@ static class Scene
     // フィールドの値 ←→ 文字列（型ごと）
     internal static string TypeName(Type t) =>
         t == typeof(float) ? "float" : t == typeof(int) ? "int" : t == typeof(bool) ? "bool" : t == typeof(string) ? "string" :
-        t == typeof(Color) ? "Color" : t == typeof(Vector2) ? "Vector2" : "";
+        t == typeof(Color) ? "Color" : t == typeof(Vector2) ? "Vector2" : t == typeof(Vector3) ? "Vector3" : "";
     internal static object ParseValue(Type t, string s)
     {
         if (t == typeof(float)) return F(s);
@@ -114,6 +115,7 @@ static class Scene
         if (t == typeof(string)) return Unescape(s);
         if (t == typeof(Color)) return new Color(I(s));
         if (t == typeof(Vector2)) { var p = s.Split(','); return new Vector2(F(p[0]), p.Length > 1 ? F(p[1]) : 0); }
+        if (t == typeof(Vector3)) { var p = s.Split(','); return new Vector3(F(p[0]), p.Length > 1 ? F(p[1]) : 0, p.Length > 2 ? F(p[2]) : 0); }
         throw new ArgumentException(t.Name);
     }
     internal static string FormatValue(object? v) => v switch
@@ -124,6 +126,7 @@ static class Scene
         string s => Escape(s),
         Color c => c.Rgb.ToString(Inv),
         Vector2 p => Fmt(p.X) + "," + Fmt(p.Y),
+        Vector3 p => Fmt(p.X) + "," + Fmt(p.Y) + "," + Fmt(p.Z),
         _ => "",
     };
 
@@ -160,6 +163,7 @@ static class Scene
         KeysDown = KeysPressed = 0; MouseFlags = 0;
         Rng = new Random(seed);
         background = Color.Black;
+        Is3D = false;
         Error = "";
         ResetBuffer();
 
@@ -177,6 +181,7 @@ static class Scene
             switch (p[0])
             {
                 case "G": background = new Color(I(p[1])); if (scenes.Count > 0) scenes[^1].Background = background; break;
+                case "D": Is3D = I(p[1]) == 3; break;
                 case "M": start = Unescape(p[1]); break;
                 case "N": scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0) }); break;
                 case "V": SaveData[Unescape(p[1])] = p.Length > 2 ? Unescape(p[2]) : ""; break;
@@ -187,12 +192,16 @@ static class Scene
                         Id = I(p[1]), Name = Unescape(p[2]), Tag = Unescape(p[3]), Active = p[4] == "1",
                         X = F(p[5]), Y = F(p[6]), Rot = F(p[7]), SX = F(p[8]), SY = F(p[9]),
                     };
+                    if (p.Length > 13) { cur.Z = F(p[10]); cur.RX = F(p[11]); cur.RY = F(p[12]); cur.SZ = F(p[13]); }
                     if (p[0] == "O") Scene0().Objects.Add(cur); else prefabs[cur.Name] = cur;
                     break;
                 case "S": if (cur != null) cur.Shape = p[1..]; break;
                 case "L": if (cur != null) cur.Label = p[1..]; break;
                 case "C": if (cur != null) cur.Collider = p[1..]; break;
                 case "R": if (cur != null) cur.Rigidbody = p[1..]; break;
+                case "W": if (cur != null) cur.Mesh = p[1..]; break;
+                case "T": if (cur != null) cur.Light = p[1..]; break;
+                case "A": if (cur != null) cur.Camera = p[1..]; break;
                 case "B": cur?.Scripts.Add((p[1], new())); break;
                 case "F": if (cur != null && cur.Scripts.Count > 0) cur.Scripts[^1].Fields.Add((p[1], p.Length > 2 ? p[2] : "")); break;
             }
@@ -226,9 +235,9 @@ static class Scene
     static GameObject? Create(ObjectDef d, int id)
     {
         var go = new GameObject { Id = id, Name = d.Name, Tag = d.Tag, Active = d.Active };
-        go.Transform.Position = new(d.X, d.Y);
-        go.Transform.Rotation = d.Rot;
-        go.Transform.Scale = new(d.SX, d.SY);
+        go.Transform.Position = new(d.X, d.Y, d.Z);
+        go.Transform.EulerAngles = new(d.RX, d.RY, d.Rot);
+        go.Transform.Scale = new(d.SX, d.SY, d.SZ);
         if (d.Shape is { } s)
             go.Add(new Shape { Kind = (ShapeKind)I(s[0]), Size = new(F(s[1]), F(s[2])), Color = new Color(I(s[3])), Order = I(s[4]) });
         if (d.Label is { } l)
@@ -237,6 +246,12 @@ static class Scene
             go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2])), IsTrigger = c[3] == "1" });
         if (d.Rigidbody is { } r)
             go.Add(new Rigidbody { Velocity = new(F(r[0]), F(r[1])), Gravity = F(r[2]), Bounciness = F(r[3]) });
+        if (d.Mesh is { } m)
+            go.Add(new Mesh { Kind = (MeshKind)I(m[0]), Color = new Color(I(m[1])) });
+        if (d.Light is { } lt)
+            go.Add(new Light { Color = new Color(I(lt[0])), Intensity = F(lt[1]) });
+        if (d.Camera is { } cam)
+            go.Add(new Camera { Fov = F(cam[0]), Near = F(cam[1]), Far = F(cam[2]) });
         foreach (var (script, fields) in d.Scripts)
         {
             if (!ScriptTypes.TryGetValue(script, out var t))
@@ -261,7 +276,7 @@ static class Scene
 
     // ================= スクリプトから呼ぶもの =================
 
-    internal static GameObject Instantiate(string prefab, Vector2 position)
+    internal static GameObject Instantiate(string prefab, Vector3 position)
     {
         if (!prefabs.TryGetValue(prefab, out var d))
             throw new ArgumentException($"プレハブ「{prefab}」がありません（Project の Prefabs にある名前を書きます）");
@@ -345,7 +360,7 @@ static class Scene
                 foreach (var c in o.Components.ToList())
                     if (c is Behaviour b && !o.IsDestroyed) Call(b, "Update", () => b.Update());
             }
-            Physics(dt);
+            if (!Is3D) Physics(dt); // 3D の当たり判定はまだない（README）
             objects.RemoveAll(o => o.IsDestroyed);
             added.RemoveAll(o => o.IsDestroyed);
             if (pendingScene != null)
@@ -470,8 +485,8 @@ static class Scene
     {
         normal = Vector2.Zero;
         depth = 0;
-        var pa = a.Obj.Transform.Position;
-        var pb = b.Obj.Transform.Position;
+        Vector2 pa = a.Obj.Transform.Position; // 2D の当たり判定（Z は使わない）
+        Vector2 pb = b.Obj.Transform.Position;
         var ha = Half(a);
         var hb = Half(b);
         bool ca = a.Col.Kind == ColliderKind.Circle, cb = b.Col.Kind == ColliderKind.Circle;
@@ -531,7 +546,8 @@ static class Scene
 
     static void Render()
     {
-        Put(Op.Clear, background.Rgb);
+        if (Is3D) Render3D();
+        else Put(Op.Clear, background.Rgb);
         var items = new List<(int Order, int Seq, Component C)>();
         int seq = 0;
         foreach (var o in objects)
@@ -552,6 +568,32 @@ static class Scene
                     s.Size.X * t.Scale.X, s.Size.Y * t.Scale.Y, t.Rotation, s.Color.Rgb);
             else if (c is Label l)
                 PutText(l.Text ?? "", t.Position.X, t.Position.Y, l.Size, l.Color.Rgb, (int)l.Align);
+        }
+    }
+
+    // 3D: カメラ（いちばん上の有効なもの。なければ決まった位置）→ 光 → 形。そのあとの 2D の命令は画面に重ねてかく
+    static void Render3D()
+    {
+        Camera? cam = null;
+        foreach (var o in objects)
+            if (o.Active && o.GetComponent<Camera>() is { } c) { cam = c; break; }
+        if (cam != null)
+        {
+            var t = cam.Transform;
+            Put(Op.View, background.Rgb, t.Position.X, t.Position.Y, t.Position.Z, t.RotX, t.RotY, t.Rotation, cam.Fov, cam.Near, cam.Far);
+        }
+        else Put(Op.View, background.Rgb, 0, 1, -10, 0, 0, 0, 60, 0.1, 1000);
+        foreach (var o in objects)
+        {
+            if (!o.Active) continue;
+            foreach (var c in o.Components)
+            {
+                var t = o.Transform;
+                if (c is Light l) Put(Op.Light, t.RotX, t.RotY, t.Rotation, l.Color.Rgb, l.Intensity);
+                else if (c is Mesh m)
+                    Put(Op.Mesh, (int)m.Kind, t.Position.X, t.Position.Y, t.Position.Z, t.RotX, t.RotY, t.Rotation,
+                        t.Scale.X, t.Scale.Y, t.Scale.Z, m.Color.Rgb);
+            }
         }
     }
 
@@ -579,7 +621,8 @@ static class Scene
         var t = o.Transform;
         sb.Append("O\t").Append(o.Id).Append('\t').Append(Escape(o.Name)).Append('\t').Append(Escape(o.Tag)).Append('\t')
           .Append(o.Active ? 1 : 0).Append('\t').Append(Fmt(t.Position.X)).Append('\t').Append(Fmt(t.Position.Y)).Append('\t')
-          .Append(Fmt(t.Rotation)).Append('\t').Append(Fmt(t.Scale.X)).Append('\t').Append(Fmt(t.Scale.Y)).Append('\n');
+          .Append(Fmt(t.Rotation)).Append('\t').Append(Fmt(t.Scale.X)).Append('\t').Append(Fmt(t.Scale.Y)).Append('\t')
+          .Append(Fmt(t.Position.Z)).Append('\t').Append(Fmt(t.RotX)).Append('\t').Append(Fmt(t.RotY)).Append('\t').Append(Fmt(t.Scale.Z)).Append('\n');
         foreach (var c in o.Components)
         {
             switch (c)
@@ -595,6 +638,15 @@ static class Scene
                     break;
                 case Rigidbody r:
                     sb.Append($"R\t{Fmt(r.Velocity.X)}\t{Fmt(r.Velocity.Y)}\t{Fmt(r.Gravity)}\t{Fmt(r.Bounciness)}\n");
+                    break;
+                case Mesh m:
+                    sb.Append($"W\t{(int)m.Kind}\t{m.Color.Rgb}\n");
+                    break;
+                case Light l:
+                    sb.Append($"T\t{l.Color.Rgb}\t{Fmt(l.Intensity)}\n");
+                    break;
+                case Camera cm:
+                    sb.Append($"A\t{Fmt(cm.Fov)}\t{Fmt(cm.Near)}\t{Fmt(cm.Far)}\n");
                     break;
                 case Behaviour b:
                     sb.Append("B\t").Append(b.GetType().Name).Append('\n');
@@ -625,7 +677,24 @@ static class Scene
                     case "rot": t.Rotation = F(value); break;
                     case "sx": t.Scale.X = F(value); break;
                     case "sy": t.Scale.Y = F(value); break;
+                    case "z": t.Position.Z = F(value); break;
+                    case "rx": t.RotX = F(value); break;
+                    case "ry": t.RotY = F(value); break;
+                    case "sz": t.Scale.Z = F(value); break;
                 }
+                return;
+            case "mesh" when o.GetComponent<Mesh>() is { } m:
+                if (p[1] == "kind") m.Kind = (MeshKind)I(value);
+                else if (p[1] == "color") m.Color = new Color(I(value));
+                return;
+            case "light" when o.GetComponent<Light>() is { } lt:
+                if (p[1] == "color") lt.Color = new Color(I(value));
+                else if (p[1] == "intensity") lt.Intensity = F(value);
+                return;
+            case "cam" when o.GetComponent<Camera>() is { } cam:
+                if (p[1] == "fov") cam.Fov = F(value);
+                else if (p[1] == "near") cam.Near = F(value);
+                else if (p[1] == "far") cam.Far = F(value);
                 return;
             case "shape" when o.GetComponent<Shape>() is { } s:
                 switch (p[1])
