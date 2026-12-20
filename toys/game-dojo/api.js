@@ -47,6 +47,7 @@ const CS = {
       ['Physics.Raycast(..., out var hit, "Ground", "Enemy")', 'うしろにレイヤーの名前を書くと、そのレイヤーの Collider だけに当たる'],
       ['Physics.Linecast(a, b, out var hit)', 'a から b までの線で調べる（あいだに壁があるか、など）'],
       ['（当たらないもの）', 'Trigger の Collider、無効なもの、始点を中に含む Collider（自分自身から飛ばしても自分には当たらない）'],
+      ['（タイルマップ）', '当たり判定のある Tilemap のタイルにも当たる（hit の相手はタイルマップのオブジェクト）。始点が入っているマスには当たらない'],
     ]],
     ['コリジョンのレイヤー（UE の Object Channel / Collision Preset）', [
       ['プロジェクトの設定', '何も選ばないときのインスペクターで、レイヤーを作り、組ごとに ■ ぶつかる / ◩ 重なるだけ / · 無視 を決める'],
@@ -84,6 +85,11 @@ const CS = {
       ['Flipbook.Play() / Pause() / Stop()', 'つづきから流す（くり返さないアニメが終わっていたら最初から）/ いまのコマで止める / 止めて最初のコマに戻す'],
       ['Flipbook.Speed / Current / IsPlaying', '速さの倍率（2 で 2 倍、マイナスで逆再生）/ いまのアニメの名前 / 流れているか（くり返さないアニメは最後のコマで false になる）'],
       ['Flipbook.Frame / FrameCount', 'いまのコマ（0 から。入れるとそのコマに飛ぶ）/ コマの数'],
+      ['Tilemap.GetTile(x, y) / SetTile(x, y, i)', 'マス（x 列目・y 行目。左上が 0, 0）のタイルの番号（-1 は空）/ 番号を入れる（-1 で消す）。マップの外は -1 / 何もしない'],
+      ['Tilemap.WorldToCell(pos) / CellToWorld(x, y)', 'ワールドの位置が入っているマス（Vector2。X が列、Y が行）/ マスの中心のワールド位置'],
+      ['Tilemap.GetTileAt(pos) / SetTileAt(pos, i)', 'ワールドの位置にあるタイルの番号 / そこに番号を入れる（足もとのアイテムを拾う、下から叩いたブロックを壊す、など）'],
+      ['Tilemap.Columns / Rows / TileSize', '列の数 / 行の数 / 1 マスの大きさ（ピクセル）'],
+      ['Tilemap.Image / Order / Solid / Layer', 'タイルセットの画像の名前 / かく順 / タイルに当たり判定があるか / レイヤーの名前'],
       ['Collider.Kind / Size / IsTrigger / Layer', '当たり判定（ColliderKind.Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['Rigidbody.Velocity / Gravity / Bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['Rigidbody.Grounded', '下にあるものに乗っているか（ジャンプの判定に）'],
@@ -179,6 +185,7 @@ REGISTER_SCRIPT(Player, speed);`,
       ['Physics::raycast(..., hit, {"Ground", "Enemy"})', 'うしろにレイヤーの名前を書くと、そのレイヤーの Collider だけに当たる'],
       ['Physics::linecast(a, b, hit)', 'a から b までの線で調べる（あいだに壁があるか、など）'],
       ['（当たらないもの）', 'Trigger の Collider、無効なもの、始点を中に含む Collider（自分自身から飛ばしても自分には当たらない）'],
+      ['（タイルマップ）', '当たり判定のある Tilemap のタイルにも当たる（hit の相手はタイルマップのオブジェクト）。始点が入っているマスには当たらない'],
     ]],
     ['コリジョンのレイヤー（UE の Object Channel / Collision Preset）', [
       ['プロジェクトの設定', '何も選ばないときのインスペクターで、レイヤーを作り、組ごとに ■ ぶつかる / ◩ 重なるだけ / · 無視 を決める'],
@@ -215,6 +222,11 @@ REGISTER_SCRIPT(Player, speed);`,
       ['flipbook->play() / pause() / stop()', 'つづきから流す（くり返さないアニメが終わっていたら最初から）/ いまのコマで止める / 止めて最初のコマに戻す'],
       ['flipbook->speed / current() / is_playing()', '速さの倍率（2 で 2 倍、マイナスで逆再生）/ いまのアニメの名前 / 流れているか（くり返さないアニメは最後のコマで false になる）'],
       ['flipbook->frame() / set_frame(i) / frame_count()', 'いまのコマ（0 から）/ そのコマに飛ぶ / コマの数'],
+      ['tilemap->get_tile(x, y) / set_tile(x, y, i)', 'マス（x 列目・y 行目。左上が 0, 0）のタイルの番号（-1 は空）/ 番号を入れる（-1 で消す）。マップの外は -1 / 何もしない'],
+      ['tilemap->world_to_cell(pos) / cell_to_world(x, y)', 'ワールドの位置が入っているマス（Vector2。x が列、y が行）/ マスの中心のワールド位置'],
+      ['tilemap->get_tile_at(pos) / set_tile_at(pos, i)', 'ワールドの位置にあるタイルの番号 / そこに番号を入れる（足もとのアイテムを拾う、下から叩いたブロックを壊す、など）'],
+      ['tilemap->columns() / rows() / tile_size', '列の数 / 行の数 / 1 マスの大きさ（ピクセル）'],
+      ['tilemap->image() / set_image(name) / order / solid / layer()', 'タイルセットの画像の名前 / 取りかえる / かく順 / タイルに当たり判定があるか / レイヤーの名前'],
       ['collider->kind / size / is_trigger / layer()', '当たり判定（ColliderKind::Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['rigidbody->velocity / gravity / bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['rigidbody->grounded()', '下にあるものに乗っているか（ジャンプの判定に）'],
@@ -271,8 +283,8 @@ export function renderApi(root, lang) {
   root.innerHTML = `
     <p>${esc(a.intro)}</p>
     <h3>しくみ</h3>
-    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
-    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → かく」。
+    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Tilemap・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
+    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ほかの Collider やタイルマップのタイルにぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → かく」。
     座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
     <pre><code>${esc(a.example)}</code></pre>
@@ -288,6 +300,7 @@ export function renderApi(root, lang) {
       <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 矢印のあいだのアーチ: 回す / Shift + 矢印: その向きの大きさ / Shift + 中心の四角: 形を保って大きさ / 本体のドラッグ: 床と平行に動かす。画面に重ねる文字などは「# 2D（画面）」タブで編集</td></tr>
       <tr><td>インスペクターの項目名</td><td>左右にドラッグすると数が変わる（Shift で 10 倍）</td></tr>
       <tr><td>アニメ（パラパラ）</td><td>コンテンツブラウザの「＋追加 → 新しいアニメ」か、画像を右クリック →「この画像でアニメを作る」。ダブルクリックするとインスペクターで編集できる（画像・fps・くり返すか・マス目で切る・シートのマスをクリックしてコマを足す・コマの並べかえ）。シーンビューへドラッグすると Sprite + Flipbook のオブジェクトができる</td></tr>
+      <tr><td>タイルマップ</td><td>コンテンツブラウザでタイルセットの画像を選んでから、ヒエラルキーの「＋ → タイルマップ」。インスペクターのパレットでタイルをクリックして、シーンビューでクリック・ドラッグして塗る（1 回のドラッグが Ctrl + Z 1 回分）。B: ペン / E: 消しゴム / G: 塗りつぶし / I: スポイト / Alt + クリック: そのマスのタイルを拾う / Esc: 塗るのをやめてふつうに選ぶ・動かす。列・行を変えても左上はそのまま。当たる地面と飾りはタイルマップを分けて、飾りの「当たり判定」を外す</td></tr>
       <tr><td>画像（PNG・JPEG など）</td><td>コンテンツブラウザの「＋追加 → 画像をインポート…」か、パソコンのファイルをコンテンツブラウザへドロップ。シーンビューへドラッグすると Sprite のオブジェクトができる。長い辺が 1024 ピクセルより大きい画像は縮めて取りこむ。プロジェクトといっしょにブラウザーに保存されるので、大きな画像をたくさん入れると保存できなくなることがある</td></tr>
     </table>`;
 }

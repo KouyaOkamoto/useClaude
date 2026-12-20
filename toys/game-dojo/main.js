@@ -576,7 +576,7 @@ function addObject(kind) {
   const three = kind in KINDS_3D;
   // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
   if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
-  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', flipbook: 'Flipbook', camera2d: 'Main Camera', ...KINDS_3D };
+  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', flipbook: 'Flipbook', tilemap: 'Tilemap', camera2d: 'Main Camera', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
   if (three) {
@@ -615,6 +615,14 @@ function addObject(kind) {
     if (a) o.name = uniqueName(a.name, project.objects);
   }
   if (kind === 'camera2d') { o.cam = P.COMPONENTS.cam.make(o, 2); Object.assign(o.tf, { x: 240, y: 180 }); }
+  if (kind === 'tilemap') {
+    // コンテンツブラウザで画像を 1 つ選んでいれば、それをタイルセットにする。マップは画面と同じ所（左上が (0, 0)）に置いて、すぐ塗れるようにする
+    const picked = browser.selected().filter((a) => a.kind === 'image');
+    const im = picked.length === 1 ? picked[0].item : null;
+    o.tm = P.tilemapDefaults(im?.name ?? '');
+    Object.assign(o.tf, { x: (o.tm.cols * o.tm.tw) / 2, y: (o.tm.rows * o.tm.th) / 2 });
+    if (im) Object.assign(tilePaint, { tool: 'pen', tile: 0 });
+  }
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
   multi = [o.id];
@@ -676,6 +684,23 @@ const inspector = new Inspector($('inspector'), {
     if (!a || play) return;
     select({ kind: 'anim', name });
     browser.reveal('anim', a);
+  },
+  // タイルマップ: 塗る道具・パレットで選んだタイル・大きさ・全部消す
+  getTilePaint: () => tilePaint,
+  onTilePaint: (patch) => setTilePaint(patch),
+  onResizeTilemap: (cols, rows) => {
+    const o = findSelected();
+    if (!o?.tm || play || (cols === o.tm.cols && rows === o.tm.rows)) return;
+    record();
+    P.resizeTilemap(o, cols, rows);
+    changed();
+  },
+  onClearTilemap: () => {
+    const o = findSelected();
+    if (!o?.tm || play || o.tm.tiles.every((v) => v < 0)) return;
+    record();
+    o.tm.tiles.fill(-1);
+    changed();
   },
   onMakePrefab: () => makePrefab(),
   onPlacePrefab: () => {
@@ -1607,6 +1632,46 @@ const view2d = () => activeTab === 'scene2d';
 const fitted = new Set(); // このプロジェクトで一度全体に合わせたビュー
 const isSceneTab = () => activeTab === 'scene' || activeTab === 'scene2d';
 const use3d = () => !!project && is3dProject() && !view2d();
+// タイルマップを塗る道具（move なら塗らずに、いつもどおり選ぶ・動かす）と、パレットで選んだタイルの番号
+const tilePaint = { tool: 'move', tile: 0 };
+function setTilePaint(patch) {
+  Object.assign(tilePaint, patch);
+  renderInspector();
+  scene.invalidate();
+}
+let paintUndo = null, paintDirty = false;
+// シーンビューで塗る。phase: start（押した）/ move（ドラッグ）/ end（離した）/ once（塗りつぶし・スポイト）
+function paintTiles(id, tool, cells, phase) {
+  const o = findObject(id);
+  if (!o?.tm || play) return;
+  const m = o.tm;
+  if (tool === 'pick') {
+    const v = m.tiles[cells[0].y * m.cols + cells[0].x];
+    setTilePaint(v >= 0 ? { tool: 'pen', tile: v } : { tool: 'erase' });
+    return;
+  }
+  if (phase === 'start' || phase === 'once') { paintUndo = sceneState(); paintDirty = false; }
+  if (tool === 'fill') paintDirty = P.floodTiles(m, cells[0].x, cells[0].y, tilePaint.tile) > 0 || paintDirty;
+  else {
+    const v = tool === 'erase' ? -1 : tilePaint.tile;
+    for (const c of cells) {
+      const i = c.y * m.cols + c.x;
+      if (m.tiles[i] !== v) { m.tiles[i] = v; paintDirty = true; }
+    }
+  }
+  scene.invalidate();
+  if (phase === 'end' || phase === 'once') {
+    if (paintDirty && paintUndo) {
+      undoStack.push(paintUndo);
+      if (undoStack.length > 200) undoStack.shift();
+      redoStack = [];
+      changed();
+    }
+    paintUndo = null;
+    paintDirty = false;
+  }
+}
+
 const viewOpts = {
   getBackground: () => project?.background ?? 0,
   getSelected: () => (play ? play.selId : sel?.kind === 'object' ? sel.id : 0),
@@ -1636,6 +1701,8 @@ const viewOpts = {
   onDropPrefab: (name, x, y) => placePrefab(name, x, y),
   onDropImage: (name, x, y) => placeImage(name, x, y),
   onDropAnim: (name, x, y) => placeAnim(name, x, y),
+  paintTool: () => (tilePaint.tool === 'move' ? null : tilePaint),
+  onPaint: (id, tool, cells, phase) => paintTiles(id, tool, cells, phase),
   getImages: () => project?.images ?? [],
   isPlaying: () => !!play,
   getFrame: () => play?.frame ?? null,
@@ -1775,6 +1842,7 @@ const ADD_ITEMS = () => (is3dProject() ? [
   { label: 'テキスト', run: () => addObject('text') },
   { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite') },
   { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook') },
+  { label: 'タイルマップ', note: 'タイルセットの画像をマス目に並べる。インスペクターでタイルを選んで、シーンビューで塗る', run: () => addObject('tilemap') },
   { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d') },
 ]);
 
@@ -1980,6 +2048,11 @@ addEventListener('keydown', (e) => {
   if (e.key === 'F2' && sel && !play && (sel.kind === 'prefab' || multi.length === 1)) { e.preventDefault(); startRename(sel.kind, sel.id); return; }
   if (e.key === 'Delete' || (e.key === 'Backspace' && (e.target === $('sceneCanvas') || e.target === scene3d.canvas))) { e.preventDefault(); deleteSelected(); return; }
   if (e.key.toLowerCase() === 'f' && !mod && isSceneTab()) scene.focusSelected();
+  // タイルマップを選んでいるとき: B ペン / E 消しゴム / G 塗りつぶし / I スポイト / Esc 塗るのをやめる
+  if (!mod && !play && sel?.kind === 'object' && multi.length === 1 && findSelected()?.tm) {
+    const tool = { b: 'pen', e: 'erase', g: 'fill', i: 'pick', escape: 'move' }[e.key.toLowerCase()];
+    if (tool && (tool !== 'move' || tilePaint.tool !== 'move')) { e.preventDefault(); setTilePaint({ tool }); }
+  }
 });
 
 // 下のパネルのタブ（コンテンツブラウザ・コンソール・セーブ）

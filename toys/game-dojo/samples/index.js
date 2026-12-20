@@ -10,5 +10,6 @@ export const SAMPLES = [
   { id: 'scroll', title: '横スクロール（カメラ・タイマー・レイキャスト）', note: 'カメラの追従と範囲・画面に固定する文字・SetTimer で残り時間・Raycast で敵が引き返す・コリジョンのレイヤー・ゴールでカメラを切りかえ' },
   { id: 'sprites', title: 'スプライト（画像）', note: '画像をかく Sprite・進む向きで反転（FlipX）・色をかけて点滅（Color）・1 枚のシートから切り出す（Region）・画面に固定したライフ' },
   { id: 'flipbook', title: 'パラパラアニメ（フリップブック）', note: 'アニメのアセット（1 枚のシートをマス目で切る）・Flipbook.Play で立ち・歩き・ジャンプを切りかえ・回るコイン・くり返さないアニメが終わったら消す' },
+  { id: 'tilemap', title: 'タイルマップ', note: 'タイルセットの画像をマス目に並べた横スクロール・当たる地面と飾りとアイテムでタイルマップを分ける・下から叩くと SetTile でブロックが壊れる・GetTileAt でコインを拾う' },
   { id: 'stages', title: 'ステージセレクト', note: 'シーンの切りかえ（LoadScene）・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く' },
 ];

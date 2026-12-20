@@ -2,7 +2,7 @@
 // 値の書きかえは「パス」（project.js）で handlers.onEdit(path, 値の文字列, final) に渡す。
 // final が false の間はドラッグ中や入力中（元に戻す の区切りは final で付ける）。
 // 同じオブジェクトで形が変わらないあいだは、作り直さずに値だけ書きかえる（入力中の欄はさわらない）
-import { COMPONENTS, fmt, getPath } from './project.js';
+import { COMPONENTS, fmt, getPath, tilesetSize } from './project.js';
 import { hex } from './runtime.js';
 
 const el = (tag, attrs = {}, ...children) => {
@@ -43,7 +43,7 @@ export function placeMenu(menu, anchor) {
   addEventListener('resize', close);
 }
 
-const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
+const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
 const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr) && !obj.mesh && !obj.light && !obj.cam);
 const SCREEN_NOTE = '画面に固定: カメラが動いても画面の同じ所にかく（スコアなど）';
@@ -80,6 +80,10 @@ export class Inspector {
     if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
     if (obj.spr) parts.push(obj.spr.image, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])), obj.fb ? 'fb' : '');
     if (obj.fb) parts.push(obj.fb.anim, JSON.stringify((target.anims ?? []).map((a) => [a.name, a.frames.length])));
+    if (obj.tm) {
+      const tp = this.h.getTilePaint?.() ?? {};
+      parts.push(obj.tm.image, obj.tm.tw, obj.tm.th, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])), JSON.stringify(target.layers ?? []), tp.tool, tp.tile);
+    }
     return parts.join('|');
   }
 
@@ -229,6 +233,7 @@ export class Inspector {
     }
     if (obj.spr) out.push(this.spriteComp(target));
     if (obj.fb) out.push(this.flipbookComp(target));
+    if (obj.tm) out.push(this.tilemapComp(target));
     if (obj.label) {
       out.push(this.comp('label', 'Label（文字）', [
         ...this.row('Text', this.text('label.text', { multiline: true })),
@@ -394,6 +399,92 @@ export class Inspector {
       cur && !a ? el('p', { class: 'warn' }, `アニメ「${cur}」がありません（消したか、名前が変わった？）。Anim で選びなおします`) : null,
       el('p', { class: 'note' }, 'Sprite の画像と Region を、アニメのコマに合わせて書きかえます。アニメはコンテンツブラウザの ＋ 追加 で作ります。Speed は速さの倍率（2 で 2 倍、0 で止まる）。Auto Play を外すと、スクリプトで Play するまで最初のコマのまま'),
     ], { extra: open });
+  }
+
+  tilemapComp(target) {
+    const { obj, mode } = target;
+    const m = obj.tm;
+    const images = target.images ?? [];
+    const im = images.find((x) => x.name === m.image);
+    const options = [['', '（なし）'], ...images.map((x) => [x.name, `${x.name}（${x.w} × ${x.h}）`])];
+    if (m.image && !im) options.push([m.image, `${m.image}（ない画像）`]);
+    const pair = (text, px, py, step = 1, la, lb) => this.pair(text, this.number(px, { step }), this.number(py, { step }), la, lb, step);
+    const layers = target.layers?.length ? target.layers : ['Default'];
+    // 列・行の数は、決めたとき（change）にまとめて変える（左上の中身はそのまま）
+    const size = ['cols', 'rows'].map((k) => {
+      const input = el('input', { type: 'number', step: 1, min: 1, inputmode: 'numeric', disabled: mode === 'runtime' });
+      input.addEventListener('change', () => {
+        const cols = Math.trunc(+sizeInputs[0].value) || m.cols, rows = Math.trunc(+sizeInputs[1].value) || m.rows;
+        this.h.onResizeTilemap?.(cols, rows);
+      });
+      this.inputs.push({ input, get: () => String(this.target.obj.tm[k]) });
+      return input;
+    });
+    const sizeInputs = size;
+    const used = m.tiles.filter((v) => v >= 0).length;
+    const { count } = tilesetSize(im, m.tw | 0, m.th | 0);
+    const clear = mode !== 'runtime' && used
+      ? el('button', { type: 'button', class: 'mini', title: 'タイルを全部消す（Ctrl + Z で戻せる）', onclick: () => this.h.onClearTilemap?.() }, '全部消す') : null;
+    return this.comp('tm', 'Tilemap（タイルマップ）', [
+      ...this.row('Tileset', this.select('tm.image', options, { get: () => String(this.value('tm.image') ?? '') })),
+      ...pair('Tile Size', 'tm.tw', 'tm.th', 1, 'W', 'H'),
+      this.label('Map Size'), el('div', { class: 'pair' }, el('span', { class: 'field-label' }, '列'), size[0], el('span', { class: 'field-label' }, '行'), size[1]),
+      ...this.row('Order', this.number('tm.order', { int: true })),
+      ...this.row('当たり判定', this.check('tm.solid')),
+      ...this.row('Layer', this.select('tm.layer', layers.map((n, i) => [String(i), n]), { get: () => String(this.value('tm.layer') ?? 0) })),
+      mode !== 'runtime' && im && count ? this.palette(m, im, count) : null,
+      m.image && !im ? el('p', { class: 'warn' }, `画像「${m.image}」がありません（消したか、名前が変わった？）。Tileset で選びなおします`) : null,
+      !m.image ? el('p', { class: 'warn' }, 'Tileset（タイルの絵を並べた画像）を選ぶと、ここにパレットが出ます。画像はコンテンツブラウザでインポートします') : null,
+      im && !count ? el('p', { class: 'warn' }, `画像が Tile Size（${m.tw} × ${m.th}）より小さいので、タイルを切り出せません`) : null,
+      el('p', { class: 'note' }, `${m.cols} × ${m.rows} マスのうち ${used} マスにタイルがあります。Tileset を Tile Size のマスに切って、左上から 0, 1, 2… と番号を付けます（スクリプトの GetTile / SetTile の番号）。` +
+        '位置はマップ全体の中心で、回転は効きません。当たり判定にチェックすると、タイルのあるマスに Rigidbody のあるものがぶつかります（当たるものと飾りは、タイルマップを分けます）'),
+    ], { extra: clear });
+  }
+
+  // タイルを選ぶパレットと、塗る道具
+  palette(m, im, count) {
+    const paint = this.h.getTilePaint?.() ?? { tool: 'move', tile: 0 };
+    const tools = [
+      ['move', '↖', '選ぶ・動かす（Esc）'], ['pen', '✎', 'ペン: ドラッグで塗る（B）'], ['erase', '⌫', '消しゴム（E）'],
+      ['fill', '▧', '塗りつぶし: つながった同じタイルを全部（G）'], ['pick', '◉', 'スポイト: クリックしたマスのタイルを選ぶ（I・Alt + クリック）'],
+    ];
+    const bar = el('div', { class: 'tm-tools' }, tools.map(([tool, icon, title]) =>
+      el('button', { type: 'button', class: 'mini' + (paint.tool === tool ? ' on' : ''), title, 'aria-pressed': String(paint.tool === tool), onclick: () => this.h.onTilePaint?.({ tool }) },
+        icon, ' ', title.split(/[:（]/)[0])));
+    const tw = m.tw | 0, th = m.th | 0;
+    const { per } = tilesetSize(im, tw, th);
+    const k = im.w <= 232 ? Math.min(4, Math.floor(232 / im.w)) : 232 / im.w; // 幅 232 くらいに（小さい画像は整数倍で拡大）
+    const cv = el('canvas', { class: 'tm-palette', width: Math.round(im.w * k), height: Math.round(im.h * k), title: 'クリックでタイルを選ぶ' });
+    const img = new Image();
+    img.onload = () => {
+      const g = cv.getContext('2d');
+      g.imageSmoothingEnabled = im.filter === 'smooth';
+      g.drawImage(img, 0, 0, cv.width, cv.height);
+      g.strokeStyle = '#ffffff30';
+      g.lineWidth = 1;
+      g.beginPath();
+      for (let x = 0; x <= per; x++) { g.moveTo(Math.round(x * tw * k) + 0.5, 0); g.lineTo(Math.round(x * tw * k) + 0.5, cv.height); }
+      for (let y = 0; y <= count / per; y++) { g.moveTo(0, Math.round(y * th * k) + 0.5); g.lineTo(cv.width, Math.round(y * th * k) + 0.5); }
+      g.stroke();
+      if (paint.tile >= 0 && paint.tile < count) {
+        g.strokeStyle = '#fbbf24';
+        g.lineWidth = 2;
+        g.strokeRect((paint.tile % per) * tw * k + 1, Math.floor(paint.tile / per) * th * k + 1, tw * k - 2, th * k - 2);
+      }
+    };
+    img.src = im.data;
+    cv.addEventListener('click', (e) => {
+      const r = cv.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - r.left) / r.width) * cv.width / (tw * k)), y = Math.floor(((e.clientY - r.top) / r.height) * cv.height / (th * k));
+      const i = y * per + x;
+      if (x < 0 || x >= per || i < 0 || i >= count) return;
+      this.h.onTilePaint?.({ tile: i, tool: paint.tool === 'fill' ? 'fill' : 'pen' });
+    });
+    const tileText = paint.tile >= 0 && paint.tile < count ? `タイル ${paint.tile}` : 'タイルを選んでいない';
+    return el('div', { class: 'tm-paint' },
+      bar,
+      el('div', { class: 'tm-pal-wrap' }, cv),
+      el('p', { class: 'note' }, `${tileText}（${count} 種類）。道具を選んで、シーンビューでクリック・ドラッグして塗ります。右ドラッグで視点を動かせます`));
   }
 
   fillAddMenu(menu, { obj, scriptNames, dim }) {

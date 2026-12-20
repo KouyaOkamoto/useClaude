@@ -337,6 +337,46 @@ public sealed class Flipbook : Component
     public void Stop() { playing = false; Scene.SetFlipbookFrame(this, 0); }
 }
 
+/// <summary>タイルマップ（2D）。タイルセットの画像を TileSize のマスに切って、列 × 行のマス目に並べてかく。
+/// 位置（Transform）はマップ全体の中心。マスの大きさは TileSize × Transform.Scale。回転は効かない。
+/// マス (x, y) は左上が (0, 0)、右が +x、下が +y。タイルの番号は画像の左上のマスが 0 で、右へ、下の段へと数える。-1 は空き</summary>
+public sealed class Tilemap : Component
+{
+    string image = "";
+    internal int cols, rows;
+    internal int[] tiles = Array.Empty<int>();
+    internal int LayerIndex;
+    /// <summary>タイルセットの画像の名前（コンテンツブラウザにある名前。ないとエラー）</summary>
+    public string Image { get => image; set { Scene.ImageIndexOf(value ?? ""); image = value ?? ""; } }
+    /// <summary>1 マスの大きさ（ピクセル）。画像をこの大きさで切り、マップにもこの大きさ（× Scale）で並べる</summary>
+    public Vector2 TileSize = new(16, 16);
+    public int Order;
+    /// <summary>true なら、タイルのあるマスに当たり判定がある（Rigidbody のあるものを押し返す）</summary>
+    public bool Solid;
+    /// <summary>当たり判定のレイヤー（Collider と同じ）</summary>
+    public string Layer { get => Scene.LayerName(LayerIndex); set => LayerIndex = Scene.LayerIndexOf(value); }
+    /// <summary>列の数（横のマスの数）</summary>
+    public int Columns => cols;
+    /// <summary>行の数（縦のマスの数）</summary>
+    public int Rows => rows;
+    /// <summary>マス (x, y) のタイルの番号（空き・マップの外なら -1）</summary>
+    public int GetTile(int x, int y) => x >= 0 && y >= 0 && x < cols && y < rows ? tiles[y * cols + x] : -1;
+    /// <summary>マス (x, y) にタイルを置く（-1 で消す）。マップの外なら何もしない</summary>
+    public void SetTile(int x, int y, int tile)
+    {
+        if (x >= 0 && y >= 0 && x < cols && y < rows) tiles[y * cols + x] = tile < 0 ? -1 : tile;
+    }
+    /// <summary>ワールドの位置が入っているマス（X が列、Y が行。マップの外でも数を返す）</summary>
+    public Vector2 WorldToCell(Vector2 position) => Scene.WorldToCell(this, position);
+    /// <summary>マス (x, y) の中心のワールドの位置</summary>
+    public Vector2 CellToWorld(int x, int y) => Scene.CellToWorld(this, x, y);
+    /// <summary>ワールドの位置にあるタイルの番号（GetTile(WorldToCell(position)) と同じ）</summary>
+    public int GetTileAt(Vector2 position) { var c = WorldToCell(position); return GetTile((int)c.X, (int)c.Y); }
+    /// <summary>ワールドの位置のマスにタイルを置く（-1 で消す）</summary>
+    public void SetTileAt(Vector2 position, int tile) { var c = WorldToCell(position); SetTile((int)c.X, (int)c.Y, tile); }
+    internal void SetImageUnchecked(string name) => image = name;
+}
+
 /// <summary>3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × Transform.Scale（Plane は横 1 × 奥 1 の床）</summary>
 public sealed class Mesh : Component
 {

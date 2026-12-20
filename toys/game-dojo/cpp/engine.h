@@ -292,6 +292,44 @@ class Flipbook : public Component {
   bool playing_ = false;
 };
 
+// タイルマップ（2D）。タイルセットの画像を tile_size のマスに切って、列 × 行のマス目に並べてかく。
+// 位置（transform）はマップ全体の中心。マスの大きさは tile_size × transform().scale。回転は効かない。
+// マス (x, y) は左上が (0, 0)、右が +x、下が +y。タイルの番号は画像の左上のマスが 0 で、右へ、下の段へと数える。-1 は空き
+class Tilemap : public Component {
+ public:
+  const std::string& image() const { return image_; }
+  void set_image(const std::string& name);  // タイルセットの画像（コンテンツブラウザにある名前。ないとエラー）
+  Vector2 tile_size{16, 16};  // 1 マスの大きさ（ピクセル）。画像をこの大きさで切り、マップにもこの大きさ（× scale）で並べる
+  int order = 0;
+  bool solid = false;  // true なら、タイルのあるマスに当たり判定がある（Rigidbody のあるものを押し返す）
+  const std::string& layer() const;  // 当たり判定のレイヤー（Collider と同じ）
+  void set_layer(const std::string& name);
+  int columns() const { return cols_; }  // 列の数（横のマスの数）
+  int rows() const { return rows_; }     // 行の数（縦のマスの数）
+  // マス (x, y) のタイルの番号（空き・マップの外なら -1）
+  int get_tile(int x, int y) const { return x >= 0 && y >= 0 && x < cols_ && y < rows_ ? tiles_[y * cols_ + x] : -1; }
+  // マス (x, y) にタイルを置く（-1 で消す）。マップの外なら何もしない
+  void set_tile(int x, int y, int tile) {
+    if (x >= 0 && y >= 0 && x < cols_ && y < rows_) tiles_[y * cols_ + x] = tile < 0 ? -1 : tile;
+  }
+  Vector2 world_to_cell(Vector2 position) const;  // ワールドの位置が入っているマス（x が列、y が行。マップの外でも数を返す）
+  Vector2 cell_to_world(int x, int y) const;      // マス (x, y) の中心のワールドの位置
+  int get_tile_at(Vector2 position) const {       // ワールドの位置にあるタイルの番号
+    Vector2 c = world_to_cell(position);
+    return get_tile((int)c.x, (int)c.y);
+  }
+  void set_tile_at(Vector2 position, int tile) {  // ワールドの位置のマスにタイルを置く（-1 で消す）
+    Vector2 c = world_to_cell(position);
+    set_tile((int)c.x, (int)c.y, tile);
+  }
+
+ private:
+  friend struct EngineAccess;
+  std::string image_;
+  int cols_ = 0, rows_ = 0, layer_ = 0;
+  std::vector<int> tiles_;
+};
+
 // 3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × transform().scale（Plane は横 1 × 奥 1 の床）
 class Mesh : public Component {
  public:

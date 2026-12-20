@@ -205,6 +205,20 @@ export function drawImageCmd(ctx, index, x, y, w, h, rot, c, flags, rx, ry, rw, 
   sh = Math.min(sh, nh - sy);
   if (sw <= 0 || sh <= 0 || !w || !h) return true;
   const src = (c & 0xffffff) === 0xffffff ? img : tinted(ent.e, c & 0xffffff);
+  if (flags & 4) {
+    // タイル: 端を画面のピクセルにそろえてかく（となりのタイルとのあいだに細いすき間が出ないように。回転・反転はしない）
+    const m = ctx.getTransform();
+    const aw = Math.abs(w) / 2, ah = Math.abs(h) / 2;
+    const x0 = Math.round(m.a * (x - aw) + m.e), x1 = Math.round(m.a * (x + aw) + m.e);
+    const y0 = Math.round(m.d * (y - ah) + m.f), y1 = Math.round(m.d * (y + ah) + m.f);
+    if (x1 === x0 || y1 === y0) return true;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingEnabled = !ent.pixel;
+    ctx.drawImage(src, sx, sy, sw, sh, Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    ctx.restore();
+    return true;
+  }
   ctx.save();
   ctx.translate(x, y);
   if (rot) ctx.rotate((rot * Math.PI) / 180);
