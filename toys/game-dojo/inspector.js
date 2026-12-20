@@ -73,7 +73,7 @@ export class Inspector {
 
   signature(target) {
     const { mode, obj, meta } = target;
-    const parts = [mode, obj.id, transform3d(target) ? '3d' : '2d', ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name)];
+    const parts = [mode, obj.id, transform3d(target) ? '3d' : '2d', ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name), `p:${target.parentName ?? ''}:${target.kids ?? 0}`];
     for (const s of obj.scripts) parts.push(JSON.stringify(meta[s.name] ?? Object.keys(s.fields)));
     // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
@@ -201,10 +201,16 @@ export class Inspector {
       el('span', { class: 'field-label' }, 'Tag'),
       Object.assign(this.text('tag'), { placeholder: 'なし（例: Player, Enemy）' })));
 
+    // 親がいるとき: Transform は親から見た値
+    const parentNote = () => (target.parentName
+      ? el('p', { class: 'note parent' }, `親「${target.parentName}」から見た値です（親といっしょに動く・回る・伸びる）。見た目の位置はスクリプトの WorldPosition（C++ は world_position()）`)
+      : null);
+    if (target.kids) out.push(el('p', { class: 'note' }, `子が ${target.kids} 個入っています。Instantiate すると子もいっしょに作られます（子を変えるときは、シーンに置いて直してからプレハブにし直す）`));
     const pair = (text, px, py, step = 1, la, lb) => this.pair(text, this.number(px, { step }), this.number(py, { step }), la, lb, step);
     if (transform3d(target)) {
       const three = (text, paths, step) => this.triple(text, paths.map((p) => this.number(p, { step })), step);
       out.push(this.comp('tf', 'Transform', [
+        parentNote(),
         ...three('Position', ['tf.x', 'tf.y', 'tf.z'], 0.1),
         ...three('Rotation', ['tf.rx', 'tf.ry', 'tf.rot'], 1),
         ...three('Scale', ['tf.sx', 'tf.sy', 'tf.sz'], 0.1),
@@ -212,6 +218,7 @@ export class Inspector {
       ], { removable: false }));
     } else {
       out.push(this.comp('tf', 'Transform', [
+        parentNote(),
         ...pair('Position', 'tf.x', 'tf.y'),
         ...this.row('Rotation', this.number('tf.rot'), 1),
         ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),

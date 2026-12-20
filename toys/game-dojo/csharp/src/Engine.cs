@@ -18,6 +18,8 @@ sealed class ObjectDef
     public string Name = "", Tag = "";
     public bool Active = true;
     public float X, Y, Rot, SX = 1, SY = 1, Z, RX, RY, SZ = 1;
+    public int Parent;                                   // 親の id（0 なら親なし）
+    public readonly List<ObjectDef> Kids = new();        // プレハブの子孫（プレハブのいちばん上だけが持つ）
     public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap; // それぞれの行の値（先頭の記号を除く）
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
@@ -52,6 +54,7 @@ static class Scene
     static SceneDef? current;
     static string? pendingScene;                              // LoadScene で次に読むシーン（フレームの終わりに切りかえる）
     static readonly Dictionary<string, ObjectDef> prefabs = new();
+    static readonly Dictionary<int, ObjectDef> prefabOf = new();  // プレハブの中の id → そのプレハブのいちばん上
     static readonly List<GameObject> objects = new();
     static readonly List<GameObject> added = new();          // このフレームに作られたもの（次の Start で加わる）
     static readonly List<Behaviour> pendingStart = new();
@@ -183,7 +186,7 @@ static class Scene
     {
         // 前の再生のオブジェクトは消えたことにする（static なフィールドに残っていても、IsDestroyed でわかるように）
         foreach (var o in objects.Concat(added)) o.IsDestroyed = true;
-        objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear(); scenes.Clear();
+        objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear(); prefabOf.Clear(); scenes.Clear();
         current = null; pendingScene = null;
         SaveData.Clear(); SaveDirty = false;
         contacts.Clear(); nextContacts.Clear();
@@ -246,7 +249,10 @@ static class Scene
                         X = F(p[5]), Y = F(p[6]), Rot = F(p[7]), SX = F(p[8]), SY = F(p[9]),
                     };
                     if (p.Length > 13) { cur.Z = F(p[10]); cur.RX = F(p[11]); cur.RY = F(p[12]); cur.SZ = F(p[13]); }
-                    if (p[0] == "O") Scene0().Objects.Add(cur); else prefabs[cur.Name] = cur;
+                    if (p.Length > 14) cur.Parent = I(p[14]);
+                    if (p[0] == "O") Scene0().Objects.Add(cur);
+                    else if (cur.Parent != 0 && prefabOf.TryGetValue(cur.Parent, out var root)) { root.Kids.Add(cur); prefabOf[cur.Id] = root; } // プレハブの子
+                    else { cur.Parent = 0; prefabs[cur.Name] = cur; prefabOf[cur.Id] = cur; }
                     break;
                 case "S": if (cur != null) cur.Shape = p[1..]; break;
                 case "L": if (cur != null) cur.Label = p[1..]; break;
@@ -270,23 +276,85 @@ static class Scene
     // シーンに入る: DontDestroyOnLoad していないオブジェクトを全部消して、そのシーンのオブジェクトを作る
     static bool Enter(SceneDef scene)
     {
-        foreach (var o in objects.Concat(added)) if (!o.Persistent) o.IsDestroyed = true;
-        objects.RemoveAll(o => o.IsDestroyed);
-        added.RemoveAll(o => o.IsDestroyed);
+        foreach (var o in objects.Concat(added)) if (!o.Transform.Root.GameObject.Persistent) o.IsDestroyed = true;
+        Prune();
         pendingStart.RemoveAll(b => b.GameObject.IsDestroyed);
         contacts.Clear();
         blendFrom = null;
         current = scene;
         background = scene.Background;
         var used = objects.Concat(added).Select(o => o.Id).ToHashSet();
+        var made = new List<(ObjectDef, GameObject)>();
         foreach (var d in scene.Objects)
         {
             // 残したオブジェクトと番号がかさなるとき（同じシーンを読み直したときなど）は、新しい番号にする
             var go = Create(d, used.Contains(d.Id) ? nextId++ : d.Id);
             if (go == null) return false;
             objects.Add(go);
+            made.Add((d, go));
         }
+        Link(made);
         return true;
+    }
+
+    // シーンやプレハブの設計図の親子（Parent は設計図の id）を、作ったオブジェクトにつなぐ
+    static void Link(List<(ObjectDef Def, GameObject Obj)> made)
+    {
+        var byId = new Dictionary<int, GameObject>();
+        foreach (var (d, go) in made) byId.TryAdd(d.Id, go);
+        foreach (var (d, go) in made)
+        {
+            if (d.Parent == 0 || d.Parent == d.Id || !byId.TryGetValue(d.Parent, out var p)) continue;
+            if (IsInside(p.Transform, go.Transform)) continue; // 輪になっている設計図は、つながない
+            go.Transform.parent = p.Transform;
+            p.Transform.children.Add(go.Transform);
+        }
+    }
+
+    // t が root か、その子孫か
+    static bool IsInside(Transform t, Transform root)
+    {
+        for (var x = t; x != null; x = x.parent) if (x == root) return true;
+        return false;
+    }
+
+    // Destroy したものを一覧から外す（親の子の一覧からも）
+    static void Prune()
+    {
+        foreach (var o in objects.Concat(added))
+        {
+            if (!o.IsDestroyed || o.Transform.parent is not { } p) continue;
+            p.children.Remove(o.Transform);
+            o.Transform.parent = null;
+        }
+        objects.RemoveAll(o => o.IsDestroyed);
+        added.RemoveAll(o => o.IsDestroyed);
+    }
+
+    internal static void SetParent(Transform t, Transform? parent, bool keepWorld)
+    {
+        if (t.GameObject.IsDestroyed || t.parent == parent) return;
+        if (parent != null)
+        {
+            if (parent.GameObject.IsDestroyed) throw new ArgumentException($"「{parent.GameObject.Name}」は Destroy されているので、親にできません");
+            if (IsInside(parent, t))
+                throw new ArgumentException(parent == t ? $"「{t.GameObject.Name}」を自分の子にはできません"
+                    : $"「{t.GameObject.Name}」を、自分の子孫の「{parent.GameObject.Name}」の子にはできません");
+        }
+        t.World(out var wp, out var we, out var ws);
+        t.parent?.children.Remove(t);
+        t.parent = parent;
+        parent?.children.Add(t);
+        if (!keepWorld) return;
+        t.WorldEulerAngles = we;
+        if (parent != null)
+        {
+            var ps = parent.WorldScale;
+            static float Div(float a, float b) => MathF.Abs(b) < 1e-12f ? 0 : a / b;
+            t.Scale = new(Div(ws.X, ps.X), Div(ws.Y, ps.Y), Div(ws.Z, ps.Z));
+        }
+        else t.Scale = ws;
+        t.WorldPosition = wp;
     }
 
     static GameObject? Create(ObjectDef d, int id)
@@ -385,6 +453,16 @@ static class Scene
         go.FromPrefab = true;
         go.Transform.Position = position;
         added.Add(go);
+        if (d.Kids.Count == 0) return go;
+        var made = new List<(ObjectDef, GameObject)> { (d, go) };
+        foreach (var k in d.Kids)
+        {
+            var kid = Create(k, nextId++) ?? throw new InvalidOperationException(Error);
+            kid.FromPrefab = true;
+            added.Add(kid);
+            made.Add((k, kid));
+        }
+        Link(made);
         return go;
     }
 
@@ -392,6 +470,7 @@ static class Scene
     {
         if (obj == null) return;
         obj.IsDestroyed = true;
+        foreach (var c in obj.Transform.children) Destroy(c.GameObject); // 子も消える
     }
 
     internal static void LoadScene(string name)
@@ -404,7 +483,7 @@ static class Scene
 
     internal static void DontDestroyOnLoad(GameObject? obj)
     {
-        if (obj != null) obj.Persistent = true;
+        if (obj != null) obj.Transform.Root.GameObject.Persistent = true; // 親ごと残す
     }
 
     // ---- レイヤー ----
@@ -474,7 +553,7 @@ static class Scene
     {
         foreach (var o in objects)
         {
-            if (!o.Active || o.IsDestroyed) continue;
+            if (!o.ActiveInHierarchy || o.IsDestroyed) continue;
             foreach (var c in o.Components)
             {
                 if (c is not Flipbook { playing: true } fb || FindAnim(fb.current) is not { } a || a.Frames.Count == 0 || a.Fps <= 0) continue;
@@ -544,9 +623,9 @@ static class Scene
     // マップの左上（ワールド）と 1 マスの大きさ
     static (float L, float T, float W, float H) Cells(Tilemap tm)
     {
-        var t = tm.Transform;
-        float cw = MathF.Abs(tm.TileSize.X * t.Scale.X), ch = MathF.Abs(tm.TileSize.Y * t.Scale.Y);
-        return (t.Position.X - cw * tm.cols / 2, t.Position.Y - ch * tm.rows / 2, cw, ch);
+        tm.Transform.World(out var p, out _, out var k);
+        float cw = MathF.Abs(tm.TileSize.X * k.X), ch = MathF.Abs(tm.TileSize.Y * k.Y);
+        return (p.X - cw * tm.cols / 2, p.Y - ch * tm.rows / 2, cw, ch);
     }
 
     internal static Vector2 WorldToCell(Tilemap tm, Vector2 p)
@@ -596,13 +675,13 @@ static class Scene
         if (Is3D) return;
         foreach (var mo in objects)
         {
-            if (!mo.Active || mo.IsDestroyed || mo.GetComponent<Tilemap>() is not { Solid: true } tm || tm.cols == 0 || tm.rows == 0) continue;
+            if (!mo.ActiveInHierarchy || mo.IsDestroyed || mo.GetComponent<Tilemap>() is not { Solid: true } tm || tm.cols == 0 || tm.rows == 0) continue;
             var (L, T, cw, ch) = Cells(tm);
             if (cw <= 0 || ch <= 0) continue;
             var hc = new Vector3(cw / 2, ch / 2, Flat);
             foreach (var b in bodies)
             {
-                if (b.Rb == null || b.Obj == mo || b.Obj.IsDestroyed || !b.Obj.Active || mo.IsDestroyed || !mo.Active) continue;
+                if (b.Rb == null || b.Obj == mo || b.Obj.IsDestroyed || !b.Obj.ActiveInHierarchy || mo.IsDestroyed || !mo.ActiveInHierarchy) continue;
                 var res = response[b.Col.LayerIndex * MaxLayers + tm.LayerIndex];
                 if (res == 2) continue;
                 bool trigger = b.Col.IsTrigger || res == 1, circle = b.Col.Kind == ColliderKind.Circle, touched = false;
@@ -620,7 +699,7 @@ static class Scene
                         if (!TileOverlap(tm, x, y, Pos(b), h, circle, c, hc, trigger, out var n, out var depth)) continue;
                         if (!touched) { touched = true; first = n; }
                         if (trigger) break;
-                        b.Obj.Transform.Position += n * depth;
+                        b.Obj.Transform.WorldPosition += n * depth;
                         Bounce(b.Rb, n);
                     }
                 }
@@ -748,9 +827,9 @@ static class Scene
     // ---- カメラ ----
     internal static Camera? CurrentCamera()
     {
-        if (viewOverride is { } v && !v.GameObject.IsDestroyed && v.GameObject.Active && v.GameObject.Components.Contains(v)) return v;
+        if (viewOverride is { } v && !v.GameObject.IsDestroyed && v.GameObject.ActiveInHierarchy && v.GameObject.Components.Contains(v)) return v;
         foreach (var o in objects)
-            if (o.Active && !o.IsDestroyed && o.GetComponent<Camera>() is { } c) return c;
+            if (o.ActiveInHierarchy && !o.IsDestroyed && o.GetComponent<Camera>() is { } c) return c;
         return null;
     }
     internal static void SwitchCamera(Camera camera, float blend)
@@ -764,8 +843,8 @@ static class Scene
     static Pose CameraPose(Camera? c)
     {
         if (c == null) return Is3D ? new Pose(new(0, 1, -10), Vector3.Zero, 60) : new Pose(new(Screen.Width / 2f, Screen.Height / 2f, 0), Vector3.Zero, 60);
-        var t = c.Transform;
-        return new Pose(t.Position, t.EulerAngles, c.Fov);
+        c.Transform.World(out var p, out var e, out _);
+        return new Pose(p, e, c.Fov);
     }
     // いま映している見え方（切りかえの途中なら、前のカメラとのあいだ）
     static Pose ViewPose()
@@ -784,22 +863,24 @@ static class Scene
     {
         foreach (var o in objects)
         {
-            if (!o.Active || o.IsDestroyed || o.GetComponent<Camera>() is not { } c) continue;
+            if (!o.ActiveInHierarchy || o.IsDestroyed || o.GetComponent<Camera>() is not { } c) continue;
             var t = c.Transform;
             if (c.Target is { } target)
             {
-                var goal = target.Transform.Position + c.Offset;
-                if (!Is3D) goal.Z = t.Position.Z;
+                var goal = target.Transform.WorldPosition + c.Offset;
+                var now = t.WorldPosition;
+                if (!Is3D) goal.Z = now.Z;
                 float k = !c.Snapped || c.Lag <= 0 ? 1 : 1 - MathF.Exp(-dt / c.Lag);
                 c.Snapped = true;
-                t.Position = Vector3.Lerp(t.Position, goal, k);
-                if (Is3D && c.LookAtTarget) t.LookAt(target.Transform.Position);
+                t.WorldPosition = Vector3.Lerp(now, goal, k);
+                if (Is3D && c.LookAtTarget) t.LookAt(target.Transform.WorldPosition);
             }
             if (!Is3D && c.LimitBounds)
             {
                 static float Fit(float v, float lo, float hi, float half) => hi - lo <= half * 2 ? (lo + hi) / 2 : Math.Clamp(v, lo + half, hi - half);
-                t.Position = new(Fit(t.Position.X, c.BoundsMin.X, c.BoundsMax.X, Screen.Width / 2f),
-                    Fit(t.Position.Y, c.BoundsMin.Y, c.BoundsMax.Y, Screen.Height / 2f), t.Position.Z);
+                var now = t.WorldPosition;
+                t.WorldPosition = new(Fit(now.X, c.BoundsMin.X, c.BoundsMax.X, Screen.Width / 2f),
+                    Fit(now.Y, c.BoundsMin.Y, c.BoundsMax.Y, Screen.Height / 2f), now.Z);
             }
         }
         if (blendFrom != null && (blendElapsed += dt) >= blendTime) blendFrom = null;
@@ -855,7 +936,7 @@ static class Scene
             }
             foreach (var o in objects.ToList())
             {
-                if (!o.Active || o.IsDestroyed) continue;
+                if (!o.ActiveInHierarchy || o.IsDestroyed) continue;
                 foreach (var c in o.Components.ToList())
                     if (c is Behaviour b && !o.IsDestroyed) Call(b, "Update", () => b.Update());
             }
@@ -863,8 +944,7 @@ static class Scene
             Simulate(dt);
             MoveCameras(dt);
             AdvanceFlipbooks(dt);
-            objects.RemoveAll(o => o.IsDestroyed);
-            added.RemoveAll(o => o.IsDestroyed);
+            Prune();
             if (pendingScene != null)
             {
                 var next = scenes.First(x => x.Name == pendingScene);
@@ -918,18 +998,18 @@ static class Scene
     {
         foreach (var o in objects)
         {
-            if (!o.Active || o.IsDestroyed) continue;
+            if (!o.ActiveInHierarchy || o.IsDestroyed) continue;
             var rb = o.GetComponent<Rigidbody>();
             if (rb == null) continue;
             rb.Grounded = false;
             rb.Velocity.Y += (Is3D ? -rb.Gravity : rb.Gravity) * dt; // 2D は画面の下（+Y）、3D は下（-Y）
-            o.Transform.Position += rb.Velocity * dt;
+            o.Transform.WorldPosition += rb.Velocity * dt;
         }
 
         var bodies = new List<Body>();
         foreach (var o in objects)
         {
-            if (!o.Active || o.IsDestroyed) continue;
+            if (!o.ActiveInHierarchy || o.IsDestroyed) continue;
             var col = o.GetComponent<Collider>();
             if (col != null) bodies.Add(new Body { Obj = o, Col = col, Rb = o.GetComponent<Rigidbody>() });
         }
@@ -941,7 +1021,7 @@ static class Scene
             {
                 var a = bodies[i];
                 var b = bodies[j];
-                if (a.Obj.IsDestroyed || b.Obj.IsDestroyed || !a.Obj.Active || !b.Obj.Active) continue;
+                if (a.Obj.IsDestroyed || b.Obj.IsDestroyed || !a.Obj.ActiveInHierarchy || !b.Obj.ActiveInHierarchy) continue;
                 var res = Response(a.Col, b.Col);
                 if (res == 2) continue; // 無視するレイヤーの組
                 if (!Overlap(a, b, out var normal, out var depth)) continue; // normal: b から a へ
@@ -958,8 +1038,8 @@ static class Scene
                 if (a.Rb != null || b.Rb != null)
                 {
                     float shareA = a.Rb == null ? 0 : b.Rb == null ? 1 : 0.5f;
-                    a.Obj.Transform.Position += normal * (depth * shareA);
-                    b.Obj.Transform.Position -= normal * (depth * (1 - shareA));
+                    if (a.Rb != null) a.Obj.Transform.WorldPosition += normal * (depth * shareA);
+                    if (b.Rb != null) b.Obj.Transform.WorldPosition -= normal * (depth * (1 - shareA));
                     if (a.Rb != null) Bounce(a.Rb, normal);
                     if (b.Rb != null) Bounce(b.Rb, -normal);
                 }
@@ -992,13 +1072,13 @@ static class Scene
     static Vector3 Half(Body b)
     {
         var s = b.Col.Size;
-        var k = b.Obj.Transform.Scale;
+        var k = b.Obj.Transform.WorldScale;
         return new(MathF.Abs(s.X * k.X) / 2, MathF.Abs(s.Y * k.Y) / 2, Is3D ? MathF.Abs(s.Z * k.Z) / 2 : Flat);
     }
 
     static Vector3 Pos(Body b)
     {
-        var p = b.Obj.Transform.Position;
+        var p = b.Obj.Transform.WorldPosition;
         return Is3D ? p : new Vector3(p.X, p.Y, 0);
     }
 
@@ -1086,7 +1166,7 @@ static class Scene
         bool found = false;
         foreach (var o in objects.Concat(added))
         {
-            if (!o.Active || o.IsDestroyed || o.GetComponent<Collider>() is not { } col || col.IsTrigger) continue;
+            if (!o.ActiveInHierarchy || o.IsDestroyed || o.GetComponent<Collider>() is not { } col || col.IsTrigger) continue;
             if ((mask >> col.LayerIndex & 1) == 0) continue;
             var body = new Body { Obj = o, Col = col };
             var p = Pos(body);
@@ -1101,7 +1181,7 @@ static class Scene
         {
             foreach (var o in objects.Concat(added))
             {
-                if (!o.Active || o.IsDestroyed || o.GetComponent<Tilemap>() is not { Solid: true } tm || (mask >> tm.LayerIndex & 1) == 0) continue;
+                if (!o.ActiveInHierarchy || o.IsDestroyed || o.GetComponent<Tilemap>() is not { Solid: true } tm || (mask >> tm.LayerIndex & 1) == 0) continue;
                 if (!RayTiles(tm, origin, dir, best, out var t, out var n) || t > best) continue;
                 best = t;
                 found = true;
@@ -1177,7 +1257,7 @@ static class Scene
         int seq = 0;
         foreach (var o in objects)
         {
-            if (!o.Active) continue;
+            if (!o.ActiveInHierarchy) continue;
             foreach (var c in o.Components)
             {
                 if (c is Shape s) items.Add((s.Order, seq++, s));
@@ -1189,17 +1269,17 @@ static class Scene
         items.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Seq.CompareTo(y.Seq));
         foreach (var (_, _, c) in items)
         {
-            var t = c.Transform;
+            c.Transform.World(out var wp, out var we, out var ws);
             // 2D のカメラが動いていれば、画面に固定するもの（Screen）以外はずらしてかく
             bool fixedOnScreen = c is Shape { Screen: true } || c is Label { Screen: true } || c is Sprite { Screen: true };
             float dx = fixedOnScreen ? 0 : left, dy = fixedOnScreen ? 0 : top;
             if (c is Shape s)
-                Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, t.Position.X - dx, t.Position.Y - dy,
-                    s.Size.X * t.Scale.X, s.Size.Y * t.Scale.Y, t.Rotation, s.Color.Rgb);
+                Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, wp.X - dx, wp.Y - dy,
+                    s.Size.X * ws.X, s.Size.Y * ws.Y, we.Z, s.Color.Rgb);
             else if (c is Label l)
-                PutText(l.Text ?? "", t.Position.X - dx, t.Position.Y - dy, l.Size, l.Color.Rgb, (int)l.Align);
+                PutText(l.Text ?? "", wp.X - dx, wp.Y - dy, l.Size, l.Color.Rgb, (int)l.Align);
             else if (c is Sprite sp && FindImage(sp.Image) is var img and >= 0)
-                Put(Op.Image, img, t.Position.X - dx, t.Position.Y - dy, sp.Size.X * t.Scale.X, sp.Size.Y * t.Scale.Y, t.Rotation, sp.Color.Rgb,
+                Put(Op.Image, img, wp.X - dx, wp.Y - dy, sp.Size.X * ws.X, sp.Size.Y * ws.Y, we.Z, sp.Color.Rgb,
                     (sp.FlipX ? 1 : 0) | (sp.FlipY ? 2 : 0), sp.Region.X, sp.Region.Y, sp.Region.Width, sp.Region.Height);
             else if (c is Tilemap tm && FindImage(tm.Image) is var ti and >= 0)
                 DrawTilemap(tm, ti, left, top);
@@ -1215,14 +1295,14 @@ static class Scene
             cam?.Near ?? 0.1, cam?.Far ?? 1000);
         foreach (var o in objects)
         {
-            if (!o.Active) continue;
+            if (!o.ActiveInHierarchy) continue;
             foreach (var c in o.Components)
             {
-                var t = o.Transform;
-                if (c is Light l) Put(Op.Light, t.RotX, t.RotY, t.Rotation, l.Color.Rgb, l.Intensity);
+                if (c is not Light and not Mesh) continue;
+                o.Transform.World(out var p, out var e, out var k);
+                if (c is Light l) Put(Op.Light, e.X, e.Y, e.Z, l.Color.Rgb, l.Intensity);
                 else if (c is Mesh m)
-                    Put(Op.Mesh, (int)m.Kind, t.Position.X, t.Position.Y, t.Position.Z, t.RotX, t.RotY, t.Rotation,
-                        t.Scale.X, t.Scale.Y, t.Scale.Z, m.Color.Rgb);
+                    Put(Op.Mesh, (int)m.Kind, p.X, p.Y, p.Z, e.X, e.Y, e.Z, k.X, k.Y, k.Z, m.Color.Rgb);
             }
         }
     }
@@ -1239,7 +1319,8 @@ static class Scene
         {
             if (o.IsDestroyed) continue;
             sb.Append("H\t").Append(o.Id).Append('\t').Append(Escape(o.Name)).Append('\t').Append(o.Active ? 1 : 0)
-              .Append('\t').Append(o.FromPrefab ? 1 : 0).Append('\t').Append(o.Persistent ? 1 : 0).Append('\n');
+              .Append('\t').Append(o.FromPrefab ? 1 : 0).Append('\t').Append(o.Transform.Root.GameObject.Persistent ? 1 : 0)
+              .Append('\t').Append(o.Transform.parent?.GameObject.Id ?? 0).Append('\n');
             if (o.Id == selected) sel = o;
         }
         if (sel != null) WriteObject(sb, sel);
@@ -1252,7 +1333,8 @@ static class Scene
         sb.Append("O\t").Append(o.Id).Append('\t').Append(Escape(o.Name)).Append('\t').Append(Escape(o.Tag)).Append('\t')
           .Append(o.Active ? 1 : 0).Append('\t').Append(Fmt(t.Position.X)).Append('\t').Append(Fmt(t.Position.Y)).Append('\t')
           .Append(Fmt(t.Rotation)).Append('\t').Append(Fmt(t.Scale.X)).Append('\t').Append(Fmt(t.Scale.Y)).Append('\t')
-          .Append(Fmt(t.Position.Z)).Append('\t').Append(Fmt(t.RotX)).Append('\t').Append(Fmt(t.RotY)).Append('\t').Append(Fmt(t.Scale.Z)).Append('\n');
+          .Append(Fmt(t.Position.Z)).Append('\t').Append(Fmt(t.RotX)).Append('\t').Append(Fmt(t.RotY)).Append('\t').Append(Fmt(t.Scale.Z))
+          .Append('\t').Append(t.parent?.GameObject.Id ?? 0).Append('\n');
         foreach (var c in o.Components)
         {
             switch (c)

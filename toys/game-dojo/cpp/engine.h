@@ -185,9 +185,9 @@ class Component {
 
 class Transform : public Component {
  public:
-  Vector3 position;        // 位置。2D では x・y だけ使う
-  float rotation = 0;      // 2D の回転（度。時計回り）。3D では z 軸のまわりの回転（euler_angles().z と同じ）
-  Vector3 scale{1, 1, 1};  // 大きさの倍率。2D では x・y だけ使う
+  Vector3 position;        // 位置。親がいれば親からの位置（親の回転・大きさの中で）、いなければワールドの位置。2D では x・y だけ使う
+  float rotation = 0;      // 2D の回転（度。時計回り）。3D では z 軸のまわりの回転（euler_angles().z と同じ）。親がいれば親からの回転
+  Vector3 scale{1, 1, 1};  // 大きさの倍率。親がいれば親の大きさにさらにかける。2D では x・y だけ使う
 
   // 3D の回転（度）。z 軸 → x 軸 → y 軸の順にまわす
   Vector3 euler_angles() const { return {rx_, ry_, rotation}; }
@@ -195,33 +195,39 @@ class Transform : public Component {
   void translate(Vector3 delta) { position += delta; }
   // いまの向きから、さらに x・y・z 軸のまわりにまわす（度）
   void rotate(float x, float y, float z) { rx_ += x; ry_ += y; rotation += z; }
-  // 3D で target の方を向く（z 軸のまわりの回転は 0 にする）
-  void look_at(Vector3 target) {
-    Vector3 d = target - position;
-    float h = std::sqrt(d.x * d.x + d.z * d.z);
-    if (h < 1e-6f && std::fabs(d.y) < 1e-6f) return;
-    ry_ = std::atan2(d.x, d.z) * 180 / 3.14159265f;
-    rx_ = std::atan2(-d.y, h) * 180 / 3.14159265f;
-    rotation = 0;
-  }
-  // 3D でこのオブジェクトが向いている前（回転 0 なら Vector3::forward()）
-  Vector3 forward() const { return turn(Vector3::forward()); }
-  Vector3 right() const { return turn(Vector3::right()); }
-  Vector3 up() const { return turn(Vector3::up()); }
+  // 3D で target（ワールドの位置）の方を向く（z 軸のまわりの回転は 0 にする）
+  void look_at(Vector3 target);
+  // 3D でこのオブジェクトが向いている前（ワールドの向き。回転 0 なら Vector3::forward()）
+  Vector3 forward() const;
+  Vector3 right() const;
+  Vector3 up() const;
+
+  // ---- 親子 ----
+  Transform* parent() const { return parent_; }  // 親（いなければ nullptr）
+  Transform& root();                             // いちばん上の親（親がいなければ自分）
+  int child_count() const { return int(children_.size()); }
+  Transform* get_child(int index) const;         // index 番目（0 から）の子
+  std::vector<Transform*> children() const { return children_; }  // 子の一覧（その時点の写し）
+  Transform* find(const std::string& path) const;  // 名前で子を探す。"Arm/Hand" のように / で孫もたどれる。なければ nullptr
+  // 親を変える（nullptr で親から外す）。keep_world なら画面の上の位置・向き・大きさは変えない（position などを付けかえる）
+  void set_parent(Transform* parent, bool keep_world = true);
+
+  Vector3 world_position() const;  // ワールドの位置（親の位置・回転・大きさを全部かけたもの）
+  void set_world_position(Vector3 p);
+  float world_rotation() const;    // ワールドの回転（2D の回転・3D の z 軸のまわり）
+  void set_world_rotation(float r);
+  Vector3 world_euler_angles() const;  // ワールドの 3D の回転（度）
+  void set_world_euler_angles(Vector3 e);
+  Vector3 world_scale() const;     // ワールドの大きさ（親の大きさを全部かけたもの）
+  Vector3 transform_point(Vector3 p) const;          // このオブジェクトから見た位置 → ワールドの位置
+  Vector3 inverse_transform_point(Vector3 p) const;  // ワールドの位置 → このオブジェクトから見た位置
 
  private:
   friend struct EngineAccess;
   float rx_ = 0, ry_ = 0;
-  // ベクトルを euler_angles の向きにまわす（z → x → y の順）
-  Vector3 turn(Vector3 v) const {
-    const float k = 3.14159265f / 180;
-    float cz = std::cos(rotation * k), sz = std::sin(rotation * k);
-    v = {v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z};
-    float cx = std::cos(rx_ * k), sx = std::sin(rx_ * k);
-    v = {v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx};
-    float cy = std::cos(ry_ * k), sy = std::sin(ry_ * k);
-    return {v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy};
-  }
+  Transform* parent_ = nullptr;
+  std::vector<Transform*> children_;
+  void world(Vector3& pos, Vector3& euler, Vector3& scale) const;
 };
 
 // 四角か円をかく。大きさは size × transform().scale。order が大きいほど手前
@@ -449,7 +455,8 @@ class GameObject {
   int id() const { return id_; }
   std::string name;
   std::string tag;
-  bool active = true;  // false のあいだは update も当たり判定も描画もされない
+  bool active = true;  // false のあいだは update も当たり判定も描画もされない（子も止まる）
+  bool active_in_hierarchy() const;  // 自分と親が全部 active か（親を無効にすると子も止まる）
   Transform& transform() { return *transform_; }
   bool is_destroyed() const { return destroyed_; }  // destroy されたら true（そのオブジェクトはもう使わない）
   void set_active(bool a) { active = a; }

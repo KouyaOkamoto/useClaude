@@ -5,7 +5,7 @@
 //   scenes: [{ name, background, objects: [GameObject...] }]   シーン（objects はヒエラルキーの並び順）。一番上が「最初のシーン」
 //   scene: 開いているシーンの番号
 //   （project.objects / project.background は、開いているシーンのものを指す。attachScenes で付ける）
-//   prefabs: [GameObject...]   Instantiate("名前") で作れるもの（どのシーンからでも使える）
+//   prefabs: [GameObject...]   Instantiate("名前") で作れるもの（どのシーンからでも使える）。子のあるプレハブは kids: [子孫...] を持つ
 //   scripts: [{ name: 'Player.cs', code }]   C++ はこの順に #include する
 //   folders: ['Scenes', 'Scenes/Stages', ...]  コンテンツブラウザのフォルダ（整理のためだけ。'' がいちばん上の「コンテンツ」）
 //   シーン・スクリプト・プレハブは folder: 'Scenes/Stages' のように、入っているフォルダを持つ（'' は「コンテンツ」の直下）
@@ -21,7 +21,8 @@
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
 // GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, fb?, tm?, label?, col?, rb?, mesh?, light?, cam?,
-//               scripts: [{ name, fields: { 名前: 値の文字列 } }] }
+//               scripts: [{ name, fields: { 名前: 値の文字列 } }], parent?: 親の id }
+//   parent があれば tf は親からの値（親の回転・大きさの中で）。objects は親のすぐあとに子孫が続く並び（tree.js の normalizeTree）
 //   tf.rot は 2D の回転（3D では z 軸のまわり）。rx・ry は 3D の x・y 軸のまわりの回転。2D では z・rx・ry・sz は使わない
 //   shape = { kind: 0 四角 | 1 円, w, h, color, order, screen }   label = { text, size, color, order, align: 0 左 | 1 中央, screen }
 //     screen: 画面に固定（2D でカメラが動いても動かない。3D ではいつも画面に固定）
@@ -34,6 +35,7 @@
 //   cam = { fov, near, far, follow: 追いかけるオブジェクトの名前, ox, oy, oz: 相手からのずれ, lag: 遅れ（秒）, look: 3D で相手を向く,
 //           limit: 2D で映す範囲を限る, minx, miny, maxx, maxy: その範囲 }（fov・near・far・look は 3D、limit〜maxy は 2D だけ使う）
 // 値の書きかえはインスペクターと同じ「パス」で行う（再生中は同じパスをエンジンに送る）。README の「パス」を参照
+import { normalizeTree } from './tree.js';
 
 // dims: どちらのプロジェクトで付けられるか。make(o, dim) は付けるオブジェクトとプロジェクトの次元から初めの値を作る
 export const COMPONENTS = {
@@ -104,11 +106,13 @@ export function migrate(p) {
   if (p.version !== 3 || !Array.isArray(p.scenes) || !p.scenes.length) return null;
   p.scene = Math.min(Math.max(0, p.scene | 0), p.scenes.length - 1);
   p.dim = p.dim === 3 ? 3 : 2;
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects ?? []), ...(p.prefabs ?? [])]) {
+  for (const o of allObjects(p)) {
     fillTransform(o);
     if (o.tm) fillTilemap(o.tm);
   }
   p.prefabs ??= [];
+  for (const sc of p.scenes) normalizeTree(sc.objects ??= []);
+  for (const o of p.prefabs) fillPrefabKids(o);
   p.scripts ??= [];
   p.meta ??= {};
   fillImages(p);
@@ -116,6 +120,16 @@ export function migrate(p) {
   fillFolders(p);
   fillLayers(p);
   return attachScenes(p);
+}
+
+// プレハブの子孫（kids）を、親のすぐあとに子が続く並びにそろえる（いちばん上は親なし）
+export function fillPrefabKids(o) {
+  delete o.parent;
+  if (!Array.isArray(o.kids) || !o.kids.length) { delete o.kids; return o; }
+  const list = normalizeTree([o, ...o.kids]);
+  o.kids = list.filter((x) => x !== o && x.parent); // 親がつながらなくなったものは捨てる
+  if (!o.kids.length) delete o.kids;
+  return o;
 }
 
 // ---- 画像 ----
@@ -140,14 +154,14 @@ export function renameImage(p, oldName, newName) {
   const im = p.images.find((x) => x.name === oldName);
   if (!im) return;
   im.name = newName;
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) {
+  for (const o of allObjects(p)) {
     if (o.spr?.image === oldName) o.spr.image = newName;
     if (o.tm?.image === oldName) o.tm.image = newName;
   }
   for (const a of p.anims ?? []) if (a.image === oldName) a.image = newName;
 }
 // 画像を使っている Sprite の数
-export const imageUses = (p, name) => [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs].filter((o) => o.spr?.image === name || o.tm?.image === name).length;
+export const imageUses = (p, name) => allObjects(p).filter((o) => o.spr?.image === name || o.tm?.image === name).length;
 // 画像を使っているアニメの数
 export const imageAnimUses = (p, name) => (p.anims ?? []).filter((a) => a.image === name).length;
 // 画像だけでどれくらいの大きさか（文字数 ≒ バイト）
@@ -174,9 +188,9 @@ export function renameAnim(p, oldName, newName) {
   const a = p.anims.find((x) => x.name === oldName);
   if (!a) return;
   a.name = newName;
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) if (o.fb?.anim === oldName) o.fb.anim = newName;
+  for (const o of allObjects(p)) if (o.fb?.anim === oldName) o.fb.anim = newName;
 }
-export const animUses = (p, name) => [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs].filter((o) => o.fb?.anim === name).length;
+export const animUses = (p, name) => allObjects(p).filter((o) => o.fb?.anim === name).length;
 // 画像をマス目で切ったコマ（左上から右へ、行が終われば下の行へ）。start は何マス目から（0 から）、count はいくつ（0 なら最後まで）
 export function gridFrames(iw, ih, cw, ch, start = 0, count = 0) {
   cw = Math.max(1, Math.floor(cw)); ch = Math.max(1, Math.floor(ch));
@@ -187,7 +201,7 @@ export function gridFrames(iw, ih, cw, ch, start = 0, count = 0) {
 }
 // Flipbook の付いたオブジェクトの Sprite を、アニメの最初のコマにそろえる（エディタで見せるため。再生するとエンジンが同じことをする）
 export function syncFlipbooks(p) {
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) {
+  for (const o of allObjects(p)) {
     if (!o.fb || !o.spr) continue;
     const a = (p.anims ?? []).find((x) => x.name === o.fb.anim), f = a?.frames[0];
     if (!f) continue;
@@ -225,7 +239,7 @@ export function fillLayers(p) {
     if (a >= 0 && b >= 0 && a < p.layers.length && b < p.layers.length && (v === 1 || v === 2)) coll[pairKey(a, b)] = v;
   }
   p.collision = coll;
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects ?? []), ...(p.prefabs ?? [])]) {
+  for (const o of allObjects(p)) {
     if (o.col && !(o.col.layer >= 0 && o.col.layer < p.layers.length)) o.col.layer = 0;
   }
   return p;
@@ -241,7 +255,7 @@ export function removeLayer(p, index) {
     if (a !== index && b !== index) coll[pairKey(shift(a), shift(b))] = v;
   }
   p.collision = coll;
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) {
+  for (const o of allObjects(p)) {
     if (o.col) o.col.layer = o.col.layer === index ? 0 : shift(o.col.layer ?? 0);
   }
 }
@@ -288,6 +302,8 @@ export function newObject(id, name, x = 240, y = 180, z = 0) {
 }
 
 export const clone = (v) => structuredClone(v);
+// シーンとプレハブ（プレハブの子も）の全部のオブジェクト
+export const allObjects = (p) => [...p.scenes.flatMap((sc) => sc.objects ?? []), ...(p.prefabs ?? []).flatMap((o) => [o, ...(o.kids ?? [])])];
 
 // ---- 値と文字列 ----
 export function num(s) {
@@ -433,7 +449,7 @@ export function unescape(s) {
 function writeObject(lines, head, o) {
   const t = o.tf;
   lines.push([head, o.id, escape(o.name), escape(o.tag), o.active ? 1 : 0, fmt(t.x), fmt(t.y), fmt(t.rot), fmt(t.sx), fmt(t.sy),
-    fmt(t.z ?? 0), fmt(t.rx ?? 0), fmt(t.ry ?? 0), fmt(t.sz ?? 1)].join('\t'));
+    fmt(t.z ?? 0), fmt(t.rx ?? 0), fmt(t.ry ?? 0), fmt(t.sz ?? 1), o.parent || 0].join('\t'));
   if (o.shape) lines.push(['S', o.shape.kind, fmt(o.shape.w), fmt(o.shape.h), o.shape.color, o.shape.order, o.shape.screen ? 1 : 0].join('\t'));
   if (o.spr) {
     const s = o.spr;
@@ -474,7 +490,7 @@ export function toSceneText(project, start = project.scene ?? 0, save = {}) {
     lines.push(`N\t${escape(sc.name)}\t${sc.background}`);
     for (const o of sc.objects) writeObject(lines, 'O', o);
   }
-  for (const o of project.prefabs) writeObject(lines, 'P', o);
+  for (const o of project.prefabs) for (const x of [o, ...(o.kids ?? [])]) writeObject(lines, 'P', x);
   for (const [k, v] of Object.entries(save)) lines.push(`V\t${escape(k)}\t${escape(v)}`);
   return lines.join('\n') + '\n';
 }
@@ -503,6 +519,7 @@ export function parseObjects(text) {
         cur = { id: +p[1], name: unescape(p[2] ?? ''), tag: unescape(p[3] ?? ''), active: p[4] === '1',
           tf: { x: num(p[5]), y: num(p[6]), rot: num(p[7]), sx: num(p[8]), sy: num(p[9]),
             z: num(p[10]), rx: num(p[11]), ry: num(p[12]), sz: p[13] === undefined ? 1 : num(p[13]) }, scripts: [], prefab: p[0] === 'P' };
+        if (+p[14]) cur.parent = +p[14];
         out.push(cur);
         break;
       case 'S': if (cur) cur.shape = { kind: +p[1], w: num(p[2]), h: num(p[3]), color: +p[4], order: +p[5], screen: p[6] === '1' }; break;
@@ -532,7 +549,7 @@ export function parseObjects(text) {
   return out;
 }
 
-// 再生中の様子: Z いまのシーン / H id 名前 有効 プレハブから 残す / そのあと選んでいるオブジェクトの全部の値
+// 再生中の様子: Z いまのシーン / H id 名前 有効 プレハブから 残す 親 / そのあと選んでいるオブジェクトの全部の値
 export function parseSnapshot(text) {
   const list = [];
   const rest = [];
@@ -540,7 +557,7 @@ export function parseSnapshot(text) {
   for (const line of text.split('\n')) {
     if (line.startsWith('H\t')) {
       const p = line.split('\t');
-      list.push({ id: +p[1], name: unescape(p[2] ?? ''), active: p[3] === '1', fromPrefab: p[4] === '1', persistent: p[5] === '1' });
+      list.push({ id: +p[1], name: unescape(p[2] ?? ''), active: p[3] === '1', fromPrefab: p[4] === '1', persistent: p[5] === '1', parent: +p[6] || 0 });
     } else if (line.startsWith('Z\t')) scene = unescape(line.slice(2));
     else if (line) rest.push(line);
   }
@@ -695,8 +712,15 @@ export async function loadSample(entry, lang) {
     return { uid: newImageUid(), name: im.name, folder: 'Textures', w: size.w, h: size.h, filter: im.filter === 'smooth' ? 'smooth' : 'pixel',
       data: `data:image/png;base64,${toBase64(bytes)}` };
   }));
-  const scenes = scene.scenes ?? [{ name: 'Main', background: scene.background, objects: scene.objects }];
-  const all = [...scenes.flatMap((sc) => sc.objects), ...scene.prefabs];
+  // オブジェクトの children: [...] は、parent を付けて親のうしろに並べる
+  const flat = (list, parent) => list.flatMap((o) => {
+    const { children, ...v } = o;
+    if (parent) v.parent = parent;
+    return [v, ...flat(children ?? [], v.id)];
+  });
+  const scenes = (scene.scenes ?? [{ name: 'Main', background: scene.background, objects: scene.objects }]).map((sc) => ({ ...sc, objects: flat(sc.objects) }));
+  const prefabList = scene.prefabs.map((o) => { const [root, ...kids] = flat([o]); return kids.length ? { ...root, kids } : root; });
+  const all = [...scenes.flatMap((sc) => sc.objects), ...prefabList.flatMap((o) => [o, ...(o.kids ?? [])])];
   // 色は "#rrggbb" でも書ける
   const color = (c) => (typeof c === 'string' ? Number.parseInt(c.replace('#', ''), 16) : c);
   const layers = ['Default', ...(scene.layers ?? []).filter((n) => n !== 'Default')];
@@ -715,7 +739,7 @@ export async function loadSample(entry, lang) {
   const p = {
     version: 3, lang, sample: entry.id, dim: scene.dim === 3 ? 3 : 2,
     scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
-    prefabs: scene.prefabs.map((o) => ({ ...fill(o), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
+    prefabs: prefabList.map((o) => ({ ...fill(o), ...(o.kids ? { kids: o.kids.map(fill) } : {}), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
     nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images,
     anims: (scene.anims ?? []).map((a) => {
       const im = images.find((x) => x.name === a.image);

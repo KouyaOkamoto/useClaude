@@ -68,6 +68,20 @@ const CS = {
       ['Save.SetFloat / GetFloat / SetString / GetString', '小数・文字列で書く / 読む'],
       ['Save.HasKey("k") / DeleteKey("k") / DeleteAll()', 'あるか / 消す / 全部消す'],
     ]],
+    ['親子（UE の Attach）', [
+      ['子と親', 'ヒエラルキーで行の真ん中にドラッグすると、その子になる。子は親といっしょに動く・回る・伸び縮みする。親を Destroy すると子も消え、親を無効にすると子も止まる'],
+      ['Transform.Position / Rotation / Scale', '親がいれば親から見た値（親の中心が (0, 0)、親が回れば軸もいっしょに回る）。親がいなければワールドの値'],
+      ['Transform.WorldPosition / WorldRotation / WorldScale', '見た目（ワールド）の位置 / 回転 / 大きさ。WorldPosition と WorldRotation は書きかえもできる。3D の回転は WorldEulerAngles'],
+      ['Transform.Parent / Root', '親の Transform（なければ null）/ いちばん上の先祖（親がなければ自分）'],
+      ['Transform.SetParent(parent)', 'parent（Transform。null で親なし）の子にする。見た目の位置・回転・大きさはそのまま'],
+      ['Transform.SetParent(parent, false)', '親から見た値（Position など）をそのまま使う。持ち上げて頭の上に乗せる: SetParent(Transform, false) してから Position = new Vector2(0, -30)'],
+      ['Transform.ChildCount / GetChild(i) / Children', '子の数 / i 番目（0 から）の子 / 子の一覧（Transform[]）'],
+      ['Transform.Find("Turret/Barrel")', '名前で子を探す（孫は「/」でつなぐ。なければ null）'],
+      ['Transform.TransformPoint(p) / InverseTransformPoint(p)', '自分から見た位置 → ワールドの位置 / その逆。砲口の位置: TransformPoint(new Vector2(0, -12))'],
+      ['obj.ActiveInHierarchy', '自分と先祖が全部有効か（Active は自分だけ）'],
+      ['プレハブの子', '子のあるオブジェクトをプレハブにすると子も入る。Instantiate で子もいっしょに作られる'],
+      ['DontDestroyOnLoad(子)', 'いちばん上の先祖ごと残る'],
+    ]],
     ['GameObject とコンポーネント', [
       ['obj.Name / obj.Tag / obj.Active', '名前 / タグ / 有効か（SetActive(false) で止めて隠す）'],
       ['obj.Transform / obj.GetComponent<T>()', 'Transform / コンポーネント'],
@@ -206,6 +220,20 @@ REGISTER_SCRIPT(Player, speed);`,
       ['Save::set_float / get_float / set_string / get_string', '小数・文字列で書く / 読む'],
       ['Save::has_key("k") / delete_key("k") / delete_all()', 'あるか / 消す / 全部消す'],
     ]],
+    ['親子（UE の Attach）', [
+      ['子と親', 'ヒエラルキーで行の真ん中にドラッグすると、その子になる。子は親といっしょに動く・回る・伸び縮みする。親を destroy すると子も消え、親の active を false にすると子も止まる'],
+      ['transform().position / rotation / scale', '親がいれば親から見た値（親の中心が (0, 0)、親が回れば軸もいっしょに回る）。親がいなければワールドの値'],
+      ['world_position() / world_rotation() / world_scale()', '見た目（ワールド）の位置 / 回転 / 大きさ。set_world_position(p) / set_world_rotation(r) で書きかえ。3D の回転は world_euler_angles()'],
+      ['transform().parent() / root()', '親の Transform*（なければ nullptr）/ いちばん上の先祖（親がなければ自分）'],
+      ['transform().set_parent(parent)', 'parent（Transform*。nullptr で親なし）の子にする。見た目の位置・回転・大きさはそのまま'],
+      ['transform().set_parent(parent, false)', '親から見た値（position など）をそのまま使う。持ち上げて頭の上に乗せる: set_parent(&transform(), false) してから position = Vector2{0, -30}'],
+      ['child_count() / get_child(i) / children()', '子の数 / i 番目（0 から）の子 / 子の一覧（std::vector<Transform*>）'],
+      ['transform().find("Turret/Barrel")', '名前で子を探す（孫は「/」でつなぐ。なければ nullptr）'],
+      ['transform_point(p) / inverse_transform_point(p)', '自分から見た位置 → ワールドの位置 / その逆。砲口の位置: transform_point(Vector2{0, -12})'],
+      ['obj->active_in_hierarchy()', '自分と先祖が全部 active か（active は自分だけ）'],
+      ['プレハブの子', '子のあるオブジェクトをプレハブにすると子も入る。instantiate で子もいっしょに作られる'],
+      ['dont_destroy_on_load(子)', 'いちばん上の先祖ごと残る'],
+    ]],
     ['GameObject とコンポーネント', [
       ['obj->name / obj->tag / obj->active', '名前 / タグ / 有効か（false で止めて隠す）'],
       ['obj->transform() / obj->get_component<T>()', 'Transform / コンポーネント'],
@@ -295,7 +323,8 @@ export function renderApi(root, lang) {
       <tr><td>⏸ / ⏭</td><td>一時停止 / 一時停止中に 1 フレームだけ進める</td></tr>
       <tr><td>Ctrl + S</td><td>スクリプトをコンパイルして、インスペクターのフィールドを更新する</td></tr>
       <tr><td>Ctrl + Z / Ctrl + Y</td><td>シーンの変更を元に戻す / やり直す（コードはエディタの中で）</td></tr>
-      <tr><td>Ctrl + D / Delete</td><td>選んでいるオブジェクトを複製 / 削除</td></tr>
+      <tr><td>Ctrl + D / Delete</td><td>選んでいるオブジェクトを複製 / 削除（子もいっしょ）</td></tr>
+      <tr><td>親子（ヒエラルキー）</td><td>行をドラッグして、別の行の真ん中に落とすとその子に・行の上下のふちに落とすと並べかえ・何もない所に落とすと親から外す（見た目の位置はそのまま）。▸ / ▾ で子を畳む・開く。右クリック →「子オブジェクトを作る」「親から外す」。インスペクターの Transform は親から見た値、シーンビューでは見た目の位置で動かせる</td></tr>
       <tr><td>F</td><td>シーンビューで、選んでいるオブジェクトに寄る</td></tr>
       <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 矢印のあいだのアーチ: 回す / Shift + 矢印: その向きの大きさ / Shift + 中心の四角: 形を保って大きさ / 本体のドラッグ: 床と平行に動かす。画面に重ねる文字などは「# 2D（画面）」タブで編集</td></tr>
       <tr><td>インスペクターの項目名</td><td>左右にドラッグすると数が変わる（Shift で 10 倍）</td></tr>
