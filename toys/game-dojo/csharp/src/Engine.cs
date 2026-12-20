@@ -40,6 +40,10 @@ static class Scene
     internal static uint KeysDown, KeysPressed;
     internal static Vector2 Mouse;
     internal static int MouseFlags;
+    internal static Vector2 Stick;
+    // 入力アクション（E 行）。Keys / Neg はキーのビット、Stick は 0 なし / 1 左スティックの X / 2 Y
+    sealed class ActionDef { public string Name = ""; public bool Axis; public uint Keys, Neg; public int Stick; public float Value; public bool Held, Was, Pressed; }
+    static readonly List<ActionDef> actions = new();
     internal static float DeltaTime, Elapsed;
     internal static int Frames;
     internal static Random Rng = new();
@@ -132,6 +136,47 @@ static class Scene
     }
     static float F(string s) => float.TryParse(s, NumberStyles.Float, Inv, out var v) && float.IsFinite(v) ? v : 0;
     static int I(string s) => int.TryParse(s, NumberStyles.Integer, Inv, out var v) ? v : (int)F(s);
+
+    // ================= 入力アクション =================
+    // "Space,Z,PadA" → キーのビット（知らない名前は飛ばす）
+    static uint KeyBits(string list)
+    {
+        uint bits = 0;
+        foreach (var name in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            if (Enum.TryParse<Key>(name, out var k) && Enum.IsDefined(k)) bits |= 1u << (int)k;
+        return bits;
+    }
+    internal static float Axis(Key p1, Key p2, Key p3, Key n1, Key n2, Key n3, float stick)
+    {
+        bool Down(Key k) => (KeysDown >> (int)k & 1) != 0;
+        float v = (Down(p1) || Down(p2) || Down(p3) ? 1 : 0) - (Down(n1) || Down(n2) || Down(n3) ? 1 : 0);
+        return v != 0 ? v : stick;
+    }
+    // 毎フレームのはじめに、アクションの値と「押しはじめ / 離した」を決める
+    static void UpdateActions()
+    {
+        foreach (var a in actions)
+        {
+            float keys = ((KeysDown & a.Keys) != 0 ? 1 : 0) - ((KeysDown & a.Neg) != 0 ? 1 : 0);
+            float stick = a.Stick == 1 ? Stick.X : a.Stick == 2 ? Stick.Y : 0;
+            a.Value = keys != 0 ? keys : stick;
+            a.Was = a.Held;
+            a.Held = a.Value != 0;
+            // 1 フレームの間に押して離した（Held にならなかった）ときも「押しはじめ」にする
+            a.Pressed = !a.Was && (a.Held || (KeysPressed & (a.Keys | a.Neg)) != 0);
+        }
+    }
+    internal static int ActionIndex(string name)
+    {
+        for (int i = 0; i < actions.Count; i++) if (actions[i].Name == name) return i;
+        throw new ArgumentException(actions.Count == 0
+            ? $"入力アクション「{name}」がありません（何も選んでいないときのインスペクター →「入力」で作ります）"
+            : $"入力アクション「{name}」がありません（プロジェクトの設定の「入力」にある名前を書きます。いまあるのは {string.Join("・", actions.Select(a => a.Name))}）");
+    }
+    internal static bool ActionHeld(int i) => actions[i].Held;
+    internal static bool ActionDown(int i) => actions[i].Pressed;
+    internal static bool ActionUp(int i) => actions[i].Was && !actions[i].Held;
+    internal static float ActionValue(int i) => actions[i].Value;
     static string Fmt(float v) => v.ToString("R", Inv);
 
     // フィールドの値 ←→ 文字列（型ごと）
@@ -196,7 +241,8 @@ static class Scene
         images.Clear(); anims.Clear();
         timers.Clear(); nextTimer = 1;
         viewOverride = null; blendFrom = null;
-        KeysDown = KeysPressed = 0; MouseFlags = 0;
+        KeysDown = KeysPressed = 0; MouseFlags = 0; Stick = default;
+        actions.Clear();
         Rng = new Random(seed);
         background = Color.Black;
         Is3D = false;
@@ -228,6 +274,10 @@ static class Scene
                     anims.Add(a);
                     break;
                 }
+                case "E":
+                    actions.Add(new ActionDef { Name = Unescape(p[1]), Axis = p.Length > 2 && p[2] == "1", Keys = p.Length > 3 ? KeyBits(p[3]) : 0,
+                        Neg = p.Length > 4 ? KeyBits(p[4]) : 0, Stick = p.Length > 5 ? I(p[5]) : 0 });
+                    break;
                 case "V": SaveData[Unescape(p[1])] = p.Length > 2 ? Unescape(p[2]) : ""; break;
                 case "X":
                     layerNames.Clear();
@@ -917,10 +967,11 @@ static class Scene
     // ================= 1 フレーム =================
 
     // 戻り値: 命令（数値）の個数。スクリプトで例外が出たら -1（説明は Error）
-    internal static int Step(float dt, uint down, uint pressed, float mx, float my, int mflags)
+    internal static int Step(float dt, uint down, uint pressed, float mx, float my, int mflags, float lx = 0, float ly = 0)
     {
         ResetBuffer();
-        KeysDown = down; KeysPressed = pressed; Mouse = new(mx, my); MouseFlags = mflags;
+        KeysDown = down; KeysPressed = pressed; Mouse = new(mx, my); MouseFlags = mflags; Stick = new(lx, ly);
+        UpdateActions();
         DeltaTime = dt;
         try
         {

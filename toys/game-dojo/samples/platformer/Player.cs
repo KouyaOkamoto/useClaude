@@ -18,10 +18,11 @@ public class Player : Behaviour
 
     public override void Update()
     {
-        rb!.Velocity.X = Input.Horizontal * speed;
+        // 入力アクション（何も選んでいないときのインスペクター →「入力」）。キーボードでもゲームパッドでも同じ書き方
+        rb!.Velocity.X = Input.GetAxis("Move") * speed;
 
         // 地面や足場の上に乗っているときだけジャンプできる（Grounded）
-        bool jumpKey = Input.GetKeyDown(Key.Space) || Input.GetKeyDown(Key.Up) || Input.GetKeyDown(Key.Z);
+        bool jumpKey = Input.GetActionDown("Jump"); // Space・↑・Z・パッドの A（どれに割り当てるかはプロジェクトの設定で変えられる）
         if (jumpKey && rb.Grounded)
         {
             rb.Velocity.Y = -jump; // 上は Y がマイナス

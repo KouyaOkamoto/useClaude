@@ -15,13 +15,14 @@ public class Ship : Behaviour
 
     public override void Update()
     {
-        var p = Transform.Position + new Vector2(Input.Horizontal, Input.Vertical) * speed * Time.DeltaTime;
+        var p = Transform.Position + new Vector2(Input.GetAxis("Horizontal"), Input.GetAxis("Vertical")) * speed * Time.DeltaTime;
         p.X = Math.Clamp(p.X, 16, Screen.Width - 16);
         p.Y = Math.Clamp(p.Y, 140, Screen.Height - 14);
         Transform.Position = p;
 
         cooldown -= Time.DeltaTime;
-        if ((Input.GetKey(Key.Space) || Input.GetKey(Key.Z)) && cooldown <= 0)
+        // Fire は入力アクション（Space・Z・パッドの A と R）。押している間、fireInterval ごとに撃つ
+        if (Input.GetAction("Fire") && cooldown <= 0)
         {
             Instantiate("Bullet", Transform.Position + new Vector2(0, -20)); // プレハブから弾を作る
             Audio.Play(Sound.Shoot);

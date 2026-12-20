@@ -118,8 +118,8 @@ public static class Lab
         }
     }
 
-    public static int Step(double dt, int down, int pressed, double mx, double my, int mflags) =>
-        Scene.Step((float)dt, (uint)down, (uint)pressed, (float)mx, (float)my, mflags);
+    public static int Step(double dt, int down, int pressed, double mx, double my, int mflags, double lx, double ly) =>
+        Scene.Step((float)dt, (uint)down, (uint)pressed, (float)mx, (float)my, mflags, (float)lx, (float)ly);
 
     public static ArraySegment<double> Commands() => new(Scene.Cmds, 0, Scene.Count);
     public static string Texts() => Scene.Texts.ToString();

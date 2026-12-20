@@ -16,6 +16,8 @@
 //   collision: { '0,2': 1, ... }  レイヤーの組（小さい番号, 大きい番号）ごとの応答。1 重なるだけ / 2 無視（書いていない組はぶつかる）
 //   images: [{ uid, name, folder, w, h, filter: 'pixel' | 'smooth', data: 'data:image/png;base64,…' }]  インポートした画像
 //     （Sprite は name でさす。エンジンには Q 行で名前と大きさだけ渡し、IMAGE 命令はこの並びの番号でさす。uid は元に戻すときの目印）
+//   inputs: [{ name: 'Jump', axis: false, keys: ['Space', 'PadA'], neg: [], stick: 0 }]  入力アクション（Input.GetAction / GetAxis の名前）
+//     axis が true なら軸（keys が ＋側、neg が －側、stick は 0 なし / 1 左スティックの X / 2 Y）。キーの名前は runtime.js の KEY_NAMES。エンジンには E 行で渡す
 //   anims: [{ name, folder, image: 画像の名前, fps: 1 秒のコマ数, loop: くり返すか, frames: [{ x, y, w, h }] }]  パラパラアニメ
 //     （コマは画像の中の範囲。Flipbook は name でさす。エンジンには K 行で渡す）
 // }
@@ -119,6 +121,7 @@ export function migrate(p) {
   fillAnims(p);
   fillFolders(p);
   fillLayers(p);
+  fillInputs(p);
   return attachScenes(p);
 }
 
@@ -244,6 +247,28 @@ export function fillLayers(p) {
   }
   return p;
 }
+// ---- 入力アクション ----
+export const KEY_LIST = ['Left', 'Right', 'Up', 'Down', 'Space', 'Enter', 'Z', 'X', 'C', 'A', 'S', 'D', 'W', 'Shift', 'Escape',
+  'PadA', 'PadB', 'PadX', 'PadY', 'PadL', 'PadR', 'PadStart', 'PadSelect', 'PadUp', 'PadDown', 'PadLeft', 'PadRight'];
+// 画面に出すキーの名前
+export const keyLabel = (k) => ({ Left: '←', Right: '→', Up: '↑', Down: '↓', Escape: 'Esc', PadA: 'パッド A', PadB: 'パッド B', PadX: 'パッド X', PadY: 'パッド Y',
+  PadL: 'パッド L', PadR: 'パッド R', PadStart: 'パッド Start', PadSelect: 'パッド Select', PadUp: 'パッド ↑', PadDown: 'パッド ↓', PadLeft: 'パッド ←', PadRight: 'パッド →' })[k] ?? k;
+export const defaultInputs = () => [
+  { name: 'Horizontal', axis: true, keys: ['Right', 'D', 'PadRight'], neg: ['Left', 'A', 'PadLeft'], stick: 1 },
+  { name: 'Vertical', axis: true, keys: ['Down', 'S', 'PadDown'], neg: ['Up', 'W', 'PadUp'], stick: 2 },
+  { name: 'Jump', axis: false, keys: ['Space', 'Z', 'PadA'], neg: [], stick: 0 },
+  { name: 'Fire', axis: false, keys: ['X', 'Enter', 'PadB'], neg: [], stick: 0 },
+];
+export const validActionName = (s) => typeof s === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(s);
+// 入力アクションがない（古い）プロジェクトにはいつものものを入れる。おかしなものは直す
+export function fillInputs(p) {
+  if (!Array.isArray(p.inputs)) p.inputs = defaultInputs();
+  const keys = (l) => [...new Set((Array.isArray(l) ? l : []).filter((k) => KEY_LIST.includes(k)))];
+  p.inputs = p.inputs.filter((a, i, all) => a && validActionName(a.name) && all.findIndex((b) => b?.name === a.name) === i)
+    .map((a) => ({ name: a.name, axis: !!a.axis, keys: keys(a.keys), neg: a.axis ? keys(a.neg) : [], stick: a.axis ? [0, 1, 2].includes(a.stick) ? a.stick : 0 : 0 }));
+  return p;
+}
+
 // レイヤーを消す（そのレイヤーの Collider は Default に。うしろの番号は 1 つずつ詰める）
 export function removeLayer(p, index) {
   if (index <= 0 || index >= p.layers.length) return;
@@ -482,6 +507,7 @@ export function toSceneText(project, start = project.scene ?? 0, save = {}) {
   const lines = [`D\t${dimOf(project)}`, `M\t${escape(project.scenes[start]?.name ?? '')}`];
   lines.push(['X', ...(project.layers?.length ? project.layers : ['Default']).map(escape)].join('\t'));
   for (const [k, v] of Object.entries(project.collision ?? {})) lines.push(['Y', ...k.split(','), v].join('\t'));
+  for (const a of project.inputs ?? []) lines.push(['E', a.name, a.axis ? 1 : 0, a.keys.join(','), a.neg.join(','), a.stick].join('\t'));
   for (const im of project.images ?? []) lines.push(['Q', escape(im.name), im.w, im.h].join('\t'));
   for (const a of project.anims ?? []) {
     lines.push(['K', escape(a.name), escape(a.image ?? ''), fmt(a.fps), a.loop === false ? 0 : 1, ...a.frames.flatMap((f) => [fmt(f.x), fmt(f.y), fmt(f.w), fmt(f.h)])].join('\t'));
@@ -664,7 +690,7 @@ REGISTER_SCRIPT(${name}, speed, turn);
 
 // 新しい空のプロジェクト。3D なら、カメラ・光・床・箱の入ったシーンから始める
 export function emptyProject(lang, dim = 2) {
-  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {}, folders: [], layers: ['Default'], collision: {}, images: [], anims: [] };
+  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {}, folders: [], layers: ['Default'], collision: {}, images: [], anims: [], inputs: defaultInputs() };
   if (dim === 3) {
     const cam = newObject(1, 'Main Camera', 0, 3, -8);
     cam.tf.rx = 15;
@@ -692,6 +718,7 @@ export function emptyProject(lang, dim = 2) {
 // フォルダ: ふつうは Scenes / Scripts / Prefabs に分ける。layout: { 'Scenes/Stages': ['Stage1', ...] } で名前ごとに変えられる
 // レイヤー: layers: ['Default', 'Player', ...]、collision: [['Player', 'Coin', 'overlap' | 'ignore'], ...]、Collider の layer は名前で書く
 // 画像: images: [{ name, file: 'player.png', filter? }]（samples/<id>/ の PNG。Textures フォルダに入れる）
+// 入力: inputs: [{ name, axis, keys, neg, stick }]（書かなければいつもの Horizontal・Vertical・Jump・Fire）
 // アニメ: anims: [{ name, image, fps, loop, frames: [[x, y, w, h], ...] }] か、frames のかわりに grid: [マスの幅, 高さ, 何マス目から, いくつ]（Animations フォルダに入れる）
 export async function loadSample(entry, lang) {
   const ext = lang === 'cpp' ? 'cpp' : 'cs';
@@ -740,7 +767,7 @@ export async function loadSample(entry, lang) {
     version: 3, lang, sample: entry.id, dim: scene.dim === 3 ? 3 : 2,
     scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
     prefabs: prefabList.map((o) => ({ ...fill(o), ...(o.kids ? { kids: o.kids.map(fill) } : {}), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
-    nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images,
+    nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images, inputs: scene.inputs,
     anims: (scene.anims ?? []).map((a) => {
       const im = images.find((x) => x.name === a.image);
       const frames = a.grid ? gridFrames(im?.w ?? 0, im?.h ?? 0, ...a.grid) : (a.frames ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
@@ -751,7 +778,7 @@ export async function loadSample(entry, lang) {
   for (const [folder, names] of Object.entries(scene.layout ?? {})) {
     for (const it of [...p.scenes, ...p.prefabs, ...p.scripts, ...p.images, ...p.anims]) if (names.includes(it.name) || names.includes(className(it.name))) it.folder = folder;
   }
-  return attachScenes(fillLayers(fillFolders(fillAnims(fillImages(p)))));
+  return attachScenes(fillInputs(fillLayers(fillFolders(fillAnims(fillImages(p))))));
 }
 
 // サンプルの tm は、map（1 行 1 文字列）と legend（文字 → タイルの番号。書いていない文字は空き）でも書ける

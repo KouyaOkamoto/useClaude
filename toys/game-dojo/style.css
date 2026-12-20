@@ -404,3 +404,24 @@ body.lang-cpp .cpp-only { display: block; }
   .cb-tree { display: none; }
   .bottom { min-height: 55vh; }
 }
+
+/* ---- プロジェクトの設定: 入力（アクション） ---- */
+.input-list { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.input-list > li { border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.input-list .act-head { display: flex; gap: 4px; align-items: center; }
+.input-list .act-head input { flex: 1; min-width: 0; background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--text); padding: 1px 4px; font: inherit; font-weight: 600; }
+.input-list .act-head input:hover, .input-list .act-head input:focus { border-color: var(--line); background: var(--panel2); }
+.input-list .act-head select { font-size: 12px; width: auto; flex: none; }
+.input-list .act-row select { font-size: 12px; width: auto; flex: 1; min-width: 0; }
+.input-list .act-head .icon { width: 20px; height: 18px; font-size: 12px; flex: none; }
+.input-list .act-head .icon:hover { color: var(--err); }
+.input-list .act-row { display: flex; gap: 6px; align-items: flex-start; }
+.input-list .lbl { color: var(--muted); width: 64px; flex: none; padding-top: 2px; font-size: 11px; }
+.input-list .chips { display: flex; flex-wrap: wrap; gap: 3px; flex: 1; }
+.input-list .chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 0 2px 0 7px; background: var(--panel2); line-height: 18px; }
+.input-list .chip.pad { border-color: #5b4b8a; }
+.input-list .chip button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 3px; font-size: 11px; }
+.input-list .chip button:hover { color: var(--err); }
+.input-list .chip.add { padding: 0 8px; cursor: pointer; color: var(--accent); }
+.input-list .chip.add.capturing { color: #fbbf24; border-color: #fbbf24; }
+.input-btns { grid-column: 1 / -1; display: flex; gap: 6px; }

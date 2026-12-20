@@ -157,7 +157,12 @@ public readonly struct Color : IEquatable<Color>
     public override string ToString() => "#" + Rgb.ToString("x6");
 }
 
-public enum Key { Left, Right, Up, Down, Space, Enter, Z, X, C, A, S, D, W, Shift, Escape }
+public enum Key
+{
+    Left, Right, Up, Down, Space, Enter, Z, X, C, A, S, D, W, Shift, Escape,
+    // ゲームパッド（標準の並び。A は下のボタン、L / R は肩のボタン、上下左右は十字キー）
+    PadA, PadB, PadX, PadY, PadL, PadR, PadStart, PadSelect, PadUp, PadDown, PadLeft, PadRight,
+}
 public enum Sound { Coin, Jump, Hit, Explode, Shoot, Select }
 public enum ShapeKind { Rect, Circle }
 public enum ColliderKind { Box, Circle, Sphere = Circle }
@@ -679,10 +684,20 @@ public static class Input
     public static bool GetKey(Key key) => (Scene.KeysDown >> (int)key & 1) != 0;
     /// <summary>押した瞬間のフレームだけ true</summary>
     public static bool GetKeyDown(Key key) => (Scene.KeysPressed >> (int)key & 1) != 0;
-    /// <summary>←→ で -1 / 0 / 1（A・D キーでも）</summary>
-    public static float Horizontal => (GetKey(Key.Right) || GetKey(Key.D) ? 1 : 0) - (GetKey(Key.Left) || GetKey(Key.A) ? 1 : 0);
-    /// <summary>↑↓ で -1 / 0 / 1（W・S キーでも。上が -1）</summary>
-    public static float Vertical => (GetKey(Key.Down) || GetKey(Key.S) ? 1 : 0) - (GetKey(Key.Up) || GetKey(Key.W) ? 1 : 0);
+    /// <summary>←→ で -1 / 0 / 1（A・D キー、ゲームパッドの十字キーと左スティックでも）</summary>
+    public static float Horizontal => Scene.Axis(Key.Right, Key.D, Key.PadRight, Key.Left, Key.A, Key.PadLeft, Scene.Stick.X);
+    /// <summary>↑↓ で -1 / 0 / 1（W・S キー、ゲームパッドでも。上が -1）</summary>
+    public static float Vertical => Scene.Axis(Key.Down, Key.S, Key.PadDown, Key.Up, Key.W, Key.PadUp, Scene.Stick.Y);
+    /// <summary>ゲームパッドの左スティック（-1〜1。上が -1。少しだけ倒したときは 0）</summary>
+    public static Vector2 LeftStick => Scene.Stick;
+    /// <summary>入力アクション（プロジェクトの設定の「入力」）を押している間ずっと true。軸のアクションは 0 でなければ true</summary>
+    public static bool GetAction(string name) => Scene.ActionHeld(Scene.ActionIndex(name));
+    /// <summary>入力アクションを押した瞬間のフレームだけ true（割り当てたキーのどれかを押しはじめたとき）</summary>
+    public static bool GetActionDown(string name) => Scene.ActionDown(Scene.ActionIndex(name));
+    /// <summary>入力アクションを離した瞬間のフレームだけ true（割り当てたキーが全部離れたとき）</summary>
+    public static bool GetActionUp(string name) => Scene.ActionUp(Scene.ActionIndex(name));
+    /// <summary>軸のアクションの値（-1〜1）。＋側のキーで 1、－側のキーで -1、キーを押していなければスティック。ボタンのアクションは押していれば 1</summary>
+    public static float GetAxis(string name) => Scene.ActionValue(Scene.ActionIndex(name));
     public static Vector2 MousePosition => Scene.Mouse;
     public static bool GetMouseButton() => (Scene.MouseFlags & 1) != 0;
     public static bool GetMouseButtonDown() => (Scene.MouseFlags & 2) != 0;

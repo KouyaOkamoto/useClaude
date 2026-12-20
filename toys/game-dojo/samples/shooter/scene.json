@@ -6,6 +6,50 @@
   "Enemy",
   "EnemySpawner"
  ],
+ "inputs": [
+  {
+   "name": "Horizontal",
+   "axis": true,
+   "keys": [
+    "Right",
+    "D",
+    "PadRight"
+   ],
+   "neg": [
+    "Left",
+    "A",
+    "PadLeft"
+   ],
+   "stick": 1
+  },
+  {
+   "name": "Vertical",
+   "axis": true,
+   "keys": [
+    "Down",
+    "S",
+    "PadDown"
+   ],
+   "neg": [
+    "Up",
+    "W",
+    "PadUp"
+   ],
+   "stick": 2
+  },
+  {
+   "name": "Fire",
+   "axis": false,
+   "keys": [
+    "Space",
+    "Z",
+    "PadA",
+    "PadR"
+   ],
+   "neg": [],
+   "stick": 0
+  }
+ ],
  "objects": [
   {
    "id": 1,

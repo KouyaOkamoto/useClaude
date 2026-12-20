@@ -39,7 +39,7 @@ onmessage = ({ data }) => {
         break;
       }
       case 'frame': {
-        const n = lab.Step(data.dt, data.down | 0, data.pressed | 0, data.mx, data.my, data.mflags);
+        const n = lab.Step(data.dt, data.down | 0, data.pressed | 0, data.mx, data.my, data.mflags, data.lx ?? 0, data.ly ?? 0);
         if (n < 0) {
           postMessage({ type: 'error', message: lab.Error(), out: takeOut() });
           return;

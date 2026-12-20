@@ -4,6 +4,35 @@
   "Player",
   "MovingPlatform"
  ],
+ "inputs": [
+  {
+   "name": "Move",
+   "axis": true,
+   "keys": [
+    "Right",
+    "D",
+    "PadRight"
+   ],
+   "neg": [
+    "Left",
+    "A",
+    "PadLeft"
+   ],
+   "stick": 1
+  },
+  {
+   "name": "Jump",
+   "axis": false,
+   "keys": [
+    "Space",
+    "Up",
+    "Z",
+    "PadA"
+   ],
+   "neg": [],
+   "stick": 0
+  }
+ ],
  "objects": [
   {
    "id": 1,

@@ -10,8 +10,8 @@ static partial class Interop
     [JSExport] internal static string Compile(string[] names, string[] sources) => Lab.Compile(names, sources);
     [JSExport] internal static string Scripts() => Lab.Scripts();
     [JSExport] internal static string Load(string scene, int seed) => Lab.Load(scene, seed);
-    [JSExport] internal static int Step(double dt, int down, int pressed, double mx, double my, int mflags) =>
-        Lab.Step(dt, down, pressed, mx, my, mflags);
+    [JSExport] internal static int Step(double dt, int down, int pressed, double mx, double my, int mflags, double lx, double ly) =>
+        Lab.Step(dt, down, pressed, mx, my, mflags, lx, ly);
     [JSExport]
     [return: JSMarshalAs<JSType.MemoryView>]
     internal static ArraySegment<double> Commands() => Lab.Commands();

@@ -158,7 +158,11 @@ constexpr Color BLACK{0x000000u}, WHITE{0xffffffu}, GRAY{0x808080u}, DARKGRAY{0x
     ORANGE{0xfb8c00u}, YELLOW{0xfdd835u}, GREEN{0x43a047u}, SKYBLUE{0x4fc3f7u}, BLUE{0x1e88e5u}, PURPLE{0x8e24aau},
     PINK{0xf06292u}, BROWN{0x795548u}, NAVY{0x1a237eu};
 
-enum class Key { Left, Right, Up, Down, Space, Enter, Z, X, C, A, S, D, W, Shift, Escape };
+enum class Key {
+  Left, Right, Up, Down, Space, Enter, Z, X, C, A, S, D, W, Shift, Escape,
+  // ゲームパッド（標準の並び。A は下のボタン、L / R は肩のボタン、上下左右は十字キー）
+  PadA, PadB, PadX, PadY, PadL, PadR, PadStart, PadSelect, PadUp, PadDown, PadLeft, PadRight,
+};
 enum class Sound { Coin, Jump, Hit, Explode, Shoot, Select };
 enum class ShapeKind { Rect, Circle };
 enum class ColliderKind { Box, Circle, Sphere = Circle };
@@ -516,8 +520,14 @@ void delete_all();
 namespace Input {
 bool get_key(Key key);        // 押している間ずっと true
 bool get_key_down(Key key);   // 押した瞬間のフレームだけ true
-float horizontal();           // ←→ で -1 / 0 / 1（A・D キーでも）
-float vertical();             // ↑↓ で -1 / 0 / 1（W・S キーでも。上が -1）
+float horizontal();           // ←→ で -1 / 0 / 1（A・D キー、ゲームパッドの十字キーと左スティックでも）
+float vertical();             // ↑↓ で -1 / 0 / 1（W・S キー、ゲームパッドでも。上が -1）
+Vector2 left_stick();         // ゲームパッドの左スティック（-1〜1。上が -1。少しだけ倒したときは 0）
+// 入力アクション（プロジェクトの設定の「入力」で、名前にキーを割り当てる）。ない名前はエラー
+bool get_action(const std::string& name);       // 押している間ずっと true（軸のアクションは 0 でなければ true）
+bool get_action_down(const std::string& name);  // 押した瞬間のフレームだけ true
+bool get_action_up(const std::string& name);    // 離した瞬間のフレームだけ true
+float get_axis(const std::string& name);        // 軸のアクションの値（-1〜1）。ボタンのアクションは押していれば 1
 Vector2 mouse_position();
 bool get_mouse_button();
 bool get_mouse_button_down();
