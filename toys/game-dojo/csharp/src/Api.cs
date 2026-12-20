@@ -308,6 +308,35 @@ public sealed class Sprite : Component
     internal void SetImageUnchecked(string name) => image = name; // シーンから作るとき（ない画像は、かかないだけ）
 }
 
+/// <summary>パラパラアニメ。同じオブジェクトの Sprite の画像と Region を、アニメ（コンテンツブラウザのアセット）のコマに合わせて書きかえる</summary>
+public sealed class Flipbook : Component
+{
+    internal string current = "";
+    internal float time;
+    internal int frame;
+    internal bool playing;
+    /// <summary>速さの倍率（1 がアニメの fps どおり。2 なら 2 倍の速さ、0 なら止まる）</summary>
+    public float Speed = 1;
+    /// <summary>はじめから再生するか（シーンに置いたとき・Instantiate したとき）</summary>
+    public bool AutoPlay = true;
+    /// <summary>いまのアニメの名前（"" なら何もない）</summary>
+    public string Current => current;
+    /// <summary>再生中か（くり返さないアニメは、最後のコマまで行くと false になる）</summary>
+    public bool IsPlaying => playing;
+    /// <summary>いまのコマの番号（0 から）。入れるとそのコマに飛ぶ</summary>
+    public int Frame { get => frame; set => Scene.SetFlipbookFrame(this, value); }
+    /// <summary>いまのアニメのコマの数</summary>
+    public int FrameCount => Scene.AnimFrameCount(current);
+    /// <summary>アニメを最初から再生する（ない名前はエラー）。同じアニメを再生中なら何もしない（Update で毎フレーム呼んでよい）</summary>
+    public void Play(string name) => Scene.PlayFlipbook(this, name ?? "");
+    /// <summary>止めたところから続きを再生する（最後まで行って止まっていたら最初から）</summary>
+    public void Play() => Scene.ResumeFlipbook(this);
+    /// <summary>いまのコマで止める</summary>
+    public void Pause() => playing = false;
+    /// <summary>止めて、最初のコマにもどす</summary>
+    public void Stop() { playing = false; Scene.SetFlipbookFrame(this, 0); }
+}
+
 /// <summary>3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × Transform.Scale（Plane は横 1 × 奥 1 の床）</summary>
 public sealed class Mesh : Component
 {

@@ -200,6 +200,25 @@ body:not(.dim3) .only3d { display: none; }
   background: repeating-conic-gradient(#353b45 0 25%, #2a2f37 0 50%) 0 0 / 10px 10px; overflow: hidden; }
 .spr-preview canvas { width: 40px; height: 40px; image-rendering: pixelated; }
 .spr-preview.none span { font-size: 9px; color: var(--muted); text-align: center; line-height: 1.2; }
+/* アニメ（パラパラアニメ）の編集 */
+.anim-edit > .note, .anim-edit > .warn { padding: 4px 10px 8px; margin: 0; }
+.anim-edit h4 { margin: 8px 8px 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.anim-preview { display: flex; align-items: center; gap: 10px; padding: 8px; }
+.anim-preview-canvas { width: 128px; height: 128px; border: 1px solid var(--line); border-radius: 4px; image-rendering: pixelated; flex: none; }
+.anim-play { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--muted); }
+.anim-edit .pair.unit { grid-template-columns: 1fr auto; }
+.anim-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 6px; }
+.anim-sheet { display: block; max-width: calc(100% - 16px); margin: 2px 8px 6px; border: 1px solid var(--line); cursor: crosshair; image-rendering: pixelated; }
+.anim-strip { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 6px; }
+.anim-frame { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 4px; }
+.anim-frame.sel { border-color: #facc15; }
+.anim-frame canvas { width: 44px; height: 44px; cursor: pointer; image-rendering: pixelated; }
+.anim-frame .n { position: absolute; top: 3px; left: 5px; font-size: 10px; color: #e2e8f0; text-shadow: 0 0 2px #000, 0 0 2px #000; pointer-events: none; }
+.anim-frame .btns { display: flex; gap: 1px; }
+.anim-frame .btns button { font-size: 9px; line-height: 1; padding: 2px 3px; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); color: var(--text); }
+.anim-frame .btns button:disabled { opacity: 0.35; }
+.fb-state { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--play); }
 .insp input[type=text], .insp input[type=number], .insp select, .insp textarea {
   width: 100%; min-width: 0; background: var(--input); border: 1px solid var(--line); border-radius: 3px; padding: 3px 5px;
 }
