@@ -17,7 +17,7 @@
 struct EngineAccess;
 
 namespace {
-enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D };
+enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D, OP_IMAGE };
 
 struct ScriptInfo {
   Behaviour* (*make)();
@@ -34,7 +34,7 @@ struct ObjectDef {
   std::string name, tag;
   bool active = true;
   float x = 0, y = 0, rot = 0, sx = 1, sy = 1, z = 0, rx = 0, ry = 0, sz = 1;
-  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera;  // それぞれの行の値（先頭の記号を除く）
+  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite;  // それぞれの行の値（先頭の記号を除く）
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
@@ -74,6 +74,10 @@ std::string error;
 constexpr int MAX_LAYERS = 32;
 std::vector<std::string> layer_names{"Default"};
 unsigned char response_table[MAX_LAYERS * MAX_LAYERS];
+
+// ---- インポートした画像（Q 行の順。IMAGE 命令ではこの番号でさす） ----
+struct ImageInfo { std::string name; int w, h; };
+std::vector<ImageInfo> images;
 
 // ---- タイマー（Behaviour::set_timer） ----
 struct TimerEntry {
@@ -174,6 +178,7 @@ const std::string& at(const std::vector<std::string>& v, size_t i) {
 
 // エンジンからだけ触る private なもの
 struct EngineAccess {
+  static std::string& image(Sprite& s) { return s.image_; }
   static void set_id(GameObject& o, int id) { o.id_ = id; }
   static void add(GameObject& o, Component* c) {
     c->owner_ = &o;
@@ -263,6 +268,19 @@ GameObject* create(const ObjectDef& d, int id) {
     s->color = Color(std::uint32_t(to_i(at(d.shape, 3))));
     s->order = to_i(at(d.shape, 4));
     s->screen = at(d.shape, 5) == "1";
+    EngineAccess::add(*go, s);
+  }
+  if (!d.sprite.empty()) {
+    auto* s = new Sprite();
+    auto num = [&](size_t i) { return i < d.sprite.size() ? d.sprite[i] : std::string("0"); };
+    EngineAccess::image(*s) = unescape(d.sprite[0]);  // ない画像は、かかないだけ
+    s->size = {to_f(num(1)), to_f(num(2))};
+    s->color = Color(std::uint32_t(to_i(num(3))));
+    s->order = to_i(num(4));
+    s->flip_x = num(5) == "1";
+    s->flip_y = num(6) == "1";
+    s->region = {to_f(num(7)), to_f(num(8)), to_f(num(9)), to_f(num(10))};
+    s->screen = num(11) == "1";
     EngineAccess::add(*go, s);
   }
   if (!d.label.empty()) {
@@ -378,6 +396,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
   next_id = 100000; frames = 0; elapsed_time = 0; delta = 0;
   layer_names.assign(1, "Default");
   std::memset(response_table, 0, sizeof response_table);
+  images.clear();
   timers.clear(); next_timer = 1;
   view_override = nullptr; blending = false;
   keys_down = keys_pressed = 0; mouse_flags = 0;
@@ -404,6 +423,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
     } else if (k == "D") is_3d = to_i(at(p, 1)) == 3;
     else if (k == "M") start = unescape(at(p, 1));
     else if (k == "N") { scenes.push_back({unescape(at(p, 1)), Color(std::uint32_t(to_i(at(p, 2)))), {}}); cur = nullptr; }
+    else if (k == "Q") images.push_back({unescape(at(p, 1)), to_i(at(p, 2)), to_i(at(p, 3))});
     else if (k == "V") save_data[unescape(at(p, 1))] = unescape(at(p, 2));
     else if (k == "X") {
       layer_names.clear();
@@ -424,6 +444,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
     } else if (!cur) continue;
     else if (k == "S") cur->shape = rest;
     else if (k == "L") cur->label = rest;
+    else if (k == "I") cur->sprite = rest;
     else if (k == "C") cur->collider = rest;
     else if (k == "R") cur->rigidbody = rest;
     else if (k == "W") cur->mesh = rest;
@@ -569,6 +590,28 @@ unsigned char response(Collider* a, Collider* b) {
   return response_table[EngineAccess::layer(*a) * MAX_LAYERS + EngineAccess::layer(*b)];
 }
 }  // namespace
+// ---- 画像 ----
+namespace {
+int find_image(const std::string& name) {
+  for (size_t i = 0; i < images.size(); i++)
+    if (images[i].name == name) return int(i);
+  return -1;
+}
+}  // namespace
+void Sprite::set_image(const std::string& name) {
+  if (!name.empty() && find_image(name) < 0) {
+    if (images.empty()) fail("画像「" + name + "」がありません（コンテンツブラウザの ＋ 追加 で画像をインポートします）");
+    std::string names;
+    for (auto& im : images) names += (names.empty() ? "" : "・") + im.name;
+    fail("画像「" + name + "」がありません（コンテンツブラウザにある名前を書きます。いまあるのは " + names + "）");
+  }
+  image_ = name;
+}
+Vector2 Sprite::image_size() const {
+  int i = find_image(image_);
+  return i < 0 ? Vector2{0, 0} : Vector2{float(images[i].w), float(images[i].h)};
+}
+
 const std::string& Collider::layer() const {
   static const std::string def = "Default";
   return layer_ >= 0 && layer_ < int(layer_names.size()) ? layer_names[layer_] : def;
@@ -976,6 +1019,7 @@ void render() {
     for (auto& c : EngineAccess::components(*o)) {
       if (auto* s = dynamic_cast<Shape*>(c.get())) items.push_back({s->order, seq++, s});
       else if (auto* l = dynamic_cast<Label*>(c.get())) items.push_back({l->order, seq++, l});
+      else if (auto* sp = dynamic_cast<Sprite*>(c.get())) items.push_back({sp->order, seq++, sp});
     }
   }
   std::sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
@@ -991,6 +1035,13 @@ void render() {
     } else if (auto* l = dynamic_cast<Label*>(it.c)) {
       float dx = l->screen ? 0 : left, dy = l->screen ? 0 : top;
       put_text(l->text, t.position.x - dx, t.position.y - dy, l->size, l->color, int(l->align));
+    } else if (auto* sp = dynamic_cast<Sprite*>(it.c)) {
+      int img = find_image(sp->image());
+      if (img < 0) continue;
+      float dx = sp->screen ? 0 : left, dy = sp->screen ? 0 : top;
+      put({float(OP_IMAGE), float(img), t.position.x - dx, t.position.y - dy, sp->size.x * t.scale.x, sp->size.y * t.scale.y,
+           t.rotation, float(sp->color.rgb), float((sp->flip_x ? 1 : 0) | (sp->flip_y ? 2 : 0)), sp->region.x, sp->region.y,
+           sp->region.width, sp->region.height});
     }
   }
 }
@@ -1050,6 +1101,10 @@ void write_object(std::string& s, GameObject* o) {
     else if (auto* l = dynamic_cast<Label*>(c.get()))
       s += "L\t" + fmt(l->size) + "\t" + std::to_string(l->color.rgb) + "\t" + std::to_string(l->order) + "\t" +
            std::to_string(int(l->align)) + "\t" + escape(l->text) + "\t" + (l->screen ? "1" : "0") + "\n";
+    else if (auto* sp = dynamic_cast<Sprite*>(c.get()))
+      s += "I\t" + escape(sp->image()) + "\t" + fmt(sp->size.x) + "\t" + fmt(sp->size.y) + "\t" + std::to_string(sp->color.rgb) + "\t" +
+           std::to_string(sp->order) + "\t" + (sp->flip_x ? "1" : "0") + "\t" + (sp->flip_y ? "1" : "0") + "\t" + fmt(sp->region.x) +
+           "\t" + fmt(sp->region.y) + "\t" + fmt(sp->region.width) + "\t" + fmt(sp->region.height) + "\t" + (sp->screen ? "1" : "0") + "\n";
     else if (auto* k = dynamic_cast<Collider*>(c.get()))
       s += "C\t" + std::to_string(int(k->kind)) + "\t" + fmt(k->size.x) + "\t" + fmt(k->size.y) + "\t" +
            (k->is_trigger ? "1" : "0") + "\t" + fmt(k->size.z) + "\t" + std::to_string(EngineAccess::layer(*k)) + "\n";
@@ -1147,6 +1202,21 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "color") s->color = Color(std::uint32_t(to_i(value)));
       else if (b == "order") s->order = to_i(value);
       else if (b == "screen") s->screen = value == "1";
+    }
+  } else if (a == "spr") {
+    if (auto* sp = o->get_component<Sprite>()) {
+      if (b == "image") EngineAccess::image(*sp) = unescape(value);
+      else if (b == "w") sp->size.x = to_f(value);
+      else if (b == "h") sp->size.y = to_f(value);
+      else if (b == "color") sp->color = Color(std::uint32_t(to_i(value)));
+      else if (b == "order") sp->order = to_i(value);
+      else if (b == "flipx") sp->flip_x = value == "1";
+      else if (b == "flipy") sp->flip_y = value == "1";
+      else if (b == "rx") sp->region.x = to_f(value);
+      else if (b == "ry") sp->region.y = to_f(value);
+      else if (b == "rw") sp->region.width = to_f(value);
+      else if (b == "rh") sp->region.height = to_f(value);
+      else if (b == "screen") sp->screen = value == "1";
     }
   } else if (a == "label") {
     if (auto* l = o->get_component<Label>()) {

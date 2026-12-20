@@ -9,12 +9,14 @@ const HANDLE = 5; // 角の四角の半分の大きさ（画面のピクセル�
 const ROT_DIST = 26; // 回転の○が枠からどれだけ離れているか
 
 // エンジンの Render と同じ順で命令を作る（Order の小さい順。同じなら並び順）
-export function sceneCmds(objects, background) {
+// images: project.images（Sprite の画像の名前 → IMAGE 命令の番号）
+export function sceneCmds(objects, background, images = []) {
   const items = [];
   let seq = 0;
   for (const o of objects) {
     if (!o.active) continue;
     if (o.shape) items.push({ order: o.shape.order, seq: seq++, o, kind: 'shape' });
+    if (o.spr) items.push({ order: o.spr.order, seq: seq++, o, kind: 'spr' });
     if (o.label) items.push({ order: o.label.order, seq: seq++, o, kind: 'label' });
   }
   items.sort((a, b) => a.order - b.order || a.seq - b.seq);
@@ -23,7 +25,11 @@ export function sceneCmds(objects, background) {
   for (const { o, kind } of items) {
     const t = o.tf;
     if (kind === 'shape') cmds.push(o.shape.kind === 1 ? OP.ELLIPSE : OP.RECT, t.x, t.y, o.shape.w * t.sx, o.shape.h * t.sy, t.rot, o.shape.color);
-    else {
+    else if (kind === 'spr') {
+      const s = o.spr;
+      const img = images.findIndex((im) => im.name === s.image);
+      if (img >= 0) cmds.push(OP.IMAGE, img, t.x, t.y, s.w * t.sx, s.h * t.sy, t.rot, s.color, (s.flipx ? 1 : 0) | (s.flipy ? 2 : 0), s.rx ?? 0, s.ry ?? 0, s.rw ?? 0, s.rh ?? 0);
+    } else {
       strings.push(o.label.text);
       cmds.push(OP.TEXT, t.x, t.y, o.label.size, o.label.color, o.label.align, strings.length - 1, 0);
     }
@@ -34,7 +40,7 @@ export function sceneCmds(objects, background) {
 export class SceneView {
   // opts: getObjects() / getBackground() / getSelected() → id（主に選んでいるもの） / getSelectedIds() → [id]
   //       onSelectMany(ids, primary) / onMoveMany([{ id, x, y }], final) / onEdit(id, changes, final)（再生中・回転・大きさ）
-  //       onDropPrefab(name, x, y) / isPlaying() / getFrame() → { cmds, strings } / getRuntimeSelected() → obj
+  //       onDropPrefab(name, x, y) / onDropImage(name, x, y) / getImages() → project.images / isPlaying() / getFrame() → { cmds, strings } / getRuntimeSelected() → obj
   //       snap() → bool / gizmos() → bool
   constructor(canvas, opts) {
     this.canvas = canvas;
@@ -51,13 +57,16 @@ export class SceneView {
     canvas.addEventListener('pointercancel', (e) => this.up(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // 右ボタンは視点移動に使う
     canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
-    canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab')) e.preventDefault(); });
+    // コンテンツブラウザから: プレハブは置く、画像は Sprite 付きのオブジェクトを作る
+    canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image')) e.preventDefault(); });
     canvas.addEventListener('drop', (e) => {
       const name = e.dataTransfer.getData('text/x-prefab');
-      if (!name) return;
+      const image = e.dataTransfer.getData('text/x-image');
+      if (!name && !image) return;
       e.preventDefault();
       const p = this.toWorld(e);
-      opts.onDropPrefab(name, this.snapValue(p.x), this.snapValue(p.y));
+      if (name) opts.onDropPrefab(name, this.snapValue(p.x), this.snapValue(p.y));
+      else opts.onDropImage?.(image, this.snapValue(p.x), this.snapValue(p.y));
     });
     const loop = () => {
       if (this.dirty && this.canvas.offsetParent) this.draw();
@@ -120,7 +129,8 @@ export class SceneView {
   // オブジェクトの枠（ワールド座標）。cx, cy が中心、w, h が大きさ、rot が回転（度）
   bounds(o) {
     const t = o.tf;
-    if (o.shape) return { cx: t.x, cy: t.y, w: Math.abs(o.shape.w * t.sx), h: Math.abs(o.shape.h * t.sy), rot: t.rot, scalable: true };
+    const box = o.shape ?? o.spr; // 四角と円、画像は Size × Scale
+    if (box) return { cx: t.x, cy: t.y, w: Math.abs(box.w * t.sx), h: Math.abs(box.h * t.sy), rot: t.rot, scalable: true };
     if (o.label) {
       const m = measureText(this.ctx, o.label.text, o.label.size);
       return { cx: o.label.align === 1 ? t.x : t.x + m.w / 2, cy: t.y + m.h / 2, w: m.w, h: m.h, rot: 0, scalable: false };
@@ -159,7 +169,7 @@ export class SceneView {
     const objs = this.opts.getObjects();
     const { order } = sceneCmds(objs, 0);
     for (let i = order.length - 1; i >= 0; i--) if (this.inside(order[i].o, wx, wy)) return order[i].o;
-    for (const o of objs) if (!o.shape && !o.label && this.inside(o, wx, wy)) return o; // 形のないオブジェクト
+    for (const o of objs) if (!o.shape && !o.label && !o.spr && this.inside(o, wx, wy)) return o; // 形のないオブジェクト
     return null;
   }
 
@@ -189,7 +199,7 @@ export class SceneView {
         const rh = this.rotHandle(b);
         if (Math.hypot(rh.x - p.x, rh.y - p.y) <= 8) { this.drag = { mode: 'rotate', id: sel.id }; return; }
         if (this.corners(b).some(near)) {
-          this.drag = { mode: 'scale', id: sel.id, base: { w: sel.shape.w, h: sel.shape.h }, start: { sx: sel.tf.sx, sy: sel.tf.sy } };
+          this.drag = { mode: 'scale', id: sel.id, base: { w: (sel.shape ?? sel.spr).w, h: (sel.shape ?? sel.spr).h }, start: { sx: sel.tf.sx, sy: sel.tf.sy } };
           return;
         }
       }
@@ -224,7 +234,7 @@ export class SceneView {
     const out = [];
     for (const o of this.opts.getObjects()) {
       let pts;
-      if (!o.shape && !o.label) pts = [this.worldToScreen(o.tf.x, o.tf.y)];
+      if (!o.shape && !o.label && !o.spr) pts = [this.worldToScreen(o.tf.x, o.tf.y)];
       else pts = this.corners(this.bounds(o));
       const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
       if (Math.max(...xs) >= x0 && Math.min(...xs) <= x1 && Math.max(...ys) >= y0 && Math.min(...ys) <= y1) out.push(o.id);
@@ -354,7 +364,7 @@ export class SceneView {
       c.translate(view.x, view.y);
       render(c, frame.cmds, frame.strings, null);
     } else {
-      const { cmds, strings } = sceneCmds(objs, this.opts.getBackground());
+      const { cmds, strings } = sceneCmds(objs, this.opts.getBackground(), this.opts.getImages?.() ?? []);
       if (cams.length) {
         // カメラがあれば画面の外も映るので、見えている所を全部背景色にして、切りとらずにかく
         c.fillStyle = hex(this.opts.getBackground());
@@ -405,8 +415,23 @@ export class SceneView {
     if (!playing) {
       // 形のないオブジェクトの印 / 無効なオブジェクトの薄い影
       for (const o of this.opts.getObjects()) {
-        if (!o.shape && !o.label) this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563');
-        else if (!o.active) {
+        if (!o.shape && !o.label && !o.spr) this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563');
+        else if (o.spr && !(this.opts.getImages?.() ?? []).some((im) => im.name === o.spr.image)) {
+          // 画像を選んでいない（ない画像の）Sprite: 点線の四角と「画像なし」
+          const b = this.bounds(o);
+          c.save();
+          c.setLineDash([4 / z, 3 / z]);
+          c.strokeStyle = '#f472b6';
+          c.translate(b.cx, b.cy);
+          c.rotate((b.rot * Math.PI) / 180);
+          c.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
+          c.fillStyle = '#f472b6';
+          c.font = `${10 / z}px system-ui, sans-serif`;
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText(o.spr.image ? `「${o.spr.image}」がない` : '画像なし', 0, 0);
+          c.restore();
+        } else if (!o.active) {
           const b = this.bounds(o);
           c.save();
           c.setLineDash([4 / z, 3 / z]);

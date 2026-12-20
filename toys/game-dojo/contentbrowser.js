@@ -11,14 +11,17 @@
 //   newScene(folder) / newScript(folder) / newPrefab(folder) / prefabFromSelection(folder) / canMakePrefab()
 //   renameItem(kind, item, name) → 直せなかったときはその理由（文字）/ duplicate(assets) / remove({ folders, scenes, scripts, prefabs })
 //   setFirstScene(i) / attachTarget()（スクリプトを付ける先）/ attach(obj, クラス名)
+//   importImages(files, folder) / placeImage(name) / setImageFilter(image, 'pixel' | 'smooth')
 import * as P from './project.js';
+import { drawImageCmd } from './runtime.js';
 
 export const KINDS = {
   scene: { label: 'シーン', color: '#f59e0b' },
   script: { label: 'スクリプト', color: '#a78bfa' },
   prefab: { label: 'プレハブ', color: '#2dd4bf' },
+  image: { label: '画像', color: '#f472b6' },
 };
-const ORDER = ['folder', 'scene', 'script', 'prefab'];
+const ORDER = ['folder', 'scene', 'script', 'prefab', 'image'];
 const css = (c) => '#' + ((c >>> 0) & 0xffffff).toString(16).padStart(6, '0');
 const byName = (a, b) => a.localeCompare(b, 'ja', { numeric: true, sensitivity: 'base' });
 
@@ -52,6 +55,7 @@ export class ContentBrowser {
       ...p.scenes.map((item) => ({ kind: 'scene', item })),
       ...p.scripts.map((item) => ({ kind: 'script', item })),
       ...p.prefabs.map((item) => ({ kind: 'prefab', item })),
+      ...(p.images ?? []).map((item) => ({ kind: 'image', item })),
     ];
   }
   find(key) { return this.all().find((a) => this.key(a) === key); }
@@ -208,12 +212,15 @@ export class ContentBrowser {
     } else {
       const c = el('canvas', { width: 176, height: 132 });
       if (a.kind === 'scene') {
-        drawScene(c, a.item, P.dimOf(p));
+        drawScene(c, a.item, P.dimOf(p), p.images);
         const i = p.scenes.indexOf(a.item);
         if (i === 0) marks.push(el('span', { class: 'mark', title: '「最初のシーンから再生」とゲームはここから始まります' }, '最初'));
         if (i === p.scene) marks.push(el('span', { class: 'mark r', title: 'いまヒエラルキー・シーンビューに出ているシーン' }, '開いている'));
+      } else if (a.kind === 'image') {
+        drawImageThumb(c, a.item);
+        type = `画像 ${a.item.w} × ${a.item.h}`;
       } else {
-        drawPrefab(c, a.item);
+        drawPrefab(c, a.item, p.images);
         if (this.h.editingPrefab() === a.item.id) marks.push(el('span', { class: 'mark' }, '編集中'));
       }
       thumb = el('div', { class: 'thumb' }, c);
@@ -245,6 +252,7 @@ export class ContentBrowser {
       case 'scene': return `ダブルクリックで開く。スクリプトからは SceneManager.LoadScene("${a.item.name}")`;
       case 'script': return 'ダブルクリックでコードを開く。ヒエラルキーのオブジェクトへドラッグで付ける';
       case 'prefab': return `ダブルクリックでインスペクターに出す。シーンビューへドラッグで置く。スクリプトからは Instantiate("${a.item.name}", 位置)`;
+      case 'image': return `シーンビューへドラッグ（ダブルクリック）で Sprite を置く。スクリプトからは Sprite.Image = "${a.item.name}"`;
     }
     return '';
   }
@@ -351,6 +359,7 @@ export class ContentBrowser {
       case 'scene': this.h.openScene(p.scenes.indexOf(a.item)); break;
       case 'script': this.h.openScript(a.item.name); break;
       case 'prefab': this.h.editPrefab(a.item); break;
+      case 'image': if (!this.h.playing()) this.h.placeImage(a.item.name); break;
     }
   }
 
@@ -364,10 +373,27 @@ export class ContentBrowser {
     // 1 つだけなら、ほかの所へも落とせる（プレハブ → シーンビュー、スクリプト → ヒエラルキー）
     if (keys.length === 1 && a.kind === 'prefab') e.dataTransfer.setData('text/x-prefab', a.item.name);
     if (keys.length === 1 && a.kind === 'script') e.dataTransfer.setData('text/x-script', P.className(a.item.name));
+    if (keys.length === 1 && a.kind === 'image') e.dataTransfer.setData('text/x-image', a.item.name);
     e.dataTransfer.effectAllowed = 'copyMove';
   }
   // ここへ落とすと、そのフォルダへ動かす
   dropTarget(node, pathOf, quiet = false) {
+    // パソコンの画像ファイルを落とすと、そのフォルダにインポートする
+    const files = (e) => pathOf() !== null && !this.h.playing() && e.dataTransfer.types.includes('Files');
+    node.addEventListener('dragover', (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      node.classList.add('drop');
+    });
+    node.addEventListener('drop', (e) => {
+      if (!files(e)) return;
+      node.classList.remove('drop');
+      e.preventDefault();
+      e.stopPropagation();
+      this.h.importImages(e.dataTransfer.files, pathOf());
+    });
     const ok = (e) => {
       const path = pathOf();
       if (path === null || this.h.playing() || !e.dataTransfer.types.includes('text/x-assets') || !this.dragKeys) return false;
@@ -421,7 +447,7 @@ export class ContentBrowser {
     const p = this.p;
     const swap = (path) => (P.inFolder(path, from) && path ? to + path.slice(from.length) : path);
     p.folders = [...new Set(p.folders.map(swap))].sort();
-    for (const it of [...p.scenes, ...p.scripts, ...p.prefabs]) it.folder = swap(it.folder || '');
+    for (const it of [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? [])]) it.folder = swap(it.folder || '');
     if (P.inFolder(this.cur, from) && this.cur) this.cur = swap(this.cur);
     this.back = this.back.map(swap);
     this.fwd = this.fwd.map(swap);
@@ -498,7 +524,7 @@ export class ContentBrowser {
     for (const a of list) if (a.kind === 'folder') for (const f of p.folders) if (P.inFolder(f, a.path)) folders.add(f);
     const inside = (it) => folders.has(it.folder || '');
     const pick = (kind, arr) => arr.filter((it) => inside(it) || list.some((a) => a.kind === kind && a.item === it));
-    this.h.remove({ folders: [...folders], scenes: pick('scene', p.scenes), scripts: pick('script', p.scripts), prefabs: pick('prefab', p.prefabs) });
+    this.h.remove({ folders: [...folders], scenes: pick('scene', p.scenes), scripts: pick('script', p.scripts), prefabs: pick('prefab', p.prefabs), images: pick('image', p.images ?? []) });
   }
 
   // ---------- メニュー ----------
@@ -514,10 +540,17 @@ export class ContentBrowser {
       { label: '新しいシーン', key: '', disabled: playing, run: () => this.h.newScene(folder) },
       { label: '新しいスクリプト', key: '', run: () => this.h.newScript(folder) },
       { label: '新しいプレハブ（空）', key: '', disabled: playing, run: () => this.h.newPrefab(folder) },
+      { label: '画像をインポート…', key: '', disabled: playing, note: 'PNG・JPG など。パソコンのファイルをここへドロップしてもよい', run: () => this.pickImages(folder) },
       { label: '選んでいるオブジェクトからプレハブ', key: '', disabled: playing || !can, note: can ? null : 'ヒエラルキーで 1 つ選ぶと使えます', run: () => this.h.prefabFromSelection(folder) },
       withNav && this.cur ? '-' : null,
       withNav && this.cur ? { label: '上のフォルダへ', key: 'Backspace', run: () => this.go(P.parentFolder(this.cur)) } : null,
     ];
+  }
+  pickImages(folder) {
+    const input = this.h.el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: 'multiple', hidden: 'hidden' });
+    input.addEventListener('change', () => { if (input.files.length) this.h.importImages(input.files, folder); input.remove(); });
+    document.body.append(input);
+    input.click();
   }
   filterItems() {
     const row = (k) => ({ label: `${this.filter.has(k) ? '☑' : '☐'} ${KINDS[k].label}`, key: '', run: () => { if (this.filter.has(k)) this.filter.delete(k); else this.filter.add(k); this.render(); } });
@@ -551,6 +584,12 @@ export class ContentBrowser {
         { label: '最初のシーンにする', key: '', disabled: playing || i === 0, note: i === 0 ? 'もう最初のシーンです' : 'ゲームはこのシーンから始まります', run: () => this.h.setFirstScene(i) });
     }
     if (one?.kind === 'prefab') items.push({ label: 'シーンに置く', key: '', disabled: playing, run: () => this.h.placePrefab(one.item.name) });
+    if (one?.kind === 'image') {
+      const px = one.item.filter !== 'smooth';
+      items.push({ label: 'シーンに置く（Sprite）', key: '', disabled: playing, run: () => this.h.placeImage(one.item.name) },
+        { label: `${px ? '☑' : '☐'} ドット絵（ぼかさない）`, key: '', disabled: playing, note: px ? '拡大しても点がくっきり' : '拡大するとなめらかにぼかす（写真など）',
+          run: () => this.h.setImageFilter(one.item, px ? 'smooth' : 'pixel') });
+    }
     if (one?.kind === 'script') {
       const target = this.h.attachTarget();
       const cls = P.className(one.item.name);
@@ -609,7 +648,28 @@ function prep(canvas, bg) {
 }
 
 // シーン: 背景の色と、2D なら Shape・Label をそのまま小さくかく（3D は空と床）
-export function drawScene(canvas, sc, dim) {
+// 画像: 市松もようの上に、はみ出さない大きさで
+export function drawImageThumb(canvas, im) {
+  const [ctx, w, h] = prep(canvas, '#2a2f37');
+  ctx.fillStyle = '#353b45';
+  for (let y = 0; y < h; y += 11) for (let x = (y / 11) % 2 ? 11 : 0; x < w; x += 22) ctx.fillRect(x, y, 11, 11);
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min((w - 16) / img.naturalWidth, (h - 16) / img.naturalHeight, im.filter === 'smooth' ? 1 : 8);
+    const dw = img.naturalWidth * k, dh = img.naturalHeight * k;
+    ctx.imageSmoothingEnabled = im.filter === 'smooth' || k < 1;
+    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  };
+  img.src = im.data;
+}
+// Sprite を小さくかく（画像の一覧の番号は runtime.js の setImages と同じ並び）
+function drawSprite(ctx, o, images, x, y, k) {
+  const s = o.spr;
+  const i = (images ?? []).findIndex((im) => im.name === s.image);
+  if (i < 0) return;
+  drawImageCmd(ctx, i, x, y, s.w * o.tf.sx * k, s.h * o.tf.sy * k, o.tf.rot, s.color, (s.flipx ? 1 : 0) | (s.flipy ? 2 : 0), s.rx, s.ry, s.rw, s.rh);
+}
+export function drawScene(canvas, sc, dim, images = []) {
   const [ctx, w, h] = prep(canvas, css(sc.background ?? 0));
   if (dim === 3) {
     ctx.fillStyle = '#0003';
@@ -631,11 +691,12 @@ export function drawScene(canvas, sc, dim) {
     return;
   }
   const k = w / 480;
-  const items = sc.objects.filter((o) => o.active && (o.shape || o.label))
-    .sort((a, b) => (a.shape?.order ?? a.label?.order ?? 0) - (b.shape?.order ?? b.label?.order ?? 0));
+  const items = sc.objects.filter((o) => o.active && (o.shape || o.label || o.spr))
+    .sort((a, b) => (a.shape?.order ?? a.spr?.order ?? a.label?.order ?? 0) - (b.shape?.order ?? b.spr?.order ?? b.label?.order ?? 0));
   for (const o of items) {
     const x = o.tf.x * k, y = o.tf.y * k;
-    if (o.shape) {
+    if (o.spr && !o.shape) drawSprite(ctx, o, images, x, y, k);
+    else if (o.shape) {
       const sw = Math.abs(o.shape.w * o.tf.sx) * k, sh = Math.abs(o.shape.h * o.tf.sy) * k;
       ctx.save();
       ctx.translate(x, y);
@@ -660,7 +721,7 @@ function shade(c, f) {
 }
 
 // プレハブ: 見た目（Mesh・Shape・Label）をかく。何もなければ、中身の部品の印
-export function drawPrefab(canvas, o) {
+export function drawPrefab(canvas, o, images = []) {
   const [ctx, w, h] = prep(canvas, '#1b1e24');
   ctx.strokeStyle = '#ffffff10';
   for (let i = 12; i < w; i += 22) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, h); ctx.stroke(); }
@@ -726,7 +787,11 @@ export function drawPrefab(canvas, o) {
     const t = (o.label.text || 'Aa').split('\n')[0];
     ctx.fillText(t.length > 8 ? t.slice(0, 7) + '…' : t, cx, cy, w - 10);
   }
-  if (o.shape || o.label) return;
+  if (o.spr && !o.shape) {
+    const sw = Math.abs(o.spr.w * o.tf.sx), sh = Math.abs(o.spr.h * o.tf.sy);
+    drawSprite(ctx, { ...o, tf: { ...o.tf, rot: 0 } }, images, cx, cy, Math.min((w * 0.7) / Math.max(sw, 1), (h * 0.7) / Math.max(sh, 1)));
+  }
+  if (o.shape || o.label || o.spr) return;
   // 見た目のないもの: カメラ・光・空のオブジェクト
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

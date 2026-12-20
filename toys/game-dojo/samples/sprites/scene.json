@@ -1,0 +1,569 @@
+{
+ "background": "#a5d8ff",
+ "scripts": [
+  "GameManager",
+  "Item",
+  "Patrol",
+  "Hero"
+ ],
+ "layers": [
+  "Default",
+  "Player",
+  "Enemy"
+ ],
+ "collision": [
+  [
+   "Player",
+   "Enemy",
+   "overlap"
+  ],
+  [
+   "Enemy",
+   "Enemy",
+   "ignore"
+  ]
+ ],
+ "images": [
+  {
+   "name": "hero",
+   "file": "hero.png"
+  },
+  {
+   "name": "beetle",
+   "file": "beetle.png"
+  },
+  {
+   "name": "items",
+   "file": "items.png"
+  },
+  {
+   "name": "ground",
+   "file": "ground.png"
+  },
+  {
+   "name": "ledge",
+   "file": "ledge.png"
+  },
+  {
+   "name": "cloud",
+   "file": "cloud.png"
+  }
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "GameManager",
+   "tf": {
+    "x": 24,
+    "y": 24
+   },
+   "scripts": [
+    {
+     "name": "GameManager",
+     "fields": {}
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Cloud",
+   "tf": {
+    "x": 90,
+    "y": 70
+   },
+   "spr": {
+    "image": "cloud",
+    "w": 64,
+    "h": 32,
+    "color": "#ffffff",
+    "order": -10
+   }
+  },
+  {
+   "id": 3,
+   "name": "Cloud (1)",
+   "tf": {
+    "x": 370,
+    "y": 100
+   },
+   "spr": {
+    "image": "cloud",
+    "w": 64,
+    "h": 32,
+    "color": "#ffffff",
+    "order": -10,
+    "flipx": true
+   }
+  },
+  {
+   "id": 4,
+   "name": "Ground",
+   "tf": {
+    "x": 240,
+    "y": 344
+   },
+   "spr": {
+    "image": "ground",
+    "w": 480,
+    "h": 32,
+    "color": "#ffffff",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 32,
+    "trigger": false
+   }
+  },
+  {
+   "id": 5,
+   "name": "Ledge",
+   "tf": {
+    "x": 130,
+    "y": 250
+   },
+   "spr": {
+    "image": "ledge",
+    "w": 96,
+    "h": 16,
+    "color": "#ffffff",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "trigger": false
+   }
+  },
+  {
+   "id": 6,
+   "name": "Ledge (1)",
+   "tf": {
+    "x": 360,
+    "y": 200
+   },
+   "spr": {
+    "image": "ledge",
+    "w": 96,
+    "h": 16,
+    "color": "#ffffff",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "trigger": false
+   }
+  },
+  {
+   "id": 7,
+   "name": "Wall",
+   "tf": {
+    "x": -8,
+    "y": 180
+   },
+   "col": {
+    "kind": 0,
+    "w": 16,
+    "h": 400,
+    "trigger": false
+   }
+  },
+  {
+   "id": 8,
+   "name": "Wall (1)",
+   "tf": {
+    "x": 488,
+    "y": 180
+   },
+   "col": {
+    "kind": 0,
+    "w": 16,
+    "h": 400,
+    "trigger": false
+   }
+  },
+  {
+   "id": 9,
+   "name": "Beetle",
+   "tf": {
+    "x": 300,
+    "y": 312
+   },
+   "tag": "Enemy",
+   "spr": {
+    "image": "beetle",
+    "w": 32,
+    "h": 32,
+    "color": "#ffffff",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 26,
+    "h": 32,
+    "trigger": false,
+    "layer": "Enemy"
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Patrol",
+     "fields": {
+      "speed": 50,
+      "minX": 200,
+      "maxX": 440
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Beetle (1)",
+   "tf": {
+    "x": 360,
+    "y": 176
+   },
+   "tag": "Enemy",
+   "spr": {
+    "image": "beetle",
+    "w": 32,
+    "h": 32,
+    "color": "#ffffff",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 26,
+    "h": 32,
+    "trigger": false,
+    "layer": "Enemy"
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Patrol",
+     "fields": {
+      "speed": 40,
+      "minX": 328,
+      "maxX": 392
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Apple",
+   "tf": {
+    "x": 130,
+    "y": 222
+   },
+   "tag": "Item",
+   "spr": {
+    "image": "items",
+    "w": 24,
+    "h": 24,
+    "color": "#ffffff",
+    "order": 3,
+    "rx": 0,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Item",
+     "fields": {
+      "kind": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Apple (1)",
+   "tf": {
+    "x": 250,
+    "y": 304
+   },
+   "tag": "Item",
+   "spr": {
+    "image": "items",
+    "w": 24,
+    "h": 24,
+    "color": "#ffffff",
+    "order": 3,
+    "rx": 0,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Item",
+     "fields": {
+      "kind": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "Apple (2)",
+   "tf": {
+    "x": 440,
+    "y": 304
+   },
+   "tag": "Item",
+   "spr": {
+    "image": "items",
+    "w": 24,
+    "h": 24,
+    "color": "#ffffff",
+    "order": 3,
+    "rx": 0,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Item",
+     "fields": {
+      "kind": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "name": "Star",
+   "tf": {
+    "x": 360,
+    "y": 150
+   },
+   "tag": "Item",
+   "spr": {
+    "image": "items",
+    "w": 24,
+    "h": 24,
+    "color": "#ffffff",
+    "order": 3,
+    "rx": 16,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Item",
+     "fields": {
+      "kind": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "name": "Star (1)",
+   "tf": {
+    "x": 220,
+    "y": 140
+   },
+   "tag": "Item",
+   "spr": {
+    "image": "items",
+    "w": 24,
+    "h": 24,
+    "color": "#ffffff",
+    "order": 3,
+    "rx": 16,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Item",
+     "fields": {
+      "kind": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Hero",
+   "tf": {
+    "x": 60,
+    "y": 312
+   },
+   "tag": "Player",
+   "spr": {
+    "image": "hero",
+    "w": 32,
+    "h": 32,
+    "color": "#ffffff",
+    "order": 4
+   },
+   "col": {
+    "kind": 0,
+    "w": 22,
+    "h": 32,
+    "trigger": false,
+    "layer": "Player"
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Hero",
+     "fields": {
+      "speed": 180,
+      "jump": 520
+     }
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "name": "Life",
+   "tf": {
+    "x": 20,
+    "y": 20
+   },
+   "spr": {
+    "image": "items",
+    "w": 20,
+    "h": 20,
+    "color": "#ffffff",
+    "order": 100,
+    "rx": 32,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16,
+    "screen": true
+   }
+  },
+  {
+   "id": 18,
+   "name": "Life (1)",
+   "tf": {
+    "x": 44,
+    "y": 20
+   },
+   "spr": {
+    "image": "items",
+    "w": 20,
+    "h": 20,
+    "color": "#ffffff",
+    "order": 100,
+    "rx": 32,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16,
+    "screen": true
+   }
+  },
+  {
+   "id": 19,
+   "name": "Life (2)",
+   "tf": {
+    "x": 68,
+    "y": 20
+   },
+   "spr": {
+    "image": "items",
+    "w": 20,
+    "h": 20,
+    "color": "#ffffff",
+    "order": 100,
+    "rx": 32,
+    "ry": 0,
+    "rw": 16,
+    "rh": 16,
+    "screen": true
+   }
+  },
+  {
+   "id": 20,
+   "name": "Info",
+   "tf": {
+    "x": 96,
+    "y": 12
+   },
+   "label": {
+    "text": "スコア 0",
+    "size": 16,
+    "color": "#1e3a8a",
+    "order": 200,
+    "align": 0,
+    "screen": true
+   }
+  },
+  {
+   "id": 21,
+   "name": "Message",
+   "tf": {
+    "x": 240,
+    "y": 140
+   },
+   "label": {
+    "text": "",
+    "size": 24,
+    "color": "#be123c",
+    "order": 200,
+    "align": 1,
+    "screen": true
+   }
+  }
+ ],
+ "prefabs": []
+}

@@ -279,6 +279,35 @@ public sealed class Label : Component
     public bool Screen;
 }
 
+/// <summary>四角い範囲（Sprite.Region などで使う）。X, Y は左上、Width, Height は大きさ（ピクセル）</summary>
+public struct Rect
+{
+    public float X, Y, Width, Height;
+    public Rect(float x, float y, float width, float height) { X = x; Y = y; Width = width; Height = height; }
+    public override readonly string ToString() => $"({X}, {Y}, {Width}, {Height})";
+}
+
+/// <summary>画像をかく。画像はコンテンツブラウザでインポートしたもので、名前（Image）で選ぶ。
+/// 大きさは Size × Transform.Scale。Color は画像にかける色（白ならそのまま）。Region の大きさが 0 なら画像の全部を使う</summary>
+public sealed class Sprite : Component
+{
+    string image = "";
+    /// <summary>画像の名前（コンテンツブラウザにある名前。ないとエラー。"" なら何もかかない）</summary>
+    public string Image { get => image; set { Scene.ImageIndexOf(value ?? ""); image = value ?? ""; } }
+    public Vector2 Size = new(32, 32);
+    public Color Color = Color.White;
+    public int Order;
+    /// <summary>左右 / 上下を反転してかく（キャラクターの向きを変えるなど）</summary>
+    public bool FlipX, FlipY;
+    /// <summary>画像の中の使う範囲（ピクセル。1 枚の画像に絵を並べたシートから 1 つを切り出す）。大きさ 0 なら全部</summary>
+    public Rect Region;
+    /// <summary>true なら画面に固定する（2D でカメラが動いても動かない）。3D ではいつも画面に固定</summary>
+    public bool Screen;
+    /// <summary>いまの画像の大きさ（ピクセル。画像がなければ 0）</summary>
+    public Vector2 ImageSize => Scene.ImageSize(image);
+    internal void SetImageUnchecked(string name) => image = name; // シーンから作るとき（ない画像は、かかないだけ）
+}
+
 /// <summary>3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × Transform.Scale（Plane は横 1 × 奥 1 の床）</summary>
 public sealed class Mesh : Component
 {

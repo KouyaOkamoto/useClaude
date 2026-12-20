@@ -8,5 +8,6 @@ export const SAMPLES = [
   { id: 'walk3d', title: '3D のはじめの一歩（コイン集め）', note: '3D: 箱・球・板・円柱・カメラ・光。Transform.Forward で前に進む・LookAt で追いかけるカメラ・2D の文字を重ねる' },
   { id: 'jump3d', title: '3D ジャンプアクション（当たり判定と重力）', note: '3D の Collider・Rigidbody: 床に乗る・Grounded でジャンプ・Trigger でコインとゴール・跳ねる球・エレベーター' },
   { id: 'scroll', title: '横スクロール（カメラ・タイマー・レイキャスト）', note: 'カメラの追従と範囲・画面に固定する文字・SetTimer で残り時間・Raycast で敵が引き返す・コリジョンのレイヤー・ゴールでカメラを切りかえ' },
+  { id: 'sprites', title: 'スプライト（画像）', note: '画像をかく Sprite・進む向きで反転（FlipX）・色をかけて点滅（Color）・1 枚のシートから切り出す（Region）・画面に固定したライフ' },
   { id: 'stages', title: 'ステージセレクト', note: 'シーンの切りかえ（LoadScene）・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く' },
 ];

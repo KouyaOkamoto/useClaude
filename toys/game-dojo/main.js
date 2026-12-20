@@ -6,7 +6,7 @@ import {
   autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, completeAnyWord,
   searchKeymap, highlightSelectionMatches, cpp, csharp, oneDark,
 } from './vendor/codemirror.js';
-import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT } from './runtime.js';
+import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setImages, onImagesLoaded } from './runtime.js';
 import * as P from './project.js';
 import { SceneView } from './sceneview.js';
 import { SceneView3D } from './sceneview3d.js';
@@ -129,22 +129,24 @@ function saveNow() {
     localStorage.setItem(STORE + lang, JSON.stringify(project));
     localStorage.setItem(STORE + 'lang', lang);
   } catch (e) {
-    log('warn', `このブラウザに保存できませんでした: ${e.message}`);
+    log('warn', `このブラウザに保存できませんでした: ${e.message}${project.images?.length ? '（画像が大きすぎるかもしれません。小さい画像にするか、JSON に書き出しておきます）' : ''}`);
   }
 }
 addEventListener('beforeunload', saveNow);
 
 // 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
 const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId,
-  folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']) });
+  folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']),
+  images: project.images.map(({ data, ...m }) => m) }); // 画像の中身（data）は imageData に取っておく（記録が大きくならないように）
 function record() {
   undoStack.push(sceneState());
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
 }
 function restore(state) {
-  const { scriptFolders, ...rest } = JSON.parse(state);
+  const { scriptFolders, images, ...rest } = JSON.parse(state);
   Object.assign(project, rest);
+  if (images) project.images = images.filter((m) => imageData.has(m.uid)).map((m) => ({ ...m, data: imageData.get(m.uid) }));
   for (const [name, folder] of scriptFolders ?? []) { const x = project.scripts.find((q) => q.name === name); if (x) x.folder = folder; }
   if (sel && !findSelected()) sel = null;
   multi = multi.filter((id) => findObject(id));
@@ -174,7 +176,7 @@ const selectedObjects = () => { const ids = selectedIds(); return play ? [] : pr
 const scriptNames = () => [...new Set([...project.scripts.map((s) => P.className(s.name)), ...Object.keys(project.meta ?? {})])];
 
 // 3D のプロジェクトで、2D の画面に重ねるもの（Shape・Label だけで、3D の部品がないもの）
-const isHud = (o) => !!(o.shape || o.label) && !o.mesh && !o.light && !o.cam;
+const isHud = (o) => !!(o.shape || o.label || o.spr) && !o.mesh && !o.light && !o.cam;
 const is3dProject = () => P.dimOf(project) === 3;
 // シーンビューに出すもの: 2D のプロジェクトは全部。3D は、「# シーン」タブに 3D のもの、「# 2D（画面）」タブに重ねるもの
 const objects2d = () => (is3dProject() ? project.objects.filter(isHud) : project.objects);
@@ -193,6 +195,7 @@ function uniqueName(base, list) {
 
 // 何かが変わったら呼ぶ（保存して、全部かきなおす）
 function changed() {
+  setImages(project.images);
   saveSoon();
   renderHierarchy();
   renderProject();
@@ -290,6 +293,18 @@ function startRename(kind, id) {
 // コンテンツブラウザでの名前の書きかえ。直せないときは理由を返す
 function renameItem(kind, o, name) {
   if (kind === 'script') return renameScript(o.name, name);
+  if (kind === 'image') {
+    if (play) return '再生中は画像の名前を変えられません';
+    if (!P.validImageName(name)) return '画像の名前に使えない文字があります（タブ・改行・\\）';
+    if (project.images.some((x) => x !== o && x.name === name)) return `画像「${name}」はもうあります（Sprite は名前で画像をさすので、フォルダがちがっても同じ名前にはできません）`;
+    const old = o.name;
+    const uses = P.imageUses(project, old);
+    record();
+    P.renameImage(project, old, name);
+    changed();
+    log('info', `画像「${old}」を「${name}」にしました${uses ? `（Sprite ${uses} 個も書きかえました）` : ''}。スクリプトで "${old}" と書いている所は自分で書きかえます`);
+    return null;
+  }
   if (kind === 'prefab' && project.prefabs.some((p) => p !== o && p.name === name)) return `プレハブ「${name}」はもうあります（Instantiate は名前で探すので、フォルダがちがっても同じ名前にはできません）`;
   if (kind === 'scene' && project.scenes.some((x) => x !== o && x.name === name)) return `シーン「${name}」はもうあります（LoadScene は名前で探すので、フォルダがちがっても同じ名前にはできません）`;
   if (kind === 'scene' && !P.validSceneName(name)) return 'シーンの名前に使えない文字があります（タブ・改行・\\）';
@@ -545,7 +560,7 @@ function addObject(kind) {
   const three = kind in KINDS_3D;
   // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
   if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
-  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', camera2d: 'Main Camera', ...KINDS_3D };
+  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', camera2d: 'Main Camera', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
   if (three) {
@@ -567,6 +582,13 @@ function addObject(kind) {
     o.shape.color = kind === 'circle' ? 0xfbbf24 : 0x60a5fa;
   }
   if (kind === 'text') o.label = P.COMPONENTS.label.make();
+  if (kind === 'sprite') {
+    // コンテンツブラウザで画像を 1 つ選んでいれば、それを使う
+    const picked = browser.selected().filter((a) => a.kind === 'image');
+    const im = picked.length === 1 ? picked[0].item : null;
+    o.spr = im ? { ...P.spriteDefaults(null, im.name), w: im.w, h: im.h } : P.spriteDefaults(null);
+    if (im) o.name = uniqueName(im.name, project.objects);
+  }
   if (kind === 'camera2d') { o.cam = P.COMPONENTS.cam.make(o, 2); Object.assign(o.tf, { x: 240, y: 180 }); }
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
@@ -607,11 +629,21 @@ const inspector = new Inspector($('inspector'), {
   },
   onFitCollider: () => {
     const o = findSelected();
-    if (!o?.col || !(o.shape || o.mesh)) return;
+    if (!o?.col || !(o.shape || o.mesh || o.spr)) return;
     record();
     if (o.mesh && P.dimOf(project) === 3) Object.assign(o.col, P.meshCollider(o.mesh), { trigger: o.col.trigger });
     else if (o.shape) Object.assign(o.col, { kind: o.shape.kind, w: o.shape.w, h: o.shape.h });
+    else if (o.spr) Object.assign(o.col, { kind: 0, w: o.spr.w, h: o.spr.h });
     changed();
+  },
+  // Sprite の大きさを画像（切り出す範囲があればその範囲）にそろえる
+  onFitSprite: () => {
+    const o = play ? play.selected : findSelected();
+    const im = o?.spr && project.images.find((x) => x.name === o.spr.image);
+    if (!im) return;
+    const s = o.spr;
+    const w = s.rw > 0 && s.rh > 0 ? s.rw : im.w, h = s.rw > 0 && s.rh > 0 ? s.rh : im.h;
+    editPaths({ 'spr.w': w, 'spr.h': h }, true);
   },
   onMakePrefab: () => makePrefab(),
   onPlacePrefab: () => {
@@ -660,7 +692,7 @@ function renderInspector() {
     if (!play.selId) inspector.show(null, '再生中です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。');
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
     else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-      layers: project.layers, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))] });
+      layers: project.layers, images: project.images, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))] });
     return;
   }
   if (sel?.kind === 'object' && multi.length > 1) {
@@ -676,7 +708,7 @@ function renderInspector() {
   // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
   const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
   inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-    layers: project.layers, objectNames: [...new Set(names)] });
+    layers: project.layers, images: project.images, objectNames: [...new Set(names)] });
 }
 
 // 何も選んでいないとき: シーンの設定
@@ -781,6 +813,13 @@ function renderProject() {
   renderSave();
 }
 
+// 画像が読みこめたら、シーンビュー・サムネイルをかきなおす
+let imagesRedraw = 0;
+onImagesLoaded(() => {
+  scene?.invalidate();
+  cancelAnimationFrame(imagesRedraw);
+  imagesRedraw = requestAnimationFrame(() => { if (project && !play) { browser.render(); inspector.refresh?.(); } redrawGame(); });
+});
 const browser = new ContentBrowser($('contentBrowser'), {
   project: () => project,
   playing: () => !!play,
@@ -808,6 +847,9 @@ const browser = new ContentBrowser($('contentBrowser'), {
   renameItem,
   duplicate: duplicateAssets,
   remove: removeAssets,
+  importImages: (files, folder) => importImages(files, folder),
+  placeImage: (name) => placeImage(name),
+  setImageFilter: (im, filter) => { if (play || im.filter === filter) return; record(); im.filter = filter; changed(); },
   setFirstScene,
 });
 const cbMenu = el('div', { class: 'menu', role: 'menu', hidden: true });
@@ -817,7 +859,7 @@ document.body.append(cbMenu);
 function duplicateAssets(list) {
   if (play || !list.length) return;
   const scripts = list.filter((a) => a.kind === 'script');
-  const rest = list.filter((a) => a.kind === 'scene' || a.kind === 'prefab');
+  const rest = list.filter((a) => a.kind === 'scene' || a.kind === 'prefab' || a.kind === 'image');
   const keys = [];
   if (rest.length) {
     record();
@@ -829,6 +871,12 @@ function duplicateAssets(list) {
         project.scenes.splice(project.scenes.indexOf(a.item) + 1, 0, c);
         if (project.scenes.indexOf(a.item) < project.scene) project.scene++;
         keys.push(`scene:${c.name}`);
+      } else if (a.kind === 'image') {
+        c.uid = P.newImageUid();
+        c.name = uniqueName(a.item.name, project.images);
+        imageData.set(c.uid, c.data);
+        project.images.splice(project.images.indexOf(a.item) + 1, 0, c);
+        keys.push(`image:${c.name}`);
       } else {
         c.id = project.nextId++;
         c.name = uniqueName(a.item.name, project.prefabs);
@@ -850,14 +898,14 @@ function duplicateAssets(list) {
 }
 
 // コンテンツブラウザの「削除」（フォルダは中身ごと）
-function removeAssets({ folders, scenes, scripts, prefabs }) {
+function removeAssets({ folders, scenes, scripts, prefabs, images = [] }) {
   if (play) return;
   if (scenes.length && scenes.length >= project.scenes.length) { alert('シーンは 1 つは要ります。全部のシーンは消せません'); return; }
-  const n = folders.length + scenes.length + scripts.length + prefabs.length;
+  const n = folders.length + scenes.length + scripts.length + prefabs.length + images.length;
   if (!n) return;
   // スクリプト（コード）は元に戻せないので、たずねる。フォルダの中身もたずねる
-  const parts = [folders.length && `フォルダ ${folders.length}`, scenes.length && `シーン ${scenes.length}`, scripts.length && `スクリプト ${scripts.length}`, prefabs.length && `プレハブ ${prefabs.length}`].filter(Boolean).join('・');
-  const inside = scenes.length + scripts.length + prefabs.length;
+  const parts = [folders.length && `フォルダ ${folders.length}`, scenes.length && `シーン ${scenes.length}`, scripts.length && `スクリプト ${scripts.length}`, prefabs.length && `プレハブ ${prefabs.length}`, images.length && `画像 ${images.length}`].filter(Boolean).join('・');
+  const inside = scenes.length + scripts.length + prefabs.length + images.length;
   if (scripts.length && !confirm(`${parts} 個を削除しますか？\nスクリプト（${scripts.map((x) => x.name).join(', ')}）は元に戻せません`)) return;
   if (!scripts.length && folders.length && inside && !confirm(`${parts} 個を削除しますか？（フォルダの中身もいっしょに消えます。Ctrl + Z で元に戻せます）`)) return;
   record();
@@ -865,6 +913,8 @@ function removeAssets({ folders, scenes, scripts, prefabs }) {
   project.scenes = project.scenes.filter((x) => !scenes.includes(x));
   project.scene = Math.max(0, project.scenes.indexOf(cur));
   project.prefabs = project.prefabs.filter((x) => !prefabs.includes(x));
+  const uses = images.reduce((s, im) => s + P.imageUses(project, im.name), 0);
+  project.images = project.images.filter((x) => !images.includes(x));
   project.folders = project.folders.filter((f) => !folders.includes(f));
   for (const x of scripts) { states.delete(x.name); closeTab(x.name); }
   project.scripts = project.scripts.filter((x) => !scripts.includes(x));
@@ -872,6 +922,79 @@ function removeAssets({ folders, scenes, scripts, prefabs }) {
   if (scenes.includes(cur)) { sel = sel?.kind === 'prefab' ? sel : null; multi = []; showTab('scene'); }
   changed();
   log('info', `${parts} 個を削除しました${scripts.length ? '' : '（Ctrl + Z で元に戻せます）'}`);
+  if (uses) log('warn', `消した画像を使っている Sprite が ${uses} 個あります（何もかかれなくなります。インスペクターで画像を選びなおします）`);
+}
+
+// ================= 画像（コンテンツブラウザでインポートする。UE の Paper2D のスプライトにあたる） =================
+const imageData = new Map(); // uid → data URL。元に戻す記録には入れないので、消した画像も Ctrl + Z で戻せるようにここに取っておく
+const rememberImages = () => { for (const im of project.images) imageData.set(im.uid, im.data); };
+const readAsDataURL = (file) => new Promise((ok, ng) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result);
+  r.onerror = () => ng(r.error ?? new Error('読めませんでした'));
+  r.readAsDataURL(file);
+});
+// 画像のファイル → { w, h, data }。大きすぎれば縮める（PNG で縮めないときはそのまま）
+async function decodeImageFile(file) {
+  const bmp = await createImageBitmap(file);
+  const ow = bmp.width, oh = bmp.height; // close() のあとは 0 になるので先に取っておく
+  const k = Math.min(1, P.MAX_IMAGE_SIDE / Math.max(ow, oh));
+  const w = Math.max(1, Math.round(ow * k)), h = Math.max(1, Math.round(oh * k));
+  let data;
+  if (k === 1 && file.type === 'image/png') data = await readAsDataURL(file);
+  else {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(bmp, 0, 0, w, h);
+    data = file.type === 'image/jpeg' ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png');
+  }
+  bmp.close?.();
+  return { w, h, data, shrunk: k < 1, ow, oh };
+}
+async function importImages(files, folder = '') {
+  if (play) { status('再生中はインポートできません（■ で止めてから）'); return; }
+  const list = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+  const skipped = [...files].length - list.length;
+  if (skipped) log('warn', `画像でないファイル ${skipped} 個は読みませんでした（PNG・JPG・GIF・WebP が使えます）`);
+  if (!list.length) return;
+  const made = [];
+  for (const f of list) {
+    try {
+      const d = await decodeImageFile(f);
+      const base = f.name.replace(/\.[^.]*$/, '').replace(/[\t\n\\]/g, '_').trim() || 'Image';
+      made.push({ uid: P.newImageUid(), name: uniqueName(base, [...project.images, ...made]), folder, w: d.w, h: d.h,
+        filter: d.w <= 256 && d.h <= 256 ? 'pixel' : 'smooth', data: d.data });
+      if (d.shrunk) log('info', `${f.name} は ${d.ow} × ${d.oh} と大きいので、${d.w} × ${d.h} に縮めました`);
+    } catch (e) {
+      log('error', `${f.name} を読み込めませんでした: ${e.message}`);
+    }
+  }
+  if (!made.length) return;
+  record();
+  for (const im of made) { imageData.set(im.uid, im.data); project.images.push(im); }
+  browser.sel = new Set(made.map((im) => `image:${im.name}`));
+  changed();
+  log('info', `画像 ${made.map((im) => `「${im.name}」(${im.w} × ${im.h})`).join('・')} をインポートしました。シーンビューへドラッグすると Sprite を置けます`);
+  const size = P.imagesSize(project);
+  if (size > 3e6) log('warn', `画像が合わせて約 ${(size / 1e6).toFixed(1)} MB あります。ブラウザに保存できるのは 5 MB くらいまでなので、小さい画像にするか、JSON に書き出しておきます`);
+}
+// 画像から Sprite 付きのオブジェクトを作る（x, y を省くと、いま見ている所の真ん中）
+function placeImage(name, x, y) {
+  if (play) return;
+  const im = project.images.find((q) => q.name === name);
+  if (!im) return;
+  if (is3dProject() && !view2d()) showTab('scene2d'); // 3D のプロジェクトでは、画像は画面に重ねるもの
+  record();
+  const at = x === undefined ? scene.spawn2d() : { x, y };
+  const o = P.newObject(project.nextId++, uniqueName(im.name, project.objects), at.x, at.y);
+  o.spr = { ...P.spriteDefaults(null, im.name), w: im.w, h: im.h };
+  project.objects.push(o);
+  sel = { kind: 'object', id: o.id };
+  multi = [o.id];
+  changed();
 }
 
 function deletePrefab(p) {
@@ -1420,6 +1543,8 @@ const viewOpts = {
   },
   onEdit: (id, changes, final) => editPaths(changes, final),
   onDropPrefab: (name, x, y) => placePrefab(name, x, y),
+  onDropImage: (name, x, y) => placeImage(name, x, y),
+  getImages: () => project?.images ?? [],
   isPlaying: () => !!play,
   getFrame: () => play?.frame ?? null,
   snap: () => $('snapChk').checked,
@@ -1549,11 +1674,13 @@ const ADD_ITEMS = () => (is3dProject() ? [
   { label: '四角', run: () => addObject('rect') },
   { label: '円', run: () => addObject('circle') },
   { label: 'テキスト', run: () => addObject('text') },
+  { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite') },
 ] : [
   { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty') },
   { label: '四角', run: () => addObject('rect') },
   { label: '円', run: () => addObject('circle') },
   { label: 'テキスト', run: () => addObject('text') },
+  { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite') },
   { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d') },
 ]);
 
@@ -1683,6 +1810,9 @@ function setProject(p) {
   if (play) endPlay(true);
   project = p;
   project.meta ??= {};
+  project.images ??= [];
+  rememberImages();
+  setImages(project.images);
   sel = null;
   multi = [];
   renaming = null;

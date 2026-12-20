@@ -74,6 +74,12 @@ const CS = {
       ['Transform.Translate(v)', 'v だけ動かす'],
       ['Shape.Kind / Size / Color / Order / Screen', '形（ShapeKind.Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）/ 画面に固定（2D のカメラが動いても動かない）'],
       ['Label.Text / Size / Color / Align / Screen', '文字 / 文字の大きさ / 色 / そろえ（TextAlign.Left・Center）/ 画面に固定'],
+      ['Sprite.Image', '画像の名前（コンテンツブラウザにある名前。ない名前を入れるとエラー。"" なら何もかかない）。sprite.Image = "hero2" で絵を取りかえる'],
+      ['Sprite.Size / Order / Screen', 'かく大きさ（ピクセル。画像の大きさと違えば伸び縮みする）/ かく順 / 画面に固定'],
+      ['Sprite.Color', '絵にかける色（Color.White ならそのまま。Color.Red にすると赤っぽくなる。点滅などに）'],
+      ['Sprite.FlipX / FlipY', '左右 / 上下を反転してかく。右向きの絵を左に進むときだけ反転: sprite.FlipX = vx < 0'],
+      ['Sprite.Region = new Rect(x, y, w, h)', '画像の中の使う範囲（ピクセル）。1 枚に絵を並べたシートから 1 つを切り出す。new Rect() なら全部'],
+      ['Sprite.ImageSize', 'いまの画像の大きさ（Vector2。ピクセル）'],
       ['Collider.Kind / Size / IsTrigger / Layer', '当たり判定（ColliderKind.Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['Rigidbody.Velocity / Gravity / Bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['Rigidbody.Grounded', '下にあるものに乗っているか（ジャンプの判定に）'],
@@ -89,7 +95,7 @@ const CS = {
       ['Light.Color / Intensity', '光の色 / 明るさ。向きは Transform（太陽のように、どこでも同じ向き）'],
       ['Camera.Fov / Near / Far', '縦の見える角度（度）/ これより近い・遠いものはかかない。いちばん上の有効なカメラから見る'],
       ['new Vector3(x, y, z) / Vector3.Up / Forward …', 'Zero One Up Down Left Right Forward Back。Distance Dot Cross Lerp MoveTowards'],
-      ['Shape・Label のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
+      ['Shape・Label・Sprite のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
       ['Collider（3D）', 'Kind は ColliderKind.Box（箱）か Sphere（球）。Size（Vector3）× Scale の大きさ。回転は効かない（いつも軸にそろった箱）。箱・球などを置くと自動で付く'],
       ['Rigidbody（3D）', 'Velocity は Vector3（メートル/秒）。Gravity は下（-Y）向き（20 くらいがきびきび）。Grounded は下から押し返されたとき'],
       ['Collision.Normal', 'Vector3。相手から自分へ向かう向き（上に乗ったら (0, 1, 0)）'],
@@ -195,6 +201,12 @@ REGISTER_SCRIPT(Player, speed);`,
       ['transform().position / rotation / scale', '位置（Vector2）/ 回転（度、時計回り）/ 大きさの倍率'],
       ['shape->kind / size / color / order / screen', '形（ShapeKind::Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）/ 画面に固定（2D のカメラが動いても動かない）'],
       ['label->text / size / color / align / screen', '文字 / 文字の大きさ / 色 / そろえ（TextAlign::Left・Center）/ 画面に固定'],
+      ['sprite->image() / set_image(name)', '画像の名前（コンテンツブラウザにある名前。ない名前を渡すとエラー。"" なら何もかかない）。set_image("hero2") で絵を取りかえる'],
+      ['sprite->size / order / screen', 'かく大きさ（ピクセル。画像の大きさと違えば伸び縮みする）/ かく順 / 画面に固定'],
+      ['sprite->color', '絵にかける色（WHITE ならそのまま。RED にすると赤っぽくなる。点滅などに）'],
+      ['sprite->flip_x / flip_y', '左右 / 上下を反転してかく。右向きの絵を左に進むときだけ反転: sprite->flip_x = vx < 0'],
+      ['sprite->region = Rect{x, y, w, h}', '画像の中の使う範囲（ピクセル）。1 枚に絵を並べたシートから 1 つを切り出す。Rect{} なら全部'],
+      ['sprite->image_size()', 'いまの画像の大きさ（Vector2。ピクセル）'],
       ['collider->kind / size / is_trigger / layer()', '当たり判定（ColliderKind::Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['rigidbody->velocity / gravity / bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['rigidbody->grounded()', '下にあるものに乗っているか（ジャンプの判定に）'],
@@ -210,7 +222,7 @@ REGISTER_SCRIPT(Player, speed);`,
       ['light->color / intensity', '光の色 / 明るさ。向きは transform()（太陽のように、どこでも同じ向き）'],
       ['camera->fov / near / far', '縦の見える角度（度）/ これより近い・遠いものはかかない。いちばん上の有効なカメラから見る'],
       ['Vector3{x, y, z} / Vector3::up() / forward() …', 'zero one up down left right forward back。distance dot cross lerp move_towards'],
-      ['Shape・Label のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
+      ['Shape・Label・Sprite のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
       ['collider（3D）', 'kind は ColliderKind::Box（箱）か Sphere（球）。size（Vector3）× scale の大きさ。回転は効かない（いつも軸にそろった箱）。箱・球などを置くと自動で付く'],
       ['rigidbody（3D）', 'velocity は Vector3（メートル/秒）。gravity は下（-y）向き（20 くらいがきびきび）。grounded() は下から押し返されたとき'],
       ['collision.normal', 'Vector3。相手から自分へ向かう向き（上に乗ったら (0, 1, 0)）'],
@@ -251,7 +263,7 @@ export function renderApi(root, lang) {
   root.innerHTML = `
     <p>${esc(a.intro)}</p>
     <h3>しくみ</h3>
-    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
+    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
     1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → Destroy したものを消す → かく」。
     座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
@@ -267,5 +279,6 @@ export function renderApi(root, lang) {
       <tr><td>F</td><td>シーンビューで、選んでいるオブジェクトに寄る</td></tr>
       <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 矢印のあいだのアーチ: 回す / Shift + 矢印: その向きの大きさ / Shift + 中心の四角: 形を保って大きさ / 本体のドラッグ: 床と平行に動かす。画面に重ねる文字などは「# 2D（画面）」タブで編集</td></tr>
       <tr><td>インスペクターの項目名</td><td>左右にドラッグすると数が変わる（Shift で 10 倍）</td></tr>
+      <tr><td>画像（PNG・JPEG など）</td><td>コンテンツブラウザの「＋追加 → 画像をインポート…」か、パソコンのファイルをコンテンツブラウザへドロップ。シーンビューへドラッグすると Sprite のオブジェクトができる。長い辺が 1024 ピクセルより大きい画像は縮めて取りこむ。プロジェクトといっしょにブラウザーに保存されるので、大きな画像をたくさん入れると保存できなくなることがある</td></tr>
     </table>`;
 }

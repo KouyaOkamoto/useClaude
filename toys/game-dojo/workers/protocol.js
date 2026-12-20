@@ -17,8 +17,10 @@
 //   7 VIEW bg x y z rx ry rz fov near far（カメラ） / 8 LIGHT rx ry rz c intensity / 9 MESH kind x y z rx ry rz sx sy sz c
 //   2D でカメラがあるとき: CLEAR のすぐあとに 10 CAM2D left top（映している範囲の左上。ワールドの座標）。
 //   そのあとの命令はもう画面の座標になっている（シーンビューが、再生中のゲーム画面をワールドの位置に重ねるのに使う）
-export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6, VIEW: 7, LIGHT: 8, MESH: 9, CAM2D: 10 };
-export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3, 7: 11, 8: 6, 9: 12, 10: 3 }; // 命令ごとの数の個数（命令の番号を含む）
+//   11 IMAGE img cx cy w h rot c flags rx ry rw rh（Sprite。img は Q 行の画像の番号、c はかける色、flags は 1 左右反転 / 2 上下反転、
+//   rx ry rw rh は画像の中の使う範囲（ピクセル。大きさ 0 なら全部））
+export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6, VIEW: 7, LIGHT: 8, MESH: 9, CAM2D: 10, IMAGE: 11 };
+export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3, 7: 11, 8: 6, 9: 12, 10: 3, 11: 13 }; // 命令ごとの数の個数（命令の番号を含む）
 export const MAX_OUT = 20000; // 1 回に送る出力の上限（出しすぎで固まらないように）
 
 // cmds の TEXT の (位置, 長さ) を strings の番号に置きかえる。text(off, len) が文字列を返す
