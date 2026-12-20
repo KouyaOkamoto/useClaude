@@ -1,7 +1,7 @@
 // エンジン本体: シーンの読み込み、毎フレームの処理、当たり判定、描画命令、再生中のインスペクター用の値。
 // C++ 版（cpp/engine.cpp）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
-// 1 フレームの流れ: 入力 → Start（まだのもの）→ Update → タイマー → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger）
+// 1 フレームの流れ: 入力 → Start（まだのもの）→ UI のボタン（OnClick）→ Update → タイマー → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger）
 //                  → カメラが追いかける → Destroy されたものを消す → （LoadScene されていれば）シーンを切りかえる → 描画命令を作る
 using System.Globalization;
 using System.Reflection;
@@ -20,7 +20,7 @@ sealed class ObjectDef
     public float X, Y, Rot, SX = 1, SY = 1, Z, RX, RY, SZ = 1;
     public int Parent;                                   // 親の id（0 なら親なし）
     public readonly List<ObjectDef> Kids = new();        // プレハブの子孫（プレハブのいちばん上だけが持つ）
-    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap; // それぞれの行の値（先頭の記号を除く）
+    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap, Button, Bar; // それぞれの行の値（先頭の記号を除く）
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
@@ -41,6 +41,10 @@ static class Scene
     internal static Vector2 Mouse;
     internal static int MouseFlags;
     internal static Vector2 Stick;
+    internal static bool MouseOverUI;
+    static bool mouseWasDown;      // 前のフレームでマウスを押していたか（離した瞬間を知るため）
+    static Button? pressedButton;  // ボタンの上で押し始めたもの（離すまで）
+    static bool uiCapture;         // ボタンの上で押し始めてから離すまで（ゲームにマウスを渡さない）
     // 入力アクション（E 行）。Keys / Neg はキーのビット、Stick は 0 なし / 1 左スティックの X / 2 Y
     sealed class ActionDef { public string Name = ""; public bool Axis; public uint Keys, Neg; public int Stick; public float Value; public bool Held, Was, Pressed; }
     static readonly List<ActionDef> actions = new();
@@ -242,6 +246,7 @@ static class Scene
         timers.Clear(); nextTimer = 1;
         viewOverride = null; blendFrom = null;
         KeysDown = KeysPressed = 0; MouseFlags = 0; Stick = default;
+        MouseOverUI = mouseWasDown = uiCapture = false; pressedButton = null;
         actions.Clear();
         Rng = new Random(seed);
         background = Color.Black;
@@ -306,6 +311,8 @@ static class Scene
                     break;
                 case "S": if (cur != null) cur.Shape = p[1..]; break;
                 case "L": if (cur != null) cur.Label = p[1..]; break;
+                case "BN": if (cur != null) cur.Button = p[1..]; break;
+                case "BR": if (cur != null) cur.Bar = p[1..]; break;
                 case "I": if (cur != null) cur.Sprite = p[1..]; break;
                 case "J": if (cur != null) cur.Flipbook = p[1..]; break;
                 case "U": if (cur != null) cur.Tilemap = p[1..]; break;
@@ -417,6 +424,26 @@ static class Scene
             go.Add(new Shape { Kind = (ShapeKind)I(s[0]), Size = new(F(s[1]), F(s[2])), Color = new Color(I(s[3])), Order = I(s[4]), Screen = s.Length > 5 && s[5] == "1" });
         if (d.Label is { } l)
             go.Add(new Label { Size = F(l[0]), Color = new Color(I(l[1])), Order = I(l[2]), Align = (TextAlign)I(l[3]), Text = l.Length > 4 ? Unescape(l[4]) : "", Screen = l.Length > 5 && l[5] == "1" });
+        if (d.Button is { } bn)
+        {
+            string At(int i) => i < bn.Length ? bn[i] : "";
+            var b = new Button { Interactable = At(0) != "0" };
+            if (At(1) != "") b.NormalColor = new Color(I(At(1)));
+            if (At(2) != "") b.HoverColor = new Color(I(At(2)));
+            if (At(3) != "") b.PressedColor = new Color(I(At(3)));
+            if (At(4) != "") b.DisabledColor = new Color(I(At(4)));
+            go.Add(b);
+        }
+        if (d.Bar is { } br)
+        {
+            string At(int i) => i < br.Length ? br[i] : "";
+            var b = new Bar { Size = new(F(At(1) == "" ? "120" : At(1)), F(At(2) == "" ? "12" : At(2))), Direction = (BarDirection)Math.Clamp(I(At(5) == "" ? "0" : At(5)), 0, 3),
+                Order = At(6) == "" ? 100 : I(At(6)), Screen = At(7) != "0" };
+            b.Value = F(At(0) == "" ? "1" : At(0));
+            if (At(3) != "") b.FillColor = new Color(I(At(3)));
+            if (At(4) != "") b.BackColor = new Color(I(At(4)));
+            go.Add(b);
+        }
         if (d.Sprite is { } sp)
         {
             string At(int i) => i < sp.Length ? sp[i] : "0";
@@ -973,6 +1000,7 @@ static class Scene
         KeysDown = down; KeysPressed = pressed; Mouse = new(mx, my); MouseFlags = mflags; Stick = new(lx, ly);
         UpdateActions();
         DeltaTime = dt;
+        bool mouseDown = (mflags & 1) != 0;
         try
         {
             objects.AddRange(added);
@@ -985,6 +1013,7 @@ static class Scene
                 foreach (var b in list)
                     if (!b.GameObject.IsDestroyed) Call(b, "Start", () => b.Start());
             }
+            UpdateButtons(mouseDown);
             foreach (var o in objects.ToList())
             {
                 if (!o.ActiveInHierarchy || o.IsDestroyed) continue;
@@ -1101,6 +1130,78 @@ static class Scene
         }
         CollideTilemaps(bodies);
         (contacts, nextContacts) = (nextContacts, contacts);
+    }
+
+    // ---- UI のボタン ----
+    // マウスの下のいちばん手前のボタンを探して、乗った・押した・離したを調べる。押して、同じボタンの上で離したら OnClick
+    static void UpdateButtons(bool mouseDown)
+    {
+        bool pressedNow = (MouseFlags & 2) != 0 || (mouseDown && !mouseWasDown);
+        bool released = (mouseWasDown || pressedNow) && !mouseDown; // 1 フレームの中で押して離したときも
+        mouseWasDown = mouseDown;
+        float left = 0, top = 0;
+        if (!Is3D && (CurrentCamera() != null || blendFrom != null))
+        {
+            var pose = ViewPose();
+            left = pose.Pos.X - Screen.Width / 2f;
+            top = pose.Pos.Y - Screen.Height / 2f;
+        }
+        Button? hover = null;
+        int bestOrder = int.MinValue;
+        foreach (var o in objects)
+        {
+            if (o.IsDestroyed || !o.ActiveInHierarchy || o.GetComponent<Button>() is not { } b) continue;
+            b.WasClicked = false;
+            if (ButtonHit(o, left, top) is { } order && order >= bestOrder) { bestOrder = order; hover = b; }
+        }
+        if (pressedButton != null && (pressedButton.GameObject.IsDestroyed || !pressedButton.GameObject.ActiveInHierarchy || !pressedButton.Interactable)) pressedButton = null;
+        if (pressedNow && hover != null)
+        {
+            uiCapture = true;
+            if (hover.Interactable) pressedButton = hover;
+        }
+        Button? clicked = null;
+        if (released)
+        {
+            if (pressedButton != null && pressedButton == hover) clicked = pressedButton;
+            pressedButton = null;
+        }
+        MouseOverUI = hover != null || uiCapture;
+        if (uiCapture) MouseFlags = 0; // ボタンで押し始めたら、離すまでゲームにはマウスを渡さない
+        if (released || !mouseDown) uiCapture = false;
+        foreach (var o in objects)
+        {
+            if (o.IsDestroyed || o.GetComponent<Button>() is not { } b) continue;
+            b.IsHovered = b == hover;
+            b.IsPressed = b == pressedButton && b == hover;
+            var col = !b.Interactable ? b.DisabledColor : b.IsPressed ? b.PressedColor
+                : b.IsHovered && (pressedButton == null || pressedButton == b) ? b.HoverColor : b.NormalColor;
+            if (o.GetComponent<Shape>() is { } s) s.Color = col;
+            else if (o.GetComponent<Sprite>() is { } sp) sp.Color = col;
+        }
+        if (clicked != null)
+        {
+            clicked.WasClicked = true;
+            Each(clicked.GameObject, s => s.OnClick(), "OnClick");
+        }
+    }
+
+    // マウスがボタン o の形（Shape か Sprite）の中にあれば、その Order。なければ null
+    static int? ButtonHit(GameObject o, float left, float top)
+    {
+        float w, h; int order; bool screen, circle = false;
+        if (o.GetComponent<Shape>() is { } s) { w = s.Size.X; h = s.Size.Y; order = s.Order; screen = s.Screen; circle = s.Kind == ShapeKind.Circle; }
+        else if (o.GetComponent<Sprite>() is { } sp) { w = sp.Size.X; h = sp.Size.Y; order = sp.Order; screen = sp.Screen; }
+        else return null;
+        o.Transform.World(out var wp, out var we, out var ws);
+        float px = Mouse.X + (screen || Is3D ? 0 : left), py = Mouse.Y + (screen || Is3D ? 0 : top);
+        // 2D の回転（z）だけを戻して、形から見た位置にする
+        float a = -we.Z * MathF.PI / 180, dx = px - wp.X, dy = py - wp.Y;
+        float lx = dx * MathF.Cos(a) - dy * MathF.Sin(a), ly = dx * MathF.Sin(a) + dy * MathF.Cos(a);
+        float hw = MathF.Abs(w * ws.X) / 2, hh = MathF.Abs(h * ws.Y) / 2;
+        if (hw <= 0 || hh <= 0) return null;
+        bool inside = circle ? (lx * lx) / (hw * hw) + (ly * ly) / (hh * hh) <= 1 : MathF.Abs(lx) <= hw && MathF.Abs(ly) <= hh;
+        return inside ? order : null;
     }
 
     static void Each(GameObject o, Action<Behaviour> f, string what)
@@ -1314,6 +1415,7 @@ static class Scene
                 if (c is Shape s) items.Add((s.Order, seq++, s));
                 else if (c is Label l) items.Add((l.Order, seq++, l));
                 else if (c is Sprite sp) items.Add((sp.Order, seq++, sp));
+                else if (c is Bar bar) items.Add((bar.Order, seq++, bar));
                 else if (c is Tilemap tm && !Is3D) items.Add((tm.Order, seq++, tm));
             }
         }
@@ -1322,7 +1424,7 @@ static class Scene
         {
             c.Transform.World(out var wp, out var we, out var ws);
             // 2D のカメラが動いていれば、画面に固定するもの（Screen）以外はずらしてかく
-            bool fixedOnScreen = c is Shape { Screen: true } || c is Label { Screen: true } || c is Sprite { Screen: true };
+            bool fixedOnScreen = c is Shape { Screen: true } || c is Label { Screen: true } || c is Sprite { Screen: true } || c is Bar { Screen: true };
             float dx = fixedOnScreen ? 0 : left, dy = fixedOnScreen ? 0 : top;
             if (c is Shape s)
                 Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, wp.X - dx, wp.Y - dy,
@@ -1334,6 +1436,21 @@ static class Scene
                     (sp.FlipX ? 1 : 0) | (sp.FlipY ? 2 : 0), sp.Region.X, sp.Region.Y, sp.Region.Width, sp.Region.Height);
             else if (c is Tilemap tm && FindImage(tm.Image) is var ti and >= 0)
                 DrawTilemap(tm, ti, left, top);
+            else if (c is Bar bar)
+            {
+                float w = bar.Size.X * ws.X, h = bar.Size.Y * ws.Y, v = bar.Value;
+                Put(Op.Rect, wp.X - dx, wp.Y - dy, w, h, we.Z, bar.BackColor.Rgb);
+                if (v > 0)
+                {
+                    // 伸びる向きに合わせて、中の四角の大きさと真ん中（回転の前の、バーから見た位置）を決める
+                    bool horiz = bar.Direction is BarDirection.LeftToRight or BarDirection.RightToLeft;
+                    float fw = horiz ? w * v : w, fh = horiz ? h : h * v;
+                    float ox = bar.Direction == BarDirection.LeftToRight ? (fw - w) / 2 : bar.Direction == BarDirection.RightToLeft ? (w - fw) / 2 : 0;
+                    float oy = bar.Direction == BarDirection.TopToBottom ? (fh - h) / 2 : bar.Direction == BarDirection.BottomToTop ? (h - fh) / 2 : 0;
+                    float ra = we.Z * MathF.PI / 180;
+                    Put(Op.Rect, wp.X - dx + ox * MathF.Cos(ra) - oy * MathF.Sin(ra), wp.Y - dy + ox * MathF.Sin(ra) + oy * MathF.Cos(ra), fw, fh, we.Z, bar.FillColor.Rgb);
+                }
+            }
         }
     }
 
@@ -1395,6 +1512,12 @@ static class Scene
                     break;
                 case Label l:
                     sb.Append($"L\t{Fmt(l.Size)}\t{l.Color.Rgb}\t{l.Order}\t{(int)l.Align}\t{Escape(l.Text ?? "")}\t{(l.Screen ? 1 : 0)}\n");
+                    break;
+                case Button bn:
+                    sb.Append($"BN\t{(bn.Interactable ? 1 : 0)}\t{bn.NormalColor.Rgb}\t{bn.HoverColor.Rgb}\t{bn.PressedColor.Rgb}\t{bn.DisabledColor.Rgb}\n");
+                    break;
+                case Bar br:
+                    sb.Append($"BR\t{Fmt(br.Value)}\t{Fmt(br.Size.X)}\t{Fmt(br.Size.Y)}\t{br.FillColor.Rgb}\t{br.BackColor.Rgb}\t{(int)br.Direction}\t{br.Order}\t{(br.Screen ? 1 : 0)}\n");
                     break;
                 case Sprite sp:
                     sb.Append($"I\t{Escape(sp.Image)}\t{Fmt(sp.Size.X)}\t{Fmt(sp.Size.Y)}\t{sp.Color.Rgb}\t{sp.Order}\t{(sp.FlipX ? 1 : 0)}\t{(sp.FlipY ? 1 : 0)}")
@@ -1493,6 +1616,29 @@ static class Scene
                     case "color": s.Color = new Color(I(value)); break;
                     case "order": s.Order = I(value); break;
                     case "screen": s.Screen = value == "1"; break;
+                }
+                return;
+            case "button" when o.GetComponent<Button>() is { } bn:
+                switch (p[1])
+                {
+                    case "interactable": bn.Interactable = value == "1"; break;
+                    case "normal": bn.NormalColor = new Color(I(value)); break;
+                    case "hover": bn.HoverColor = new Color(I(value)); break;
+                    case "pressed": bn.PressedColor = new Color(I(value)); break;
+                    case "disabled": bn.DisabledColor = new Color(I(value)); break;
+                }
+                return;
+            case "bar" when o.GetComponent<Bar>() is { } br:
+                switch (p[1])
+                {
+                    case "value": br.Value = F(value); break;
+                    case "w": br.Size.X = F(value); break;
+                    case "h": br.Size.Y = F(value); break;
+                    case "fill": br.FillColor = new Color(I(value)); break;
+                    case "back": br.BackColor = new Color(I(value)); break;
+                    case "dir": br.Direction = (BarDirection)Math.Clamp(I(value), 0, 3); break;
+                    case "order": br.Order = I(value); break;
+                    case "screen": br.Screen = value == "1"; break;
                 }
                 return;
             case "label" when o.GetComponent<Label>() is { } l:

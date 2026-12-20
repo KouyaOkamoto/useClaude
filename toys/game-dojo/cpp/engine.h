@@ -168,6 +168,7 @@ enum class ShapeKind { Rect, Circle };
 enum class ColliderKind { Box, Circle, Sphere = Circle };
 enum class TextAlign { Left, Center };
 enum class MeshKind { Box, Sphere, Plane, Cylinder };
+enum class BarDirection { LeftToRight, RightToLeft, BottomToTop, TopToBottom };
 
 // ---- ゲームオブジェクトとコンポーネント ----
 
@@ -300,6 +301,38 @@ class Flipbook : public Component {
   float time_ = 0;
   int frame_ = 0;
   bool playing_ = false;
+};
+
+// 押せるボタン。同じオブジェクトの Shape か Sprite の形のところを、マウス（タッチ）で押して離すと
+// スクリプトの on_click() が呼ばれる。色は Shape（Sprite）の color を、ふつう・乗った・押している・押せないの色に変えて見せる。
+// 重なっていれば、いちばん手前（order が大きい）のボタンだけが押される。ボタンで押し始めたあいだ、Input の get_mouse_button などは false になる
+class Button : public Component {
+ public:
+  bool interactable = true;  // false なら押せない（disabled_color になる）
+  Color normal_color = Color(0x3b82f6);
+  Color hover_color = Color(0x60a5fa);
+  Color pressed_color = Color(0x1d4ed8);
+  Color disabled_color = Color(0x4b5563);
+  bool is_hovered() const { return hovered_; }  // マウスが上に乗っているか
+  bool is_pressed() const { return pressed_; }  // 押しているあいだ true
+  bool was_clicked() const { return clicked_; } // このフレームで押された（on_click が呼ばれた）なら true
+
+ private:
+  friend struct EngineAccess;
+  bool hovered_ = false, pressed_ = false, clicked_ = false;
+};
+
+// HP やゲージのバー。size の四角の後ろを back_color で、value（0〜1）の分だけを fill_color でかく。
+// 位置は transform().position（真ん中）。大きさは size × transform().scale
+class Bar : public Component {
+ public:
+  float value = 1;  // 0〜1（外の値は 0 か 1 として、かく）
+  Vector2 size{120, 12};
+  Color fill_color = Color(0x22c55e);
+  Color back_color = Color(0x1f2937);
+  BarDirection direction = BarDirection::LeftToRight;  // どちらから伸びるか
+  int order = 100;
+  bool screen = true;  // true なら画面に固定する（3D ではいつも画面に固定）
 };
 
 // タイルマップ（2D）。タイルセットの画像を tile_size のマスに切って、列 × 行のマス目に並べてかく。
@@ -440,6 +473,7 @@ class Behaviour : public Component {
   virtual void update() {}
   virtual void on_collision(const Collision& collision) {}
   virtual void on_trigger(GameObject* other) {}
+  virtual void on_click() {}  // このオブジェクトの Button が押されたとき（押して、ボタンの上で離したとき）
   const std::string& script_name() const { return script_name_; }
 
   // seconds 秒たったら fn を呼ぶ（loop が true なら seconds 秒ごとに）。戻り値はタイマーの番号（clear_timer で止める）。
@@ -531,6 +565,7 @@ float get_axis(const std::string& name);        // 軸のアクションの値�
 Vector2 mouse_position();
 bool get_mouse_button();
 bool get_mouse_button_down();
+bool mouse_over_ui();  // マウスが Button の上にあるか（ボタンを押しているあいだも true）
 }  // namespace Input
 
 namespace Time {

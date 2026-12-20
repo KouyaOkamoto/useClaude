@@ -168,6 +168,7 @@ public enum ShapeKind { Rect, Circle }
 public enum ColliderKind { Box, Circle, Sphere = Circle }
 public enum TextAlign { Left, Center }
 public enum MeshKind { Box, Sphere, Plane, Cylinder }
+public enum BarDirection { LeftToRight, RightToLeft, BottomToTop, TopToBottom }
 
 // ---- ゲームオブジェクトとコンポーネント ----
 
@@ -421,6 +422,42 @@ public sealed class Label : Component
     public bool Screen;
 }
 
+/// <summary>押せるボタン。同じオブジェクトの Shape か Sprite の形のところを、マウス（タッチ）で押して離すと
+/// スクリプトの OnClick() が呼ばれる。色は Shape（Sprite）の Color を、ふつう・乗った・押している・押せないの色に変えて見せる。
+/// 重なっていれば、いちばん手前（Order が大きい）のボタンだけが押される。ボタンで押し始めたあいだ、Input の GetMouseButton などは false になる</summary>
+public sealed class Button : Component
+{
+    /// <summary>false なら押せない（DisabledColor になる）</summary>
+    public bool Interactable = true;
+    public Color NormalColor = new(0x3b82f6);
+    public Color HoverColor = new(0x60a5fa);
+    public Color PressedColor = new(0x1d4ed8);
+    public Color DisabledColor = new(0x4b5563);
+    /// <summary>マウスが上に乗っているか</summary>
+    public bool IsHovered { get; internal set; }
+    /// <summary>押しているあいだ true</summary>
+    public bool IsPressed { get; internal set; }
+    /// <summary>このフレームで押された（OnClick が呼ばれた）なら true</summary>
+    public bool WasClicked { get; internal set; }
+}
+
+/// <summary>HP やゲージのバー。Size の四角の後ろを BackColor で、Value（0〜1）の分だけを FillColor でかく。
+/// 位置は Transform.Position（真ん中）。大きさは Size × Transform.Scale</summary>
+public sealed class Bar : Component
+{
+    float value = 1;
+    /// <summary>0〜1（外の値は 0 か 1 にする）</summary>
+    public float Value { get => value; set => this.value = float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0; }
+    public Vector2 Size = new(120, 12);
+    public Color FillColor = new(0x22c55e);
+    public Color BackColor = new(0x1f2937);
+    /// <summary>どちらから伸びるか</summary>
+    public BarDirection Direction = BarDirection.LeftToRight;
+    public int Order = 100;
+    /// <summary>true なら画面に固定する（3D ではいつも画面に固定）</summary>
+    public bool Screen = true;
+}
+
 /// <summary>四角い範囲（Sprite.Region などで使う）。X, Y は左上、Width, Height は大きさ（ピクセル）</summary>
 public struct Rect
 {
@@ -629,6 +666,8 @@ public abstract class Behaviour : Component
     public virtual void Update() { }
     public virtual void OnCollision(Collision collision) { }
     public virtual void OnTrigger(GameObject other) { }
+    /// <summary>このオブジェクトの Button が押されたとき（押して、ボタンの上で離したとき）</summary>
+    public virtual void OnClick() { }
 
     /// <summary>seconds 秒たったら action を呼ぶ（loop が true なら seconds 秒ごとに）。戻り値はタイマーの番号（ClearTimer で止める）。
     /// このオブジェクトが Destroy されたら止まる（シーンを切りかえたときも）</summary>
@@ -701,6 +740,8 @@ public static class Input
     public static Vector2 MousePosition => Scene.Mouse;
     public static bool GetMouseButton() => (Scene.MouseFlags & 1) != 0;
     public static bool GetMouseButtonDown() => (Scene.MouseFlags & 2) != 0;
+    /// <summary>マウスが Button の上にあるか（ボタンを押しているあいだも true）</summary>
+    public static bool MouseOverUI => Scene.MouseOverUI;
 }
 
 public static class Time

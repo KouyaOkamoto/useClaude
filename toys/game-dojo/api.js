@@ -98,6 +98,13 @@ const CS = {
       ['Flipbook.Play("walk")', 'アニメ（コンテンツブラウザにある名前）を最初から流す。いま流しているのと同じ名前なら何もしない（毎フレーム呼んでよい）。ない名前ならエラー'],
       ['Flipbook.Play() / Pause() / Stop()', 'つづきから流す（くり返さないアニメが終わっていたら最初から）/ いまのコマで止める / 止めて最初のコマに戻す'],
       ['Flipbook.Speed / Current / IsPlaying', '速さの倍率（2 で 2 倍、マイナスで逆再生）/ いまのアニメの名前 / 流れているか（くり返さないアニメは最後のコマで false になる）'],
+      ['public override void OnClick()', 'このオブジェクトの Button が押されたとき（押して、ボタンの上で離したとき）'],
+      ['Button.Interactable', 'false なら押せない（DisabledColor になる）'],
+      ['Button.NormalColor / HoverColor / PressedColor / DisabledColor', 'ふつう / マウスが乗った / 押している / 押せないときの色。同じオブジェクトの Shape（なければ Sprite）の Color をこの色にする'],
+      ['Button.IsHovered / IsPressed / WasClicked', 'マウスが乗っているか / 押しているか / このフレームで押されたか'],
+      ['Bar.Value', '0〜1（HP なら (float)hp / maxHp。外の値は 0 か 1 になる）'],
+      ['Bar.Size / FillColor / BackColor / Direction / Order / Screen', '大きさ / 中の色 / 後ろの色 / 伸びる向き（BarDirection.LeftToRight・RightToLeft・BottomToTop・TopToBottom）/ かく順 / 画面に固定'],
+      ['Input.MouseOverUI', 'マウスが Button の上にあるか。ボタンで押し始めたあいだは、GetMouseButton などは false になる（ゲームにクリックが抜けない）'],
       ['Flipbook.Frame / FrameCount', 'いまのコマ（0 から。入れるとそのコマに飛ぶ）/ コマの数'],
       ['Tilemap.GetTile(x, y) / SetTile(x, y, i)', 'マス（x 列目・y 行目。左上が 0, 0）のタイルの番号（-1 は空）/ 番号を入れる（-1 で消す）。マップの外は -1 / 何もしない'],
       ['Tilemap.WorldToCell(pos) / CellToWorld(x, y)', 'ワールドの位置が入っているマス（Vector2。X が列、Y が行）/ マスの中心のワールド位置'],
@@ -254,6 +261,13 @@ REGISTER_SCRIPT(Player, speed);`,
       ['sprite->color', '絵にかける色（WHITE ならそのまま。RED にすると赤っぽくなる。点滅などに）'],
       ['sprite->flip_x / flip_y', '左右 / 上下を反転してかく。右向きの絵を左に進むときだけ反転: sprite->flip_x = vx < 0'],
       ['sprite->region = Rect{x, y, w, h}', '画像の中の使う範囲（ピクセル）。1 枚に絵を並べたシートから 1 つを切り出す。Rect{} なら全部'],
+      ['void on_click() override', 'このオブジェクトの Button が押されたとき（押して、ボタンの上で離したとき）'],
+      ['button->interactable', 'false なら押せない（disabled_color になる）'],
+      ['button->normal_color / hover_color / pressed_color / disabled_color', 'ふつう / マウスが乗った / 押している / 押せないときの色。同じオブジェクトの Shape（なければ Sprite）の color をこの色にする'],
+      ['button->is_hovered() / is_pressed() / was_clicked()', 'マウスが乗っているか / 押しているか / このフレームで押されたか'],
+      ['bar->value', '0〜1（HP なら float(hp) / max_hp）'],
+      ['bar->size / fill_color / back_color / direction / order / screen', '大きさ / 中の色 / 後ろの色 / 伸びる向き（BarDirection::LeftToRight・RightToLeft・BottomToTop・TopToBottom）/ かく順 / 画面に固定'],
+      ['Input::mouse_over_ui()', 'マウスが Button の上にあるか。ボタンで押し始めたあいだは、get_mouse_button などは false になる（ゲームにクリックが抜けない）'],
       ['sprite->image_size()', 'いまの画像の大きさ（Vector2。ピクセル）'],
       ['flipbook->play("walk")', 'アニメ（コンテンツブラウザにある名前）を最初から流す。いま流しているのと同じ名前なら何もしない（毎フレーム呼んでよい）。ない名前ならエラー'],
       ['flipbook->play() / pause() / stop()', 'つづきから流す（くり返さないアニメが終わっていたら最初から）/ いまのコマで止める / 止めて最初のコマに戻す'],
@@ -329,7 +343,7 @@ export function renderApi(root, lang) {
   root.innerHTML = `
     <p>${esc(a.intro)}</p>
     <h3>しくみ</h3>
-    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Tilemap・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
+    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Tilemap・Label・Button・Bar・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
     1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ほかの Collider やタイルマップのタイルにぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → かく」。
     座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
