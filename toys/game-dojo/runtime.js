@@ -18,7 +18,26 @@ const KEY_CODES = [
   ['KeyZ'], ['KeyX'], ['KeyC'], ['KeyA'], ['KeyS'], ['KeyD'], ['KeyW'], ['ShiftLeft', 'ShiftRight'], ['Escape'],
 ];
 const KEY_BIT = new Map(KEY_CODES.flatMap((codes, i) => codes.map((c) => [c, i])));
-export const KEY_NAMES = ['Left', 'Right', 'Up', 'Down', 'Space', 'Enter', 'Z', 'X', 'C', 'A', 'S', 'D', 'W', 'Shift', 'Escape'];
+export const KEY_NAMES = ['Left', 'Right', 'Up', 'Down', 'Space', 'Enter', 'Z', 'X', 'C', 'A', 'S', 'D', 'W', 'Shift', 'Escape',
+  'PadA', 'PadB', 'PadX', 'PadY', 'PadL', 'PadR', 'PadStart', 'PadSelect', 'PadUp', 'PadDown', 'PadLeft', 'PadRight'];
+export const PAD_FIRST = 15; // ゲームパッドのボタンのビットはここから
+// ゲームパッド（標準の並び）のボタンの番号 → KEY_NAMES の番号
+const PAD_BUTTONS = [[0, 15], [1, 16], [2, 17], [3, 18], [4, 19], [5, 20], [9, 21], [8, 22], [12, 23], [13, 24], [14, 25], [15, 26]];
+export const STICK_DEAD = 0.25; // スティックをこれより少しだけ倒したときは 0
+// いまつながっているゲームパッドのボタン（ビット）とスティック。なければ null
+export function readPad() {
+  const pads = navigator.getGamepads?.() ?? [];
+  for (const p of pads) {
+    if (!p?.connected) continue;
+    let bits = 0;
+    for (const [b, bit] of PAD_BUTTONS) if (p.buttons[b]?.pressed) bits |= 1 << bit;
+    const dead = (v) => (Math.abs(v ?? 0) < STICK_DEAD ? 0 : Math.max(-1, Math.min(1, v)));
+    return { bits, lx: dead(p.axes[0]), ly: dead(p.axes[1]) };
+  }
+  return null;
+}
+// キーボードのキー（e.code）→ KEY_NAMES の番号（割り当てるキーの登録に使う）
+export const keyIndexOf = (code) => KEY_BIT.get(code);
 
 export class Input {
   constructor(canvas) {
@@ -64,9 +83,14 @@ export class Input {
   release(bit) {
     this.down &= ~(1 << bit);
   }
-  // 1 フレーム分を取り出す（「押した瞬間」は取り出したら消す）
+  // 1 フレーム分を取り出す（「押した瞬間」は取り出したら消す）。ゲームパッドはここで読む
   take() {
-    const f = { down: this.down, pressed: this.pressed, mx: this.mx, my: this.my, mflags: (this.mdown ? 1 : 0) | (this.mpressed ? 2 : 0) };
+    const pad = readPad();
+    const pbits = pad?.bits ?? 0;
+    const padPressed = pbits & ~(this.padPrev ?? 0);
+    this.padPrev = pbits;
+    const f = { down: this.down | pbits, pressed: this.pressed | padPressed, mx: this.mx, my: this.my, mflags: (this.mdown ? 1 : 0) | (this.mpressed ? 2 : 0),
+      lx: pad?.lx ?? 0, ly: pad?.ly ?? 0 };
     this.pressed = 0;
     this.mpressed = false;
     return f;

@@ -12,13 +12,14 @@ class Ship : public Behaviour {
   }
 
   void update() override {
-    Vector2 p = transform().position + Vector2{Input::horizontal(), Input::vertical()} * speed * Time::delta_time();
+    Vector2 p = transform().position + Vector2{Input::get_axis("Horizontal"), Input::get_axis("Vertical")} * speed * Time::delta_time();
     p.x = std::clamp(p.x, 16.0f, Screen::WIDTH - 16.0f);
     p.y = std::clamp(p.y, 140.0f, Screen::HEIGHT - 14.0f);
     transform().position = p;
 
     cooldown -= Time::delta_time();
-    if ((Input::get_key(Key::Space) || Input::get_key(Key::Z)) && cooldown <= 0) {
+    // Fire は入力アクション（Space・Z・パッドの A と R）。押している間、fireInterval ごとに撃つ
+    if (Input::get_action("Fire") && cooldown <= 0) {
       instantiate("Bullet", transform().position + Vector2{0, -20});  // プレハブから弾を作る
       Audio::play(Sound::Shoot);
       cooldown = fireInterval;

@@ -51,6 +51,12 @@ struct SceneDef {
 std::uint32_t keys_down = 0, keys_pressed = 0;
 Vector2 mouse;
 int mouse_flags = 0;
+Vector2 stick;
+// 入力アクション（E 行）。keys / neg はキーのビット、stick は 0 なし / 1 左スティックの x / 2 y
+struct ActionDef { std::string name; bool axis = false; std::uint32_t keys = 0, neg = 0; int stick = 0; float value = 0; bool held = false, was = false, pressed = false; };
+std::vector<ActionDef> actions;
+const char* const KEY_NAMES[] = {"Left", "Right", "Up", "Down", "Space", "Enter", "Z", "X", "C", "A", "S", "D", "W", "Shift", "Escape",
+                                 "PadA", "PadB", "PadX", "PadY", "PadL", "PadR", "PadStart", "PadSelect", "PadUp", "PadDown", "PadLeft", "PadRight"};
 float delta = 0, elapsed_time = 0;
 int frames = 0;
 std::uint32_t rng = 2463534242u;
@@ -141,6 +147,14 @@ std::vector<std::string> split(const std::string& s, char sep) {
   }
   out.push_back(cur);
   return out;
+}
+// "Space,Z,PadA" → キーのビット（知らない名前は飛ばす）
+std::uint32_t key_bits(const std::string& list) {
+  std::uint32_t bits = 0;
+  for (const auto& n : split(list, ','))
+    for (int i = 0; i < int(sizeof KEY_NAMES / sizeof KEY_NAMES[0]); i++)
+      if (n == KEY_NAMES[i]) bits |= 1u << i;
+  return bits;
 }
 std::string escape(const std::string& s) {
   std::string o;
@@ -547,7 +561,8 @@ std::string load(const std::string& text, std::uint32_t seed) {
   anims.clear();
   timers.clear(); next_timer = 1;
   view_override = nullptr; blending = false;
-  keys_down = keys_pressed = 0; mouse_flags = 0;
+  keys_down = keys_pressed = 0; mouse_flags = 0; stick = {};
+  actions.clear();
   rng = seed ? seed : 2463534242u;
   background = BLACK;
   is_3d = false;
@@ -580,6 +595,15 @@ std::string load(const std::string& text, std::uint32_t seed) {
       a.loop = p.size() <= 4 || p[4] == "1";
       for (size_t i = 5; i + 3 < p.size(); i += 4) a.frames.push_back({to_f(p[i]), to_f(p[i + 1]), to_f(p[i + 2]), to_f(p[i + 3])});
       anims.push_back(a);
+    }
+    else if (k == "E") {
+      ActionDef a;
+      a.name = unescape(at(p, 1));
+      a.axis = at(p, 2) == "1";
+      a.keys = key_bits(at(p, 3));
+      a.neg = key_bits(at(p, 4));
+      a.stick = to_i(at(p, 5));
+      actions.push_back(a);
     }
     else if (k == "V") save_data[unescape(at(p, 1))] = unescape(at(p, 2));
     else if (k == "X") {
@@ -1165,9 +1189,26 @@ namespace Input {
 bool get_key(Key k) { return keys_down >> int(k) & 1; }
 bool get_key_down(Key k) { return keys_pressed >> int(k) & 1; }
 float horizontal() {
-  return float(get_key(Key::Right) || get_key(Key::D)) - float(get_key(Key::Left) || get_key(Key::A));
+  float v = float(get_key(Key::Right) || get_key(Key::D) || get_key(Key::PadRight)) - float(get_key(Key::Left) || get_key(Key::A) || get_key(Key::PadLeft));
+  return v != 0 ? v : stick.x;
 }
-float vertical() { return float(get_key(Key::Down) || get_key(Key::S)) - float(get_key(Key::Up) || get_key(Key::W)); }
+float vertical() {
+  float v = float(get_key(Key::Down) || get_key(Key::S) || get_key(Key::PadDown)) - float(get_key(Key::Up) || get_key(Key::W) || get_key(Key::PadUp));
+  return v != 0 ? v : stick.y;
+}
+Vector2 left_stick() { return stick; }
+static const ActionDef& action(const std::string& name) {
+  for (const auto& a : actions) if (a.name == name) return a;
+  if (actions.empty()) fail("入力アクション「" + name + "」がありません（何も選んでいないときのインスペクター →「入力」で作ります）");
+  std::string names;
+  for (const auto& a : actions) names += (names.empty() ? "" : "・") + a.name;
+  fail("入力アクション「" + name + "」がありません（プロジェクトの設定の「入力」にある名前を書きます。いまあるのは " + names + "）");
+  return actions[0];
+}
+bool get_action(const std::string& name) { return action(name).held; }
+bool get_action_down(const std::string& name) { return action(name).pressed; }
+bool get_action_up(const std::string& name) { const auto& a = action(name); return a.was && !a.held; }
+float get_axis(const std::string& name) { return action(name).value; }
 Vector2 mouse_position() { return mouse; }
 bool get_mouse_button() { return mouse_flags & 1; }
 bool get_mouse_button_down() { return mouse_flags & 2; }
@@ -1645,9 +1686,18 @@ void render() {
   }
 }
 
-int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my, int mflags) {
+int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my, int mflags, float lx, float ly) {
   reset_buffer();
-  keys_down = down; keys_pressed = pressed; mouse = {mx, my}; mouse_flags = mflags;
+  keys_down = down; keys_pressed = pressed; mouse = {mx, my}; mouse_flags = mflags; stick = {lx, ly};
+  // 入力アクション: 値と「押しはじめ / 離した」を決める（1 フレームの間に押して離したときも押しはじめにする）
+  for (auto& a : actions) {
+    float keys = float((keys_down & a.keys) != 0) - float((keys_down & a.neg) != 0);
+    float st = a.stick == 1 ? stick.x : a.stick == 2 ? stick.y : 0;
+    a.value = keys != 0 ? keys : st;
+    a.was = a.held;
+    a.held = a.value != 0;
+    a.pressed = !a.was && (a.held || (keys_pressed & (a.keys | a.neg)) != 0);
+  }
   delta = dt;
   objects.insert(objects.end(), added.begin(), added.end());
   added.clear();
@@ -1913,8 +1963,8 @@ __attribute__((export_name("gd_load"))) int gd_load(std::uint32_t seed) {
   return output_buf.empty() ? 0 : 1;
 }
 __attribute__((export_name("gd_step"))) int gd_step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my,
-                                                    int mflags) {
-  int n = step(dt, down, pressed, mx, my, mflags);
+                                                    int mflags, float lx, float ly) {
+  int n = step(dt, down, pressed, mx, my, mflags, lx, ly);
   std::fflush(stdout);
   return n;
 }

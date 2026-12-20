@@ -59,7 +59,7 @@ onmessage = async ({ data }) => {
         break;
       }
       case 'frame': {
-        const n = e.gd_step(data.dt, data.down >>> 0, data.pressed >>> 0, data.mx, data.my, data.mflags);
+        const n = e.gd_step(data.dt, data.down >>> 0, data.pressed >>> 0, data.mx, data.my, data.mflags, data.lx ?? 0, data.ly ?? 0);
         const cmds = new Float32Array(e.memory.buffer, e.gd_cmds(), n).slice();
         const base = e.gd_texts();
         const strings = takeStrings(cmds, n, (off, len) => dec.decode(new Uint8Array(e.memory.buffer, base + off, len)));

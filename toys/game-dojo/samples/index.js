@@ -2,9 +2,9 @@
 // C++ 版と C# 版は同じ動きにしてある
 export const SAMPLES = [
   { id: 'coin', title: 'はじめの一歩（コイン集め）', note: 'Rigidbody で動かす・Trigger の当たり判定・Label にスコア' },
-  { id: 'platformer', title: 'ジャンプアクション', note: '重力・地面に乗っているか（Grounded）・動く足場・ゴール' },
+  { id: 'platformer', title: 'ジャンプアクション', note: '重力・地面に乗っているか（Grounded）・動く足場・ゴール・入力アクション（Move と Jump。ゲームパッドでも）' },
   { id: 'breakout', title: 'ブロック崩し', note: '跳ね返り（Bounciness）・プレハブを並べる・スクリプトどうしの呼び出し' },
-  { id: 'shooter', title: 'シューティング', note: 'Instantiate で弾と敵を作る・Destroy・だんだん難しく' },
+  { id: 'shooter', title: 'シューティング', note: 'Instantiate で弾と敵を作る・Destroy・だんだん難しく・入力アクション（Fire）' },
   { id: 'walk3d', title: '3D のはじめの一歩（コイン集め）', note: '3D: 箱・球・板・円柱・カメラ・光。Transform.Forward で前に進む・LookAt で追いかけるカメラ・2D の文字を重ねる' },
   { id: 'jump3d', title: '3D ジャンプアクション（当たり判定と重力）', note: '3D の Collider・Rigidbody: 床に乗る・Grounded でジャンプ・Trigger でコインとゴール・跳ねる球・エレベーター' },
   { id: 'scroll', title: '横スクロール（カメラ・タイマー・レイキャスト）', note: 'カメラの追従と範囲・画面に固定する文字・SetTimer で残り時間・Raycast で敵が引き返す・コリジョンのレイヤー・ゴールでカメラを切りかえ' },

@@ -7,7 +7,7 @@ import {
   searchKeymap, highlightSelectionMatches, cpp, csharp, oneDark,
 } from './vendor/codemirror.js';
 import { AnimEditor } from './animeditor.js';
-import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setImages, onImagesLoaded } from './runtime.js';
+import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setImages, onImagesLoaded, readPad, keyIndexOf } from './runtime.js';
 import * as P from './project.js';
 import * as T from './tree.js';
 import { SceneView } from './sceneview.js';
@@ -137,7 +137,7 @@ function saveNow() {
 addEventListener('beforeunload', saveNow);
 
 // 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
-const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId,
+const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId, inputs: project.inputs,
   folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']),
   anims: project.anims, images: project.images.map(({ data, ...m }) => m) }); // 画像の中身（data）は imageData に取っておく（記録が大きくならないように）
 function record() {
@@ -955,8 +955,12 @@ function sceneSettings() {
     root.append(el('section', { class: 'comp layer-settings' },
       el('header', {}, el('span', { class: 'cicon' }, '▢'), el('span', { class: 'ctitle' }, 'コリジョンのレイヤー')),
       el('div', { class: 'rows layer-rows' })));
+    root.append(el('section', { class: 'comp input-settings' },
+      el('header', {}, el('span', { class: 'cicon' }, '⌨'), el('span', { class: 'ctitle' }, '入力（アクション）')),
+      el('div', { class: 'rows input-rows' })));
   }
   renderLayerSettings(root.querySelector('.layer-rows'));
+  renderInputSettings(root.querySelector('.input-rows'));
   const cpp = lang === 'cpp';
   for (const n of root.querySelectorAll('.cpp-order')) n.hidden = !cpp;
   if (cpp) {
@@ -1017,6 +1021,93 @@ function renderLayerSettings(box) {
   box.replaceChildren(list, add,
     el('span', { class: 'field-label' }, 'レイヤーの組'), table,
     el('p', { class: 'note' }, `${RESP_MARK[0]} ぶつかる（押し返して OnCollision）　${RESP_MARK[1]} 重なるだけ（通りぬけて OnTrigger）　${RESP_MARK[2]} 無視（何も起きない。Raycast は layers で選ぶ）。Collider のインスペクターでレイヤーを選びます`));
+}
+
+// プロジェクトの設定の「入力」: アクションの名前と、割り当てたキー・ゲームパッドのボタン・スティック
+let capture = null; // { stop } キーを押して登録しているとき
+function stopCapture() { capture?.stop(); capture = null; }
+// キーかゲームパッドのボタンを 1 つ押してもらって、done(キーの名前) を呼ぶ。もう一度呼ぶとやめる
+function captureKey(button, done) {
+  const again = capture?.button === button;
+  stopCapture();
+  if (again) return;
+  const old = button.textContent;
+  button.textContent = 'キーかパッドのボタンを押す…';
+  button.classList.add('capturing');
+  let raf = 0, prev = readPad()?.bits ?? 0;
+  const finish = (name) => { stopCapture(); if (name) done(name); };
+  const onKey = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const i = keyIndexOf(e.code);
+    if (i === undefined) { log('warn', `「${e.key}」は使えません。使えるキー: ${P.KEY_LIST.filter((k) => !k.startsWith('Pad')).map(P.keyLabel).join(' ')}`); return; }
+    finish(KEY_NAMES[i]);
+  };
+  const poll = () => {
+    const bits = readPad()?.bits ?? 0;
+    const now = bits & ~prev;
+    prev = bits;
+    if (now) { finish(KEY_NAMES[31 - Math.clz32(now & -now)]); return; }
+    raf = requestAnimationFrame(poll);
+  };
+  addEventListener('keydown', onKey, true);
+  raf = requestAnimationFrame(poll);
+  capture = { button, stop: () => { removeEventListener('keydown', onKey, true); cancelAnimationFrame(raf); button.textContent = old; button.classList.remove('capturing'); } };
+}
+function renderInputSettings(box) {
+  const typing = box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+  if (typing && document.activeElement.value !== document.activeElement.dataset.name) return; // 名前を書いている途中は作り直さない
+  stopCapture();
+  const A = project.inputs;
+  const edit = (fn) => { record(); fn(); changed(); };
+  // キーの並び（× で外す・＋ で足す）
+  const keyChips = (a, side) => {
+    const list = a[side];
+    const add = el('button', { type: 'button', class: 'chip add', title: '押して登録（キーボードのキーかゲームパッドのボタン）。右クリックで一覧から選ぶ' }, '＋');
+    const put = (k) => { if (!list.includes(k)) edit(() => list.push(k)); };
+    add.addEventListener('click', () => captureKey(add, put));
+    add.addEventListener('contextmenu', (e) => contextMenu(e, P.KEY_LIST.map((k) => ({ label: P.keyLabel(k), disabled: list.includes(k), run: () => put(k) }))));
+    return el('div', { class: 'chips' }, list.map((k) => el('span', { class: 'chip' + (k.startsWith('Pad') ? ' pad' : '') }, P.keyLabel(k),
+      el('button', { type: 'button', title: '外す', onclick: () => edit(() => list.splice(list.indexOf(k), 1)) }, '×'))), add);
+  };
+  const items = A.map((a, i) => {
+    const name = el('input', { type: 'text', value: a.name, 'data-name': a.name, spellcheck: 'false', title: 'アクションの名前（英字・数字・_）。スクリプトでこの名前を書く' });
+    name.addEventListener('change', () => {
+      const v = name.value.trim();
+      if (!P.validActionName(v) || A.some((b, k) => b.name === v && k !== i)) { log('warn', `アクションの名前「${v}」は使えません（英字で始まる英字・数字・_ で、ほかと同じでないもの）`); name.value = a.name; return; }
+      const was = a.name;
+      edit(() => { a.name = v; });
+      log('info', `入力アクション「${was}」を「${v}」にしました。スクリプトで "${was}" と書いている所は自分で書きかえます`);
+    });
+    const kind = el('select', { title: 'ボタン: 押しているか（GetAction）。軸: -1〜1 の値（GetAxis）' }, el('option', { value: '0' }, 'ボタン'), el('option', { value: '1' }, '軸'));
+    kind.value = a.axis ? '1' : '0';
+    kind.addEventListener('change', () => edit(() => { a.axis = kind.value === '1'; if (!a.axis) { a.neg = []; a.stick = 0; } }));
+    const rows = [el('div', { class: 'act-head' }, name, kind,
+      el('button', { type: 'button', class: 'icon', title: 'このアクションを消す', onclick: () => edit(() => A.splice(i, 1)) }, '×'))];
+    if (a.axis) {
+      const stick = el('select', { title: 'キーを押していないときは、このスティックの値（少しだけ倒したときは 0）' },
+        el('option', { value: '0' }, 'なし'), el('option', { value: '1' }, '左スティックの左右'), el('option', { value: '2' }, '左スティックの上下'));
+      stick.value = String(a.stick);
+      stick.addEventListener('change', () => edit(() => { a.stick = +stick.value; }));
+      rows.push(el('div', { class: 'act-row' }, el('span', { class: 'lbl' }, '＋1'), keyChips(a, 'keys')),
+        el('div', { class: 'act-row' }, el('span', { class: 'lbl' }, '－1'), keyChips(a, 'neg')),
+        el('div', { class: 'act-row' }, el('span', { class: 'lbl' }, 'スティック'), stick));
+    } else rows.push(el('div', { class: 'act-row' }, el('span', { class: 'lbl' }, 'キー'), keyChips(a, 'keys')));
+    return el('li', {}, rows);
+  });
+  const add = el('button', { type: 'button', class: 'mini', onclick: () => {
+    let n = 1, nm;
+    do nm = `Action${n++}`; while (A.some((a) => a.name === nm));
+    edit(() => A.push({ name: nm, axis: false, keys: [], neg: [], stick: 0 }));
+    box.querySelector('.input-list li:last-child input')?.select();
+  } }, '＋ アクション');
+  const reset = el('button', { type: 'button', class: 'mini', title: 'Horizontal・Vertical・Jump・Fire のいつもの割り当てに戻す（Ctrl + Z で戻せる）',
+    onclick: () => edit(() => { project.inputs = P.defaultInputs(); }) }, 'いつものに戻す');
+  const cs = lang !== 'cpp';
+  box.replaceChildren(el('ol', { class: 'input-list' }, items), el('div', { class: 'input-btns' }, add, reset),
+    el('p', { class: 'note' }, cs
+      ? 'スクリプトでは Input.GetAction("Jump")（押している間）・GetActionDown（押した瞬間）・GetActionUp（離した瞬間）・GetAxis("Horizontal")（-1〜1）。＋ を押してからキーかゲームパッドのボタンを押すと登録（右クリックで一覧から）。ゲームパッドは再生中にボタンを押すとつながります'
+      : 'スクリプトでは Input::get_action("Jump")（押している間）・get_action_down（押した瞬間）・get_action_up（離した瞬間）・get_axis("Horizontal")（-1〜1）。＋ を押してからキーかゲームパッドのボタンを押すと登録（右クリックで一覧から）。ゲームパッドは再生中にボタンを押すとつながります'));
 }
 
 // ================= コンテンツブラウザ（シーン・スクリプト・プレハブをフォルダで整理する） =================

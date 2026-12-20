@@ -124,10 +124,19 @@ const CS = {
       ['Rigidbody（3D）', 'Velocity は Vector3（メートル/秒）。Gravity は下（-Y）向き（20 くらいがきびきび）。Grounded は下から押し返されたとき'],
       ['Collision.Normal', 'Vector3。相手から自分へ向かう向き（上に乗ったら (0, 1, 0)）'],
     ]],
+    ['入力アクション（UE の Enhanced Input）', [
+      ['しくみ', '「Jump」のような名前（アクション）にキーやゲームパッドのボタンを割り当てて、スクリプトは名前だけを見る。割り当ては何も選んでいないときのインスペクターの「入力」で変える（スクリプトは書きかえなくてよい）'],
+      ['Input.GetAction("Jump")', '割り当てたキーのどれかを押している間 true'],
+      ['Input.GetActionDown("Jump") / GetActionUp("Jump")', '押した瞬間 / 離した瞬間のフレームだけ true（ジャンプは Down で）'],
+      ['Input.GetAxis("Horizontal")', '軸のアクションの値（-1〜1）。＋1 のキーで 1、－1 のキーで -1。キーを押していなければスティックの値（倒した分だけ）'],
+      ['いつものアクション', '新しいプロジェクトには Horizontal・Vertical（矢印・WASD・十字キー・左スティック）・Jump（Space・Z・パッド A）・Fire（X・Enter・パッド B）'],
+      ['ない名前', 'エラーになる（いまあるアクションの名前を教えてくれる）'],
+    ]],
     ['入力', [
-      ['Input.GetKey(Key.Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape）'],
+      ['Input.GetKey(Key.Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape、ゲームパッドは PadA PadB PadX PadY PadL PadR PadStart PadSelect PadUp PadDown PadLeft PadRight）'],
       ['Input.GetKeyDown(Key.Space)', '押した瞬間のフレームだけ true'],
-      ['Input.Horizontal / Input.Vertical', '←→（A D）で -1〜1 / ↑↓（W S）で -1〜1（下がプラス）'],
+      ['Input.Horizontal / Input.Vertical', '←→（A D・十字キー・左スティック）で -1〜1 / ↑↓（W S）で -1〜1（下がプラス）'],
+      ['Input.LeftStick', 'ゲームパッドの左スティック（Vector2。-1〜1、上がマイナス。少しだけ倒したときは 0）'],
       ['Input.MousePosition', 'マウス・タッチの位置'],
       ['Input.GetMouseButton() / GetMouseButtonDown()', '押している間 / 押した瞬間'],
     ]],
@@ -275,10 +284,19 @@ REGISTER_SCRIPT(Player, speed);`,
       ['rigidbody（3D）', 'velocity は Vector3（メートル/秒）。gravity は下（-y）向き（20 くらいがきびきび）。grounded() は下から押し返されたとき'],
       ['collision.normal', 'Vector3。相手から自分へ向かう向き（上に乗ったら (0, 1, 0)）'],
     ]],
+    ['入力アクション（UE の Enhanced Input）', [
+      ['しくみ', '「Jump」のような名前（アクション）にキーやゲームパッドのボタンを割り当てて、スクリプトは名前だけを見る。割り当ては何も選んでいないときのインスペクターの「入力」で変える（スクリプトは書きかえなくてよい）'],
+      ['Input::get_action("Jump")', '割り当てたキーのどれかを押している間 true'],
+      ['Input::get_action_down("Jump") / get_action_up("Jump")', '押した瞬間 / 離した瞬間のフレームだけ true（ジャンプは down で）'],
+      ['Input::get_axis("Horizontal")', '軸のアクションの値（-1〜1）。＋1 のキーで 1、－1 のキーで -1。キーを押していなければスティックの値（倒した分だけ）'],
+      ['いつものアクション', '新しいプロジェクトには Horizontal・Vertical（矢印・WASD・十字キー・左スティック）・Jump（Space・Z・パッド A）・Fire（X・Enter・パッド B）'],
+      ['ない名前', 'エラーになる（いまあるアクションの名前を教えてくれる）'],
+    ]],
     ['入力', [
-      ['Input::get_key(Key::Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape）'],
+      ['Input::get_key(Key::Left)', '押している間 true（Key: Left Right Up Down Space Enter Z X C A S D W Shift Escape、ゲームパッドは PadA PadB PadX PadY PadL PadR PadStart PadSelect PadUp PadDown PadLeft PadRight）'],
       ['Input::get_key_down(Key::Space)', '押した瞬間のフレームだけ true'],
-      ['Input::horizontal() / Input::vertical()', '←→（A D）で -1〜1 / ↑↓（W S）で -1〜1（下がプラス）'],
+      ['Input::horizontal() / Input::vertical()', '←→（A D・十字キー・左スティック）で -1〜1 / ↑↓（W S）で -1〜1（下がプラス）'],
+      ['Input::left_stick()', 'ゲームパッドの左スティック（Vector2。-1〜1、上がマイナス。少しだけ倒したときは 0）'],
       ['Input::mouse_position()', 'マウス・タッチの位置'],
       ['Input::get_mouse_button() / get_mouse_button_down()', '押している間 / 押した瞬間'],
     ]],
@@ -324,6 +342,7 @@ export function renderApi(root, lang) {
       <tr><td>Ctrl + S</td><td>スクリプトをコンパイルして、インスペクターのフィールドを更新する</td></tr>
       <tr><td>Ctrl + Z / Ctrl + Y</td><td>シーンの変更を元に戻す / やり直す（コードはエディタの中で）</td></tr>
       <tr><td>Ctrl + D / Delete</td><td>選んでいるオブジェクトを複製 / 削除（子もいっしょ）</td></tr>
+      <tr><td>入力（アクション）</td><td>何も選んでいないときのインスペクターの「入力」。＋ アクションで足して、名前・ボタン / 軸を決める。キーの ＋ を押してから、キーボードのキーかゲームパッドのボタンを押すと登録（右クリックで一覧から）。× で外す。軸は ＋1 と －1 のキーと、スティック。Ctrl + Z で戻せる。ゲームパッドは標準の並び（Xbox 型）で、再生中にボタンを押すとつながる</td></tr>
       <tr><td>親子（ヒエラルキー）</td><td>行をドラッグして、別の行の真ん中に落とすとその子に・行の上下のふちに落とすと並べかえ・何もない所に落とすと親から外す（見た目の位置はそのまま）。▸ / ▾ で子を畳む・開く。右クリック →「子オブジェクトを作る」「親から外す」。インスペクターの Transform は親から見た値、シーンビューでは見た目の位置で動かせる</td></tr>
       <tr><td>F</td><td>シーンビューで、選んでいるオブジェクトに寄る</td></tr>
       <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 矢印のあいだのアーチ: 回す / Shift + 矢印: その向きの大きさ / Shift + 中心の四角: 形を保って大きさ / 本体のドラッグ: 床と平行に動かす。画面に重ねる文字などは「# 2D（画面）」タブで編集</td></tr>

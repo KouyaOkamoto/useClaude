@@ -13,10 +13,11 @@ class Player : public Behaviour {
   }
 
   void update() override {
-    rb->velocity.x = Input::horizontal() * speed;
+    // 入力アクション（何も選んでいないときのインスペクター →「入力」）。キーボードでもゲームパッドでも同じ書き方
+    rb->velocity.x = Input::get_axis("Move") * speed;
 
     // 地面や足場の上に乗っているときだけジャンプできる（grounded）
-    bool jump_key = Input::get_key_down(Key::Space) || Input::get_key_down(Key::Up) || Input::get_key_down(Key::Z);
+    bool jump_key = Input::get_action_down("Jump");  // Space・↑・Z・パッドの A（どれに割り当てるかはプロジェクトの設定で変えられる）
     if (jump_key && rb->grounded()) {
       rb->velocity.y = -jump;  // 上は y がマイナス
       Audio::play(Sound::Jump);

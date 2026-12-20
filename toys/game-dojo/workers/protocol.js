@@ -2,7 +2,7 @@
 //
 // メインスレッド → Worker
 //   { type: 'load', scene, seed }                         シーン（README の「シーンの形」）を読み込む
-//   { type: 'frame', dt, down, pressed, mx, my, mflags, snap }  1 フレーム進める。snap が 0 以上なら、そのあとの様子も返す
+//   { type: 'frame', dt, down, pressed, mx, my, mflags, lx, ly, snap }  1 フレーム進める（lx, ly はゲームパッドの左スティック）。snap が 0 以上なら、そのあとの様子も返す
 //   { type: 'snapshot', snap }                            いまの様子だけ返す（一時停止中に選びなおしたとき）
 //   { type: 'set', id, path, value }                      再生中のオブジェクトの値を書きかえる（インスペクター）
 //   { type: 'save', op, key, value }                      セーブを書きかえる（op: s 書く / d 消す / c 全部消す）
