@@ -322,7 +322,7 @@ export class Inspector {
     const path = (f) => `B.${i}.${f}`;
     const open = el('button', { type: 'button', class: 'mini', title: 'スクリプトを開く', onclick: () => this.h.onOpenScript(s.name) }, '開く');
     if (!target.scriptNames.includes(s.name)) {
-      rows.push(el('p', { class: 'warn' }, `スクリプト ${s.name} が Project にありません（クラス名とファイル名をそろえます）`));
+      rows.push(el('p', { class: 'warn' }, `スクリプト ${s.name} がコンテンツブラウザにありません（クラス名とファイル名をそろえます）`));
     }
     if (fields) {
       for (const f of fields) {
