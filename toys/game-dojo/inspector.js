@@ -73,7 +73,8 @@ export class Inspector {
 
   signature(target) {
     const { mode, obj, meta } = target;
-    const parts = [mode, obj.id, transform3d(target) ? '3d' : '2d', ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name), `p:${target.parentName ?? ''}:${target.kids ?? 0}`];
+    const keep = target.keep ? `k:${!!target.keep.obj}:${target.keep.why ?? ''}:${!!target.keep.done}` : '';
+    const parts = [mode, obj.id, keep, transform3d(target) ? '3d' : '2d', ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name), `p:${target.parentName ?? ''}:${target.kids ?? 0}`];
     for (const s of obj.scripts) parts.push(JSON.stringify(meta[s.name] ?? Object.keys(s.fields)));
     // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
@@ -200,6 +201,14 @@ export class Inspector {
       this.text('name'),
       el('span', { class: 'field-label' }, 'Tag'),
       Object.assign(this.text('tag'), { placeholder: 'なし（例: Player, Enemy）' })));
+    if (mode === 'runtime' && target.keep) {
+      const k = target.keep;
+      out.push(el('div', { class: 'keep' },
+        el('button', { type: 'button', class: 'mini keep-btn', disabled: !k.obj, onclick: () => this.h.onKeep?.(),
+          title: 'いまの値（Transform・コンポーネント・スクリプトのフィールド）をシーンのオブジェクトに書き戻す。停止したあと Ctrl + Z で取り消せます' },
+          k.done ? 'もう一度シーンに残す（K）' : '変更をシーンに残す（K）'),
+        el('span', { class: 'note' }, k.obj ? (k.done ? '残しました。停止してもこの値はシーンに残ります' : '停止すると元に戻ります。残したい値はこのボタンで') : k.why)));
+    }
 
     // 親がいるとき: Transform は親から見た値
     const parentNote = () => (target.parentName
@@ -335,7 +344,7 @@ export class Inspector {
       if (mode === 'object') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onMakePrefab() }, 'プレハブにする'));
       if (mode === 'prefab') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onPlacePrefab() }, 'シーンに置く'));
     } else {
-      actions.append(el('p', { class: 'note', style: 'color: var(--muted)' }, '再生中の値は、停止すると元に戻ります。'));
+      actions.append(el('p', { class: 'note', style: 'color: var(--muted)' }, '再生中の値は、停止すると元に戻ります（上の「変更をシーンに残す」か K で残せます）。'));
     }
     out.push(actions);
     return out;
