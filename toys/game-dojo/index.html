@@ -80,7 +80,13 @@
             <button type="button" class="mini" id="zoomOut" title="縮小">－</button>
             <button type="button" class="mini" id="zoomFit" title="全体を表示（F で選んだものに合わせる）">全体</button>
             <button type="button" class="mini" id="zoomIn" title="拡大">＋</button>
-            <label class="mini-label"><input type="checkbox" id="snapChk" checked /> <span id="snapText">8px にそろえる</span></label>
+            <span class="snapbar" id="snapBar">
+              <label class="mini-label" title="スナップ: 動かす・回す・大きさを変えるとき、右の刻みにそろえる"><input type="checkbox" id="snapChk" checked /> スナップ</label>
+              <select class="mini" id="snapMove" title="動かす刻み" aria-label="動かす刻み"></select>
+              <select class="mini" id="snapRot" title="回す刻み（度）" aria-label="回す刻み（度）"></select>
+              <select class="mini" id="snapScale" title="大きさの刻み" aria-label="大きさの刻み"></select>
+            </span>
+            <button type="button" class="mini" id="spaceBtn" title="矢印と回すアーチの向き: ワールドの軸か、そのもの自身の軸（ローカル）か（X キー）" aria-pressed="false">ワールド</button>
             <label class="mini-label" id="gizmoLabel"><input type="checkbox" id="gizmoChk" checked /> 当たり判定を表示</label>
             <span class="hint" id="sceneHint"></span>
           </div>

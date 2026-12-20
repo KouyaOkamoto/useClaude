@@ -546,6 +546,58 @@ function treeToggle(o, hasKids) {
 }
 // 畳んだ親の中にあって、いま見えない
 const hiddenIn = (byId, o) => { for (let p = o.parent; p && byId.has(p); p = byId.get(p).parent) if (collapsed.has(p)) return true; return false; };
+
+// ================= 隠す・ロック（エディタだけ。ゲームには関係しない） =================
+// o.hide: シーンビューに出さない ／ o.lock: シーンビューでクリック・範囲選択で選べない。親がそうなら子も
+const flagIn = (byId, o, key) => { for (let x = o; x; x = x.parent ? byId.get(x.parent) : null) if (x[key]) return true; return false; };
+const ED_FLAGS = {
+  hide: { on: '隠す（シーンビューに出さない。ゲームはそのまま）', off: '表示する', icon: (on) => on
+    ? '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><path d="M3 13L13 3"/></svg>'
+    : '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="8" cy="8" r="1.8"/></svg>' },
+  lock: { on: 'ロック（シーンビューで選べなくする）', off: 'ロックを外す', icon: (on) => on
+    ? '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>'
+    : '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/></svg>' },
+};
+// 目と鍵のボタン（ヒエラルキーの行の右）
+function edButtons(o, byId) {
+  const btn = (key) => {
+    const own = !!o[key], inherited = !own && flagIn(byId, o, key);
+    const b = el('button', { type: 'button', class: [own ? 'on' : '', inherited ? 'inherit' : ''].join(' '), 'aria-pressed': String(own), 'data-ed': key,
+      title: own ? ED_FLAGS[key].off : inherited ? `親が${key === 'hide' ? '隠れて' : 'ロックされて'}います` : ED_FLAGS[key].on,
+      onclick: (e) => { e.stopPropagation(); toggleFlag(key, o.id); }, ondblclick: (e) => e.stopPropagation(), onpointerdown: (e) => e.stopPropagation() });
+    b.innerHTML = ED_FLAGS[key].icon(own || inherited);
+    return b;
+  };
+  return el('span', { class: 'ed' }, btn('hide'), btn('lock'));
+}
+// 目・鍵を切りかえる。押した行を選んでいれば、選んでいるもの全部
+function toggleFlag(key, id) {
+  if (play) return;
+  const o = findObject(id);
+  if (!o) return;
+  const objs = selectedIds().includes(id) ? selectedObjects() : [o];
+  const next = !o[key];
+  record();
+  for (const x of objs) if (next) x[key] = true; else delete x[key];
+  changed();
+}
+// 選んでいるものを隠す・表示する（H キー）
+function toggleFlagSelected(key) {
+  const objs = selectedObjects();
+  if (!objs.length) return;
+  const next = !objs.every((o) => o[key]);
+  record();
+  for (const x of objs) if (next) x[key] = true; else delete x[key];
+  changed();
+  log('info', `${objs.length === 1 ? `「${objs[0].name}」` : `${objs.length} 個`}を${key === 'hide' ? (next ? '隠しました（シーンビューだけ。H でもどす）' : '表示しました') : next ? 'ロックしました（シーンビューで選べない）' : 'ロックを外しました'}`);
+}
+// シーンのものを全部表示して、ロックも外す
+function clearFlags() {
+  if (play || !project.objects.some((o) => o.hide || o.lock)) return;
+  record();
+  for (const o of project.objects) { delete o.hide; delete o.lock; }
+  changed();
+}
 // 行の上・真ん中・下のどこに落とすか
 function dropZone(li, e) {
   const r = li.getBoundingClientRect();
@@ -579,7 +631,7 @@ function renderHierarchy() {
       if (hiddenIn(byId, o)) continue;
       const editingName = renaming?.kind === 'object' && renaming.id === o.id;
       const li = el('li', {
-        class: [ids.includes(o.id) ? 'sel' : '', ids.length > 1 && sel?.id === o.id ? 'primary' : '', activeIn(byId, o) ? '' : 'off'].join(' '),
+        class: [ids.includes(o.id) ? 'sel' : '', ids.length > 1 && sel?.id === o.id ? 'primary' : '', activeIn(byId, o) ? '' : 'off', flagIn(byId, o, 'hide') ? 'hid' : ''].join(' '),
         role: 'option', 'aria-selected': ids.includes(o.id) ? 'true' : 'false', 'aria-level': String(T.depthOf(byId, o) + 1), 'data-id': o.id, draggable: editingName ? 'false' : 'true',
         style: `padding-left: ${6 + T.depthOf(byId, o) * 14}px`,
         title: 'ドラッグ: 行の真ん中に落とすとその子に、行の上下のふちに落とすと並べかえ、何もない所に落とすと親から外す。Ctrl / Shift + クリックで複数選ぶ。ダブルクリックでシーンビューの中央へ。右クリックでメニュー',
@@ -615,7 +667,7 @@ function renderHierarchy() {
           dropObjects(moving, o, dropZone(li, e));
         },
         ondragend: () => { dragIds = null; ul.classList.remove('drop-root'); },
-      }, treeToggle(o, kids.has(o.id)), editingName ? renameInput('object', o) : o.name || '（名前なし）');
+      }, treeToggle(o, kids.has(o.id)), editingName ? renameInput('object', o) : el('span', { class: 'nm' }, o.name || '（名前なし）'), edButtons(o, byId));
       items.push(li);
     }
     if (!project.objects.length) items.push(el('li', { class: 'empty' }, '＋ でオブジェクトを追加します'));
@@ -890,6 +942,7 @@ function makePrefab(folder = browser.cur) {
   const w = T.worldTf(byIdOf(), o);
   const [p, ...kids] = cloneSubtree(o);
   delete p.parent;
+  for (const x of [p, ...kids]) { delete x.hide; delete x.lock; } // 隠す・ロックはシーンの中だけ
   for (const k of TF_KEYS) p.tf[k] = round4(w[k]);
   if (kids.length) p.kids = kids;
   p.name = uniqueName(o.name, project.prefabs);
@@ -2070,11 +2123,18 @@ const viewOpts = {
   getImages: () => project?.images ?? [],
   isPlaying: () => !!play,
   getFrame: () => play?.frame ?? null,
-  snap: () => $('snapChk').checked,
   gizmos: () => $('gizmoChk').checked,
+  isLocked: (id) => {
+    if (play || !project) return false;
+    const byId = byIdOf(), o = byId.get(id);
+    return !!o && flagIn(byId, o, 'lock');
+  },
+  local: () => snapCfg.local,
 };
-const scene2d = new SceneView($('sceneCanvas'), { ...viewOpts, getObjects: () => (play || !project ? [] : worldView(objects2d())) });
-const scene3d = new SceneView3D($('scene3d'), { ...viewOpts, getObjects: () => (play || !project ? [] : worldView(objects3d())) });
+// シーンビューに出すもの（隠したものと、その子は出さない）
+const shown = (list) => { const byId = byIdOf(); return worldView(list.filter((o) => !flagIn(byId, o, 'hide'))); };
+const scene2d = new SceneView($('sceneCanvas'), { ...viewOpts, snap: () => snapFor(false), getObjects: () => (play || !project ? [] : shown(objects2d())) });
+const scene3d = new SceneView3D($('scene3d'), { ...viewOpts, snap: () => snapFor(true), getObjects: () => (play || !project ? [] : shown(objects3d())) });
 // いま見えている方のビューにまとめて伝える
 const scene = {
   get active() { return use3d() ? scene3d : scene2d; },
@@ -2099,12 +2159,12 @@ function applyDim() {
   document.body.classList.toggle('dim3', d3);
   $('sceneCanvas').hidden = three;
   $('scene3d').hidden = !three;
-  $('snapText').textContent = three ? '0.5 ずつ動かす' : '8px にそろえる';
+  renderSnapBar();
   $('gizmoLabel').hidden = d3 && !three; // 画面に重ねる 2D には当たり判定を付けない
   $('sceneHint').textContent = three
-    ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく'
+    ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく ／ X: 矢印をワールド・ローカルの向きに ／ End: 真下の面まで落とす ／ H: 隠す'
     : d3 ? '画面に重ねる 2D の Shape・Label（スコアなど）。左上が (0, 0)、画面は 480 × 360。3D のものは「# シーン」タブで編集します'
-      : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム';
+      : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム ／ H: 隠す';
   scene.invalidate();
 }
 
@@ -2122,6 +2182,66 @@ function setDim(d) {
     ? '3D のプロジェクトにしました。＋ で箱・球・カメラ・光などを置けます。Shape・Label は画面に重ねてかきます（「# 2D（画面）」タブで編集）'
     : '2D のプロジェクトにしました。Mesh・Light・Camera はかかれません');
 }
+
+// ---- スナップの刻みと、矢印の向き（ワールド / ローカル）。エディタの設定なので、プロジェクトではなくこのブラウザに覚える ----
+const SNAP_CHOICES = {
+  move2: [1, 2, 4, 8, 16, 32], // 2D（ピクセル）
+  move3: [0.05, 0.1, 0.25, 0.5, 1, 2], // 3D
+  rot: [1, 5, 10, 15, 30, 45, 90],
+  scale: [0.01, 0.05, 0.1, 0.25, 0.5, 1],
+};
+const SNAP_DEFAULT = { on: true, move2: 8, move3: 0.5, rot: 15, scale: 0.1, local: false };
+const snapCfg = (() => {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE + 'snap') || 'null'); } catch { /* こわれていれば最初の値 */ }
+  const c = { ...SNAP_DEFAULT };
+  if (saved && typeof saved === 'object') {
+    if (typeof saved.on === 'boolean') c.on = saved.on;
+    if (typeof saved.local === 'boolean') c.local = saved.local;
+    for (const k of Object.keys(SNAP_CHOICES)) if (SNAP_CHOICES[k].includes(saved[k])) c[k] = saved[k];
+  }
+  return c;
+})();
+const saveSnap = () => { try { localStorage.setItem(STORE + 'snap', JSON.stringify(snapCfg)); } catch { /* 保存できなくても使える */ } };
+// シーンビューに渡す刻み（そろえないときは null）
+const snapFor = (three) => (snapCfg.on ? { move: three ? snapCfg.move3 : snapCfg.move2, rot: snapCfg.rot, scale: snapCfg.scale } : null);
+function renderSnapBar() {
+  const three = use3d();
+  const moveKey = three ? 'move3' : 'move2';
+  const fill = (id, key, fmt) => {
+    const s = $(id);
+    s.dataset.key = key;
+    s.replaceChildren(...SNAP_CHOICES[key].map((v) => el('option', { value: String(v) }, fmt(v))));
+    s.value = String(snapCfg[key]);
+  };
+  fill('snapMove', moveKey, (v) => (three ? `移動 ${v}` : `移動 ${v}px`));
+  fill('snapRot', 'rot', (v) => `回転 ${v}°`);
+  fill('snapScale', 'scale', (v) => `大きさ ${v}`);
+  $('snapScale').hidden = !three; // 2D の大きさは、見た目の大きさを移動の刻みにそろえる
+  $('snapChk').checked = snapCfg.on;
+  $('snapBar').classList.toggle('off', !snapCfg.on);
+  $('spaceBtn').hidden = !three;
+  $('spaceBtn').textContent = snapCfg.local ? 'ローカル' : 'ワールド';
+  $('spaceBtn').classList.toggle('on', snapCfg.local);
+  $('spaceBtn').setAttribute('aria-pressed', String(snapCfg.local));
+}
+for (const id of ['snapMove', 'snapRot', 'snapScale']) {
+  $(id).addEventListener('change', (e) => {
+    const s = e.target, v = Number(s.value);
+    if (SNAP_CHOICES[s.dataset.key].includes(v)) snapCfg[s.dataset.key] = v;
+    if (!snapCfg.on) snapCfg.on = true; // 刻みを選んだら、そろえるのもオンにする
+    saveSnap();
+    renderSnapBar();
+  });
+}
+$('snapChk').addEventListener('change', () => { snapCfg.on = $('snapChk').checked; saveSnap(); renderSnapBar(); });
+function toggleSpace() {
+  snapCfg.local = !snapCfg.local;
+  saveSnap();
+  renderSnapBar();
+  scene.invalidate();
+}
+$('spaceBtn').addEventListener('click', toggleSpace);
 
 $('zoomIn').addEventListener('click', () => scene.zoomBy(1.25));
 $('zoomOut').addEventListener('click', () => scene.zoomBy(0.8));
@@ -2247,7 +2367,8 @@ $('hierarchy').addEventListener('contextmenu', (e) => {
     return;
   }
   if (!id) {
-    contextMenu(e, ['オブジェクトを作る', ...ADD_ITEMS(), '-', { label: 'すべて選ぶ', key: 'Ctrl+A', disabled: !project.objects.length, run: selectAll }]);
+    contextMenu(e, ['オブジェクトを作る', ...ADD_ITEMS(), '-', { label: 'すべて選ぶ', key: 'Ctrl+A', disabled: !project.objects.length, run: selectAll },
+      { label: 'すべて表示してロックを外す', key: '', disabled: !project.objects.some((o) => o.hide || o.lock), run: clearFlags }]);
     return;
   }
   if (!selectedIds().includes(id)) select({ kind: 'object', id });
@@ -2257,6 +2378,7 @@ $('hierarchy').addEventListener('contextmenu', (e) => {
   const i = one ? sib.indexOf(one) : -1;
   const hasParent = objs.some((o) => o.parent);
   const allOn = objs.every((o) => o.active);
+  const allHidden = objs.every((o) => o.hide), allLocked = objs.every((o) => o.lock);
   contextMenu(e, [
     objs.length > 1 ? `${objs.length} 個を選んでいます` : null,
     { label: '名前を変える', key: 'F2', disabled: !one, run: () => startRename('object', one.id) },
@@ -2264,6 +2386,8 @@ $('hierarchy').addEventListener('contextmenu', (e) => {
     { label: '削除', key: 'Delete', run: deleteSelected },
     '-',
     { label: allOn ? '無効にする' : '有効にする', key: '', run: () => { record(); for (const o of objs) o.active = !allOn; changed(); } },
+    { label: allHidden ? 'シーンビューに表示する' : 'シーンビューで隠す', key: 'H', note: 'エディタだけ。ゲームでは見える', run: () => toggleFlagSelected('hide') },
+    { label: allLocked ? 'ロックを外す' : 'ロック（シーンビューで選べなくする）', key: '', note: 'ヒエラルキーからは選べる', run: () => toggleFlagSelected('lock') },
     { label: '上へ', key: '', disabled: !one || i <= 0, run: () => moveSelected(-1) },
     { label: '下へ', key: '', disabled: !one || i >= sib.length - 1, run: () => moveSelected(1) },
     { label: '親から外す', key: '', disabled: !hasParent, run: unparentSelected },
@@ -2443,6 +2567,10 @@ addEventListener('keydown', (e) => {
   if (e.key === 'F2' && sel && !play && (sel.kind === 'prefab' || multi.length === 1)) { e.preventDefault(); startRename(sel.kind, sel.id); return; }
   if (e.key === 'Delete' || (e.key === 'Backspace' && (e.target === $('sceneCanvas') || e.target === scene3d.canvas))) { e.preventDefault(); deleteSelected(); return; }
   if (e.key.toLowerCase() === 'f' && !mod && isSceneTab()) scene.focusSelected();
+  // H: 選んでいるものをシーンビューで隠す・表示する ／ X: 矢印の向き（ワールド / ローカル） ／ End: 真下の面まで落とす（3D）
+  if (!mod && !e.altKey && !play && e.key.toLowerCase() === 'h' && sel?.kind === 'object') { e.preventDefault(); toggleFlagSelected('hide'); return; }
+  if (!mod && !e.altKey && e.key.toLowerCase() === 'x' && isSceneTab() && use3d()) { e.preventDefault(); toggleSpace(); return; }
+  if (e.key === 'End' && !mod && !play && isSceneTab() && use3d() && sel?.kind === 'object') { e.preventDefault(); if (!scene3d.dropToFloor()) log('info', '下に落とせる面がありません（床 y = 0 より下にあるか、もう面の上にあります）'); return; }
   if (play && !mod && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); keepChanges(); return; }
   // タイルマップを選んでいるとき: B ペン / E 消しゴム / G 塗りつぶし / I スポイト / Esc 塗るのをやめる
   if (!mod && !play && sel?.kind === 'object' && multi.length === 1 && findSelected()?.tm) {

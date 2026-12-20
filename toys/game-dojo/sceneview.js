@@ -71,11 +71,13 @@ export class SceneView {
   // opts: getObjects() / getBackground() / getSelected() → id（主に選んでいるもの） / getSelectedIds() → [id]
   //       onSelectMany(ids, primary) / onMoveMany([{ id, x, y }], final) / onEdit(id, changes, final)（再生中・回転・大きさ）
   //       onDropPrefab(name, x, y) / onDropImage(name, x, y) / onDropAnim(name, x, y) / getImages() → project.images / isPlaying() / getFrame() → { cmds, strings } / getRuntimeSelected() → obj
-  //       snap() → bool / gizmos() → bool
+  //       snap() → null（そろえない）か { move（2D はピクセル）, rot（度）, scale } / gizmos() → bool
+  //       isLocked(id) → bool（ロックしたものはシーンビューでは選べない。ヒエラルキーからは選べる）
   constructor(canvas, opts) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.opts = opts;
+    canvas.sceneView = this; // 調べるとき用（ブラウザのコンソールや自動テストから）
     this.cam = { x: WIDTH / 2, y: HEIGHT / 2, zoom: 1 };
     this.fitted = false;
     this.drag = null;
@@ -149,7 +151,7 @@ export class SceneView {
   screenToWorld(x, y) { return { x: (x - this.w / 2) / this.cam.zoom + this.cam.x, y: (y - this.h / 2) / this.cam.zoom + this.cam.y }; }
   local(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
   toWorld(e) { const p = this.local(e); return this.screenToWorld(p.x, p.y); }
-  snapValue(v, step = 8) { return this.opts.snap() ? Math.round(v / step) * step : Math.round(v * 100) / 100; }
+  snapValue(v) { const s = this.opts.snap(); return s ? Math.round(v / s.move) * s.move : Math.round(v * 100) / 100; }
 
   selectedObject() {
     const id = this.opts.getSelected();
@@ -209,8 +211,9 @@ export class SceneView {
   pick(wx, wy) {
     const objs = this.opts.getObjects();
     const { order } = sceneCmds(objs, 0);
-    for (let i = order.length - 1; i >= 0; i--) if (this.inside(order[i].o, wx, wy)) return order[i].o;
-    for (const o of objs) if (!hasBody(o) && this.inside(o, wx, wy)) return o; // 形のないオブジェクト
+    const locked = (o) => !!this.opts.isLocked?.(o.id);
+    for (let i = order.length - 1; i >= 0; i--) if (!locked(order[i].o) && this.inside(order[i].o, wx, wy)) return order[i].o;
+    for (const o of objs) if (!hasBody(o) && !locked(o) && this.inside(o, wx, wy)) return o; // 形のないオブジェクト
     return null;
   }
 
@@ -289,6 +292,7 @@ export class SceneView {
   inBox(x0, y0, x1, y1) {
     const out = [];
     for (const o of this.opts.getObjects()) {
+      if (this.opts.isLocked?.(o.id)) continue;
       let pts;
       if (!hasBody(o)) pts = [this.worldToScreen(o.tf.x, o.tf.y)];
       else pts = this.corners(this.bounds(o));
@@ -339,7 +343,7 @@ export class SceneView {
       const dx0 = w.x - d.wx, dy0 = w.y - d.wy;
       if (!d.moved && Math.hypot(dx0 * this.cam.zoom, dy0 * this.cam.zoom) < 3) return;
       d.moved = true;
-      // つかんだものの位置を 8px にそろえて、ほかも同じだけ動かす
+      // つかんだものの位置を刻み（8px など）にそろえて、ほかも同じだけ動かす
       const dx = this.snapValue(d.lead.x + dx0) - d.lead.x, dy = this.snapValue(d.lead.y + dy0) - d.lead.y;
       const r = (v) => Math.round(v * 100) / 100;
       this.opts.onMoveMany(d.start.map((q) => ({ id: q.id, x: r(q.x + dx), y: r(q.y + dy) })), false);
@@ -350,7 +354,8 @@ export class SceneView {
       d.moved = true;
       let deg = (Math.atan2(w.y - o.tf.y, w.x - o.tf.x) * 180) / Math.PI + 90;
       if (deg > 180) deg -= 360;
-      deg = this.opts.snap() ? Math.round(deg / 15) * 15 : Math.round(deg * 10) / 10;
+      const sn = this.opts.snap();
+      deg = sn ? Math.round(deg / sn.rot) * sn.rot : Math.round(deg * 10) / 10;
       this.opts.onEdit(o.id, { 'tf.rot': deg }, false);
     } else if (d.mode === 'scale' && o) {
       d.moved = true;
@@ -360,8 +365,9 @@ export class SceneView {
       let sx = (lx * 2) / Math.max(1e-3, Math.abs(d.base.w)), sy = (ly * 2) / Math.max(1e-3, Math.abs(d.base.h));
       if (e.shiftKey) { const k = Math.max(sx / d.start.sx, sy / d.start.sy); sx = d.start.sx * k; sy = d.start.sy * k; }
       const q = (v, base) => {
-        if (!this.opts.snap()) return Math.max(0.01, Math.round(v * 100) / 100);
-        return Math.max(4, Math.round((v * Math.abs(base)) / 8) * 8) / Math.abs(base); // 見た目の大きさを 8px ずつに
+        const sn = this.opts.snap();
+        if (!sn) return Math.max(0.01, Math.round(v * 100) / 100);
+        return Math.max(Math.max(1, sn.move / 2), Math.round((v * Math.abs(base)) / sn.move) * sn.move) / Math.abs(base); // 見た目の大きさを移動の刻みずつに
       };
       this.opts.onEdit(o.id, { 'tf.sx': q(sx, d.base.w), 'tf.sy': q(sy, d.base.h) }, false);
     }
