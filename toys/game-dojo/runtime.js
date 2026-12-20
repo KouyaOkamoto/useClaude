@@ -153,6 +153,69 @@ export function frame3d(cmds, w, h) {
 // sounds が null なら音の命令は飛ばす。
 // gl（Renderer3D）があれば 3D の部分をそこにかいて、ctx は透明にしてから 2D の命令を重ねる（ctx のキャンバスを gl のキャンバスの上に置いておく）。
 // gl がなければ 3D の部分は背景色でぬるだけ
+// ---- 画像（コンテンツブラウザでインポートしたもの。IMAGE 命令は project.images の並びの番号でさす） ----
+const imageCache = new Map(); // data URL → { img, ready, tints }
+let imageList = [];
+let imageListeners = new Set();
+// 画像の一覧を渡す（並びが変わったら呼びなおす）。読みこめたら onLoad を呼ぶ（シーンビューをかきなおすため）
+export function setImages(list) {
+  imageList = (list ?? []).map((im) => {
+    let e = imageCache.get(im.data);
+    if (!e) {
+      const img = new Image();
+      e = { img, ready: false, tints: new Map() };
+      img.onload = () => { e.ready = true; for (const f of imageListeners) f(); };
+      img.src = im.data;
+      imageCache.set(im.data, e);
+    }
+    return { e, pixel: im.filter !== 'smooth' };
+  });
+}
+export function onImagesLoaded(f) { imageListeners.add(f); }
+// 色をかけた画像（かける色ごとに 1 回だけ作って取っておく）
+function tinted(e, c) {
+  let cv = e.tints.get(c);
+  if (cv) return cv;
+  if (e.tints.size > 24) e.tints.clear();
+  const { img } = e;
+  cv = document.createElement('canvas');
+  cv.width = img.naturalWidth;
+  cv.height = img.naturalHeight;
+  const g = cv.getContext('2d');
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = 'multiply';
+  g.fillStyle = hex(c);
+  g.fillRect(0, 0, cv.width, cv.height);
+  g.globalCompositeOperation = 'destination-in'; // 透明な所は透明のまま
+  g.drawImage(img, 0, 0);
+  e.tints.set(c, cv);
+  return cv;
+}
+// 画像の 1 枚をかく（中心 x y、大きさ w h、回転、かける色、flags: 1 左右反転 / 2 上下反転、使う範囲 rx ry rw rh（大きさ 0 なら全部））
+export function drawImageCmd(ctx, index, x, y, w, h, rot, c, flags, rx, ry, rw, rh) {
+  const ent = imageList[index];
+  if (!ent?.e.ready) return false;
+  const { img } = ent.e;
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  let sx = rx, sy = ry, sw = rw, sh = rh;
+  if (!(sw > 0 && sh > 0)) { sx = 0; sy = 0; sw = nw; sh = nh; }
+  sx = Math.max(0, Math.min(sx, nw));
+  sy = Math.max(0, Math.min(sy, nh));
+  sw = Math.min(sw, nw - sx);
+  sh = Math.min(sh, nh - sy);
+  if (sw <= 0 || sh <= 0 || !w || !h) return true;
+  const src = (c & 0xffffff) === 0xffffff ? img : tinted(ent.e, c & 0xffffff);
+  ctx.save();
+  ctx.translate(x, y);
+  if (rot) ctx.rotate((rot * Math.PI) / 180);
+  ctx.scale((flags & 1 ? -1 : 1) * Math.sign(w), (flags & 2 ? -1 : 1) * Math.sign(h));
+  ctx.imageSmoothingEnabled = !ent.pixel;
+  const aw = Math.abs(w), ah = Math.abs(h);
+  ctx.drawImage(src, sx, sy, sw, sh, -aw / 2, -ah / 2, aw, ah);
+  ctx.restore();
+  return true;
+}
+
 export function render(ctx, cmds, strings, sounds, gl = null) {
   let played = 0;
   for (let i = 0; i < cmds.length;) {
@@ -192,6 +255,10 @@ export function render(ctx, cmds, strings, sounds, gl = null) {
         ctx.restore();
         break;
       }
+      case OP.IMAGE:
+        drawImageCmd(ctx, cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4], cmds[i + 5], cmds[i + 6], cmds[i + 7], cmds[i + 8],
+          cmds[i + 9], cmds[i + 10], cmds[i + 11], cmds[i + 12]);
+        break;
       case OP.TEXT:
         drawText(ctx, strings[cmds[i + 6]] ?? '', cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4], cmds[i + 5]);
         break;

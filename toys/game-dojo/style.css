@@ -191,6 +191,15 @@ body:not(.dim3) .only3d { display: none; }
 .pair.three { grid-template-columns: auto 1fr auto 1fr auto 1fr; }
 .pair.three input { min-width: 0; }
 .pair .x { color: #f87171; } .pair .y { color: #4ade80; } .pair .z { color: #60a5fa; }
+.pair.checks { display: flex; gap: 12px; }
+.pair.checks label { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
+/* Sprite: 画像を選ぶ欄（小さな絵つき） */
+.spr-pick { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.spr-pick select { flex: 1; min-width: 0; }
+.spr-preview { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 3px;
+  background: repeating-conic-gradient(#353b45 0 25%, #2a2f37 0 50%) 0 0 / 10px 10px; overflow: hidden; }
+.spr-preview canvas { width: 40px; height: 40px; image-rendering: pixelated; }
+.spr-preview.none span { font-size: 9px; color: var(--muted); text-align: center; line-height: 1.2; }
 .insp input[type=text], .insp input[type=number], .insp select, .insp textarea {
   width: 100%; min-width: 0; background: var(--input); border: 1px solid var(--line); border-radius: 3px; padding: 3px 5px;
 }

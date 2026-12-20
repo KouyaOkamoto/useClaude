@@ -9,7 +9,7 @@ using System.Text;
 
 namespace GameDojo;
 
-enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D }
+enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D, Image }
 
 // シーンの文字列から読んだ 1 オブジェクト分の設計図（シーンのオブジェクトとプレハブの両方）
 sealed class ObjectDef
@@ -18,7 +18,7 @@ sealed class ObjectDef
     public string Name = "", Tag = "";
     public bool Active = true;
     public float X, Y, Rot, SX = 1, SY = 1, Z, RX, RY, SZ = 1;
-    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera; // それぞれの行の値（先頭の記号を除く）
+    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite; // それぞれの行の値（先頭の記号を除く）
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
@@ -62,6 +62,8 @@ static class Scene
     // ---- コリジョンのレイヤー（X 行）と、レイヤーの組ごとの応答（Y 行。0 ぶつかる / 1 重なるだけ / 2 無視） ----
     const int MaxLayers = 32;
     static readonly List<string> layerNames = new() { "Default" };
+    // インポートした画像（Q 行の順。IMAGE 命令ではこの番号でさす）
+    static readonly List<(string Name, int W, int H)> images = new();
     static readonly byte[] response = new byte[MaxLayers * MaxLayers];
 
     // ---- タイマー（Behaviour.SetTimer） ----
@@ -185,6 +187,7 @@ static class Scene
         nextId = 100000; Frames = 0; Elapsed = 0; DeltaTime = 0;
         layerNames.Clear(); layerNames.Add("Default");
         Array.Clear(response);
+        images.Clear();
         timers.Clear(); nextTimer = 1;
         viewOverride = null; blendFrom = null;
         KeysDown = KeysPressed = 0; MouseFlags = 0;
@@ -211,6 +214,7 @@ static class Scene
                 case "D": Is3D = I(p[1]) == 3; break;
                 case "M": start = Unescape(p[1]); break;
                 case "N": scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0) }); break;
+                case "Q": images.Add((Unescape(p[1]), p.Length > 2 ? I(p[2]) : 0, p.Length > 3 ? I(p[3]) : 0)); break;
                 case "V": SaveData[Unescape(p[1])] = p.Length > 2 ? Unescape(p[2]) : ""; break;
                 case "X":
                     layerNames.Clear();
@@ -236,6 +240,7 @@ static class Scene
                     break;
                 case "S": if (cur != null) cur.Shape = p[1..]; break;
                 case "L": if (cur != null) cur.Label = p[1..]; break;
+                case "I": if (cur != null) cur.Sprite = p[1..]; break;
                 case "C": if (cur != null) cur.Collider = p[1..]; break;
                 case "R": if (cur != null) cur.Rigidbody = p[1..]; break;
                 case "W": if (cur != null) cur.Mesh = p[1..]; break;
@@ -282,6 +287,14 @@ static class Scene
             go.Add(new Shape { Kind = (ShapeKind)I(s[0]), Size = new(F(s[1]), F(s[2])), Color = new Color(I(s[3])), Order = I(s[4]), Screen = s.Length > 5 && s[5] == "1" });
         if (d.Label is { } l)
             go.Add(new Label { Size = F(l[0]), Color = new Color(I(l[1])), Order = I(l[2]), Align = (TextAlign)I(l[3]), Text = l.Length > 4 ? Unescape(l[4]) : "", Screen = l.Length > 5 && l[5] == "1" });
+        if (d.Sprite is { } sp)
+        {
+            string At(int i) => i < sp.Length ? sp[i] : "0";
+            var s2 = new Sprite { Size = new(F(At(1)), F(At(2))), Color = new Color(I(At(3))), Order = I(At(4)), FlipX = At(5) == "1", FlipY = At(6) == "1",
+                Region = new Rect(F(At(7)), F(At(8)), F(At(9)), F(At(10))), Screen = At(11) == "1" };
+            s2.SetImageUnchecked(Unescape(sp[0]));
+            go.Add(s2);
+        }
         if (d.Collider is { } c)
             go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2]), c.Length > 4 ? F(c[4]) : 32), IsTrigger = c[3] == "1",
                 LayerIndex = c.Length > 5 ? Math.Clamp(I(c[5]), 0, layerNames.Count - 1) : 0 });
@@ -369,6 +382,23 @@ static class Scene
         if (i < 0) throw new ArgumentException($"レイヤー「{name}」がありません（プロジェクトの設定にある名前を書きます。いまあるのは {string.Join("・", layerNames)}）");
         return i;
     }
+    // ---- 画像 ----
+    static int FindImage(string name) => images.FindIndex(x => x.Name == name);
+    internal static int ImageIndexOf(string name)
+    {
+        if (name == "") return -1;
+        int i = FindImage(name);
+        if (i < 0) throw new ArgumentException(images.Count == 0
+            ? $"画像「{name}」がありません（コンテンツブラウザの ＋ 追加 で画像をインポートします）"
+            : $"画像「{name}」がありません（コンテンツブラウザにある名前を書きます。いまあるのは {string.Join("・", images.Select(x => x.Name))}）");
+        return i;
+    }
+    internal static Vector2 ImageSize(string name)
+    {
+        int i = FindImage(name);
+        return i < 0 ? Vector2.Zero : new Vector2(images[i].W, images[i].H);
+    }
+
     static byte Response(Collider a, Collider b) => response[a.LayerIndex * MaxLayers + b.LayerIndex];
 
     // ---- タイマー ----
@@ -829,6 +859,7 @@ static class Scene
             {
                 if (c is Shape s) items.Add((s.Order, seq++, s));
                 else if (c is Label l) items.Add((l.Order, seq++, l));
+                else if (c is Sprite sp) items.Add((sp.Order, seq++, sp));
             }
         }
         items.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Seq.CompareTo(y.Seq));
@@ -836,13 +867,16 @@ static class Scene
         {
             var t = c.Transform;
             // 2D のカメラが動いていれば、画面に固定するもの（Screen）以外はずらしてかく
-            bool fixedOnScreen = c is Shape { Screen: true } || c is Label { Screen: true };
+            bool fixedOnScreen = c is Shape { Screen: true } || c is Label { Screen: true } || c is Sprite { Screen: true };
             float dx = fixedOnScreen ? 0 : left, dy = fixedOnScreen ? 0 : top;
             if (c is Shape s)
                 Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, t.Position.X - dx, t.Position.Y - dy,
                     s.Size.X * t.Scale.X, s.Size.Y * t.Scale.Y, t.Rotation, s.Color.Rgb);
             else if (c is Label l)
                 PutText(l.Text ?? "", t.Position.X - dx, t.Position.Y - dy, l.Size, l.Color.Rgb, (int)l.Align);
+            else if (c is Sprite sp && FindImage(sp.Image) is var img and >= 0)
+                Put(Op.Image, img, t.Position.X - dx, t.Position.Y - dy, sp.Size.X * t.Scale.X, sp.Size.Y * t.Scale.Y, t.Rotation, sp.Color.Rgb,
+                    (sp.FlipX ? 1 : 0) | (sp.FlipY ? 2 : 0), sp.Region.X, sp.Region.Y, sp.Region.Width, sp.Region.Height);
         }
     }
 
@@ -902,6 +936,10 @@ static class Scene
                     break;
                 case Label l:
                     sb.Append($"L\t{Fmt(l.Size)}\t{l.Color.Rgb}\t{l.Order}\t{(int)l.Align}\t{Escape(l.Text ?? "")}\t{(l.Screen ? 1 : 0)}\n");
+                    break;
+                case Sprite sp:
+                    sb.Append($"I\t{Escape(sp.Image)}\t{Fmt(sp.Size.X)}\t{Fmt(sp.Size.Y)}\t{sp.Color.Rgb}\t{sp.Order}\t{(sp.FlipX ? 1 : 0)}\t{(sp.FlipY ? 1 : 0)}")
+                      .Append($"\t{Fmt(sp.Region.X)}\t{Fmt(sp.Region.Y)}\t{Fmt(sp.Region.Width)}\t{Fmt(sp.Region.Height)}\t{(sp.Screen ? 1 : 0)}\n");
                     break;
                 case Collider k:
                     sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\t{k.LayerIndex}\n");
@@ -1001,6 +1039,23 @@ static class Scene
                     case "order": l.Order = I(value); break;
                     case "align": l.Align = (TextAlign)I(value); break;
                     case "screen": l.Screen = value == "1"; break;
+                }
+                return;
+            case "spr" when o.GetComponent<Sprite>() is { } sp:
+                switch (p[1])
+                {
+                    case "image": sp.SetImageUnchecked(Unescape(value)); break;
+                    case "w": sp.Size.X = F(value); break;
+                    case "h": sp.Size.Y = F(value); break;
+                    case "color": sp.Color = new Color(I(value)); break;
+                    case "order": sp.Order = I(value); break;
+                    case "flipx": sp.FlipX = value == "1"; break;
+                    case "flipy": sp.FlipY = value == "1"; break;
+                    case "rx": sp.Region.X = F(value); break;
+                    case "ry": sp.Region.Y = F(value); break;
+                    case "rw": sp.Region.Width = F(value); break;
+                    case "rh": sp.Region.Height = F(value); break;
+                    case "screen": sp.Screen = value == "1"; break;
                 }
                 return;
             case "col" when o.GetComponent<Collider>() is { } k:

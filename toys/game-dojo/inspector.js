@@ -43,9 +43,9 @@ export function placeMenu(menu, anchor) {
   addEventListener('resize', close);
 }
 
-const ICON = { tf: '✥', shape: '■', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
+const ICON = { tf: '✥', shape: '■', spr: '▧', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
-const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label) && !obj.mesh && !obj.light && !obj.cam);
+const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr) && !obj.mesh && !obj.light && !obj.cam);
 const SCREEN_NOTE = '画面に固定: カメラが動いても画面の同じ所にかく（スコアなど）';
 
 export class Inspector {
@@ -78,6 +78,7 @@ export class Inspector {
     // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
     if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
+    if (obj.spr) parts.push(obj.spr.image, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])));
     return parts.join('|');
   }
 
@@ -225,6 +226,7 @@ export class Inspector {
         el('p', { class: 'note' }, 'Order が大きいほど手前にかきます' + (target.dim === 3 ? '' : `。${SCREEN_NOTE}`)),
       ]));
     }
+    if (obj.spr) out.push(this.spriteComp(target));
     if (obj.label) {
       out.push(this.comp('label', 'Label（文字）', [
         ...this.row('Text', this.text('label.text', { multiline: true })),
@@ -237,8 +239,9 @@ export class Inspector {
     }
     if (obj.col) {
       const is3d = transform3d(target);
-      const fitBtn = (is3d ? obj.mesh : obj.shape) && mode !== 'runtime'
-        ? el('button', { type: 'button', class: 'mini', title: is3d ? 'Mesh の形に合わせる' : 'Shape と同じ大きさ・形にする', onclick: () => this.h.onFitCollider() }, is3d ? 'Mesh に合わせる' : 'Shape に合わせる') : null;
+      const fitBtn = (is3d ? obj.mesh : obj.shape || obj.spr) && mode !== 'runtime'
+        ? el('button', { type: 'button', class: 'mini', title: is3d ? 'Mesh の形に合わせる' : obj.shape ? 'Shape と同じ大きさ・形にする' : 'Sprite と同じ大きさにする', onclick: () => this.h.onFitCollider() },
+          is3d ? 'Mesh に合わせる' : obj.shape ? 'Shape に合わせる' : 'Sprite に合わせる') : null;
       const layers = target.layers?.length ? target.layers : ['Default'];
       const layerRow = this.row('Layer', this.select('col.layer', layers.map((n, i) => [String(i), n]), { get: () => String(this.value('col.layer') ?? 0) }));
       out.push(this.comp('col', 'Collider（当たり判定）', is3d ? [
@@ -322,6 +325,50 @@ export class Inspector {
     }
     out.push(actions);
     return out;
+  }
+
+  // Sprite: 画像を選ぶ（小さな絵つき）・大きさ・かける色・反転・切り出す範囲
+  spriteComp(target) {
+    const { obj, mode } = target;
+    const images = target.images ?? [];
+    const cur = obj.spr.image ?? '';
+    const im = images.find((x) => x.name === cur);
+    const options = [['', '（なし）'], ...images.map((x) => [x.name, `${x.name}（${x.w} × ${x.h}）`])];
+    if (cur && !im) options.push([cur, `${cur}（ない画像）`]);
+    const pick = this.select('spr.image', options, { get: () => String(this.value('spr.image') ?? '') });
+    const pair = (text, px, py, step = 1, la, lb) => this.pair(text, this.number(px, { step }), this.number(py, { step }), la, lb, step);
+    const preview = el('div', { class: 'spr-preview' + (im ? '' : ' none') });
+    if (im) {
+      // 切り出す範囲があれば、その部分だけを見せる（大きいときは縮める）
+      const c = el('canvas', { width: 64, height: 64 });
+      const img = new Image();
+      img.onload = () => {
+        const s = obj.spr;
+        let sx = s.rx || 0, sy = s.ry || 0, sw = s.rw || 0, sh = s.rh || 0;
+        if (!(sw > 0 && sh > 0)) { sx = 0; sy = 0; sw = img.naturalWidth; sh = img.naturalHeight; }
+        const k = Math.min(64 / sw, 64 / sh);
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = im.filter === 'smooth';
+        g.clearRect(0, 0, 64, 64);
+        g.drawImage(img, sx, sy, sw, sh, (64 - sw * k) / 2, (64 - sh * k) / 2, sw * k, sh * k);
+      };
+      img.src = im.data;
+      preview.append(c);
+    } else preview.append(el('span', {}, cur ? 'ない画像' : '画像なし'));
+    const fit = mode !== 'runtime' && im
+      ? el('button', { type: 'button', class: 'mini', title: '大きさを画像（切り出す範囲があればその範囲）と同じにする', onclick: () => this.h.onFitSprite?.() }, '画像の大きさにする') : null;
+    return this.comp('spr', 'Sprite（画像）', [
+      ...this.row('Image', el('div', { class: 'spr-pick' }, preview, pick)),
+      ...pair('Size', 'spr.w', 'spr.h', 1, 'W', 'H'),
+      ...this.row('Color', this.color('spr.color')),
+      ...this.row('Order', this.number('spr.order', { int: true })),
+      ...this.row('Flip', el('div', { class: 'pair checks' }, el('label', {}, this.check('spr.flipx'), ' 左右'), el('label', {}, this.check('spr.flipy'), ' 上下'))),
+      ...pair('Region', 'spr.rx', 'spr.ry', 1, 'X', 'Y'),
+      ...pair('', 'spr.rw', 'spr.rh', 1, 'W', 'H'),
+      ...(target.dim === 3 ? [] : this.row('画面に固定', this.check('spr.screen'))),
+      cur && !im ? el('p', { class: 'warn' }, `画像「${cur}」がありません（消したか、名前が変わった？）。Image で選びなおします`) : null,
+      el('p', { class: 'note' }, `画像はコンテンツブラウザでインポートします（＋ 追加 か、ファイルをドロップ）。Color は画像にかける色（白ならそのまま）。Region は画像の中の使う範囲（ピクセル。W・H が 0 なら全部）で、絵を並べた 1 枚のシートから 1 つを切り出せます${target.dim === 3 ? '。3D では画面に重ねてかきます' : `。${SCREEN_NOTE}`}`),
+    ], { extra: fit });
   }
 
   fillAddMenu(menu, { obj, scriptNames, dim }) {

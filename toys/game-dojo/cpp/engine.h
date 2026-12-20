@@ -245,6 +245,30 @@ class Label : public Component {
   bool screen = false;  // true なら画面に固定する（2D でカメラが動いても動かない。スコアなどの表示に使う）。3D ではいつも画面に固定
 };
 
+// 四角い範囲（Sprite の region などで使う）。x, y は左上、width, height は大きさ（ピクセル）
+struct Rect {
+  float x = 0, y = 0, width = 0, height = 0;
+};
+
+// 画像をかく。画像はコンテンツブラウザでインポートしたもので、名前（image）で選ぶ。
+// 大きさは size × transform().scale。color は画像にかける色（白ならそのまま）。region の大きさが 0 なら画像の全部を使う
+class Sprite : public Component {
+ public:
+  const std::string& image() const { return image_; }
+  void set_image(const std::string& name);  // コンテンツブラウザにある名前（ないとエラー。"" なら何もかかない）
+  Vector2 size{32, 32};
+  Color color = WHITE;
+  int order = 0;
+  bool flip_x = false, flip_y = false;  // 左右 / 上下を反転してかく（キャラクターの向きを変えるなど）
+  Rect region;  // 画像の中の使う範囲（ピクセル。絵を並べたシートから 1 つを切り出す）。大きさ 0 なら全部
+  bool screen = false;  // true なら画面に固定する（2D でカメラが動いても動かない）。3D ではいつも画面に固定
+  Vector2 image_size() const;  // いまの画像の大きさ（ピクセル。画像がなければ 0）
+
+ private:
+  friend struct EngineAccess;
+  std::string image_;
+};
+
 // 3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × transform().scale（Plane は横 1 × 奥 1 の床）
 class Mesh : public Component {
  public:
