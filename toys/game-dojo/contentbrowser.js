@@ -12,6 +12,7 @@
 //   renameItem(kind, item, name) → 直せなかったときはその理由（文字）/ duplicate(assets) / remove({ folders, scenes, scripts, prefabs })
 //   setFirstScene(i) / attachTarget()（スクリプトを付ける先）/ attach(obj, クラス名)
 //   importImages(files, folder) / placeImage(name) / setImageFilter(image, 'pixel' | 'smooth')
+//   newAnim(folder, image) / editAnim(anim) / placeAnim(name) / editingAnim()（インスペクターに出ているアニメの名前）
 import * as P from './project.js';
 import { drawImageCmd } from './runtime.js';
 
@@ -20,8 +21,9 @@ export const KINDS = {
   script: { label: 'スクリプト', color: '#a78bfa' },
   prefab: { label: 'プレハブ', color: '#2dd4bf' },
   image: { label: '画像', color: '#f472b6' },
+  anim: { label: 'アニメ', color: '#fb923c' },
 };
-const ORDER = ['folder', 'scene', 'script', 'prefab', 'image'];
+const ORDER = ['folder', 'scene', 'script', 'prefab', 'image', 'anim'];
 const css = (c) => '#' + ((c >>> 0) & 0xffffff).toString(16).padStart(6, '0');
 const byName = (a, b) => a.localeCompare(b, 'ja', { numeric: true, sensitivity: 'base' });
 
@@ -56,6 +58,7 @@ export class ContentBrowser {
       ...p.scripts.map((item) => ({ kind: 'script', item })),
       ...p.prefabs.map((item) => ({ kind: 'prefab', item })),
       ...(p.images ?? []).map((item) => ({ kind: 'image', item })),
+      ...(p.anims ?? []).map((item) => ({ kind: 'anim', item })),
     ];
   }
   find(key) { return this.all().find((a) => this.key(a) === key); }
@@ -219,6 +222,10 @@ export class ContentBrowser {
       } else if (a.kind === 'image') {
         drawImageThumb(c, a.item);
         type = `画像 ${a.item.w} × ${a.item.h}`;
+      } else if (a.kind === 'anim') {
+        drawAnimThumb(c, a.item, p.images);
+        type = `アニメ ${a.item.frames.length} コマ`;
+        if (this.h.editingAnim?.() === a.item.name) marks.push(el('span', { class: 'mark' }, '編集中'));
       } else {
         drawPrefab(c, a.item, p.images);
         if (this.h.editingPrefab() === a.item.id) marks.push(el('span', { class: 'mark' }, '編集中'));
@@ -253,6 +260,7 @@ export class ContentBrowser {
       case 'script': return 'ダブルクリックでコードを開く。ヒエラルキーのオブジェクトへドラッグで付ける';
       case 'prefab': return `ダブルクリックでインスペクターに出す。シーンビューへドラッグで置く。スクリプトからは Instantiate("${a.item.name}", 位置)`;
       case 'image': return `シーンビューへドラッグ（ダブルクリック）で Sprite を置く。スクリプトからは Sprite.Image = "${a.item.name}"`;
+      case 'anim': return `ダブルクリックでインスペクターに出して、コマを編集する。シーンビューへドラッグで Sprite + Flipbook を置く。スクリプトからは Flipbook.Play("${a.item.name}")`;
     }
     return '';
   }
@@ -360,6 +368,7 @@ export class ContentBrowser {
       case 'script': this.h.openScript(a.item.name); break;
       case 'prefab': this.h.editPrefab(a.item); break;
       case 'image': if (!this.h.playing()) this.h.placeImage(a.item.name); break;
+      case 'anim': this.h.editAnim(a.item); break;
     }
   }
 
@@ -374,6 +383,7 @@ export class ContentBrowser {
     if (keys.length === 1 && a.kind === 'prefab') e.dataTransfer.setData('text/x-prefab', a.item.name);
     if (keys.length === 1 && a.kind === 'script') e.dataTransfer.setData('text/x-script', P.className(a.item.name));
     if (keys.length === 1 && a.kind === 'image') e.dataTransfer.setData('text/x-image', a.item.name);
+    if (keys.length === 1 && a.kind === 'anim') e.dataTransfer.setData('text/x-anim', a.item.name);
     e.dataTransfer.effectAllowed = 'copyMove';
   }
   // ここへ落とすと、そのフォルダへ動かす
@@ -447,7 +457,7 @@ export class ContentBrowser {
     const p = this.p;
     const swap = (path) => (P.inFolder(path, from) && path ? to + path.slice(from.length) : path);
     p.folders = [...new Set(p.folders.map(swap))].sort();
-    for (const it of [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? [])]) it.folder = swap(it.folder || '');
+    for (const it of [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? []), ...(p.anims ?? [])]) it.folder = swap(it.folder || '');
     if (P.inFolder(this.cur, from) && this.cur) this.cur = swap(this.cur);
     this.back = this.back.map(swap);
     this.fwd = this.fwd.map(swap);
@@ -524,7 +534,7 @@ export class ContentBrowser {
     for (const a of list) if (a.kind === 'folder') for (const f of p.folders) if (P.inFolder(f, a.path)) folders.add(f);
     const inside = (it) => folders.has(it.folder || '');
     const pick = (kind, arr) => arr.filter((it) => inside(it) || list.some((a) => a.kind === kind && a.item === it));
-    this.h.remove({ folders: [...folders], scenes: pick('scene', p.scenes), scripts: pick('script', p.scripts), prefabs: pick('prefab', p.prefabs), images: pick('image', p.images ?? []) });
+    this.h.remove({ folders: [...folders], scenes: pick('scene', p.scenes), scripts: pick('script', p.scripts), prefabs: pick('prefab', p.prefabs), images: pick('image', p.images ?? []), anims: pick('anim', p.anims ?? []) });
   }
 
   // ---------- メニュー ----------
@@ -541,6 +551,7 @@ export class ContentBrowser {
       { label: '新しいスクリプト', key: '', run: () => this.h.newScript(folder) },
       { label: '新しいプレハブ（空）', key: '', disabled: playing, run: () => this.h.newPrefab(folder) },
       { label: '画像をインポート…', key: '', disabled: playing, note: 'PNG・JPG など。パソコンのファイルをここへドロップしてもよい', run: () => this.pickImages(folder) },
+      { label: '新しいアニメ', key: '', disabled: playing, note: 'パラパラアニメ。画像をマス目で切ってコマを作る', run: () => this.h.newAnim(folder, '') },
       { label: '選んでいるオブジェクトからプレハブ', key: '', disabled: playing || !can, note: can ? null : 'ヒエラルキーで 1 つ選ぶと使えます', run: () => this.h.prefabFromSelection(folder) },
       withNav && this.cur ? '-' : null,
       withNav && this.cur ? { label: '上のフォルダへ', key: 'Backspace', run: () => this.go(P.parentFolder(this.cur)) } : null,
@@ -576,7 +587,7 @@ export class ContentBrowser {
     const one = list.length === 1 ? list[0] : null;
     const p = this.p;
     const items = [];
-    if (one) items.push({ label: one.kind === 'prefab' ? 'インスペクターで開く' : '開く', key: 'Enter', disabled: playing && one.kind !== 'script' && one.kind !== 'folder', run: () => this.activate(one) });
+    if (one) items.push({ label: one.kind === 'prefab' || one.kind === 'anim' ? 'インスペクターで開く' : '開く', key: 'Enter', disabled: playing && one.kind !== 'script' && one.kind !== 'folder', run: () => this.activate(one) });
     if (one?.kind === 'scene') {
       const i = p.scenes.indexOf(one.item);
       items.push(
@@ -588,8 +599,10 @@ export class ContentBrowser {
       const px = one.item.filter !== 'smooth';
       items.push({ label: 'シーンに置く（Sprite）', key: '', disabled: playing, run: () => this.h.placeImage(one.item.name) },
         { label: `${px ? '☑' : '☐'} ドット絵（ぼかさない）`, key: '', disabled: playing, note: px ? '拡大しても点がくっきり' : '拡大するとなめらかにぼかす（写真など）',
-          run: () => this.h.setImageFilter(one.item, px ? 'smooth' : 'pixel') });
+          run: () => this.h.setImageFilter(one.item, px ? 'smooth' : 'pixel') },
+        { label: 'この画像でアニメを作る', key: '', disabled: playing, note: '絵を並べたシートから、パラパラアニメを作る', run: () => this.h.newAnim(one.item.folder || '', one.item.name) });
     }
+    if (one?.kind === 'anim') items.push({ label: 'シーンに置く（Sprite + Flipbook）', key: '', disabled: playing, run: () => this.h.placeAnim(one.item.name) });
     if (one?.kind === 'script') {
       const target = this.h.attachTarget();
       const cls = P.className(one.item.name);
@@ -661,6 +674,26 @@ export function drawImageThumb(canvas, im) {
     ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
   };
   img.src = im.data;
+}
+// アニメの最初のコマをかく。コマ数の分だけ、うしろに少しずつずらした枠を重ねる（パラパラ漫画のように）
+function drawAnimThumb(canvas, a, images = []) {
+  const [ctx, w, h] = prep(canvas, '#2a2f37');
+  ctx.fillStyle = '#353b45';
+  for (let y = 0; y < h; y += 11) for (let x = (y / 11) % 2 ? 11 : 0; x < w; x += 22) ctx.fillRect(x, y, 11, 11);
+  const f = a.frames[0];
+  const i = images.findIndex((im) => im.name === a.image);
+  if (!f || i < 0) {
+    ctx.fillStyle = '#9ca3af';
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(i < 0 ? '画像なし' : 'コマなし', w / 2, h / 2 + 4);
+    return;
+  }
+  const k = Math.min((w - 40) / f.w, (h - 30) / f.h, 8);
+  const n = Math.min(3, a.frames.length - 1);
+  ctx.strokeStyle = '#fb923c80';
+  for (let j = n; j >= 1; j--) ctx.strokeRect(w / 2 - (f.w * k) / 2 + j * 5 + 0.5, h / 2 - (f.h * k) / 2 - j * 4 + 0.5, f.w * k, f.h * k);
+  drawImageCmd(ctx, i, w / 2, h / 2, f.w * k, f.h * k, 0, 0xffffff, 0, f.x, f.y, f.w, f.h);
 }
 // Sprite を小さくかく（画像の一覧の番号は runtime.js の setImages と同じ並び）
 function drawSprite(ctx, o, images, x, y, k) {

@@ -2,7 +2,7 @@
 // C# 版（csharp/src/Engine.cs）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
 // 1 フレームの流れ: 入力 → start（まだのもの）→ update → タイマー → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger）
-//                  → カメラが追いかける → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる → 描画命令を作る
+//                  → カメラが追いかける → アニメ（Flipbook）を進める → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる → 描画命令を作る
 // destroy したオブジェクトのメモリは、再生を止めるまで解放しない（ポインタを持ち続けても壊れないように）
 #include "engine.h"
 
@@ -34,7 +34,7 @@ struct ObjectDef {
   std::string name, tag;
   bool active = true;
   float x = 0, y = 0, rot = 0, sx = 1, sy = 1, z = 0, rx = 0, ry = 0, sz = 1;
-  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite;  // それぞれの行の値（先頭の記号を除く）
+  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook;  // それぞれの行の値（先頭の記号を除く）
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
@@ -78,6 +78,9 @@ unsigned char response_table[MAX_LAYERS * MAX_LAYERS];
 // ---- インポートした画像（Q 行の順。IMAGE 命令ではこの番号でさす） ----
 struct ImageInfo { std::string name; int w, h; };
 std::vector<ImageInfo> images;
+// アニメ（K 行）: 名前・画像・1 秒のコマ数・くり返すか・コマ（画像の中の範囲）
+struct AnimDef { std::string name, image; float fps = 8; bool loop = true; std::vector<Rect> frames; };
+std::vector<AnimDef> anims;
 
 // ---- タイマー（Behaviour::set_timer） ----
 struct TimerEntry {
@@ -197,7 +200,28 @@ struct EngineAccess {
   static GameObject*& target(Camera& c) { return c.target_; }
   static std::string& follow_name(Camera& c) { return c.follow_name_; }
   static bool& snapped(Camera& c) { return c.snapped_; }
+  static std::string& current(Flipbook& f) { return f.current_; }
+  static float& time(Flipbook& f) { return f.time_; }
+  static int& frame(Flipbook& f) { return f.frame_; }
+  static bool& playing(Flipbook& f) { return f.playing_; }
 };
+namespace {
+const AnimDef* find_anim(const std::string& name) {
+  for (auto& a : anims)
+    if (a.name == name) return &a;
+  return nullptr;
+}
+// いまのコマを Sprite に写す（画像と region）
+void apply_frame(Flipbook& fb, const AnimDef& a) {
+  if (a.frames.empty()) return;
+  int& f = EngineAccess::frame(fb);
+  f = std::clamp(f, 0, int(a.frames.size()) - 1);
+  if (auto* sp = fb.get_component<Sprite>()) {
+    EngineAccess::image(*sp) = a.image;
+    sp->region = a.frames[f];
+  }
+}
+}  // namespace
 
 namespace {
 GameObject* make_object(int id) {
@@ -292,6 +316,17 @@ GameObject* create(const ObjectDef& d, int id) {
     l->text = unescape(at(d.label, 4));
     l->screen = at(d.label, 5) == "1";
     EngineAccess::add(*go, l);
+  }
+  if (!d.flipbook.empty()) {
+    auto* fb = new Flipbook();
+    fb->speed = d.flipbook.size() > 1 ? to_f(d.flipbook[1]) : 1;
+    fb->auto_play = d.flipbook.size() <= 2 || d.flipbook[2] == "1";
+    EngineAccess::current(*fb) = unescape(d.flipbook[0]);
+    EngineAccess::add(*go, fb);
+    if (const AnimDef* an = find_anim(fb->current())) {
+      EngineAccess::playing(*fb) = fb->auto_play;
+      apply_frame(*fb, *an);  // 止まっていても最初のコマを見せる
+    }
   }
   if (!d.collider.empty()) {
     auto* c = new Collider();
@@ -397,6 +432,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
   layer_names.assign(1, "Default");
   std::memset(response_table, 0, sizeof response_table);
   images.clear();
+  anims.clear();
   timers.clear(); next_timer = 1;
   view_override = nullptr; blending = false;
   keys_down = keys_pressed = 0; mouse_flags = 0;
@@ -424,6 +460,15 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "M") start = unescape(at(p, 1));
     else if (k == "N") { scenes.push_back({unescape(at(p, 1)), Color(std::uint32_t(to_i(at(p, 2)))), {}}); cur = nullptr; }
     else if (k == "Q") images.push_back({unescape(at(p, 1)), to_i(at(p, 2)), to_i(at(p, 3))});
+    else if (k == "K") {
+      AnimDef a;
+      a.name = unescape(at(p, 1));
+      a.image = unescape(at(p, 2));
+      a.fps = p.size() > 3 ? to_f(p[3]) : 8;
+      a.loop = p.size() <= 4 || p[4] == "1";
+      for (size_t i = 5; i + 3 < p.size(); i += 4) a.frames.push_back({to_f(p[i]), to_f(p[i + 1]), to_f(p[i + 2]), to_f(p[i + 3])});
+      anims.push_back(a);
+    }
     else if (k == "V") save_data[unescape(at(p, 1))] = unescape(at(p, 2));
     else if (k == "X") {
       layer_names.clear();
@@ -445,6 +490,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "S") cur->shape = rest;
     else if (k == "L") cur->label = rest;
     else if (k == "I") cur->sprite = rest;
+    else if (k == "J") cur->flipbook = rest;
     else if (k == "C") cur->collider = rest;
     else if (k == "R") cur->rigidbody = rest;
     else if (k == "W") cur->mesh = rest;
@@ -611,6 +657,72 @@ Vector2 Sprite::image_size() const {
   int i = find_image(image_);
   return i < 0 ? Vector2{0, 0} : Vector2{float(images[i].w), float(images[i].h)};
 }
+// ---- アニメ（Flipbook）----
+void Flipbook::play(const std::string& name) {
+  if (name.empty()) { playing_ = false; current_.clear(); return; }
+  const AnimDef* a = find_anim(name);
+  if (!a) {
+    if (anims.empty()) fail("アニメ「" + name + "」がありません（コンテンツブラウザの ＋ 追加 →「新しいアニメ」で作ります）");
+    std::string names;
+    for (auto& x : anims) names += (names.empty() ? "" : "・") + x.name;
+    fail("アニメ「" + name + "」がありません（コンテンツブラウザにある名前を書きます。いまあるのは " + names + "）");
+  }
+  if (current_ == name && playing_) return;
+  current_ = name; time_ = 0; frame_ = 0; playing_ = true;
+  apply_frame(*this, *a);
+}
+void Flipbook::play() {
+  const AnimDef* a = find_anim(current_);
+  if (!a || playing_) return;
+  if (!a->loop && frame_ >= int(a->frames.size()) - 1) { time_ = 0; frame_ = 0; apply_frame(*this, *a); }  // 最後まで行っていたら最初から
+  playing_ = true;
+}
+void Flipbook::stop() {
+  playing_ = false;
+  set_frame(0);
+}
+void Flipbook::set_frame(int f) {
+  const AnimDef* a = find_anim(current_);
+  if (!a || a->frames.empty()) { frame_ = 0; time_ = 0; return; }
+  frame_ = std::clamp(f, 0, int(a->frames.size()) - 1);
+  time_ = a->fps > 0 ? frame_ / a->fps : 0;
+  apply_frame(*this, *a);
+}
+int Flipbook::frame_count() const {
+  const AnimDef* a = find_anim(current_);
+  return a ? int(a->frames.size()) : 0;
+}
+namespace {
+// 1 フレームぶん進める（カメラのあと、かく前）
+void advance_flipbooks(float dt) {
+  for (auto* o : objects) {
+    if (!o->active || o->is_destroyed()) continue;
+    for (auto& c : EngineAccess::components(*o)) {
+      auto* fb = dynamic_cast<Flipbook*>(c.get());
+      if (!fb || !fb->is_playing()) continue;
+      const AnimDef* a = find_anim(fb->current());
+      if (!a || a->frames.empty() || a->fps <= 0) continue;
+      int n = int(a->frames.size());
+      float length = n / a->fps;
+      float& t = EngineAccess::time(*fb);
+      int& f = EngineAccess::frame(*fb);
+      t += dt * fb->speed;
+      if (a->loop) {
+        t = std::fmod(t, length);
+        if (t < 0) t += length;
+        f = std::min(n - 1, int(t * a->fps));
+      } else if (t >= length) {
+        t = length; f = n - 1; EngineAccess::playing(*fb) = false;
+      } else if (t <= 0 && fb->speed < 0) {
+        t = 0; f = 0; EngineAccess::playing(*fb) = false;
+      } else {
+        f = std::min(n - 1, int(t * a->fps));
+      }
+      apply_frame(*fb, *a);
+    }
+  }
+}
+}  // namespace
 
 const std::string& Collider::layer() const {
   static const std::string def = "Default";
@@ -1070,6 +1182,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
   run_timers(dt);
   physics(dt);
   move_cameras(dt);
+  advance_flipbooks(dt);
   where_now.clear();
   auto gone = [](GameObject* o) { return o->is_destroyed(); };
   objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
@@ -1105,6 +1218,9 @@ void write_object(std::string& s, GameObject* o) {
       s += "I\t" + escape(sp->image()) + "\t" + fmt(sp->size.x) + "\t" + fmt(sp->size.y) + "\t" + std::to_string(sp->color.rgb) + "\t" +
            std::to_string(sp->order) + "\t" + (sp->flip_x ? "1" : "0") + "\t" + (sp->flip_y ? "1" : "0") + "\t" + fmt(sp->region.x) +
            "\t" + fmt(sp->region.y) + "\t" + fmt(sp->region.width) + "\t" + fmt(sp->region.height) + "\t" + (sp->screen ? "1" : "0") + "\n";
+    else if (auto* fb = dynamic_cast<Flipbook*>(c.get()))
+      s += "J\t" + escape(fb->current()) + "\t" + fmt(fb->speed) + "\t" + (fb->auto_play ? "1" : "0") + "\t" + std::to_string(fb->frame()) +
+           "\t" + (fb->is_playing() ? "1" : "0") + "\n";
     else if (auto* k = dynamic_cast<Collider*>(c.get()))
       s += "C\t" + std::to_string(int(k->kind)) + "\t" + fmt(k->size.x) + "\t" + fmt(k->size.y) + "\t" +
            (k->is_trigger ? "1" : "0") + "\t" + fmt(k->size.z) + "\t" + std::to_string(EngineAccess::layer(*k)) + "\n";
@@ -1226,6 +1342,20 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "order") l->order = to_i(value);
       else if (b == "align") l->align = TextAlign(to_i(value));
       else if (b == "screen") l->screen = value == "1";
+    }
+  } else if (a == "fb") {
+    if (auto* fb = o->get_component<Flipbook>()) {
+      if (b == "anim") {
+        std::string name = unescape(value);
+        EngineAccess::current(*fb) = name;
+        if (const AnimDef* an = find_anim(name)) {
+          EngineAccess::time(*fb) = 0; EngineAccess::frame(*fb) = 0; EngineAccess::playing(*fb) = true;
+          apply_frame(*fb, *an);
+        } else {
+          EngineAccess::playing(*fb) = false;
+        }
+      } else if (b == "speed") fb->speed = to_f(value);
+      else if (b == "auto") fb->auto_play = value == "1";
     }
   } else if (a == "col") {
     if (auto* k = o->get_component<Collider>()) {

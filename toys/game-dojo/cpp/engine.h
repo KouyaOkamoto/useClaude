@@ -269,6 +269,29 @@ class Sprite : public Component {
   std::string image_;
 };
 
+// パラパラアニメ。同じオブジェクトの Sprite の画像と region を、アニメ（コンテンツブラウザのアセット）のコマに合わせて書きかえる
+class Flipbook : public Component {
+ public:
+  float speed = 1;         // 速さの倍率（1 がアニメの fps どおり。2 なら 2 倍の速さ、0 なら止まる）
+  bool auto_play = true;   // はじめから再生するか（シーンに置いたとき・instantiate したとき）
+  void play(const std::string& name);  // アニメを最初から再生する（ない名前はエラー）。同じアニメを再生中なら何もしない（update で毎フレーム呼んでよい）
+  void play();                         // 止めたところから続きを再生する（最後まで行って止まっていたら最初から）
+  void pause() { playing_ = false; }   // いまのコマで止める
+  void stop();                         // 止めて、最初のコマにもどす
+  const std::string& current() const { return current_; }  // いまのアニメの名前（"" なら何もない）
+  bool is_playing() const { return playing_; }  // 再生中か（くり返さないアニメは、最後のコマまで行くと false になる）
+  int frame() const { return frame_; }          // いまのコマの番号（0 から）
+  void set_frame(int frame);                    // そのコマに飛ぶ
+  int frame_count() const;                      // いまのアニメのコマの数
+
+ private:
+  friend struct EngineAccess;
+  std::string current_;
+  float time_ = 0;
+  int frame_ = 0;
+  bool playing_ = false;
+};
+
 // 3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × transform().scale（Plane は横 1 × 奥 1 の床）
 class Mesh : public Component {
  public:

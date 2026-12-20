@@ -40,7 +40,7 @@ export function sceneCmds(objects, background, images = []) {
 export class SceneView {
   // opts: getObjects() / getBackground() / getSelected() → id（主に選んでいるもの） / getSelectedIds() → [id]
   //       onSelectMany(ids, primary) / onMoveMany([{ id, x, y }], final) / onEdit(id, changes, final)（再生中・回転・大きさ）
-  //       onDropPrefab(name, x, y) / onDropImage(name, x, y) / getImages() → project.images / isPlaying() / getFrame() → { cmds, strings } / getRuntimeSelected() → obj
+  //       onDropPrefab(name, x, y) / onDropImage(name, x, y) / onDropAnim(name, x, y) / getImages() → project.images / isPlaying() / getFrame() → { cmds, strings } / getRuntimeSelected() → obj
   //       snap() → bool / gizmos() → bool
   constructor(canvas, opts) {
     this.canvas = canvas;
@@ -57,16 +57,18 @@ export class SceneView {
     canvas.addEventListener('pointercancel', (e) => this.up(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // 右ボタンは視点移動に使う
     canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
-    // コンテンツブラウザから: プレハブは置く、画像は Sprite 付きのオブジェクトを作る
-    canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image')) e.preventDefault(); });
+    // コンテンツブラウザから: プレハブは置く、画像は Sprite 付き・アニメは Sprite と Flipbook 付きのオブジェクトを作る
+    canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image') || e.dataTransfer.types.includes('text/x-anim')) e.preventDefault(); });
     canvas.addEventListener('drop', (e) => {
       const name = e.dataTransfer.getData('text/x-prefab');
       const image = e.dataTransfer.getData('text/x-image');
-      if (!name && !image) return;
+      const anim = e.dataTransfer.getData('text/x-anim');
+      if (!name && !image && !anim) return;
       e.preventDefault();
       const p = this.toWorld(e);
       if (name) opts.onDropPrefab(name, this.snapValue(p.x), this.snapValue(p.y));
-      else opts.onDropImage?.(image, this.snapValue(p.x), this.snapValue(p.y));
+      else if (image) opts.onDropImage?.(image, this.snapValue(p.x), this.snapValue(p.y));
+      else opts.onDropAnim?.(anim, this.snapValue(p.x), this.snapValue(p.y));
     });
     const loop = () => {
       if (this.dirty && this.canvas.offsetParent) this.draw();

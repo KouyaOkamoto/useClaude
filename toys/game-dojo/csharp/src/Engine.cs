@@ -18,7 +18,7 @@ sealed class ObjectDef
     public string Name = "", Tag = "";
     public bool Active = true;
     public float X, Y, Rot, SX = 1, SY = 1, Z, RX, RY, SZ = 1;
-    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite; // それぞれの行の値（先頭の記号を除く）
+    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook; // それぞれの行の値（先頭の記号を除く）
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
@@ -64,6 +64,9 @@ static class Scene
     static readonly List<string> layerNames = new() { "Default" };
     // インポートした画像（Q 行の順。IMAGE 命令ではこの番号でさす）
     static readonly List<(string Name, int W, int H)> images = new();
+    // アニメ（K 行）: 名前・画像・1 秒のコマ数・くり返すか・コマ（画像の中の範囲）
+    sealed class AnimDef { public string Name = "", Image = ""; public float Fps = 8; public bool Loop = true; public List<Rect> Frames = new(); }
+    static readonly List<AnimDef> anims = new();
     static readonly byte[] response = new byte[MaxLayers * MaxLayers];
 
     // ---- タイマー（Behaviour.SetTimer） ----
@@ -187,7 +190,7 @@ static class Scene
         nextId = 100000; Frames = 0; Elapsed = 0; DeltaTime = 0;
         layerNames.Clear(); layerNames.Add("Default");
         Array.Clear(response);
-        images.Clear();
+        images.Clear(); anims.Clear();
         timers.Clear(); nextTimer = 1;
         viewOverride = null; blendFrom = null;
         KeysDown = KeysPressed = 0; MouseFlags = 0;
@@ -215,6 +218,13 @@ static class Scene
                 case "M": start = Unescape(p[1]); break;
                 case "N": scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0) }); break;
                 case "Q": images.Add((Unescape(p[1]), p.Length > 2 ? I(p[2]) : 0, p.Length > 3 ? I(p[3]) : 0)); break;
+                case "K":
+                {
+                    var a = new AnimDef { Name = Unescape(p[1]), Image = p.Length > 2 ? Unescape(p[2]) : "", Fps = p.Length > 3 ? F(p[3]) : 8, Loop = p.Length <= 4 || p[4] == "1" };
+                    for (int i = 5; i + 3 < p.Length; i += 4) a.Frames.Add(new Rect(F(p[i]), F(p[i + 1]), F(p[i + 2]), F(p[i + 3])));
+                    anims.Add(a);
+                    break;
+                }
                 case "V": SaveData[Unescape(p[1])] = p.Length > 2 ? Unescape(p[2]) : ""; break;
                 case "X":
                     layerNames.Clear();
@@ -241,6 +251,7 @@ static class Scene
                 case "S": if (cur != null) cur.Shape = p[1..]; break;
                 case "L": if (cur != null) cur.Label = p[1..]; break;
                 case "I": if (cur != null) cur.Sprite = p[1..]; break;
+                case "J": if (cur != null) cur.Flipbook = p[1..]; break;
                 case "C": if (cur != null) cur.Collider = p[1..]; break;
                 case "R": if (cur != null) cur.Rigidbody = p[1..]; break;
                 case "W": if (cur != null) cur.Mesh = p[1..]; break;
@@ -294,6 +305,17 @@ static class Scene
                 Region = new Rect(F(At(7)), F(At(8)), F(At(9)), F(At(10))), Screen = At(11) == "1" };
             s2.SetImageUnchecked(Unescape(sp[0]));
             go.Add(s2);
+        }
+        if (d.Flipbook is { } fbd)
+        {
+            var fb = new Flipbook { Speed = fbd.Length > 1 ? F(fbd[1]) : 1, AutoPlay = fbd.Length <= 2 || fbd[2] == "1" };
+            fb.current = fbd.Length > 0 ? Unescape(fbd[0]) : "";
+            go.Add(fb);
+            if (FindAnim(fb.current) is { } an)
+            {
+                fb.playing = fb.AutoPlay;
+                ApplyFrame(fb, an); // 止まっていても最初のコマを見せる
+            }
         }
         if (d.Collider is { } c)
             go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2]), c.Length > 4 ? F(c[4]) : 32), IsTrigger = c[3] == "1",
@@ -397,6 +419,69 @@ static class Scene
     {
         int i = FindImage(name);
         return i < 0 ? Vector2.Zero : new Vector2(images[i].W, images[i].H);
+    }
+    // ---- アニメ（Flipbook）----
+    static AnimDef? FindAnim(string name) => anims.Find(a => a.Name == name);
+    static AnimDef AnimOf(string name) => FindAnim(name) ?? throw new ArgumentException(anims.Count == 0
+        ? $"アニメ「{name}」がありません（コンテンツブラウザの ＋ 追加 →「新しいアニメ」で作ります）"
+        : $"アニメ「{name}」がありません（コンテンツブラウザにある名前を書きます。いまあるのは {string.Join("・", anims.Select(a => a.Name))}）");
+    internal static int AnimFrameCount(string name) => FindAnim(name)?.Frames.Count ?? 0;
+    // いまのコマを Sprite に写す（画像と Region）
+    static void ApplyFrame(Flipbook fb, AnimDef a)
+    {
+        if (a.Frames.Count == 0) return;
+        fb.frame = Math.Clamp(fb.frame, 0, a.Frames.Count - 1);
+        if (fb.GameObject.GetComponent<Sprite>() is { } sp)
+        {
+            sp.SetImageUnchecked(a.Image);
+            sp.Region = a.Frames[fb.frame];
+        }
+    }
+    internal static void PlayFlipbook(Flipbook fb, string name)
+    {
+        if (name == "") { fb.playing = false; fb.current = ""; return; }
+        var a = AnimOf(name);
+        if (fb.current == name && fb.playing) return;
+        fb.current = name; fb.time = 0; fb.frame = 0; fb.playing = true;
+        ApplyFrame(fb, a);
+    }
+    internal static void ResumeFlipbook(Flipbook fb)
+    {
+        if (FindAnim(fb.current) is not { } a || fb.playing) return;
+        if (!a.Loop && fb.frame >= a.Frames.Count - 1) { fb.time = 0; fb.frame = 0; ApplyFrame(fb, a); } // 最後まで行っていたら最初から
+        fb.playing = true;
+    }
+    internal static void SetFlipbookFrame(Flipbook fb, int frame)
+    {
+        if (FindAnim(fb.current) is not { } a || a.Frames.Count == 0) { fb.frame = 0; fb.time = 0; return; }
+        fb.frame = Math.Clamp(frame, 0, a.Frames.Count - 1);
+        fb.time = a.Fps > 0 ? fb.frame / a.Fps : 0;
+        ApplyFrame(fb, a);
+    }
+    // 1 フレームぶん進める（カメラのあと、かく前）
+    static void AdvanceFlipbooks(float dt)
+    {
+        foreach (var o in objects)
+        {
+            if (!o.Active || o.IsDestroyed) continue;
+            foreach (var c in o.Components)
+            {
+                if (c is not Flipbook { playing: true } fb || FindAnim(fb.current) is not { } a || a.Frames.Count == 0 || a.Fps <= 0) continue;
+                int n = a.Frames.Count;
+                float length = n / a.Fps;
+                fb.time += dt * fb.Speed;
+                if (a.Loop)
+                {
+                    fb.time %= length;
+                    if (fb.time < 0) fb.time += length;
+                    fb.frame = Math.Min(n - 1, (int)(fb.time * a.Fps));
+                }
+                else if (fb.time >= length) { fb.time = length; fb.frame = n - 1; fb.playing = false; }
+                else if (fb.time <= 0 && fb.Speed < 0) { fb.time = 0; fb.frame = 0; fb.playing = false; }
+                else fb.frame = Math.Min(n - 1, (int)(fb.time * a.Fps));
+                ApplyFrame(fb, a);
+            }
+        }
     }
 
     static byte Response(Collider a, Collider b) => response[a.LayerIndex * MaxLayers + b.LayerIndex];
@@ -552,6 +637,7 @@ static class Scene
             RunTimers(dt);
             Simulate(dt);
             MoveCameras(dt);
+            AdvanceFlipbooks(dt);
             objects.RemoveAll(o => o.IsDestroyed);
             added.RemoveAll(o => o.IsDestroyed);
             if (pendingScene != null)
@@ -941,6 +1027,9 @@ static class Scene
                     sb.Append($"I\t{Escape(sp.Image)}\t{Fmt(sp.Size.X)}\t{Fmt(sp.Size.Y)}\t{sp.Color.Rgb}\t{sp.Order}\t{(sp.FlipX ? 1 : 0)}\t{(sp.FlipY ? 1 : 0)}")
                       .Append($"\t{Fmt(sp.Region.X)}\t{Fmt(sp.Region.Y)}\t{Fmt(sp.Region.Width)}\t{Fmt(sp.Region.Height)}\t{(sp.Screen ? 1 : 0)}\n");
                     break;
+                case Flipbook fb:
+                    sb.Append($"J\t{Escape(fb.current)}\t{Fmt(fb.Speed)}\t{(fb.AutoPlay ? 1 : 0)}\t{fb.frame}\t{(fb.playing ? 1 : 0)}\n");
+                    break;
                 case Collider k:
                     sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\t{k.LayerIndex}\n");
                     break;
@@ -1056,6 +1145,18 @@ static class Scene
                     case "rw": sp.Region.Width = F(value); break;
                     case "rh": sp.Region.Height = F(value); break;
                     case "screen": sp.Screen = value == "1"; break;
+                }
+                return;
+            case "fb" when o.GetComponent<Flipbook>() is { } fb:
+                switch (p[1])
+                {
+                    case "anim":
+                        var name = Unescape(value);
+                        if (FindAnim(name) is { } an) { fb.current = name; fb.time = 0; fb.frame = 0; fb.playing = true; ApplyFrame(fb, an); }
+                        else { fb.current = name; fb.playing = false; }
+                        break;
+                    case "speed": fb.Speed = F(value); break;
+                    case "auto": fb.AutoPlay = value == "1"; break;
                 }
                 return;
             case "col" when o.GetComponent<Collider>() is { } k:

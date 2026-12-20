@@ -6,6 +6,7 @@ import {
   autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, completeAnyWord,
   searchKeymap, highlightSelectionMatches, cpp, csharp, oneDark,
 } from './vendor/codemirror.js';
+import { AnimEditor } from './animeditor.js';
 import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setImages, onImagesLoaded } from './runtime.js';
 import * as P from './project.js';
 import { SceneView } from './sceneview.js';
@@ -137,7 +138,7 @@ addEventListener('beforeunload', saveNow);
 // 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
 const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId,
   folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']),
-  images: project.images.map(({ data, ...m }) => m) }); // 画像の中身（data）は imageData に取っておく（記録が大きくならないように）
+  anims: project.anims, images: project.images.map(({ data, ...m }) => m) }); // 画像の中身（data）は imageData に取っておく（記録が大きくならないように）
 function record() {
   undoStack.push(sceneState());
   if (undoStack.length > 200) undoStack.shift();
@@ -148,7 +149,7 @@ function restore(state) {
   Object.assign(project, rest);
   if (images) project.images = images.filter((m) => imageData.has(m.uid)).map((m) => ({ ...m, data: imageData.get(m.uid) }));
   for (const [name, folder] of scriptFolders ?? []) { const x = project.scripts.find((q) => q.name === name); if (x) x.folder = folder; }
-  if (sel && !findSelected()) sel = null;
+  if (sel && (sel.kind === 'anim' ? !findAnim(sel.name) : !findSelected())) sel = null;
   multi = multi.filter((id) => findObject(id));
   if (sel?.kind === 'object' && !multi.includes(sel.id)) multi = [sel.id];
   if (sel?.kind !== 'object') multi = [];
@@ -167,7 +168,8 @@ function redo() {
 
 const findObject = (id) => project.objects.find((o) => o.id === id);
 const findPrefab = (id) => project.prefabs.find((o) => o.id === id);
-const findSelected = () => (!sel ? null : sel.kind === 'prefab' ? findPrefab(sel.id) : findObject(sel.id));
+const findSelected = () => (!sel ? null : sel.kind === 'prefab' ? findPrefab(sel.id) : sel.kind === 'anim' ? null : findObject(sel.id));
+const findAnim = (name) => project.anims.find((a) => a.name === name);
 // 選んでいるオブジェクトの id（再生中は 1 つまで）
 const selectedIds = () => (play ? (play.selId ? [play.selId] : []) : sel?.kind === 'object' ? multi : []);
 // 選んでいるオブジェクト（ヒエラルキーの順）
@@ -195,6 +197,7 @@ function uniqueName(base, list) {
 
 // 何かが変わったら呼ぶ（保存して、全部かきなおす）
 function changed() {
+  P.syncFlipbooks(project);
   setImages(project.images);
   saveSoon();
   renderHierarchy();
@@ -303,6 +306,19 @@ function renameItem(kind, o, name) {
     P.renameImage(project, old, name);
     changed();
     log('info', `画像「${old}」を「${name}」にしました${uses ? `（Sprite ${uses} 個も書きかえました）` : ''}。スクリプトで "${old}" と書いている所は自分で書きかえます`);
+    return null;
+  }
+  if (kind === 'anim') {
+    if (play) return '再生中はアニメの名前を変えられません';
+    if (!P.validAnimName(name)) return 'アニメの名前に使えない文字があります（タブ・改行・\\）';
+    if (project.anims.some((x) => x !== o && x.name === name)) return `アニメ「${name}」はもうあります（Flipbook は名前でアニメをさすので、フォルダがちがっても同じ名前にはできません）`;
+    const old = o.name;
+    const uses = P.animUses(project, old);
+    record();
+    P.renameAnim(project, old, name);
+    if (sel?.kind === 'anim' && sel.name === old) sel = { kind: 'anim', name };
+    changed();
+    log('info', `アニメ「${old}」を「${name}」にしました${uses ? `（Flipbook ${uses} 個も書きかえました）` : ''}。スクリプトで Play("${old}") と書いている所は自分で書きかえます`);
     return null;
   }
   if (kind === 'prefab' && project.prefabs.some((p) => p !== o && p.name === name)) return `プレハブ「${name}」はもうあります（Instantiate は名前で探すので、フォルダがちがっても同じ名前にはできません）`;
@@ -560,7 +576,7 @@ function addObject(kind) {
   const three = kind in KINDS_3D;
   // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
   if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
-  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', camera2d: 'Main Camera', ...KINDS_3D };
+  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', flipbook: 'Flipbook', camera2d: 'Main Camera', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
   if (three) {
@@ -589,6 +605,15 @@ function addObject(kind) {
     o.spr = im ? { ...P.spriteDefaults(null, im.name), w: im.w, h: im.h } : P.spriteDefaults(null);
     if (im) o.name = uniqueName(im.name, project.objects);
   }
+  if (kind === 'flipbook') {
+    // コンテンツブラウザでアニメを 1 つ選んでいれば、それを使う
+    const picked = browser.selected().filter((a) => a.kind === 'anim');
+    const a = picked.length === 1 ? picked[0].item : null;
+    const f = a?.frames[0];
+    o.spr = { ...P.spriteDefaults(null, a?.image ?? ''), w: f?.w ?? 32, h: f?.h ?? 32 };
+    o.fb = { ...P.COMPONENTS.fb.make(), anim: a?.name ?? '' };
+    if (a) o.name = uniqueName(a.name, project.objects);
+  }
   if (kind === 'camera2d') { o.cam = P.COMPONENTS.cam.make(o, 2); Object.assign(o.tf, { x: 240, y: 180 }); }
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
@@ -604,6 +629,7 @@ const inspector = new Inspector($('inspector'), {
     if (!o || o[key]) return;
     record();
     o[key] = P.COMPONENTS[key].make(o, P.dimOf(project));
+    if (key === 'fb' && !o.spr) o.spr = P.COMPONENTS.spr.make(o, P.dimOf(project)); // Flipbook は Sprite の絵を書きかえるので、なければいっしょに付ける
     changed();
   },
   onRemoveComponent: (key) => {
@@ -645,6 +671,12 @@ const inspector = new Inspector($('inspector'), {
     const w = s.rw > 0 && s.rh > 0 ? s.rw : im.w, h = s.rw > 0 && s.rh > 0 ? s.rh : im.h;
     editPaths({ 'spr.w': w, 'spr.h': h }, true);
   },
+  onOpenAnim: (name) => {
+    const a = findAnim(name);
+    if (!a || play) return;
+    select({ kind: 'anim', name });
+    browser.reveal('anim', a);
+  },
   onMakePrefab: () => makePrefab(),
   onPlacePrefab: () => {
     const p = findSelected();
@@ -657,6 +689,8 @@ const inspector = new Inspector($('inspector'), {
   },
   onNewScript: () => newScript(true),
 });
+
+const animEditor = new AnimEditor({ project: () => project, el, record, changed, placeAnim: (name) => placeAnim(name), log });
 
 function makePrefab(folder = browser.cur) {
   const o = findSelected();
@@ -692,12 +726,20 @@ function renderInspector() {
     if (!play.selId) inspector.show(null, '再生中です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。');
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
     else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-      layers: project.layers, images: project.images, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))] });
+      layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))] });
     return;
   }
   if (sel?.kind === 'object' && multi.length > 1) {
     inspector.show(null, `${multi.length} 個のオブジェクトを選んでいます。シーンビューでまとめて動かせます。複製（Ctrl + D）と削除（Delete）もまとめてできます。中身を変えるときは 1 つだけ選んでください。`);
     return;
+  }
+  if (sel?.kind === 'anim') {
+    const a = findAnim(sel.name);
+    if (a) {
+      inspector.show(null, `anim:${a.name}`);
+      animEditor.show($('inspector'), a);
+      return;
+    }
   }
   const o = findSelected();
   if (!o) {
@@ -708,7 +750,7 @@ function renderInspector() {
   // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
   const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
   inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-    layers: project.layers, images: project.images, objectNames: [...new Set(names)] });
+    layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(names)] });
 }
 
 // 何も選んでいないとき: シーンの設定
@@ -849,6 +891,10 @@ const browser = new ContentBrowser($('contentBrowser'), {
   remove: removeAssets,
   importImages: (files, folder) => importImages(files, folder),
   placeImage: (name) => placeImage(name),
+  newAnim: (folder, image) => newAnim(folder, image),
+  editAnim: (a) => { if (!play) select({ kind: 'anim', name: a.name }); },
+  placeAnim: (name) => placeAnim(name),
+  editingAnim: () => (!play && sel?.kind === 'anim' ? sel.name : null),
   setImageFilter: (im, filter) => { if (play || im.filter === filter) return; record(); im.filter = filter; changed(); },
   setFirstScene,
 });
@@ -859,7 +905,7 @@ document.body.append(cbMenu);
 function duplicateAssets(list) {
   if (play || !list.length) return;
   const scripts = list.filter((a) => a.kind === 'script');
-  const rest = list.filter((a) => a.kind === 'scene' || a.kind === 'prefab' || a.kind === 'image');
+  const rest = list.filter((a) => a.kind === 'scene' || a.kind === 'prefab' || a.kind === 'image' || a.kind === 'anim');
   const keys = [];
   if (rest.length) {
     record();
@@ -877,6 +923,10 @@ function duplicateAssets(list) {
         imageData.set(c.uid, c.data);
         project.images.splice(project.images.indexOf(a.item) + 1, 0, c);
         keys.push(`image:${c.name}`);
+      } else if (a.kind === 'anim') {
+        c.name = uniqueName(a.item.name, project.anims);
+        project.anims.splice(project.anims.indexOf(a.item) + 1, 0, c);
+        keys.push(`anim:${c.name}`);
       } else {
         c.id = project.nextId++;
         c.name = uniqueName(a.item.name, project.prefabs);
@@ -898,14 +948,14 @@ function duplicateAssets(list) {
 }
 
 // コンテンツブラウザの「削除」（フォルダは中身ごと）
-function removeAssets({ folders, scenes, scripts, prefabs, images = [] }) {
+function removeAssets({ folders, scenes, scripts, prefabs, images = [], anims = [] }) {
   if (play) return;
   if (scenes.length && scenes.length >= project.scenes.length) { alert('シーンは 1 つは要ります。全部のシーンは消せません'); return; }
-  const n = folders.length + scenes.length + scripts.length + prefabs.length + images.length;
+  const n = folders.length + scenes.length + scripts.length + prefabs.length + images.length + anims.length;
   if (!n) return;
   // スクリプト（コード）は元に戻せないので、たずねる。フォルダの中身もたずねる
-  const parts = [folders.length && `フォルダ ${folders.length}`, scenes.length && `シーン ${scenes.length}`, scripts.length && `スクリプト ${scripts.length}`, prefabs.length && `プレハブ ${prefabs.length}`, images.length && `画像 ${images.length}`].filter(Boolean).join('・');
-  const inside = scenes.length + scripts.length + prefabs.length + images.length;
+  const parts = [folders.length && `フォルダ ${folders.length}`, scenes.length && `シーン ${scenes.length}`, scripts.length && `スクリプト ${scripts.length}`, prefabs.length && `プレハブ ${prefabs.length}`, images.length && `画像 ${images.length}`, anims.length && `アニメ ${anims.length}`].filter(Boolean).join('・');
+  const inside = scenes.length + scripts.length + prefabs.length + images.length + anims.length;
   if (scripts.length && !confirm(`${parts} 個を削除しますか？\nスクリプト（${scripts.map((x) => x.name).join(', ')}）は元に戻せません`)) return;
   if (!scripts.length && folders.length && inside && !confirm(`${parts} 個を削除しますか？（フォルダの中身もいっしょに消えます。Ctrl + Z で元に戻せます）`)) return;
   record();
@@ -915,6 +965,9 @@ function removeAssets({ folders, scenes, scripts, prefabs, images = [] }) {
   project.prefabs = project.prefabs.filter((x) => !prefabs.includes(x));
   const uses = images.reduce((s, im) => s + P.imageUses(project, im.name), 0);
   project.images = project.images.filter((x) => !images.includes(x));
+  const animUses = anims.reduce((s, a) => s + P.animUses(project, a.name), 0);
+  project.anims = project.anims.filter((x) => !anims.includes(x));
+  if (sel?.kind === 'anim' && !findAnim(sel.name)) sel = null;
   project.folders = project.folders.filter((f) => !folders.includes(f));
   for (const x of scripts) { states.delete(x.name); closeTab(x.name); }
   project.scripts = project.scripts.filter((x) => !scripts.includes(x));
@@ -923,6 +976,7 @@ function removeAssets({ folders, scenes, scripts, prefabs, images = [] }) {
   changed();
   log('info', `${parts} 個を削除しました${scripts.length ? '' : '（Ctrl + Z で元に戻せます）'}`);
   if (uses) log('warn', `消した画像を使っている Sprite が ${uses} 個あります（何もかかれなくなります。インスペクターで画像を選びなおします）`);
+  if (animUses) log('warn', `消したアニメを使っている Flipbook が ${animUses} 個あります（動かなくなります。インスペクターでアニメを選びなおします）`);
 }
 
 // ================= 画像（コンテンツブラウザでインポートする。UE の Paper2D のスプライトにあたる） =================
@@ -991,6 +1045,43 @@ function placeImage(name, x, y) {
   const at = x === undefined ? scene.spawn2d() : { x, y };
   const o = P.newObject(project.nextId++, uniqueName(im.name, project.objects), at.x, at.y);
   o.spr = { ...P.spriteDefaults(null, im.name), w: im.w, h: im.h };
+  project.objects.push(o);
+  sel = { kind: 'object', id: o.id };
+  multi = [o.id];
+  changed();
+}
+
+// ================= アニメ（Flipbook。UE の Paper2D のフリップブックにあたる） =================
+// 新しいアニメ（image を渡すと、その画像を使うアニメ）。作ったらインスペクターで開く
+function newAnim(folder = browser.cur, image = '') {
+  if (play) return;
+  record();
+  const a = P.newAnim(uniqueName(image || 'Anim', project.anims), folder, image);
+  const im = project.images.find((x) => x.name === image);
+  if (im) {
+    // 横に並んだシートなら高さの正方形、縦なら幅の正方形のマスで切っておく（あとでインスペクターで変えられる）
+    const cell = Math.min(im.w, im.h);
+    a.frames = P.gridFrames(im.w, im.h, cell, cell);
+  }
+  project.anims.push(a);
+  sel = { kind: 'anim', name: a.name };
+  multi = [];
+  changed();
+  browser.reveal('anim', a);
+  log('info', `アニメ「${a.name}」を作りました。インスペクターで画像とコマを決めます`);
+}
+// アニメから Sprite + Flipbook のオブジェクトを作る
+function placeAnim(name, x, y) {
+  if (play) return;
+  const a = findAnim(name);
+  if (!a) return;
+  if (is3dProject() && !view2d()) showTab('scene2d');
+  record();
+  const at = x === undefined ? scene.spawn2d() : { x, y };
+  const o = P.newObject(project.nextId++, uniqueName(a.name, project.objects), at.x, at.y);
+  const f = a.frames[0];
+  o.spr = { ...P.spriteDefaults(null, a.image), w: f?.w ?? 32, h: f?.h ?? 32 };
+  o.fb = { ...P.COMPONENTS.fb.make(), anim: a.name };
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
   multi = [o.id];
@@ -1544,6 +1635,7 @@ const viewOpts = {
   onEdit: (id, changes, final) => editPaths(changes, final),
   onDropPrefab: (name, x, y) => placePrefab(name, x, y),
   onDropImage: (name, x, y) => placeImage(name, x, y),
+  onDropAnim: (name, x, y) => placeAnim(name, x, y),
   getImages: () => project?.images ?? [],
   isPlaying: () => !!play,
   getFrame: () => play?.frame ?? null,
@@ -1675,12 +1767,14 @@ const ADD_ITEMS = () => (is3dProject() ? [
   { label: '円', run: () => addObject('circle') },
   { label: 'テキスト', run: () => addObject('text') },
   { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite') },
+  { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook') },
 ] : [
   { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty') },
   { label: '四角', run: () => addObject('rect') },
   { label: '円', run: () => addObject('circle') },
   { label: 'テキスト', run: () => addObject('text') },
   { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite') },
+  { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook') },
   { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d') },
 ]);
 
@@ -1811,6 +1905,7 @@ function setProject(p) {
   project = p;
   project.meta ??= {};
   project.images ??= [];
+  project.anims ??= [];
   rememberImages();
   setImages(project.images);
   sel = null;

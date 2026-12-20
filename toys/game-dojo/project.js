@@ -16,14 +16,17 @@
 //   collision: { '0,2': 1, ... }  レイヤーの組（小さい番号, 大きい番号）ごとの応答。1 重なるだけ / 2 無視（書いていない組はぶつかる）
 //   images: [{ uid, name, folder, w, h, filter: 'pixel' | 'smooth', data: 'data:image/png;base64,…' }]  インポートした画像
 //     （Sprite は name でさす。エンジンには Q 行で名前と大きさだけ渡し、IMAGE 命令はこの並びの番号でさす。uid は元に戻すときの目印）
+//   anims: [{ name, folder, image: 画像の名前, fps: 1 秒のコマ数, loop: くり返すか, frames: [{ x, y, w, h }] }]  パラパラアニメ
+//     （コマは画像の中の範囲。Flipbook は name でさす。エンジンには K 行で渡す）
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
-// GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, label?, col?, rb?, mesh?, light?, cam?,
+// GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, fb?, label?, col?, rb?, mesh?, light?, cam?,
 //               scripts: [{ name, fields: { 名前: 値の文字列 } }] }
 //   tf.rot は 2D の回転（3D では z 軸のまわり）。rx・ry は 3D の x・y 軸のまわりの回転。2D では z・rx・ry・sz は使わない
 //   shape = { kind: 0 四角 | 1 円, w, h, color, order, screen }   label = { text, size, color, order, align: 0 左 | 1 中央, screen }
 //     screen: 画面に固定（2D でカメラが動いても動かない。3D ではいつも画面に固定）
 //   spr = { image: 画像の名前, w, h, color: かける色, order, flipx, flipy, rx, ry, rw, rh: 画像の中の使う範囲（rw・rh が 0 なら全部）, screen }
+//   fb = { anim: アニメの名前, speed: 速さの倍率, auto: はじめから再生 }（Flipbook。同じオブジェクトの spr の image と rx〜rh をコマに合わせて書きかえる）
 //   col = { kind: 0 四角（箱）| 1 円（球）, w, h, d, trigger, layer }   rb = { vx, vy, vz, gravity, bounciness }（d・vz は 3D 用）
 //   mesh = { kind: 0 箱 | 1 球 | 2 板 | 3 円柱, color }  light = { color, intensity }（この 2 つは 3D だけ）
 //   cam = { fov, near, far, follow: 追いかけるオブジェクトの名前, ox, oy, oz: 相手からのずれ, lag: 遅れ（秒）, look: 3D で相手を向く,
@@ -34,6 +37,7 @@
 export const COMPONENTS = {
   shape: { title: 'Shape', dims: [2, 3], make: () => ({ kind: 0, w: 32, h: 32, color: 0xffffff, order: 0 }) },
   spr: { title: 'Sprite', dims: [2, 3], make: (o) => spriteDefaults(o?.shape) },
+  fb: { title: 'Flipbook', dims: [2, 3], make: () => ({ anim: '', speed: 1, auto: true }) },
   label: { title: 'Label', dims: [2, 3], make: () => ({ text: 'テキスト', size: 16, color: 0xffffff, order: 100, align: 0 }) },
   col: { title: 'Collider', dims: [2, 3], make: (o, dim = 2) => (dim === 3 ? meshCollider(o?.mesh) : { kind: o?.shape?.kind ?? 0, w: o?.shape?.w ?? o?.spr?.w ?? 32, h: o?.shape?.h ?? o?.spr?.h ?? 32, d: 32, trigger: false }) },
   rb: { title: 'Rigidbody', dims: [2, 3], make: (o, dim = 2) => ({ vx: 0, vy: 0, vz: 0, gravity: dim === 3 ? 20 : 0, bounciness: 0 }) },
@@ -62,6 +66,7 @@ const PATH_TYPES = {
   'shape.kind': 'int', 'shape.w': 'float', 'shape.h': 'float', 'shape.color': 'Color', 'shape.order': 'int', 'shape.screen': 'bool',
   'spr.image': 'string', 'spr.w': 'float', 'spr.h': 'float', 'spr.color': 'Color', 'spr.order': 'int', 'spr.flipx': 'bool', 'spr.flipy': 'bool',
   'spr.rx': 'float', 'spr.ry': 'float', 'spr.rw': 'float', 'spr.rh': 'float', 'spr.screen': 'bool',
+  'fb.anim': 'string', 'fb.speed': 'float', 'fb.auto': 'bool',
   'label.text': 'string', 'label.size': 'float', 'label.color': 'Color', 'label.order': 'int', 'label.align': 'int', 'label.screen': 'bool',
   'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.d': 'float', 'col.trigger': 'bool', 'col.layer': 'int',
   'rb.vx': 'float', 'rb.vy': 'float', 'rb.vz': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
@@ -97,6 +102,7 @@ export function migrate(p) {
   p.scripts ??= [];
   p.meta ??= {};
   fillImages(p);
+  fillAnims(p);
   fillFolders(p);
   fillLayers(p);
   return attachScenes(p);
@@ -125,11 +131,64 @@ export function renameImage(p, oldName, newName) {
   if (!im) return;
   im.name = newName;
   for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) if (o.spr?.image === oldName) o.spr.image = newName;
+  for (const a of p.anims ?? []) if (a.image === oldName) a.image = newName;
 }
 // 画像を使っている Sprite の数
 export const imageUses = (p, name) => [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs].filter((o) => o.spr?.image === name).length;
+// 画像を使っているアニメの数
+export const imageAnimUses = (p, name) => (p.anims ?? []).filter((a) => a.image === name).length;
 // 画像だけでどれくらいの大きさか（文字数 ≒ バイト）
 export const imagesSize = (p) => (p.images ?? []).reduce((n, im) => n + im.data.length, 0);
+
+// ---- アニメ（Flipbook）----
+export const validAnimName = (s) => !!s && !/[\t\n\\]/.test(s) && s.trim() === s;
+const frameOf = (f) => ({ x: Math.max(0, +f?.x || 0), y: Math.max(0, +f?.y || 0), w: Math.max(1, +f?.w || 1), h: Math.max(1, +f?.h || 1) });
+export const newAnim = (name, folder = '', image = '') => ({ name, folder, image, fps: 8, loop: true, frames: [] });
+// アニメの一覧を直す（形のおかしいものは捨てる。名前がかさなれば (1) を付ける）
+export function fillAnims(p) {
+  const names = new Set();
+  p.anims = (Array.isArray(p.anims) ? p.anims : []).filter((a) => a && typeof a === 'object').map((a) => {
+    let name = validAnimName(a.name) ? a.name : 'Anim';
+    for (let i = 1; names.has(name); i++) name = `${a.name} (${i})`;
+    names.add(name);
+    return { name, folder: typeof a.folder === 'string' ? a.folder : '', image: typeof a.image === 'string' ? a.image : '',
+      fps: +a.fps > 0 ? Math.min(120, +a.fps) : 8, loop: a.loop !== false, frames: (Array.isArray(a.frames) ? a.frames : []).map(frameOf) };
+  });
+  return p;
+}
+// アニメの名前を変える（シーンとプレハブの Flipbook も書きかえる）
+export function renameAnim(p, oldName, newName) {
+  const a = p.anims.find((x) => x.name === oldName);
+  if (!a) return;
+  a.name = newName;
+  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) if (o.fb?.anim === oldName) o.fb.anim = newName;
+}
+export const animUses = (p, name) => [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs].filter((o) => o.fb?.anim === name).length;
+// 画像をマス目で切ったコマ（左上から右へ、行が終われば下の行へ）。start は何マス目から（0 から）、count はいくつ（0 なら最後まで）
+export function gridFrames(iw, ih, cw, ch, start = 0, count = 0) {
+  cw = Math.max(1, Math.floor(cw)); ch = Math.max(1, Math.floor(ch));
+  const cols = Math.max(1, Math.floor(iw / cw)), rows = Math.max(1, Math.floor(ih / ch));
+  const total = cols * rows, from = Math.min(Math.max(0, start | 0), total - 1);
+  const n = count > 0 ? Math.min(count | 0, total - from) : total - from;
+  return Array.from({ length: n }, (_, i) => ({ x: ((from + i) % cols) * cw, y: Math.floor((from + i) / cols) * ch, w: cw, h: ch }));
+}
+// Flipbook の付いたオブジェクトの Sprite を、アニメの最初のコマにそろえる（エディタで見せるため。再生するとエンジンが同じことをする）
+export function syncFlipbooks(p) {
+  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) {
+    if (!o.fb || !o.spr) continue;
+    const a = (p.anims ?? []).find((x) => x.name === o.fb.anim), f = a?.frames[0];
+    if (!f) continue;
+    Object.assign(o.spr, { image: a.image, rx: f.x, ry: f.y, rw: f.w, rh: f.h });
+  }
+  return p;
+}
+// エディタで見せるときの Sprite（Flipbook があれば、アニメの frame 番目のコマにした spr。なければ元の spr）
+export function shownSprite(p, o, frame = 0) {
+  if (!o.spr || !o.fb?.anim) return o.spr;
+  const a = (p.anims ?? []).find((x) => x.name === o.fb.anim);
+  const f = a?.frames[Math.min(frame, (a?.frames.length ?? 1) - 1)];
+  return f ? { ...o.spr, image: a.image, rx: f.x, ry: f.y, rw: f.w, rh: f.h } : o.spr;
+}
 
 // ---- コリジョンのレイヤー ----
 export const MAX_LAYERS = 16;
@@ -184,7 +243,7 @@ export const inFolder = (path, folder) => !folder || path === folder || path.sta
 // フォルダがない（古い）プロジェクトは、全部「コンテンツ」の直下に置く。親のフォルダが抜けていれば足す
 export function fillFolders(p) {
   const set = new Set((Array.isArray(p.folders) ? p.folders : []).filter((f) => typeof f === 'string' && f && f.split('/').every(validFolderName)));
-  const items = [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? [])];
+  const items = [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? []), ...(p.anims ?? [])];
   for (const it of items) {
     if (typeof it.folder !== 'string' || (it.folder && !it.folder.split('/').every(validFolderName))) it.folder = '';
     if (it.folder) set.add(it.folder);
@@ -280,6 +339,7 @@ function writeObject(lines, head, o) {
     lines.push(['I', escape(s.image ?? ''), fmt(s.w), fmt(s.h), s.color, s.order, s.flipx ? 1 : 0, s.flipy ? 1 : 0, fmt(s.rx ?? 0), fmt(s.ry ?? 0),
       fmt(s.rw ?? 0), fmt(s.rh ?? 0), s.screen ? 1 : 0].join('\t'));
   }
+  if (o.fb) lines.push(['J', escape(o.fb.anim ?? ''), fmt(o.fb.speed ?? 1), o.fb.auto === false ? 0 : 1].join('\t'));
   if (o.label) lines.push(['L', fmt(o.label.size), o.label.color, o.label.order, o.label.align, escape(o.label.text), o.label.screen ? 1 : 0].join('\t'));
   if (o.col) lines.push(['C', o.col.kind, fmt(o.col.w), fmt(o.col.h), o.col.trigger ? 1 : 0, fmt(o.col.d ?? 32), o.col.layer ?? 0].join('\t'));
   if (o.rb) lines.push(['R', fmt(o.rb.vx), fmt(o.rb.vy), fmt(o.rb.gravity), fmt(o.rb.bounciness), fmt(o.rb.vz ?? 0)].join('\t'));
@@ -302,6 +362,9 @@ export function toSceneText(project, start = project.scene ?? 0, save = {}) {
   lines.push(['X', ...(project.layers?.length ? project.layers : ['Default']).map(escape)].join('\t'));
   for (const [k, v] of Object.entries(project.collision ?? {})) lines.push(['Y', ...k.split(','), v].join('\t'));
   for (const im of project.images ?? []) lines.push(['Q', escape(im.name), im.w, im.h].join('\t'));
+  for (const a of project.anims ?? []) {
+    lines.push(['K', escape(a.name), escape(a.image ?? ''), fmt(a.fps), a.loop === false ? 0 : 1, ...a.frames.flatMap((f) => [fmt(f.x), fmt(f.y), fmt(f.w), fmt(f.h)])].join('\t'));
+  }
   for (const sc of project.scenes) {
     lines.push(`N\t${escape(sc.name)}\t${sc.background}`);
     for (const o of sc.objects) writeObject(lines, 'O', o);
@@ -340,6 +403,10 @@ export function parseObjects(text) {
       case 'S': if (cur) cur.shape = { kind: +p[1], w: num(p[2]), h: num(p[3]), color: +p[4], order: +p[5], screen: p[6] === '1' }; break;
       case 'I': if (cur) cur.spr = { image: unescape(p[1] ?? ''), w: num(p[2]), h: num(p[3]), color: +p[4], order: +p[5], flipx: p[6] === '1', flipy: p[7] === '1',
         rx: num(p[8]), ry: num(p[9]), rw: num(p[10]), rh: num(p[11]), screen: p[12] === '1' }; break;
+      case 'J': if (cur) {
+        cur.fb = { anim: unescape(p[1] ?? ''), speed: p.length > 2 ? num(p[2]) : 1, auto: p[3] !== '0' };
+        if (p.length > 4) Object.assign(cur.fb, { frame: +p[4] || 0, playing: p[5] === '1' }); // 再生中の様子だけ
+      } break;
       case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p[5] ?? ''), screen: p[6] === '1' }; break;
       case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1', layer: +(p[6] ?? 0) || 0 }; break;
       case 'R': if (cur) cur.rb = { vx: num(p[1]), vy: num(p[2]), vz: p.length > 5 ? num(p[5]) : 0, gravity: num(p[3]), bounciness: num(p[4]) }; break;
@@ -470,7 +537,7 @@ REGISTER_SCRIPT(${name}, speed, turn);
 
 // 新しい空のプロジェクト。3D なら、カメラ・光・床・箱の入ったシーンから始める
 export function emptyProject(lang, dim = 2) {
-  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {}, folders: [], layers: ['Default'], collision: {}, images: [] };
+  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {}, folders: [], layers: ['Default'], collision: {}, images: [], anims: [] };
   if (dim === 3) {
     const cam = newObject(1, 'Main Camera', 0, 3, -8);
     cam.tf.rx = 15;
@@ -498,6 +565,7 @@ export function emptyProject(lang, dim = 2) {
 // フォルダ: ふつうは Scenes / Scripts / Prefabs に分ける。layout: { 'Scenes/Stages': ['Stage1', ...] } で名前ごとに変えられる
 // レイヤー: layers: ['Default', 'Player', ...]、collision: [['Player', 'Coin', 'overlap' | 'ignore'], ...]、Collider の layer は名前で書く
 // 画像: images: [{ name, file: 'player.png', filter? }]（samples/<id>/ の PNG。Textures フォルダに入れる）
+// アニメ: anims: [{ name, image, fps, loop, frames: [[x, y, w, h], ...] }] か、frames のかわりに grid: [マスの幅, 高さ, 何マス目から, いくつ]（Animations フォルダに入れる）
 export async function loadSample(entry, lang) {
   const ext = lang === 'cpp' ? 'cpp' : 'cs';
   const base = new URL(`./samples/${entry.id}/`, import.meta.url);
@@ -526,6 +594,7 @@ export async function loadSample(entry, lang) {
   const fill = (o) => {
     const v = clone({ tag: '', active: true, scripts: [], ...o, tf: { x: 240, y: 180, z: 0, rot: 0, rx: 0, ry: 0, sx: 1, sy: 1, sz: 1, ...o.tf } });
     if (v.spr) v.spr = { ...spriteDefaults(null), ...v.spr };
+    if (v.fb) v.fb = { ...COMPONENTS.fb.make(), ...v.fb };
     for (const k of ['shape', 'spr', 'label', 'mesh', 'light']) if (v[k]) v[k].color = color(v[k].color);
     if (v.col && typeof v.col.layer === 'string') v.col.layer = layerOf(v.col.layer);
     if (v.cam) v.cam = { ...camDefaults(scene.dim === 3 ? 3 : 2), ...v.cam };
@@ -537,12 +606,17 @@ export async function loadSample(entry, lang) {
     scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
     prefabs: scene.prefabs.map((o) => ({ ...fill(o), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
     nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images,
+    anims: (scene.anims ?? []).map((a) => {
+      const im = images.find((x) => x.name === a.image);
+      const frames = a.grid ? gridFrames(im?.w ?? 0, im?.h ?? 0, ...a.grid) : (a.frames ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
+      return { name: a.name, folder: 'Animations', image: a.image, fps: a.fps ?? 8, loop: a.loop !== false, frames };
+    }),
   };
   for (const [a, b, r] of scene.collision ?? []) setResponse(p, layerOf(a), layerOf(b), r === 'ignore' ? 2 : r === 'overlap' ? 1 : 0);
   for (const [folder, names] of Object.entries(scene.layout ?? {})) {
-    for (const it of [...p.scenes, ...p.prefabs, ...p.scripts, ...p.images]) if (names.includes(it.name) || names.includes(className(it.name))) it.folder = folder;
+    for (const it of [...p.scenes, ...p.prefabs, ...p.scripts, ...p.images, ...p.anims]) if (names.includes(it.name) || names.includes(className(it.name))) it.folder = folder;
   }
-  return attachScenes(fillLayers(fillFolders(fillImages(p))));
+  return attachScenes(fillLayers(fillFolders(fillAnims(fillImages(p)))));
 }
 
 // PNG の大きさ（IHDR）

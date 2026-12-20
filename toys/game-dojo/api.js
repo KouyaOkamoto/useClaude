@@ -80,6 +80,10 @@ const CS = {
       ['Sprite.FlipX / FlipY', '左右 / 上下を反転してかく。右向きの絵を左に進むときだけ反転: sprite.FlipX = vx < 0'],
       ['Sprite.Region = new Rect(x, y, w, h)', '画像の中の使う範囲（ピクセル）。1 枚に絵を並べたシートから 1 つを切り出す。new Rect() なら全部'],
       ['Sprite.ImageSize', 'いまの画像の大きさ（Vector2。ピクセル）'],
+      ['Flipbook.Play("walk")', 'アニメ（コンテンツブラウザにある名前）を最初から流す。いま流しているのと同じ名前なら何もしない（毎フレーム呼んでよい）。ない名前ならエラー'],
+      ['Flipbook.Play() / Pause() / Stop()', 'つづきから流す（くり返さないアニメが終わっていたら最初から）/ いまのコマで止める / 止めて最初のコマに戻す'],
+      ['Flipbook.Speed / Current / IsPlaying', '速さの倍率（2 で 2 倍、マイナスで逆再生）/ いまのアニメの名前 / 流れているか（くり返さないアニメは最後のコマで false になる）'],
+      ['Flipbook.Frame / FrameCount', 'いまのコマ（0 から。入れるとそのコマに飛ぶ）/ コマの数'],
       ['Collider.Kind / Size / IsTrigger / Layer', '当たり判定（ColliderKind.Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['Rigidbody.Velocity / Gravity / Bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['Rigidbody.Grounded', '下にあるものに乗っているか（ジャンプの判定に）'],
@@ -207,6 +211,10 @@ REGISTER_SCRIPT(Player, speed);`,
       ['sprite->flip_x / flip_y', '左右 / 上下を反転してかく。右向きの絵を左に進むときだけ反転: sprite->flip_x = vx < 0'],
       ['sprite->region = Rect{x, y, w, h}', '画像の中の使う範囲（ピクセル）。1 枚に絵を並べたシートから 1 つを切り出す。Rect{} なら全部'],
       ['sprite->image_size()', 'いまの画像の大きさ（Vector2。ピクセル）'],
+      ['flipbook->play("walk")', 'アニメ（コンテンツブラウザにある名前）を最初から流す。いま流しているのと同じ名前なら何もしない（毎フレーム呼んでよい）。ない名前ならエラー'],
+      ['flipbook->play() / pause() / stop()', 'つづきから流す（くり返さないアニメが終わっていたら最初から）/ いまのコマで止める / 止めて最初のコマに戻す'],
+      ['flipbook->speed / current() / is_playing()', '速さの倍率（2 で 2 倍、マイナスで逆再生）/ いまのアニメの名前 / 流れているか（くり返さないアニメは最後のコマで false になる）'],
+      ['flipbook->frame() / set_frame(i) / frame_count()', 'いまのコマ（0 から）/ そのコマに飛ぶ / コマの数'],
       ['collider->kind / size / is_trigger / layer()', '当たり判定（ColliderKind::Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['rigidbody->velocity / gravity / bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['rigidbody->grounded()', '下にあるものに乗っているか（ジャンプの判定に）'],
@@ -263,8 +271,8 @@ export function renderApi(root, lang) {
   root.innerHTML = `
     <p>${esc(a.intro)}</p>
     <h3>しくみ</h3>
-    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
-    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → Destroy したものを消す → かく」。
+    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
+    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → かく」。
     座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
     <pre><code>${esc(a.example)}</code></pre>
@@ -279,6 +287,7 @@ export function renderApi(root, lang) {
       <tr><td>F</td><td>シーンビューで、選んでいるオブジェクトに寄る</td></tr>
       <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 矢印のあいだのアーチ: 回す / Shift + 矢印: その向きの大きさ / Shift + 中心の四角: 形を保って大きさ / 本体のドラッグ: 床と平行に動かす。画面に重ねる文字などは「# 2D（画面）」タブで編集</td></tr>
       <tr><td>インスペクターの項目名</td><td>左右にドラッグすると数が変わる（Shift で 10 倍）</td></tr>
+      <tr><td>アニメ（パラパラ）</td><td>コンテンツブラウザの「＋追加 → 新しいアニメ」か、画像を右クリック →「この画像でアニメを作る」。ダブルクリックするとインスペクターで編集できる（画像・fps・くり返すか・マス目で切る・シートのマスをクリックしてコマを足す・コマの並べかえ）。シーンビューへドラッグすると Sprite + Flipbook のオブジェクトができる</td></tr>
       <tr><td>画像（PNG・JPEG など）</td><td>コンテンツブラウザの「＋追加 → 画像をインポート…」か、パソコンのファイルをコンテンツブラウザへドロップ。シーンビューへドラッグすると Sprite のオブジェクトができる。長い辺が 1024 ピクセルより大きい画像は縮めて取りこむ。プロジェクトといっしょにブラウザーに保存されるので、大きな画像をたくさん入れると保存できなくなることがある</td></tr>
     </table>`;
 }

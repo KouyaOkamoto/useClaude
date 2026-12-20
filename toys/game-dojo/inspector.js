@@ -43,7 +43,7 @@ export function placeMenu(menu, anchor) {
   addEventListener('resize', close);
 }
 
-const ICON = { tf: '✥', shape: '■', spr: '▧', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
+const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
 const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr) && !obj.mesh && !obj.light && !obj.cam);
 const SCREEN_NOTE = '画面に固定: カメラが動いても画面の同じ所にかく（スコアなど）';
@@ -78,7 +78,8 @@ export class Inspector {
     // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
     if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
-    if (obj.spr) parts.push(obj.spr.image, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])));
+    if (obj.spr) parts.push(obj.spr.image, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])), obj.fb ? 'fb' : '');
+    if (obj.fb) parts.push(obj.fb.anim, JSON.stringify((target.anims ?? []).map((a) => [a.name, a.frames.length])));
     return parts.join('|');
   }
 
@@ -227,6 +228,7 @@ export class Inspector {
       ]));
     }
     if (obj.spr) out.push(this.spriteComp(target));
+    if (obj.fb) out.push(this.flipbookComp(target));
     if (obj.label) {
       out.push(this.comp('label', 'Label（文字）', [
         ...this.row('Text', this.text('label.text', { multiline: true })),
@@ -367,8 +369,31 @@ export class Inspector {
       ...pair('', 'spr.rw', 'spr.rh', 1, 'W', 'H'),
       ...(target.dim === 3 ? [] : this.row('画面に固定', this.check('spr.screen'))),
       cur && !im ? el('p', { class: 'warn' }, `画像「${cur}」がありません（消したか、名前が変わった？）。Image で選びなおします`) : null,
+      obj.fb ? el('p', { class: 'note' }, 'Flipbook が付いているので、Image と Region はアニメのコマで決まります（ここで変えても、アニメが書きかえます）') : null,
       el('p', { class: 'note' }, `画像はコンテンツブラウザでインポートします（＋ 追加 か、ファイルをドロップ）。Color は画像にかける色（白ならそのまま）。Region は画像の中の使う範囲（ピクセル。W・H が 0 なら全部）で、絵を並べた 1 枚のシートから 1 つを切り出せます${target.dim === 3 ? '。3D では画面に重ねてかきます' : `。${SCREEN_NOTE}`}`),
     ], { extra: fit });
+  }
+
+  flipbookComp(target) {
+    const { obj, mode } = target;
+    const anims = target.anims ?? [];
+    const cur = obj.fb.anim ?? '';
+    const a = anims.find((x) => x.name === cur);
+    const options = [['', '（なし）'], ...anims.map((x) => [x.name, `${x.name}（${x.frames.length} コマ）`])];
+    if (cur && !a) options.push([cur, `${cur}（ないアニメ）`]);
+    const state = mode === 'runtime' && a
+      ? el('p', { class: 'fb-state' }, `コマ ${(obj.fb.frame ?? 0) + 1} / ${a.frames.length}・${obj.fb.playing ? '再生中' : '止まっている'}`) : null;
+    const open = mode !== 'runtime' && a
+      ? el('button', { type: 'button', class: 'mini', title: 'アニメをインスペクターで開いて、コマを編集する', onclick: () => this.h.onOpenAnim?.(cur) }, 'アニメを開く') : null;
+    return this.comp('fb', 'Flipbook（アニメ）', [
+      ...this.row('Anim', this.select('fb.anim', options, { get: () => String(this.value('fb.anim') ?? '') })),
+      ...this.row('Speed', this.number('fb.speed', { step: 0.1 }), 0.1),
+      ...this.row('Auto Play', this.check('fb.auto')),
+      state,
+      !obj.spr ? el('p', { class: 'warn' }, 'Sprite がないので何もかかれません（コンポーネントを追加 → Sprite）') : null,
+      cur && !a ? el('p', { class: 'warn' }, `アニメ「${cur}」がありません（消したか、名前が変わった？）。Anim で選びなおします`) : null,
+      el('p', { class: 'note' }, 'Sprite の画像と Region を、アニメのコマに合わせて書きかえます。アニメはコンテンツブラウザの ＋ 追加 で作ります。Speed は速さの倍率（2 で 2 倍、0 で止まる）。Auto Play を外すと、スクリプトで Play するまで最初のコマのまま'),
+    ], { extra: open });
   }
 
   fillAddMenu(menu, { obj, scriptNames, dim }) {
