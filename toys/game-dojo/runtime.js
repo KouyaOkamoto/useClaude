@@ -174,6 +174,8 @@ export function render(ctx, cmds, strings, sounds, gl = null) {
       case OP.LIGHT:
       case OP.MESH:
         break; // VIEW のところでまとめてかいた
+      case OP.CAM2D:
+        break; // 2D のカメラの位置（命令はもう画面の座標。シーンビューが使う）
       case OP.RECT:
       case OP.ELLIPSE: {
         const [x, y, w, h, rot, c] = [cmds[i + 1], cmds[i + 2], Math.abs(cmds[i + 3]), Math.abs(cmds[i + 4]), cmds[i + 5], cmds[i + 6]];

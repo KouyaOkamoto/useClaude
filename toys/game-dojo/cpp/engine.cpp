@@ -1,8 +1,8 @@
 // engine.cpp — エンジン本体: シーンの読み込み、毎フレームの処理、当たり判定、描画命令、再生中のインスペクター用の値。
 // C# 版（csharp/src/Engine.cs）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
-// 1 フレームの流れ: 入力 → start（まだのもの）→ update → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger）
-//                  → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる → 描画命令を作る
+// 1 フレームの流れ: 入力 → start（まだのもの）→ update → タイマー → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger）
+//                  → カメラが追いかける → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる → 描画命令を作る
 // destroy したオブジェクトのメモリは、再生を止めるまで解放しない（ポインタを持ち続けても壊れないように）
 #include "engine.h"
 
@@ -17,7 +17,7 @@
 struct EngineAccess;
 
 namespace {
-enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH };
+enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D };
 
 struct ScriptInfo {
   Behaviour* (*make)();
@@ -69,6 +69,32 @@ std::vector<Behaviour*> pending_start;
 std::set<long long> contacts, next_contacts;
 int next_id = 100000;
 std::string error;
+
+// ---- コリジョンのレイヤー（X 行）と、レイヤーの組ごとの応答（Y 行。0 ぶつかる / 1 重なるだけ / 2 無視） ----
+constexpr int MAX_LAYERS = 32;
+std::vector<std::string> layer_names{"Default"};
+unsigned char response_table[MAX_LAYERS * MAX_LAYERS];
+
+// ---- タイマー（Behaviour::set_timer） ----
+struct TimerEntry {
+  int id;
+  Behaviour* owner;
+  float remain, interval;
+  bool loop, dead;
+  std::function<void()> fn;
+};
+std::vector<TimerEntry> timers;
+int next_timer = 1;
+
+// ---- カメラの切りかえ（Camera::switch_to） ----
+struct Pose {
+  Vector3 pos, rot;
+  float fov;
+};
+Camera* view_override = nullptr;
+bool blending = false;
+Pose blend_from{};
+float blend_time = 0, blend_elapsed = 0;
 std::string where_now;  // いま呼んでいるスクリプトの関数（トラップしたときの説明に使う）
 
 // ---- 描画命令 ----
@@ -162,6 +188,10 @@ struct EngineAccess {
   static float& rx(Transform& t) { return t.rx_; }
   static float& ry(Transform& t) { return t.ry_; }
   static std::string& script_name(Behaviour& b) { return b.script_name_; }
+  static int& layer(Collider& c) { return c.layer_; }
+  static GameObject*& target(Camera& c) { return c.target_; }
+  static std::string& follow_name(Camera& c) { return c.follow_name_; }
+  static bool& snapped(Camera& c) { return c.snapped_; }
 };
 
 namespace {
@@ -232,6 +262,7 @@ GameObject* create(const ObjectDef& d, int id) {
     s->size = {to_f(at(d.shape, 1)), to_f(at(d.shape, 2))};
     s->color = Color(std::uint32_t(to_i(at(d.shape, 3))));
     s->order = to_i(at(d.shape, 4));
+    s->screen = at(d.shape, 5) == "1";
     EngineAccess::add(*go, s);
   }
   if (!d.label.empty()) {
@@ -241,6 +272,7 @@ GameObject* create(const ObjectDef& d, int id) {
     l->order = to_i(at(d.label, 2));
     l->align = TextAlign(to_i(at(d.label, 3)));
     l->text = unescape(at(d.label, 4));
+    l->screen = at(d.label, 5) == "1";
     EngineAccess::add(*go, l);
   }
   if (!d.collider.empty()) {
@@ -248,6 +280,7 @@ GameObject* create(const ObjectDef& d, int id) {
     c->kind = ColliderKind(to_i(at(d.collider, 0)));
     c->size = {to_f(at(d.collider, 1)), to_f(at(d.collider, 2)), d.collider.size() > 4 ? to_f(at(d.collider, 4)) : 32.0f};
     c->is_trigger = at(d.collider, 3) == "1";
+    EngineAccess::layer(*c) = std::clamp(to_i(at(d.collider, 5)), 0, int(layer_names.size()) - 1);
     EngineAccess::add(*go, c);
   }
   if (!d.rigidbody.empty()) {
@@ -274,6 +307,15 @@ GameObject* create(const ObjectDef& d, int id) {
     c->fov = to_f(at(d.camera, 0));
     c->near = to_f(at(d.camera, 1));
     c->far = to_f(at(d.camera, 2));
+    if (d.camera.size() > 3) {
+      c->offset = {to_f(at(d.camera, 4)), to_f(at(d.camera, 5)), to_f(at(d.camera, 6))};
+      c->lag = to_f(at(d.camera, 7));
+      c->look_at_target = at(d.camera, 8) != "0";
+      c->limit_bounds = at(d.camera, 9) == "1";
+      c->bounds_min = {to_f(at(d.camera, 10)), to_f(at(d.camera, 11))};
+      c->bounds_max = {to_f(at(d.camera, 12)), to_f(at(d.camera, 13))};
+      EngineAccess::follow_name(*c) = unescape(at(d.camera, 3));
+    }
     EngineAccess::add(*go, c);
   }
   for (auto& [script, fields] : d.scripts) {
@@ -307,6 +349,7 @@ bool enter(int index) {
                                      [](Behaviour* b) { return b->game_object().is_destroyed(); }),
                       pending_start.end());
   contacts.clear();
+  blending = false;
   current = index;
   background = scenes[index].background;
   std::set<int> used;
@@ -333,6 +376,10 @@ std::string load(const std::string& text, std::uint32_t seed) {
   save_data.clear(); save_dirty = false;
   contacts.clear(); next_contacts.clear();
   next_id = 100000; frames = 0; elapsed_time = 0; delta = 0;
+  layer_names.assign(1, "Default");
+  std::memset(response_table, 0, sizeof response_table);
+  timers.clear(); next_timer = 1;
+  view_override = nullptr; blending = false;
   keys_down = keys_pressed = 0; mouse_flags = 0;
   rng = seed ? seed : 2463534242u;
   background = BLACK;
@@ -358,6 +405,15 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "M") start = unescape(at(p, 1));
     else if (k == "N") { scenes.push_back({unescape(at(p, 1)), Color(std::uint32_t(to_i(at(p, 2)))), {}}); cur = nullptr; }
     else if (k == "V") save_data[unescape(at(p, 1))] = unescape(at(p, 2));
+    else if (k == "X") {
+      layer_names.clear();
+      for (size_t i = 1; i < p.size() && int(layer_names.size()) < MAX_LAYERS; i++) layer_names.push_back(unescape(p[i]));
+      if (layer_names.empty()) layer_names.push_back("Default");
+    } else if (k == "Y") {
+      int a = to_i(at(p, 1)), b = to_i(at(p, 2));
+      if (a >= 0 && b >= 0 && a < MAX_LAYERS && b < MAX_LAYERS)
+        response_table[a * MAX_LAYERS + b] = response_table[b * MAX_LAYERS + a] = (unsigned char)std::clamp(to_i(at(p, 3)), 0, 2);
+    }
     else if (k == "O" || k == "P") {
       ObjectDef d;
       d.id = to_i(at(p, 1)); d.name = unescape(at(p, 2)); d.tag = unescape(at(p, 3)); d.active = at(p, 4) == "1";
@@ -402,7 +458,7 @@ void fail(const std::string& message) {
 }
 
 template <class F> void call(Behaviour* b, const char* what, F&& f) {
-  where_now = b->script_name() + "." + what + "（" + b->game_object().name + "）";
+  where_now = b->script_name() + (what[0] == '\xe3' ? "" : ".") + what + "（" + b->game_object().name + "）";
   f();
 }
 }  // namespace
@@ -498,6 +554,134 @@ std::vector<GameObject*> find_all_with_tag(const std::string& tag) {
   for (auto* o : alive()) if (o->tag == tag) v.push_back(o);
   return v;
 }
+
+// ---- レイヤー ----
+namespace {
+int layer_index(const std::string& name) {
+  for (size_t i = 0; i < layer_names.size(); i++)
+    if (layer_names[i] == name) return int(i);
+  std::string names;
+  for (auto& n : layer_names) names += (names.empty() ? "" : "・") + n;
+  fail("レイヤー「" + name + "」がありません（プロジェクトの設定にある名前を書きます。いまあるのは " + names + "）");
+  return 0;
+}
+unsigned char response(Collider* a, Collider* b) {
+  return response_table[EngineAccess::layer(*a) * MAX_LAYERS + EngineAccess::layer(*b)];
+}
+}  // namespace
+const std::string& Collider::layer() const {
+  static const std::string def = "Default";
+  return layer_ >= 0 && layer_ < int(layer_names.size()) ? layer_names[layer_] : def;
+}
+void Collider::set_layer(const std::string& name) { layer_ = layer_index(name); }
+
+// ---- タイマー ----
+int Behaviour::set_timer(float seconds, std::function<void()> fn, bool loop) {
+  if (!fn) fail("set_timer に呼ぶ関数がありません");
+  if (!std::isfinite(seconds)) fail("set_timer の秒数が数ではありません");
+  float s = std::max(seconds, 0.0f);
+  timers.push_back({next_timer++, this, s, s, loop, false, std::move(fn)});
+  return timers.back().id;
+}
+void Behaviour::clear_timer(int timer) {
+  for (auto& t : timers)
+    if (t.id == timer) t.dead = true;
+}
+float Behaviour::get_timer_remaining(int timer) const {
+  for (auto& t : timers)
+    if (t.id == timer && !t.dead && !t.owner->game_object().is_destroyed()) return std::max(t.remain, 0.0f);
+  return -1;
+}
+bool Behaviour::is_timer_active(int timer) const { return get_timer_remaining(timer) >= 0; }
+
+namespace {
+// 時間を進めて、時間になったタイマーを呼ぶ（このフレームに作られたタイマーは次のフレームから）
+void run_timers(float dt) {
+  size_t n = timers.size();
+  for (size_t i = 0; i < n; i++) {
+    // 呼んだ先で set_timer すると timers が動くので、毎回番号で取りなおす
+    if (timers[i].dead || timers[i].owner->game_object().is_destroyed()) continue;
+    timers[i].remain -= dt;
+    if (timers[i].remain > 0) continue;
+    if (timers[i].loop) timers[i].remain = std::max(timers[i].remain + timers[i].interval, 0.0f);  // 1 フレームに呼ぶのは 1 回まで
+    else timers[i].dead = true;
+    auto fn = timers[i].fn;  // 呼んでいるあいだに消えても大丈夫なように写す
+    Behaviour* owner = timers[i].owner;
+    call(owner, "のタイマー", [&] { fn(); });
+  }
+  timers.erase(std::remove_if(timers.begin(), timers.end(),
+                              [](const TimerEntry& t) { return t.dead || t.owner->game_object().is_destroyed(); }),
+               timers.end());
+}
+}  // namespace
+
+// ---- カメラ ----
+GameObject* Camera::target() const {
+  if (target_ && !target_->is_destroyed()) return target_;
+  target_ = follow_name_.empty() ? nullptr : find(follow_name_);
+  return target_;
+}
+Camera* Camera::current() {
+  if (view_override) {
+    GameObject& o = view_override->game_object();
+    if (!o.is_destroyed() && o.active) return view_override;
+  }
+  for (auto* o : objects)
+    if (o->active && !o->is_destroyed())
+      if (auto* c = o->get_component<Camera>()) return c;
+  return nullptr;
+}
+namespace {
+Pose camera_pose(Camera* c) {
+  if (!c) return is_3d ? Pose{{0, 1, -10}, {}, 60} : Pose{{Screen::WIDTH / 2.0f, Screen::HEIGHT / 2.0f, 0}, {}, 60};
+  auto& t = c->transform();
+  return {t.position, t.euler_angles(), c->fov};
+}
+// いま映している見え方（切りかえの途中なら、前のカメラとのあいだ）
+Pose view_pose() {
+  Pose to = camera_pose(Camera::current());
+  if (!blending) return to;
+  float k = std::clamp(blend_elapsed / blend_time, 0.0f, 1.0f);
+  k = k * k * (3 - 2 * k);
+  auto angle = [k](float a, float b) { return a + (std::fmod(std::fmod(b - a, 360.0f) + 540.0f, 360.0f) - 180) * k; };
+  return {Vector3::lerp(blend_from.pos, to.pos, k),
+          {angle(blend_from.rot.x, to.rot.x), angle(blend_from.rot.y, to.rot.y), angle(blend_from.rot.z, to.rot.z)},
+          blend_from.fov + (to.fov - blend_from.fov) * k};
+}
+}  // namespace
+void Camera::switch_to(Camera* camera, float blend) {
+  if (!camera) fail("Camera::switch_to に nullptr が渡されました");
+  Pose from = view_pose();
+  view_override = camera;
+  blending = blend > 0 && std::isfinite(blend);
+  if (blending) { blend_from = from; blend_time = blend; blend_elapsed = 0; }
+}
+namespace {
+// 追いかける相手のいるカメラを動かす（物理のあと。2D の limit_bounds もここ）
+void move_cameras(float dt) {
+  for (auto* o : objects) {
+    if (!o->active || o->is_destroyed()) continue;
+    auto* c = o->get_component<Camera>();
+    if (!c) continue;
+    auto& t = c->transform();
+    if (GameObject* target = c->target()) {
+      Vector3 goal = target->transform().position + c->offset;
+      if (!is_3d) goal.z = t.position.z;
+      bool& snapped = EngineAccess::snapped(*c);
+      float k = !snapped || c->lag <= 0 ? 1 : 1 - std::exp(-dt / c->lag);
+      snapped = true;
+      t.position = Vector3::lerp(t.position, goal, k);
+      if (is_3d && c->look_at_target) t.look_at(target->transform().position);
+    }
+    if (!is_3d && c->limit_bounds) {
+      auto fit = [](float v, float lo, float hi, float half) { return hi - lo <= half * 2 ? (lo + hi) / 2 : std::clamp(v, lo + half, hi - half); };
+      t.position = {fit(t.position.x, c->bounds_min.x, c->bounds_max.x, Screen::WIDTH / 2.0f),
+                    fit(t.position.y, c->bounds_min.y, c->bounds_max.y, Screen::HEIGHT / 2.0f), t.position.z};
+    }
+  }
+  if (blending && (blend_elapsed += dt) >= blend_time) blending = false;
+}
+}  // namespace
 
 namespace Input {
 bool get_key(Key k) { return keys_down >> int(k) & 1; }
@@ -648,13 +832,15 @@ void physics(float dt) {
     for (size_t j = i + 1; j < bodies.size(); j++) {
       Body a = bodies[i], b = bodies[j];
       if (a.obj->is_destroyed() || b.obj->is_destroyed() || !a.obj->active || !b.obj->active) continue;
+      unsigned char res = response(a.col, b.col);
+      if (res == 2) continue;  // 無視するレイヤーの組
       Vector3 normal;
       float depth = 0;
       if (!overlap(a, b, normal, depth)) continue;
       long long key = (long long)std::min(a.obj->id(), b.obj->id()) << 32 | unsigned(std::max(a.obj->id(), b.obj->id()));
       next_contacts.insert(key);
       bool is_new = !contacts.count(key);
-      if (a.col->is_trigger || b.col->is_trigger) {
+      if (a.col->is_trigger || b.col->is_trigger || res == 1) {
         if (!is_new) continue;
         each(a.obj, "on_trigger", [&](Behaviour* s) { s->on_trigger(b.obj); });
         each(b.obj, "on_trigger", [&](Behaviour* s) { s->on_trigger(a.obj); });
@@ -675,21 +861,88 @@ void physics(float dt) {
   std::swap(contacts, next_contacts);
 }
 
+// ================= レイキャスト =================
+
+// 箱（軸にそろった）に入る所。始点が中にあれば当たらない
+bool ray_box(Vector3 o, Vector3 d, Vector3 p, Vector3 h, float& t, Vector3& normal) {
+  float oa[3] = {o.x, o.y, o.z}, da[3] = {d.x, d.y, d.z}, pa[3] = {p.x, p.y, p.z}, ha[3] = {h.x, h.y, h.z};
+  float near_t = -INFINITY, far_t = INFINITY, sign = 0;
+  int axis = -1;
+  for (int i = 0; i < 3; i++) {
+    float lo = pa[i] - ha[i], hi = pa[i] + ha[i];
+    if (std::fabs(da[i]) < 1e-9f) {
+      if (oa[i] < lo || oa[i] > hi) return false;
+      continue;
+    }
+    float t1 = (lo - oa[i]) / da[i], t2 = (hi - oa[i]) / da[i];
+    if (t1 > t2) std::swap(t1, t2);
+    if (t1 > near_t) { near_t = t1; axis = i; sign = da[i] > 0 ? -1.0f : 1.0f; }
+    far_t = std::min(far_t, t2);
+    if (near_t > far_t) return false;
+  }
+  if (axis < 0 || near_t < 0) return false;
+  t = near_t;
+  normal = axis == 0 ? Vector3{sign, 0, 0} : axis == 1 ? Vector3{0, sign, 0} : Vector3{0, 0, sign};
+  return true;
+}
+
+// 球（2D では円）に入る所。始点が中にあれば当たらない
+bool ray_sphere(Vector3 o, Vector3 d, Vector3 c, float r, float& t, Vector3& normal) {
+  Vector3 m = o - c;
+  float b = Vector3::dot(m, d), cc = Vector3::dot(m, m) - r * r;
+  if (cc < 0 || b > 0) return false;
+  float disc = b * b - cc;
+  if (disc < 0) return false;
+  t = std::max(-b - std::sqrt(disc), 0.0f);
+  normal = r > 1e-6f ? (o + d * t - c) / r : -d;
+  return true;
+}
+}  // namespace
+
+namespace Physics {
+bool raycast(Vector3 origin, Vector3 direction, float max_distance, RaycastHit& hit, const std::vector<std::string>& layers) {
+  hit = RaycastHit{};
+  if (!is_3d) { origin.z = 0; direction.z = 0; }
+  float len = direction.length();
+  if (len < 1e-6f || !(max_distance > 0)) return false;
+  Vector3 dir = direction / len;
+  std::uint64_t mask = ~std::uint64_t(0);
+  if (!layers.empty()) {
+    mask = 0;
+    for (auto& l : layers) mask |= std::uint64_t(1) << layer_index(l);
+  }
+  float best = max_distance;
+  bool found = false;
+  for (auto* list : {&objects, &added})
+    for (auto* o : *list) {
+      if (!o->active || o->is_destroyed()) continue;
+      auto* col = o->get_component<Collider>();
+      if (!col || col->is_trigger || !(mask >> EngineAccess::layer(*col) & 1)) continue;
+      Body body{o, col, nullptr};
+      Vector3 p = pos(body), h = half(body), n;
+      float t = 0;
+      if (!(col->kind == ColliderKind::Circle ? ray_sphere(origin, dir, p, h.x, t, n) : ray_box(origin, dir, p, h, t, n))) continue;
+      if (t > best) continue;
+      best = t;
+      found = true;
+      hit = RaycastHit{o, origin + dir * t, n, t};
+    }
+  return found;
+}
+bool linecast(Vector3 start, Vector3 end, RaycastHit& hit, const std::vector<std::string>& layers) {
+  return raycast(start, end - start, (end - start).length(), hit, layers);
+}
+}  // namespace Physics
+
+namespace {
 // ================= 描画 =================
 
 // 3D: カメラ（いちばん上の有効なもの。なければ決まった位置）→ 光 → 形。そのあとの 2D の命令は画面に重ねてかく
 void render_3d() {
-  Camera* cam = nullptr;
-  for (auto* o : objects)
-    if (o->active)
-      if (auto* c = o->get_component<Camera>()) { cam = c; break; }
-  if (cam) {
-    auto& t = cam->transform();
-    put({OP_VIEW, float(background.rgb), t.position.x, t.position.y, t.position.z, EngineAccess::rx(t), EngineAccess::ry(t),
-         t.rotation, cam->fov, cam->near, cam->far});
-  } else {
-    put({OP_VIEW, float(background.rgb), 0, 1, -10, 0, 0, 0, 60, 0.1f, 1000});
-  }
+  Camera* cam = Camera::current();
+  Pose v = view_pose();
+  put({OP_VIEW, float(background.rgb), v.pos.x, v.pos.y, v.pos.z, v.rot.x, v.rot.y, v.rot.z, v.fov, cam ? cam->near : 0.1f,
+       cam ? cam->far : 1000});
   for (auto* o : objects) {
     if (!o->active) continue;
     auto& t = o->transform();
@@ -704,8 +957,17 @@ void render_3d() {
 }
 
 void render() {
+  float left = 0, top = 0;  // 2D のカメラが映す範囲の左上（ワールドの座標）
   if (is_3d) render_3d();
-  else put({OP_CLEAR, float(background.rgb)});
+  else {
+    put({OP_CLEAR, float(background.rgb)});
+    if (Camera::current() || blending) {
+      Pose v = view_pose();
+      left = v.pos.x - Screen::WIDTH / 2.0f;
+      top = v.pos.y - Screen::HEIGHT / 2.0f;
+      put({OP_CAM2D, left, top});
+    }
+  }
   struct Item { int order, seq; Component* c; };
   std::vector<Item> items;
   int seq = 0;
@@ -721,11 +983,14 @@ void render() {
   });
   for (auto& it : items) {
     auto& t = it.c->transform();
+    // 2D のカメラが動いていれば、画面に固定するもの（screen）以外はずらしてかく
     if (auto* s = dynamic_cast<Shape*>(it.c)) {
-      put({float(s->kind == ShapeKind::Circle ? OP_ELLIPSE : OP_RECT), t.position.x, t.position.y, s->size.x * t.scale.x,
+      float dx = s->screen ? 0 : left, dy = s->screen ? 0 : top;
+      put({float(s->kind == ShapeKind::Circle ? OP_ELLIPSE : OP_RECT), t.position.x - dx, t.position.y - dy, s->size.x * t.scale.x,
            s->size.y * t.scale.y, t.rotation, float(s->color.rgb)});
     } else if (auto* l = dynamic_cast<Label*>(it.c)) {
-      put_text(l->text, t.position.x, t.position.y, l->size, l->color, int(l->align));
+      float dx = l->screen ? 0 : left, dy = l->screen ? 0 : top;
+      put_text(l->text, t.position.x - dx, t.position.y - dy, l->size, l->color, int(l->align));
     }
   }
 }
@@ -751,7 +1016,9 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
     for (auto* b : list)
       if (!o->is_destroyed()) call(b, "update", [&] { b->update(); });
   }
+  run_timers(dt);
   physics(dt);
+  move_cameras(dt);
   where_now.clear();
   auto gone = [](GameObject* o) { return o->is_destroyed(); };
   objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
@@ -779,13 +1046,13 @@ void write_object(std::string& s, GameObject* o) {
   for (auto& c : EngineAccess::components(*o)) {
     if (auto* sh = dynamic_cast<Shape*>(c.get()))
       s += "S\t" + std::to_string(int(sh->kind)) + "\t" + fmt(sh->size.x) + "\t" + fmt(sh->size.y) + "\t" +
-           std::to_string(sh->color.rgb) + "\t" + std::to_string(sh->order) + "\n";
+           std::to_string(sh->color.rgb) + "\t" + std::to_string(sh->order) + "\t" + (sh->screen ? "1" : "0") + "\n";
     else if (auto* l = dynamic_cast<Label*>(c.get()))
       s += "L\t" + fmt(l->size) + "\t" + std::to_string(l->color.rgb) + "\t" + std::to_string(l->order) + "\t" +
-           std::to_string(int(l->align)) + "\t" + escape(l->text) + "\n";
+           std::to_string(int(l->align)) + "\t" + escape(l->text) + "\t" + (l->screen ? "1" : "0") + "\n";
     else if (auto* k = dynamic_cast<Collider*>(c.get()))
       s += "C\t" + std::to_string(int(k->kind)) + "\t" + fmt(k->size.x) + "\t" + fmt(k->size.y) + "\t" +
-           (k->is_trigger ? "1" : "0") + "\t" + fmt(k->size.z) + "\n";
+           (k->is_trigger ? "1" : "0") + "\t" + fmt(k->size.z) + "\t" + std::to_string(EngineAccess::layer(*k)) + "\n";
     else if (auto* r = dynamic_cast<Rigidbody*>(c.get()))
       s += "R\t" + fmt(r->velocity.x) + "\t" + fmt(r->velocity.y) + "\t" + fmt(r->gravity) + "\t" + fmt(r->bounciness) + "\t" +
            fmt(r->velocity.z) + "\n";
@@ -794,7 +1061,13 @@ void write_object(std::string& s, GameObject* o) {
     else if (auto* li = dynamic_cast<Light*>(c.get()))
       s += "T\t" + std::to_string(li->color.rgb) + "\t" + fmt(li->intensity) + "\n";
     else if (auto* cm = dynamic_cast<Camera*>(c.get()))
-      s += "A\t" + fmt(cm->fov) + "\t" + fmt(cm->near) + "\t" + fmt(cm->far) + "\n";
+    {
+      GameObject* tg = cm->target();
+      s += "A\t" + fmt(cm->fov) + "\t" + fmt(cm->near) + "\t" + fmt(cm->far) + "\t" + escape(tg ? tg->name : "") + "\t" +
+           fmt(cm->offset.x) + "\t" + fmt(cm->offset.y) + "\t" + fmt(cm->offset.z) + "\t" + fmt(cm->lag) + "\t" +
+           (cm->look_at_target ? "1" : "0") + "\t" + (cm->limit_bounds ? "1" : "0") + "\t" + fmt(cm->bounds_min.x) + "\t" +
+           fmt(cm->bounds_min.y) + "\t" + fmt(cm->bounds_max.x) + "\t" + fmt(cm->bounds_max.y) + "\n";
+    }
     else if (auto* b = dynamic_cast<Behaviour*>(c.get())) {
       s += "B\t" + b->script_name() + "\n";
       for (auto& f : registry()[b->script_name()].fields) s += std::string("F\t") + f.name + "\t" + f.get(b) + "\n";
@@ -854,6 +1127,17 @@ void set_value(int id, const std::string& path, const std::string& value) {
       if (b == "fov") c->fov = to_f(value);
       else if (b == "near") c->near = to_f(value);
       else if (b == "far") c->far = to_f(value);
+      else if (b == "follow") { c->set_target(nullptr); EngineAccess::follow_name(*c) = unescape(value); }  // 名前で探しなおす
+      else if (b == "ox") c->offset.x = to_f(value);
+      else if (b == "oy") c->offset.y = to_f(value);
+      else if (b == "oz") c->offset.z = to_f(value);
+      else if (b == "lag") c->lag = to_f(value);
+      else if (b == "look") c->look_at_target = value == "1";
+      else if (b == "limit") c->limit_bounds = value == "1";
+      else if (b == "minx") c->bounds_min.x = to_f(value);
+      else if (b == "miny") c->bounds_min.y = to_f(value);
+      else if (b == "maxx") c->bounds_max.x = to_f(value);
+      else if (b == "maxy") c->bounds_max.y = to_f(value);
     }
   } else if (a == "shape") {
     if (auto* s = o->get_component<Shape>()) {
@@ -862,6 +1146,7 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "h") s->size.y = to_f(value);
       else if (b == "color") s->color = Color(std::uint32_t(to_i(value)));
       else if (b == "order") s->order = to_i(value);
+      else if (b == "screen") s->screen = value == "1";
     }
   } else if (a == "label") {
     if (auto* l = o->get_component<Label>()) {
@@ -870,6 +1155,7 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "color") l->color = Color(std::uint32_t(to_i(value)));
       else if (b == "order") l->order = to_i(value);
       else if (b == "align") l->align = TextAlign(to_i(value));
+      else if (b == "screen") l->screen = value == "1";
     }
   } else if (a == "col") {
     if (auto* k = o->get_component<Collider>()) {
@@ -878,6 +1164,7 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "h") k->size.y = to_f(value);
       else if (b == "d") k->size.z = to_f(value);
       else if (b == "trigger") k->is_trigger = value == "1";
+      else if (b == "layer") EngineAccess::layer(*k) = std::clamp(to_i(value), 0, int(layer_names.size()) - 1);
     }
   } else if (a == "rb") {
     if (auto* r = o->get_component<Rigidbody>()) {

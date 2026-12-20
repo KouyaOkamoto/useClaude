@@ -1,0 +1,709 @@
+{
+ "background": "#93c5fd",
+ "scripts": [
+  "GameManager",
+  "Patrol",
+  "Player"
+ ],
+ "layers": [
+  "Default",
+  "Player",
+  "Enemy",
+  "Item",
+  "Ground"
+ ],
+ "collision": [
+  [
+   "Enemy",
+   "Enemy",
+   "ignore"
+  ],
+  [
+   "Enemy",
+   "Item",
+   "ignore"
+  ],
+  [
+   "Player",
+   "Item",
+   "overlap"
+  ]
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Main Camera",
+   "tf": {
+    "x": 240,
+    "y": 180
+   },
+   "cam": {
+    "follow": "Player",
+    "ox": 60,
+    "oy": 0,
+    "lag": 0.12,
+    "limit": true,
+    "minx": 0,
+    "miny": 0,
+    "maxx": 1920,
+    "maxy": 360
+   }
+  },
+  {
+   "id": 2,
+   "name": "Goal Camera",
+   "tf": {
+    "x": 1680,
+    "y": 180
+   },
+   "cam": {}
+  },
+  {
+   "id": 3,
+   "name": "GameManager",
+   "tf": {
+    "x": 24,
+    "y": 24
+   },
+   "scripts": [
+    {
+     "name": "GameManager",
+     "fields": {
+      "timeLimit": 60
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Ground",
+   "tf": {
+    "x": 320,
+    "y": 344
+   },
+   "shape": {
+    "kind": 0,
+    "w": 640,
+    "h": 32,
+    "color": "#65a30d",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 640,
+    "h": 32,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 5,
+   "name": "Ground (1)",
+   "tf": {
+    "x": 980,
+    "y": 344
+   },
+   "shape": {
+    "kind": 0,
+    "w": 520,
+    "h": 32,
+    "color": "#65a30d",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 520,
+    "h": 32,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 6,
+   "name": "Ground (2)",
+   "tf": {
+    "x": 1620,
+    "y": 344
+   },
+   "shape": {
+    "kind": 0,
+    "w": 600,
+    "h": 32,
+    "color": "#65a30d",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 600,
+    "h": 32,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 7,
+   "name": "Block",
+   "tf": {
+    "x": 420,
+    "y": 296
+   },
+   "shape": {
+    "kind": 0,
+    "w": 32,
+    "h": 64,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 32,
+    "h": 64,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 8,
+   "name": "Block (1)",
+   "tf": {
+    "x": 560,
+    "y": 240
+   },
+   "shape": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 9,
+   "name": "Block (2)",
+   "tf": {
+    "x": 860,
+    "y": 220
+   },
+   "shape": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 10,
+   "name": "Block (3)",
+   "tf": {
+    "x": 1120,
+    "y": 250
+   },
+   "shape": {
+    "kind": 0,
+    "w": 80,
+    "h": 16,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 80,
+    "h": 16,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 11,
+   "name": "Block (4)",
+   "tf": {
+    "x": 1460,
+    "y": 230
+   },
+   "shape": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 96,
+    "h": 16,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 12,
+   "name": "Block (5)",
+   "tf": {
+    "x": 1520,
+    "y": 296
+   },
+   "shape": {
+    "kind": 0,
+    "w": 32,
+    "h": 64,
+    "color": "#a16207",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 32,
+    "h": 64,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 29,
+   "name": "Pipe",
+   "tf": {
+    "x": 200,
+    "y": 304
+   },
+   "shape": {
+    "kind": 0,
+    "w": 32,
+    "h": 48,
+    "color": "#15803d",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 32,
+    "h": 48,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 30,
+   "name": "Left Wall",
+   "tf": {
+    "x": -16,
+    "y": 180
+   },
+   "col": {
+    "kind": 0,
+    "w": 32,
+    "h": 720,
+    "trigger": false,
+    "layer": "Ground"
+   }
+  },
+  {
+   "id": 13,
+   "name": "Coin",
+   "tf": {
+    "x": 560,
+    "y": 210
+   },
+   "tag": "Coin",
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": false,
+    "layer": "Item"
+   }
+  },
+  {
+   "id": 14,
+   "name": "Coin (1)",
+   "tf": {
+    "x": 680,
+    "y": 250
+   },
+   "tag": "Coin",
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": false,
+    "layer": "Item"
+   }
+  },
+  {
+   "id": 15,
+   "name": "Coin (2)",
+   "tf": {
+    "x": 860,
+    "y": 190
+   },
+   "tag": "Coin",
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": false,
+    "layer": "Item"
+   }
+  },
+  {
+   "id": 16,
+   "name": "Coin (3)",
+   "tf": {
+    "x": 1120,
+    "y": 220
+   },
+   "tag": "Coin",
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": false,
+    "layer": "Item"
+   }
+  },
+  {
+   "id": 17,
+   "name": "Coin (4)",
+   "tf": {
+    "x": 1280,
+    "y": 260
+   },
+   "tag": "Coin",
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": false,
+    "layer": "Item"
+   }
+  },
+  {
+   "id": 18,
+   "name": "Coin (5)",
+   "tf": {
+    "x": 1460,
+    "y": 200
+   },
+   "tag": "Coin",
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": false,
+    "layer": "Item"
+   }
+  },
+  {
+   "id": 19,
+   "name": "Coin (6)",
+   "tf": {
+    "x": 1640,
+    "y": 280
+   },
+   "tag": "Coin",
+   "shape": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "color": "#fdd835",
+    "order": 3
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": false,
+    "layer": "Item"
+   }
+  },
+  {
+   "id": 20,
+   "name": "Enemy",
+   "tf": {
+    "x": 300,
+    "y": 300
+   },
+   "tag": "Enemy",
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#dc2626",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false,
+    "layer": "Enemy"
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Patrol",
+     "fields": {
+      "speed": 60
+     }
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "name": "Enemy (1)",
+   "tf": {
+    "x": 1000,
+    "y": 300
+   },
+   "tag": "Enemy",
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#dc2626",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false,
+    "layer": "Enemy"
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Patrol",
+     "fields": {
+      "speed": 60
+     }
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "name": "Enemy (2)",
+   "tf": {
+    "x": 1760,
+    "y": 300
+   },
+   "tag": "Enemy",
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#dc2626",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false,
+    "layer": "Enemy"
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Patrol",
+     "fields": {
+      "speed": 60
+     }
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "name": "Goal",
+   "tf": {
+    "x": 1880,
+    "y": 304
+   },
+   "tag": "Goal",
+   "shape": {
+    "kind": 0,
+    "w": 12,
+    "h": 48,
+    "color": "#16a34a",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 12,
+    "h": 48,
+    "trigger": true,
+    "layer": "Default"
+   }
+  },
+  {
+   "id": 24,
+   "name": "Goal Sign",
+   "tf": {
+    "x": 1860,
+    "y": 48
+   },
+   "label": {
+    "text": "GOAL",
+    "size": 28,
+    "color": "#ffffff",
+    "order": 100,
+    "align": 1
+   }
+  },
+  {
+   "id": 25,
+   "name": "Help",
+   "tf": {
+    "x": 40,
+    "y": 110
+   },
+   "label": {
+    "text": "←→ 移動 / スペース ジャンプ\n敵は上から踏むと倒せる",
+    "size": 14,
+    "color": "#1e3a8a",
+    "order": 100,
+    "align": 0
+   }
+  },
+  {
+   "id": 26,
+   "name": "Player",
+   "tf": {
+    "x": 80,
+    "y": 300
+   },
+   "tag": "Player",
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 32,
+    "color": "#2563eb",
+    "order": 4
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 32,
+    "trigger": false,
+    "layer": "Player"
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Player",
+     "fields": {
+      "speed": 200,
+      "jump": 560
+     }
+    }
+   ]
+  },
+  {
+   "id": 27,
+   "name": "Info",
+   "tf": {
+    "x": 8,
+    "y": 8
+   },
+   "label": {
+    "text": "スコア 0   のこり 60 秒",
+    "size": 16,
+    "color": "#ffffff",
+    "order": 200,
+    "align": 0,
+    "screen": true
+   }
+  },
+  {
+   "id": 28,
+   "name": "Message",
+   "tf": {
+    "x": 240,
+    "y": 140
+   },
+   "label": {
+    "text": "",
+    "size": 24,
+    "color": "#fde047",
+    "order": 200,
+    "align": 1,
+    "screen": true
+   }
+  }
+ ],
+ "prefabs": []
+}

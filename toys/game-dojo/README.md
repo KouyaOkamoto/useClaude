@@ -32,7 +32,8 @@ learning-platform の「ゲーム開発道場」にする前の試作で、ま�
   - 動かす・名前を変える・フォルダを作る / 消す・シーンとプレハブの削除は Ctrl + Z で元に戻せる。スクリプトの削除は元に戻せない（たずねる）。
   - Ctrl + Space で「コンテンツドロワー」（コードを書いているときは補完なので開かない）: 下のパネルが大きくせり上がって検索欄に入る。もう一度 Ctrl + Space か Esc・外のクリックで閉じる。
   - 前の形（フォルダのない）プロジェクトは、全部「コンテンツ」の直下に入る。サンプルは Scenes / Scripts / Prefabs に分けてある（ステージセレクトは Scenes/Stages も）。
-- **プロジェクトの設定**（何も選んでいないときのインスペクター）: 2D / 3D と、C++ の「スクリプトの順番」（この順に `#include` する。↑↓ で並べかえ。フォルダとは関係ない）。
+- **プロジェクトの設定**（何も選んでいないときのインスペクター）: 2D / 3D と、C++ の「スクリプトの順番」（この順に `#include` する。↑↓ で並べかえ。フォルダとは関係ない）と、「コリジョンのレイヤー」（名前・足す・消す。その下の表のボタンを押すたびに、その組が ■ ぶつかる → ◩ 重なるだけ → · 無視 と変わる。Ctrl + Z で戻せる）。
+- **カメラ**（2D のシーンビュー）: カメラが見る所を青い点線、`範囲を限る` の四角を紫でかく。白い枠は「画面に固定」するものをかく画面（480 × 360）。2D のプロジェクトでもヒエラルキーの追加からカメラを置ける。
 - **セーブ**（下のパネルのタブ）: スクリプトの `Save` で書いた値の一覧。書きかえ・消す・全部消す。再生中に変えるとゲームにすぐ届く（本物のエディタには標準でない、この道場だけの手助け）。
 - **コンソール**（下のパネルのタブ。見ていないときは警告・エラーの数がタブに出て、エラーが出るとこのタブになる）: `Debug.Log` / `Debug::log`、コンパイルのエラー（クリックでその行へ）、実行時のエラー。同じ行が続くと回数でまとめる。
 - **▶ / ⏸ / ⏭ / ▾**: 再生・停止（Ctrl + P）、一時停止、一時停止中に 1 フレーム。▶ は**開いているシーンから**再生する（ステージ 2 を開いて ▶ を押せば、ステージセレクトを通らずにステージ 2 を試せる）。▾ で「最初のシーンから再生」。**再生中にインスペクターやシーンで変えた値は、停止すると元に戻る**（シーンの元のデータはさわらず、動いているエンジンに値を送るだけなので）。
@@ -75,7 +76,7 @@ REGISTER_SCRIPT(Player, speed);  // 登録と、インスペクターに出す�
 C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同じ並びで、名前の付け方だけ各言語に合わせてある（`GetComponent<T>()` ↔ `get_component<T>()`、`Time.DeltaTime` ↔ `Time::delta_time()` など）。
 一覧はエディタの「? API」タブ（`api.js`）。
 
-1 フレームの順番: 入力 → `Start`（まだのもの）→ `Update` → 物理 → Destroy したものを消す →（LoadScene されていれば）シーンを切りかえる → かく。
+1 フレームの順番: 入力 → `Start`（まだのもの）→ `Update` → タイマー → 物理 → カメラの追従 → Destroy したものを消す →（LoadScene されていれば）シーンを切りかえる → かく。
 
 - シーン: `SceneManager.LoadScene("名前")`（C++ は `SceneManager::load_scene`）で切りかえる。フレームの終わりに、`DontDestroyOnLoad` したもの以外を全部消して、そのシーンのオブジェクトを作る（Start は次のフレーム）。同じシーンを読み直すとやりなおしになる。ないシーンの名前を書くと、その場でエラーになる。プレハブはどのシーンからでも使える。
 - シーンをまたいで値を持つには、`DontDestroyOnLoad` したオブジェクトのフィールドか、`Save`（再生を止めても残る）。DontDestroyOnLoad したオブジェクトがいるシーンに戻ると、そのシーンのものがもう 1 つ作られるので、サンプル（stages の GameManager）のように「前からいるなら自分を消す」を書く。
@@ -85,6 +86,11 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 - 当たり判定は軸にそろった四角と円（回転は効かない）。大きさは Size × Transform.Scale、円の半径は幅の半分。
 - 座標は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。回転は度で時計回り。
 - 3D（`D 3` の行があるとき）: 右が +X、上が +Y、奥が +Z（左手系。2D と上下が反対）。回転は度で、z → x → y の順にまわす（`Transform.EulerAngles`）。`Transform.Rotation` は 2D の回転のままで、3D では z 軸のまわり。Position / Scale は `Vector3` で、`Vector2` とは暗黙に変換できる（2D のスクリプトもそのままコンパイルできる）。いちばん上の有効な Camera から見てかき、Light（最大 4 つ）はどこでも同じ向きから当たる光。Shape・Label は画面に重ねてかく（座標は 2D のまま）。物理と当たり判定は 2D と同じ計算を 3 次元にしたもの（軸にそろった箱と球。回転は効かない）で、重力は -Y の向き、`Grounded` は下（+Y の向き）から押し返されたとき。大きさの単位はだいたいメートル（2D の 900 px/s² のかわりに Gravity 20 くらい）。
+- タイマー: `SetTimer(秒, 関数, くり返すか)`（C++ は `set_timer(秒, [this] { … }, true)`）で、あとで・くり返し関数を呼ぶ。返す番号で `ClearTimer` / `IsTimerActive` / `GetTimerRemaining`（止まっていれば -1）。そのオブジェクトが無効でも進み、Destroy されたとき・シーンが変わったときに消える。くり返しは 1 フレームに 1 回まで。
+- レイキャスト: `Physics.Raycast(始点, 向き, 長さ, out hit, "レイヤー"…)`（C++ は `Physics::raycast(始点, 向き, 長さ, hit, {"Ground"})`）で、線に最初に当たった Collider を調べる。`hit` に `GameObject`・`Point`・`Normal`（当たった面の向き）・`Distance`。`Linecast(始点, 終点, …)` は 2 つの点で書く形。Trigger と、始点を中に含む Collider（自分）には当たらない。レイヤーを書かなければ全部のレイヤー。2D では Z を使わない。
+- コリジョンのレイヤー: プロジェクトの設定で最大 16 個のレイヤーを作り、組ごとに「ぶつかる（押し返して OnCollision）」「重なるだけ（押し返さずに OnTrigger。Is Trigger と同じ）」「無視（何も起きない）」を決める。表に書いていない組はぶつかる。Collider のインスペクターでレイヤーを選ぶ。スクリプトからは `Collider.Layer = "Enemy"`（ないレイヤーはエラー）。
+- カメラ: `Camera.Target`（追いかけるもの。インスペクターの Follow は名前で書く）・`Offset`・`Lag`（秒。0 ならぴったり、大きいほどゆっくり追いつく）。3D は `LookAtTarget` で相手を向く。2D のカメラは画面の真ん中に来る点で、`LimitBounds` と `BoundsMin` / `BoundsMax` で見える所をその四角の中にとどめる。`Camera.SwitchTo(カメラ, 秒)` で、そのカメラに切りかえる（秒をかけるとなめらかに移る。`Camera.Current` がいまのカメラ）。切りかえていなければ、いちばん上の有効なカメラ。2D はカメラがなければ前と同じ（画面がそのままワールド）。
+- 2D の Shape・Label の「画面に固定」（`Screen`）: カメラが動いても画面の同じ所にかく（スコアなど）。座標は画面のピクセル。
 - C++ で nullptr を使ってしまっても止まらないことがある（WebAssembly ではアドレス 0 の近くも読み書きできるため）。エンジンが見つけたまちがい（ないプレハブなど）はコンソールに出して止める。
 
 ## しくみ
@@ -118,13 +124,15 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | `N 名前 背景色` | シーン（このあとの O 行がそのシーンのオブジェクト）。前の形の `G 背景色` だけでもよい（シーン「Main」1 つ） |
 | `O id 名前 Tag 有効 x y 回転 sx sy z rx ry sz` | シーンのオブジェクト（このあとの行がそのコンポーネント）。id はシーンをまたいでかさならない。z 以降は 3D 用（なくてもよい） |
 | `P …` | プレハブ（O と同じ形。名前で Instantiate する） |
-| `S 形 w h 色 Order` | Shape（形は 0 四角 / 1 円） |
-| `L 大きさ 色 Order そろえ 文字` | Label（そろえは 0 左 / 1 中央） |
-| `C 形 w h Trigger d` | Collider（d は 3D の奥行き。なければ 32） |
+| `X 名前0 名前1 …` | コリジョンのレイヤーの名前（0 は Default） |
+| `Y a b 応答` | レイヤー a と b の組の応答（1 重なるだけ / 2 無視。書いていない組はぶつかる） |
+| `S 形 w h 色 Order 画面` | Shape（形は 0 四角 / 1 円。画面は 1 で画面に固定） |
+| `L 大きさ 色 Order そろえ 文字 画面` | Label（そろえは 0 左 / 1 中央） |
+| `C 形 w h Trigger d レイヤー` | Collider（d は 3D の奥行き。なければ 32。レイヤーは番号） |
 | `R vx vy 重力 跳ね返り vz` | Rigidbody（vz は 3D 用） |
 | `W 形 色` | Mesh（形は 0 箱 / 1 球 / 2 板 / 3 円柱。大きさ 1 が Scale 1） |
 | `T 色 明るさ` | Light |
-| `A 視野角 near far` | Camera |
+| `A 視野角 near far 追う相手 ox oy oz Lag 向く 範囲 minx miny maxx maxy` | Camera（追う相手は名前、空なら追わない。範囲は 2D の LimitBounds） |
 | `B クラス名` / `F フィールド 値` | スクリプトと、インスペクターで変えたフィールドの値 |
 | `V キー 値` | セーブの中身（再生を始めるときに渡す） |
 
@@ -139,7 +147,8 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 
 `name` `tag` `active` / `tf.x` `tf.y` `tf.rot` `tf.sx` `tf.sy` / `shape.kind` `shape.w` `shape.h` `shape.color` `shape.order` /
 `label.text` `label.size` `label.color` `label.order` `label.align` / `col.kind` `col.w` `col.h` `col.d` `col.trigger` /
-`rb.vx` `rb.vy` `rb.vz` `rb.gravity` `rb.bounciness` / `tf.z` `tf.rx` `tf.ry` `tf.sz` / `mesh.kind` `mesh.color` / `light.color` `light.intensity` / `cam.fov` `cam.near` `cam.far` / `B.<スクリプトの番号>.<フィールド>`
+`rb.vx` `rb.vy` `rb.vz` `rb.gravity` `rb.bounciness` / `tf.z` `tf.rx` `tf.ry` `tf.sz` / `mesh.kind` `mesh.color` / `light.color` `light.intensity` / `cam.fov` `cam.near` `cam.far` /
+`cam.follow` `cam.ox` `cam.oy` `cam.oz` `cam.lag` `cam.look` `cam.limit` `cam.minx` `cam.miny` `cam.maxx` `cam.maxy` / `shape.screen` `label.screen` `col.layer` / `B.<スクリプトの番号>.<フィールド>`
 
 ### 描く命令の形（エンジン → 画面）
 
@@ -154,6 +163,7 @@ Float32 の列（`workers/protocol.js`）。文字は (位置, 長さ) を Worke
 | 7 VIEW | 3D のはじめ（CLEAR のかわり）。背景色、カメラの x y z rx ry rz、視野角、near、far |
 | 8 LIGHT | rx ry rz、色、明るさ |
 | 9 MESH | 形、x y z rx ry rz、sx sy sz、色 |
+| 10 CAM2D | 2D でカメラがあるとき CLEAR のすぐあと。カメラが見ている所の左上 x y（このあとの命令は画面の座標になっている。シーンビューはこれで再生中の画面の位置を決める） |
 
 シーンビューも、シーンのデータから同じ命令を作って同じ関数（`runtime.js` の `render`）でかく。
 3D のフレームは VIEW・LIGHT・MESH を WebGL のキャンバス（`render3d.js` の `Renderer3D`。自前のシェーダーで、ランバートの陰影だけ）にかき、そのほかの命令は上に重ねた透明な 2D キャンバスにかく。
@@ -193,6 +203,7 @@ C++ 版と C# 版は同じ動き。
 | shooter | シューティング（Instantiate で弾と敵・Destroy・だんだん難しく） |
 | walk3d | 3D のはじめの一歩（箱・球・板・円柱・カメラ・光。Transform.Forward で進む・LookAt で追いかけるカメラ・Distance でコインを拾う・2D の文字を重ねる） |
 | jump3d | 3D ジャンプアクション（Rigidbody で重力・Grounded でジャンプ・壁・段差・エレベーターに乗る・Trigger でコインとゴール・跳ねる球・落ちたら LoadScene でやりなおし） |
+| scroll | 横スクロール（カメラが Lag つきで追いかけ、範囲の中にとどまる・画面に固定したスコア・SetTimer で残り時間と 3 秒後のやりなおし・Raycast で敵が崖と壁で引き返す・レイヤー（Player と Item は重なるだけ、Enemy どうしは無視）・ゴールで Camera.SwitchTo） |
 | stages | ステージセレクト（シーンが 4 つ。LoadScene・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く。GameManager の unlockAll で全部開けるデバッグ） |
 
 ## ビルド（GitHub Actions）
