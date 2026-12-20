@@ -46,6 +46,7 @@ export function placeMenu(menu, anchor) {
 const ICON = { tf: '✥', shape: '■', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
 const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label) && !obj.mesh && !obj.light && !obj.cam);
+const SCREEN_NOTE = '画面に固定: カメラが動いても画面の同じ所にかく（スコアなど）';
 
 export class Inspector {
   constructor(root, handlers) {
@@ -74,6 +75,9 @@ export class Inspector {
     const { mode, obj, meta } = target;
     const parts = [mode, obj.id, transform3d(target) ? '3d' : '2d', ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name)];
     for (const s of obj.scripts) parts.push(JSON.stringify(meta[s.name] ?? Object.keys(s.fields)));
+    // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
+    if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
+    if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
     return parts.join('|');
   }
 
@@ -217,7 +221,8 @@ export class Inspector {
         ...pair('Size', 'shape.w', 'shape.h', 1, 'W', 'H'),
         ...this.row('Color', this.color('shape.color')),
         ...this.row('Order', this.number('shape.order', { int: true })),
-        el('p', { class: 'note' }, 'Order が大きいほど手前にかきます'),
+        ...(target.dim === 3 ? [] : this.row('画面に固定', this.check('shape.screen'))),
+        el('p', { class: 'note' }, 'Order が大きいほど手前にかきます' + (target.dim === 3 ? '' : `。${SCREEN_NOTE}`)),
       ]));
     }
     if (obj.label) {
@@ -227,22 +232,27 @@ export class Inspector {
         ...this.row('Color', this.color('label.color')),
         ...this.row('Align', this.select('label.align', [['0', '左そろえ'], ['1', '中央']])),
         ...this.row('Order', this.number('label.order', { int: true })),
+        ...(target.dim === 3 ? [] : [...this.row('画面に固定', this.check('label.screen')), el('p', { class: 'note' }, SCREEN_NOTE)]),
       ]));
     }
     if (obj.col) {
       const is3d = transform3d(target);
       const fitBtn = (is3d ? obj.mesh : obj.shape) && mode !== 'runtime'
         ? el('button', { type: 'button', class: 'mini', title: is3d ? 'Mesh の形に合わせる' : 'Shape と同じ大きさ・形にする', onclick: () => this.h.onFitCollider() }, is3d ? 'Mesh に合わせる' : 'Shape に合わせる') : null;
+      const layers = target.layers?.length ? target.layers : ['Default'];
+      const layerRow = this.row('Layer', this.select('col.layer', layers.map((n, i) => [String(i), n]), { get: () => String(this.value('col.layer') ?? 0) }));
       out.push(this.comp('col', 'Collider（当たり判定）', is3d ? [
         ...this.row('Kind', this.select('col.kind', [['0', '箱'], ['1', '球']])),
         ...this.triple('Size', ['col.w', 'col.h', 'col.d'].map((p) => this.number(p, { step: 0.1 })), 0.1),
         ...this.row('Is Trigger', this.check('col.trigger')),
+        ...layerRow,
         el('p', { class: 'note' }, '大きさは Size × Transform の Scale（1 なら形と同じ）。回転は効きません（いつも軸にそろった箱）。球の半径は X の半分。Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます'),
       ] : [
         ...this.row('Kind', this.select('col.kind', [['0', '四角'], ['1', '円']])),
         ...pair('Size', 'col.w', 'col.h', 1, 'W', 'H'),
         ...this.row('Is Trigger', this.check('col.trigger')),
-        el('p', { class: 'note' }, 'Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます。円の半径は W の半分'),
+        ...layerRow,
+        el('p', { class: 'note' }, 'Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます。円の半径は W の半分。レイヤーの組ごとの当たり方は、何も選ばないときのインスペクター（プロジェクトの設定）で決めます'),
       ], { extra: fitBtn }));
     }
     if (obj.rb) {
@@ -274,11 +284,27 @@ export class Inspector {
       ]));
     }
     if (obj.cam) {
-      out.push(this.comp('cam', 'Camera（カメラ）', [
+      const names = target.objectNames ?? [];
+      const cur = String(this.value('cam.follow') ?? '');
+      const follow = this.row('Follow', this.select('cam.follow', [['', '（なし）'], ...[...new Set(cur ? [...names, cur] : names)].map((n) => [n, n])], { get: () => String(this.value('cam.follow') ?? '') }));
+      const num = (p, step) => this.number(p, { step });
+      out.push(this.comp('cam', 'Camera（カメラ）', target.dim === 3 ? [
         ...this.row('Fov', this.number('cam.fov'), 1),
         ...this.row('Near', this.number('cam.near', { step: 0.1 }), 0.05),
         ...this.row('Far', this.number('cam.far', { step: 10 }), 10),
-        el('p', { class: 'note' }, 'ヒエラルキーでいちばん上の（有効な）カメラから見た様子が、ゲーム画面になります。Fov は縦に見える角度（度）'),
+        ...follow,
+        ...this.triple('Offset', [num('cam.ox', 0.1), num('cam.oy', 0.1), num('cam.oz', 0.1)], 0.1),
+        ...this.row('Lag', this.number('cam.lag', { step: 0.05 }), 0.05),
+        ...this.row('相手を向く', this.check('cam.look')),
+        el('p', { class: 'note' }, 'ヒエラルキーでいちばん上の（有効な）カメラから見た様子が、ゲーム画面になります（Camera.SwitchTo で切りかえ）。Fov は縦に見える角度（度）。Follow を選ぶと、その相手 + Offset の位置へ Lag 秒くらいかけて追いかけます（0 ならぴったり）'),
+      ] : [
+        ...follow,
+        ...this.pair('Offset', num('cam.ox', 1), num('cam.oy', 1), 'X', 'Y', 1),
+        ...this.row('Lag', this.number('cam.lag', { step: 0.05 }), 0.05),
+        ...this.row('範囲を限る', this.check('cam.limit')),
+        ...this.pair('Min', num('cam.minx', 8), num('cam.miny', 8), 'X', 'Y', 8),
+        ...this.pair('Max', num('cam.maxx', 8), num('cam.maxy', 8), 'X', 'Y', 8),
+        el('p', { class: 'note' }, '2D: このカメラの位置が画面の真ん中になります（480 × 360 を映す。カメラがなければ (240, 180)）。Follow を選ぶと、その相手 + Offset へ Lag 秒くらいかけて追いかけます。「範囲を限る」と、映す範囲が Min〜Max の四角からはみ出しません（ステージの端）。動かしたくない文字や形は Shape・Label の「画面に固定」'),
       ]));
     }
     obj.scripts.forEach((s, i) => out.push(this.scriptComp(s, i, meta, target)));

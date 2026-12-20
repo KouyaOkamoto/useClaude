@@ -136,7 +136,7 @@ addEventListener('beforeunload', saveNow);
 
 // 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
 const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId,
-  folders: project.folders, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']) });
+  folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']) });
 function record() {
   undoStack.push(sceneState());
   if (undoStack.length > 200) undoStack.shift();
@@ -545,7 +545,7 @@ function addObject(kind) {
   const three = kind in KINDS_3D;
   // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
   if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
-  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', ...KINDS_3D };
+  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', camera2d: 'Main Camera', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
   if (three) {
@@ -558,7 +558,7 @@ function addObject(kind) {
       else o.tf.y = 0.5;
       o.col = P.meshCollider(o.mesh); // 3D の形には当たり判定も付ける（Rigidbody は自分で足す）
     }
-    if (kind === 'camera') { o.cam = P.COMPONENTS.cam.make(); Object.assign(o.tf, { y: 2, z: o.tf.z - 8, rx: 10 }); }
+    if (kind === 'camera') { o.cam = P.COMPONENTS.cam.make(o, 3); Object.assign(o.tf, { y: 2, z: o.tf.z - 8, rx: 10 }); }
     if (kind === 'light') { o.light = P.COMPONENTS.light.make(); Object.assign(o.tf, { y: 4, rx: 50, ry: -30 }); }
   }
   if (kind === 'rect' || kind === 'circle') {
@@ -567,6 +567,7 @@ function addObject(kind) {
     o.shape.color = kind === 'circle' ? 0xfbbf24 : 0x60a5fa;
   }
   if (kind === 'text') o.label = P.COMPONENTS.label.make();
+  if (kind === 'camera2d') { o.cam = P.COMPONENTS.cam.make(o, 2); Object.assign(o.tf, { x: 240, y: 180 }); }
   project.objects.push(o);
   sel = { kind: 'object', id: o.id };
   multi = [o.id];
@@ -658,7 +659,8 @@ function renderInspector() {
   if (play) {
     if (!play.selId) inspector.show(null, '再生中です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。');
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
-    else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project) });
+    else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
+      layers: project.layers, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))] });
     return;
   }
   if (sel?.kind === 'object' && multi.length > 1) {
@@ -671,7 +673,10 @@ function renderInspector() {
     sceneSettings();
     return;
   }
-  inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project) });
+  // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
+  const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
+  inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
+    layers: project.layers, objectNames: [...new Set(names)] });
 }
 
 // 何も選んでいないとき: シーンの設定
@@ -703,7 +708,11 @@ function sceneSettings() {
         el('span', { class: 'field-label cpp-order' }, 'スクリプトの順番'),
         el('ol', { class: 'order-list cpp-order' }),
         el('p', { class: 'note cpp-order' }, 'C++ はこの順に #include します。ほかのスクリプトのクラスを使うときは、使われる方を上にします（コンテンツブラウザのフォルダとは関係ありません）'))));
+    root.append(el('section', { class: 'comp layer-settings' },
+      el('header', {}, el('span', { class: 'cicon' }, '▢'), el('span', { class: 'ctitle' }, 'コリジョンのレイヤー')),
+      el('div', { class: 'rows layer-rows' })));
   }
+  renderLayerSettings(root.querySelector('.layer-rows'));
   const cpp = lang === 'cpp';
   for (const n of root.querySelectorAll('.cpp-order')) n.hidden = !cpp;
   if (cpp) {
@@ -721,6 +730,49 @@ function sceneSettings() {
     : '2D: 座標は画面のピクセル。Collider・Rigidbody で当たり判定と重力が使えます';
   box.querySelector('.ctitle').textContent = `シーン「${project.scenes[project.scene].name}」`;
   box.querySelector('input[type=color]').value = '#' + (project.background >>> 0).toString(16).padStart(6, '0').slice(-6);
+}
+
+// プロジェクトの設定の「コリジョンのレイヤー」: レイヤーの一覧（名前・消す・足す）と、組ごとの応答の表
+const RESP_MARK = ['■', '◩', '·'];
+function renderLayerSettings(box) {
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // 名前を書いている途中は作り直さない
+  const L = project.layers;
+  const list = el('ol', { class: 'layer-list' }, L.map((name, i) => {
+    const input = el('input', { type: 'text', value: name, disabled: i === 0, title: i === 0 ? 'Default は名前を変えられません' : 'レイヤーの名前（スクリプトでは Collider.Layer にこの名前を書く）' });
+    input.addEventListener('change', () => {
+      const v = input.value.trim();
+      if (!P.validLayerName(v) || L.some((n, k) => n === v && k !== i)) { log('warn', `レイヤーの名前「${v}」は使えません（空・同じ名前・タブや \\ は不可）`); input.value = name; return; }
+      record();
+      L[i] = v;
+      changed();
+      log('info', `レイヤー「${name}」を「${v}」にしました。スクリプトで "${name}" と書いている所は自分で書きかえます`);
+    });
+    const used = project.scenes.flatMap((sc) => sc.objects).concat(project.prefabs).filter((o) => o.col && (o.col.layer ?? 0) === i).length;
+    return el('li', {},
+      el('span', { class: 'n' }, String(i)), input,
+      el('span', { class: 'used', title: 'このレイヤーの Collider の数（全部のシーンとプレハブ）' }, String(used)),
+      i === 0 ? el('span', { class: 'sp' }) : el('button', { type: 'button', class: 'icon', title: 'このレイヤーを消す（その Collider は Default に戻る）', onclick: () => { record(); P.removeLayer(project, i); changed(); } }, '×'));
+  }));
+  const add = el('button', { type: 'button', class: 'mini', disabled: L.length >= P.MAX_LAYERS, onclick: () => {
+    let n = L.length, name;
+    do name = `Layer${n++}`; while (L.includes(name));
+    record();
+    L.push(name);
+    changed();
+    box.querySelector('.layer-list li:last-child input')?.select();
+  } }, '＋ レイヤー');
+  // 表（下三角）: 行 i・列 j（j ≦ i）。押すたびに ぶつかる → 重なるだけ → 無視
+  const table = el('table', { class: 'layer-matrix' },
+    el('tr', {}, el('th', {}), L.map((_, j) => el('th', { title: L[j] }, String(j)))),
+    L.map((name, i) => el('tr', {}, el('th', { class: 'rn', title: name }, `${i} ${name}`), L.map((_, j) => {
+      if (j > i) return el('td', {});
+      const r = P.getResponse(project, i, j);
+      return el('td', {}, el('button', { type: 'button', class: `r${r}`, title: `${L[i]} と ${L[j]}: ${P.RESPONSES[r][1]}（押すと変わる）`,
+        onclick: () => { record(); P.setResponse(project, i, j, (r + 1) % 3); changed(); } }, RESP_MARK[r]));
+    }))));
+  box.replaceChildren(list, add,
+    el('span', { class: 'field-label' }, 'レイヤーの組'), table,
+    el('p', { class: 'note' }, `${RESP_MARK[0]} ぶつかる（押し返して OnCollision）　${RESP_MARK[1]} 重なるだけ（通りぬけて OnTrigger）　${RESP_MARK[2]} 無視（何も起きない。Raycast は layers で選ぶ）。Collider のインスペクターでレイヤーを選びます`));
 }
 
 // ================= コンテンツブラウザ（シーン・スクリプト・プレハブをフォルダで整理する） =================
@@ -1502,6 +1554,7 @@ const ADD_ITEMS = () => (is3dProject() ? [
   { label: '四角', run: () => addObject('rect') },
   { label: '円', run: () => addObject('circle') },
   { label: 'テキスト', run: () => addObject('text') },
+  { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d') },
 ]);
 
 // ヒエラルキーの右クリック

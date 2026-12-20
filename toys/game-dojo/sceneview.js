@@ -341,13 +341,29 @@ export class SceneView {
     c.translate(-this.cam.x, -this.cam.y);
     const playing = this.opts.isPlaying();
     const frame = playing ? this.opts.getFrame() : null;
+    const tl = this.screenToWorld(0, 0), br = this.screenToWorld(this.w, this.h);
+    const objs = playing ? [] : this.opts.getObjects();
+    const cams = objs.filter((o) => o.cam && o.active);
+    // 再生中に 2D のカメラが動いていれば、ゲーム画面をカメラが映している所（ワールドの位置）に重ねる
+    const view = frame && frame.cmds[2] === OP.CAM2D ? { x: frame.cmds[3], y: frame.cmds[4] } : { x: 0, y: 0 };
     c.save();
-    c.beginPath();
-    c.rect(0, 0, WIDTH, HEIGHT);
-    c.clip();
-    if (frame) render(c, frame.cmds, frame.strings, null);
-    else {
-      const { cmds, strings } = sceneCmds(this.opts.getObjects(), this.opts.getBackground());
+    if (frame) {
+      c.beginPath();
+      c.rect(view.x, view.y, WIDTH, HEIGHT);
+      c.clip();
+      c.translate(view.x, view.y);
+      render(c, frame.cmds, frame.strings, null);
+    } else {
+      const { cmds, strings } = sceneCmds(objs, this.opts.getBackground());
+      if (cams.length) {
+        // カメラがあれば画面の外も映るので、見えている所を全部背景色にして、切りとらずにかく
+        c.fillStyle = hex(this.opts.getBackground());
+        c.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+      } else {
+        c.beginPath();
+        c.rect(0, 0, WIDTH, HEIGHT);
+        c.clip();
+      }
       render(c, cmds, strings, null);
     }
     c.restore();
@@ -356,12 +372,36 @@ export class SceneView {
     c.strokeStyle = '#ffffff12';
     c.beginPath();
     const step = z < 0.5 ? 80 : 40;
-    const tl = this.screenToWorld(0, 0), br = this.screenToWorld(this.w, this.h);
     for (let x = Math.floor(tl.x / step) * step; x <= br.x; x += step) { c.moveTo(x, tl.y); c.lineTo(x, br.y); }
     for (let y = Math.floor(tl.y / step) * step; y <= br.y; y += step) { c.moveTo(tl.x, y); c.lineTo(br.x, y); }
     c.stroke();
     c.strokeStyle = '#ffffffaa';
-    c.strokeRect(0, 0, WIDTH, HEIGHT);
+    c.strokeRect(view.x, view.y, WIDTH, HEIGHT);
+    if (cams.length) {
+      // 2D のカメラ: 映す範囲（青い点線）と、範囲を限るときのその四角（紫）。白い枠は「画面に固定」するものの位置
+      c.font = `${11 / z}px system-ui, sans-serif`;
+      c.textBaseline = 'bottom';
+      c.fillStyle = '#ffffffaa';
+      c.fillText('画面（固定するもの）', 2 / z, -3 / z);
+      for (const o of cams) {
+        c.save();
+        c.setLineDash([6 / z, 4 / z]);
+        c.lineWidth = 1.5 / z;
+        if (o.cam.limit) {
+          c.strokeStyle = '#a78bfa';
+          c.strokeRect(o.cam.minx, o.cam.miny, o.cam.maxx - o.cam.minx, o.cam.maxy - o.cam.miny);
+          c.fillStyle = '#a78bfa';
+          c.fillText(`${o.name} の範囲`, o.cam.minx + 4 / z, o.cam.maxy - 3 / z); // 範囲は左下の内側に（画面・カメラの名前とかさならないように）
+        }
+        c.strokeStyle = '#60a5fa';
+        c.strokeRect(o.tf.x - WIDTH / 2, o.tf.y - HEIGHT / 2, WIDTH, HEIGHT);
+        c.fillStyle = '#60a5fa';
+        c.textBaseline = 'top'; // カメラの名前は右上の内側に（画面に固定した文字は左上に置くことが多いので）
+        c.textAlign = 'right';
+        c.fillText(o.cam.follow ? `${o.name}（${o.cam.follow} を追う）` : o.name, o.tf.x + WIDTH / 2 - 4 / z, o.tf.y - HEIGHT / 2 + 3 / z);
+        c.restore();
+      }
+    }
     if (!playing) {
       // 形のないオブジェクトの印 / 無効なオブジェクトの薄い影
       for (const o of this.opts.getObjects()) {

@@ -263,6 +263,8 @@ public sealed class Shape : Component
     public Vector2 Size = new(32, 32);
     public Color Color = Color.White;
     public int Order;
+    /// <summary>true なら画面に固定する（2D でカメラが動いても動かない。スコアなどの表示に使う）。3D ではいつも画面に固定</summary>
+    public bool Screen;
 }
 
 /// <summary>文字をかく。位置は Transform.Position（Align が Left なら左上、Center なら上の真ん中）</summary>
@@ -273,6 +275,8 @@ public sealed class Label : Component
     public Color Color = Color.White;
     public int Order = 100;
     public TextAlign Align = TextAlign.Left;
+    /// <summary>true なら画面に固定する（2D でカメラが動いても動かない。スコアなどの表示に使う）。3D ではいつも画面に固定</summary>
+    public bool Screen;
 }
 
 /// <summary>3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × Transform.Scale（Plane は横 1 × 奥 1 の床）</summary>
@@ -290,13 +294,38 @@ public sealed class Light : Component
     public float Intensity = 1;
 }
 
-/// <summary>3D のカメラ。いちばん上の（有効な）カメラから見た様子をかく。向きは Transform の前（Forward）</summary>
+/// <summary>カメラ。いちばん上の（有効な）カメラから見た様子をかく（Camera.SwitchTo で切りかえられる）。
+/// 3D では向きは Transform の前（Forward）。2D では Transform の位置が画面の真ん中になる（カメラがなければ (240, 180)）</summary>
 public sealed class Camera : Component
 {
-    /// <summary>縦の見える角度（度）</summary>
+    /// <summary>縦の見える角度（度。3D だけ）</summary>
     public float Fov = 60;
-    /// <summary>これより近い・遠いものはかかない</summary>
+    /// <summary>これより近い・遠いものはかかない（3D だけ）</summary>
     public float Near = 0.1f, Far = 1000;
+
+    GameObject? target;
+    internal string FollowName = "";
+    internal bool Snapped;
+    /// <summary>追いかける相手（null なら追いかけない）。インスペクターの Follow で選んだものが入る</summary>
+    public GameObject? Target
+    {
+        get => target != null && !target.IsDestroyed ? target : FollowName != "" ? target = Scene.Find(FollowName) : null;
+        set { target = value; FollowName = ""; Snapped = false; }
+    }
+    /// <summary>相手からどれだけ離れた所にいるか（2D は Z を使わない）</summary>
+    public Vector3 Offset;
+    /// <summary>追いつくまでの遅れ（だいたいの秒数。0 ならぴったり付いていく）</summary>
+    public float Lag;
+    /// <summary>3D で、いつも相手の方を向く</summary>
+    public bool LookAtTarget = true;
+    /// <summary>2D で、映す範囲（480 × 360）を BoundsMin〜BoundsMax の四角（ワールドの座標）の中に限る</summary>
+    public bool LimitBounds;
+    public Vector2 BoundsMin, BoundsMax = new(Screen.Width, Screen.Height);
+
+    /// <summary>いまゲーム画面を映しているカメラ（なければ null）</summary>
+    public static Camera? Current => Scene.CurrentCamera();
+    /// <summary>このカメラに切りかえる。blendTime 秒かけて、いまの見え方からなめらかに移る（0 ならすぐ）</summary>
+    public static void SwitchTo(Camera camera, float blendTime = 0) => Scene.SwitchCamera(camera, blendTime);
 }
 
 /// <summary>当たり判定の形。回転は無視する（いつも軸にそろった四角・円。3D では箱・球）</summary>
@@ -307,6 +336,9 @@ public sealed class Collider : Component
     public Vector3 Size = new(32, 32, 32);
     /// <summary>true ならすり抜けて、OnTrigger だけ呼ばれる</summary>
     public bool IsTrigger;
+    internal int LayerIndex;
+    /// <summary>コリジョンのレイヤー（プロジェクトの設定で作る。はじめは "Default"）。レイヤーの組ごとに、ぶつかる・重なるだけ・無視するが決まる</summary>
+    public string Layer { get => Scene.LayerName(LayerIndex); set => LayerIndex = Scene.LayerIndexOf(value); }
 }
 
 /// <summary>速さと重力で動く。Collider があれば、ほかの（トリガーでない）Collider に押し返される</summary>
@@ -329,6 +361,27 @@ public sealed class Collision
     internal Collision(GameObject other, Vector3 normal) { Other = other; Normal = normal; }
 }
 
+/// <summary>レイキャストで当たったもの・当たった点・その面の向き（長さ 1）・始点からの距離</summary>
+public struct RaycastHit
+{
+    public GameObject GameObject { get; internal set; }
+    public Vector3 Point { get; internal set; }
+    public Vector3 Normal { get; internal set; }
+    public float Distance { get; internal set; }
+}
+
+/// <summary>当たり判定を調べる（線を飛ばして、最初に当たる Collider を探す）</summary>
+public static class Physics
+{
+    /// <summary>origin から direction の向きに maxDistance まで線を飛ばし、最初に当たった Collider を hit に入れる。
+    /// layers を書くと、そのレイヤーの Collider だけに当たる。Trigger と、origin を中に含む Collider（自分自身など）には当たらない</summary>
+    public static bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, out RaycastHit hit, params string[] layers) =>
+        Scene.Raycast(origin, direction, maxDistance, out hit, layers);
+    /// <summary>start から end まで線を飛ばす（Raycast と同じ。向きと長さを 2 つの点で書く）</summary>
+    public static bool Linecast(Vector3 start, Vector3 end, out RaycastHit hit, params string[] layers) =>
+        Scene.Raycast(start, end - start, (end - start).Length, out hit, layers);
+}
+
 /// <summary>あなたのスクリプトの元になるクラス。public なフィールドはインスペクターで値を変えられる</summary>
 public abstract class Behaviour : Component
 {
@@ -336,6 +389,16 @@ public abstract class Behaviour : Component
     public virtual void Update() { }
     public virtual void OnCollision(Collision collision) { }
     public virtual void OnTrigger(GameObject other) { }
+
+    /// <summary>seconds 秒たったら action を呼ぶ（loop が true なら seconds 秒ごとに）。戻り値はタイマーの番号（ClearTimer で止める）。
+    /// このオブジェクトが Destroy されたら止まる（シーンを切りかえたときも）</summary>
+    public int SetTimer(float seconds, Action action, bool loop = false) => Scene.SetTimer(this, seconds, action, loop);
+    /// <summary>タイマーを止める（もう止まっていても何もしない）</summary>
+    public void ClearTimer(int timer) => Scene.ClearTimer(timer);
+    /// <summary>タイマーがまだ動いているか</summary>
+    public bool IsTimerActive(int timer) => Scene.TimerRemaining(timer) >= 0;
+    /// <summary>タイマーが次に呼ぶまでの秒数（止まっていれば -1）</summary>
+    public float GetTimerRemaining(int timer) => Scene.TimerRemaining(timer);
 
     /// <summary>プレハブ（Project の Prefabs）から新しいオブジェクトを作る</summary>
     public static GameObject Instantiate(string prefab, Vector3 position) => Scene.Instantiate(prefab, position);

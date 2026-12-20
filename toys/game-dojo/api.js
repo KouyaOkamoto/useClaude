@@ -35,6 +35,31 @@ const CS = {
       ['FindAllWithTag("Enemy")', 'その Tag のオブジェクト全部（List）'],
       ['DontDestroyOnLoad(GameObject)', 'シーンを切りかえても消さない（スコアやクリアの記録を持つオブジェクトに）。再生中はヒエラルキーの「DontDestroyOnLoad」に出る'],
     ]],
+    ['タイマー（UE の Set Timer）', [
+      ['int t = SetTimer(2, () => Fire())', '2 秒たったら Fire() を呼ぶ。戻り値はタイマーの番号'],
+      ['SetTimer(0.5f, Spawn, true)', 'loop を true にすると 0.5 秒ごとに呼ぶ（1 フレームに 1 回まで）'],
+      ['ClearTimer(t) / IsTimerActive(t) / GetTimerRemaining(t)', '止める / 動いているか / 次に呼ぶまでの秒数（止まっていれば -1）'],
+      ['（止まるとき）', 'タイマーを作ったオブジェクトが Destroy されたとき・シーンを切りかえたとき（DontDestroyOnLoad したものは続く）。無効（Active = false）のあいだも時間は進む'],
+    ]],
+    ['当たり判定を調べる（レイキャスト。UE の Line Trace）', [
+      ['Physics.Raycast(origin, dir, 300, out var hit)', 'origin から dir の向きに 300 まで線を飛ばし、最初に当たった Collider があれば true'],
+      ['hit.GameObject / Point / Normal / Distance', '当たったもの / 当たった点 / その面の向き（長さ 1）/ 始点からの距離'],
+      ['Physics.Raycast(..., out var hit, "Ground", "Enemy")', 'うしろにレイヤーの名前を書くと、そのレイヤーの Collider だけに当たる'],
+      ['Physics.Linecast(a, b, out var hit)', 'a から b までの線で調べる（あいだに壁があるか、など）'],
+      ['（当たらないもの）', 'Trigger の Collider、無効なもの、始点を中に含む Collider（自分自身から飛ばしても自分には当たらない）'],
+    ]],
+    ['コリジョンのレイヤー（UE の Object Channel / Collision Preset）', [
+      ['プロジェクトの設定', '何も選ばないときのインスペクターで、レイヤーを作り、組ごとに ■ ぶつかる / ◩ 重なるだけ / · 無視 を決める'],
+      ['Collider.Layer', 'レイヤーの名前（"Default" など）。インスペクターの Layer で選ぶ。スクリプトで Layer = "Ghost" と変えてもよい'],
+      ['重なるだけ', 'Trigger と同じ（押し返さずに OnTrigger）。無視なら OnCollision も OnTrigger も呼ばれない'],
+    ]],
+    ['カメラ（UE の Spring Arm / Set View Target with Blend）', [
+      ['Camera の Follow / Offset / Lag', 'インスペクターで選んだ相手 + Offset の位置へ、Lag 秒くらいかけて追いかける（0 ならぴったり）。3D は「相手を向く」も'],
+      ['camera.Target = obj', 'スクリプトで追いかける相手を変える（null で止める）'],
+      ['Camera.Current', 'いまゲーム画面を映しているカメラ（ふつうはヒエラルキーでいちばん上の有効なカメラ）'],
+      ['Camera.SwitchTo(cam, 1.5f)', 'cam に切りかえる。1.5 秒かけてなめらかに移る（0 ならすぐ）'],
+      ['2D のカメラ', 'カメラの位置が画面の真ん中になる（横スクロールなど）。LimitBounds・BoundsMin・BoundsMax で映す範囲をステージの中に限る。動かしたくない表示は Shape・Label の Screen（画面に固定）を true に'],
+    ]],
     ['シーンとセーブ', [
       ['SceneManager.LoadScene("Stage2")', 'シーン（コンテンツブラウザのシーン。フォルダに関係なく名前で探す）を切りかえる。そのフレームの終わりに、DontDestroyOnLoad したもの以外を消して読み込む'],
       ['SceneManager.LoadScene(SceneManager.CurrentScene)', '同じシーンを読み直す（やりなおし）。CurrentScene はいまのシーンの名前'],
@@ -47,9 +72,9 @@ const CS = {
       ['obj.Transform / obj.GetComponent<T>()', 'Transform / コンポーネント'],
       ['Transform.Position / Rotation / Scale', '位置（Vector2）/ 回転（度、時計回り）/ 大きさの倍率'],
       ['Transform.Translate(v)', 'v だけ動かす'],
-      ['Shape.Kind / Size / Color / Order', '形（ShapeKind.Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）'],
-      ['Label.Text / Size / Color / Align', '文字 / 文字の大きさ / 色 / そろえ（TextAlign.Left・Center）'],
-      ['Collider.Kind / Size / IsTrigger', '当たり判定（ColliderKind.Box・Circle）。回転は効きません'],
+      ['Shape.Kind / Size / Color / Order / Screen', '形（ShapeKind.Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）/ 画面に固定（2D のカメラが動いても動かない）'],
+      ['Label.Text / Size / Color / Align / Screen', '文字 / 文字の大きさ / 色 / そろえ（TextAlign.Left・Center）/ 画面に固定'],
+      ['Collider.Kind / Size / IsTrigger / Layer', '当たり判定（ColliderKind.Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['Rigidbody.Velocity / Gravity / Bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['Rigidbody.Grounded', '下にあるものに乗っているか（ジャンプの判定に）'],
     ]],
@@ -132,6 +157,31 @@ REGISTER_SCRIPT(Player, speed);`,
       ['find_all_with_tag("Enemy")', 'その Tag のオブジェクト全部（std::vector<GameObject*>）'],
       ['dont_destroy_on_load(&game_object())', 'シーンを切りかえても消さない（スコアやクリアの記録を持つオブジェクトに）。再生中はヒエラルキーの「DontDestroyOnLoad」に出る'],
     ]],
+    ['タイマー（UE の Set Timer）', [
+      ['int t = set_timer(2, [this] { fire(); })', '2 秒たったら fire() を呼ぶ。戻り値はタイマーの番号'],
+      ['set_timer(0.5f, [this] { spawn(); }, true)', 'loop を true にすると 0.5 秒ごとに呼ぶ（1 フレームに 1 回まで）'],
+      ['clear_timer(t) / is_timer_active(t) / get_timer_remaining(t)', '止める / 動いているか / 次に呼ぶまでの秒数（止まっていれば -1）'],
+      ['（止まるとき）', 'タイマーを作ったオブジェクトが destroy されたとき・シーンを切りかえたとき（dont_destroy_on_load したものは続く）。active が false のあいだも時間は進む'],
+    ]],
+    ['当たり判定を調べる（レイキャスト。UE の Line Trace）', [
+      ['RaycastHit hit; Physics::raycast(origin, dir, 300, hit)', 'origin から dir の向きに 300 まで線を飛ばし、最初に当たった Collider があれば true'],
+      ['hit.game_object / point / normal / distance', '当たったもの / 当たった点 / その面の向き（長さ 1）/ 始点からの距離'],
+      ['Physics::raycast(..., hit, {"Ground", "Enemy"})', 'うしろにレイヤーの名前を書くと、そのレイヤーの Collider だけに当たる'],
+      ['Physics::linecast(a, b, hit)', 'a から b までの線で調べる（あいだに壁があるか、など）'],
+      ['（当たらないもの）', 'Trigger の Collider、無効なもの、始点を中に含む Collider（自分自身から飛ばしても自分には当たらない）'],
+    ]],
+    ['コリジョンのレイヤー（UE の Object Channel / Collision Preset）', [
+      ['プロジェクトの設定', '何も選ばないときのインスペクターで、レイヤーを作り、組ごとに ■ ぶつかる / ◩ 重なるだけ / · 無視 を決める'],
+      ['collider->layer() / set_layer("Ghost")', 'レイヤーの名前（"Default" など）。インスペクターの Layer で選ぶ'],
+      ['重なるだけ', 'Trigger と同じ（押し返さずに on_trigger）。無視なら on_collision も on_trigger も呼ばれない'],
+    ]],
+    ['カメラ（UE の Spring Arm / Set View Target with Blend）', [
+      ['Camera の Follow / Offset / Lag', 'インスペクターで選んだ相手 + offset の位置へ、lag 秒くらいかけて追いかける（0 ならぴったり）。3D は「相手を向く」（look_at_target）も'],
+      ['camera->set_target(obj) / target()', 'スクリプトで追いかける相手を変える（nullptr で止める）/ いまの相手'],
+      ['Camera::current()', 'いまゲーム画面を映しているカメラ（ふつうはヒエラルキーでいちばん上の有効なカメラ）'],
+      ['Camera::switch_to(cam, 1.5f)', 'cam に切りかえる。1.5 秒かけてなめらかに移る（0 ならすぐ）'],
+      ['2D のカメラ', 'カメラの位置が画面の真ん中になる（横スクロールなど）。limit_bounds・bounds_min・bounds_max で映す範囲をステージの中に限る。動かしたくない表示は Shape・Label の screen（画面に固定）を true に'],
+    ]],
     ['シーンとセーブ', [
       ['SceneManager::load_scene("Stage2")', 'シーン（コンテンツブラウザのシーン。フォルダに関係なく名前で探す）を切りかえる。そのフレームの終わりに、dont_destroy_on_load したもの以外を消して読み込む'],
       ['SceneManager::load_scene(SceneManager::current_scene())', '同じシーンを読み直す（やりなおし）。current_scene() はいまのシーンの名前'],
@@ -143,9 +193,9 @@ REGISTER_SCRIPT(Player, speed);`,
       ['obj->name / obj->tag / obj->active', '名前 / タグ / 有効か（false で止めて隠す）'],
       ['obj->transform() / obj->get_component<T>()', 'Transform / コンポーネント'],
       ['transform().position / rotation / scale', '位置（Vector2）/ 回転（度、時計回り）/ 大きさの倍率'],
-      ['shape->kind / size / color / order', '形（ShapeKind::Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）'],
-      ['label->text / size / color / align', '文字 / 文字の大きさ / 色 / そろえ（TextAlign::Left・Center）'],
-      ['collider->kind / size / is_trigger', '当たり判定（ColliderKind::Box・Circle）。回転は効きません'],
+      ['shape->kind / size / color / order / screen', '形（ShapeKind::Rect・Circle）/ 大きさ / 色 / かく順（大きいほど手前）/ 画面に固定（2D のカメラが動いても動かない）'],
+      ['label->text / size / color / align / screen', '文字 / 文字の大きさ / 色 / そろえ（TextAlign::Left・Center）/ 画面に固定'],
+      ['collider->kind / size / is_trigger / layer()', '当たり判定（ColliderKind::Box・Circle）/ レイヤーの名前。回転は効きません'],
       ['rigidbody->velocity / gravity / bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
       ['rigidbody->grounded()', '下にあるものに乗っているか（ジャンプの判定に）'],
     ]],
@@ -202,7 +252,7 @@ export function renderApi(root, lang) {
     <p>${esc(a.intro)}</p>
     <h3>しくみ</h3>
     <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Label・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
-    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ Destroy したものを消す → かく」。
+    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → Destroy したものを消す → かく」。
     座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
     <pre><code>${esc(a.example)}</code></pre>

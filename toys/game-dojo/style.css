@@ -282,6 +282,27 @@ body.drawer .drawer-close { display: inline-block; margin-left: 6px; }
 .order-list li button { background: transparent; border: 0; color: var(--muted); padding: 0 4px; }
 .order-list li button:hover:not(:disabled) { color: var(--text); }
 .order-list li button:disabled { opacity: .3; }
+/* プロジェクトの設定「コリジョンのレイヤー」: 一覧と、組ごとの応答の表（下三角） */
+.layer-list { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 3px; }
+.layer-list li { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; font-size: 12px; }
+.layer-list li + li { border-top: 1px solid #2d323a; }
+.layer-list li .n { color: var(--muted); width: 16px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.layer-list li input { flex: 1; min-width: 0; background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--text); padding: 1px 4px; font: inherit; }
+.layer-list li input:hover:not(:disabled), .layer-list li input:focus { border-color: var(--line); background: var(--panel2); }
+.layer-list li input:disabled { color: var(--muted); }
+.layer-list li .used { color: var(--muted); min-width: 18px; text-align: right; font-size: 11px; }
+.layer-list li .sp, .layer-list li .icon { width: 20px; height: 18px; font-size: 12px; flex: none; }
+.layer-list li .icon:hover { color: var(--err); }
+.layer-rows > .mini { grid-column: 1 / -1; justify-self: start; }
+.layer-matrix { grid-column: 1 / -1; border-collapse: collapse; font-size: 11px; justify-self: start; }
+.layer-matrix th { color: var(--muted); font-weight: 400; padding: 0 2px; text-align: center; }
+.layer-matrix th.rn { text-align: left; padding-right: 6px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-matrix td { padding: 1px; }
+.layer-matrix button { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: var(--panel2); color: var(--text); font-size: 12px; line-height: 1; }
+.layer-matrix button:hover { border-color: #4b5260; }
+.layer-matrix button.r0 { color: #e5e7eb; }
+.layer-matrix button.r1 { color: #fbbf24; border-color: #6b5420; }
+.layer-matrix button.r2 { color: var(--muted); background: transparent; }
 .phead h2 .scene-name { color: var(--muted); font-weight: 400; font-size: 11px; margin-left: 4px; }
 .pbtn.narrow { width: 20px; min-width: 0; padding: 0; }
 .assets li .ico.sc { color: #fbbf24; }

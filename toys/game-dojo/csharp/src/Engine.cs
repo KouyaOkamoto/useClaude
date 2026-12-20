@@ -1,15 +1,15 @@
 // エンジン本体: シーンの読み込み、毎フレームの処理、当たり判定、描画命令、再生中のインスペクター用の値。
 // C++ 版（cpp/engine.cpp）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
-// 1 フレームの流れ: 入力 → Start（まだのもの）→ Update → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger）
-//                  → Destroy されたものを消す → （LoadScene されていれば）シーンを切りかえる → 描画命令を作る
+// 1 フレームの流れ: 入力 → Start（まだのもの）→ Update → タイマー → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger）
+//                  → カメラが追いかける → Destroy されたものを消す → （LoadScene されていれば）シーンを切りかえる → 描画命令を作る
 using System.Globalization;
 using System.Reflection;
 using System.Text;
 
 namespace GameDojo;
 
-enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh }
+enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D }
 
 // シーンの文字列から読んだ 1 オブジェクト分の設計図（シーンのオブジェクトとプレハブの両方）
 sealed class ObjectDef
@@ -58,6 +58,29 @@ static class Scene
     static HashSet<long> contacts = new(), nextContacts = new();
     static int nextId = 100000;
     internal static string Error = "";
+
+    // ---- コリジョンのレイヤー（X 行）と、レイヤーの組ごとの応答（Y 行。0 ぶつかる / 1 重なるだけ / 2 無視） ----
+    const int MaxLayers = 32;
+    static readonly List<string> layerNames = new() { "Default" };
+    static readonly byte[] response = new byte[MaxLayers * MaxLayers];
+
+    // ---- タイマー（Behaviour.SetTimer） ----
+    sealed class TimerEntry
+    {
+        public int Id;
+        public Behaviour Owner = null!;
+        public float Remain, Interval;
+        public bool Loop, Dead;
+        public Action Fn = null!;
+    }
+    static readonly List<TimerEntry> timers = new();
+    static int nextTimer = 1;
+
+    // ---- カメラの切りかえ（Camera.SwitchTo） ----
+    record struct Pose(Vector3 Pos, Vector3 Rot, float Fov);
+    static Camera? viewOverride;
+    static Pose? blendFrom;
+    static float blendTime, blendElapsed;
 
     // ---- セーブ（Save.SetInt など）。再生を止めても残すため、変わったら JS に渡す ----
     internal static readonly Dictionary<string, string> SaveData = new();
@@ -160,6 +183,10 @@ static class Scene
         SaveData.Clear(); SaveDirty = false;
         contacts.Clear(); nextContacts.Clear();
         nextId = 100000; Frames = 0; Elapsed = 0; DeltaTime = 0;
+        layerNames.Clear(); layerNames.Add("Default");
+        Array.Clear(response);
+        timers.Clear(); nextTimer = 1;
+        viewOverride = null; blendFrom = null;
         KeysDown = KeysPressed = 0; MouseFlags = 0;
         Rng = new Random(seed);
         background = Color.Black;
@@ -185,6 +212,18 @@ static class Scene
                 case "M": start = Unescape(p[1]); break;
                 case "N": scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0) }); break;
                 case "V": SaveData[Unescape(p[1])] = p.Length > 2 ? Unescape(p[2]) : ""; break;
+                case "X":
+                    layerNames.Clear();
+                    foreach (var name in p.Skip(1).Take(MaxLayers)) layerNames.Add(Unescape(name));
+                    if (layerNames.Count == 0) layerNames.Add("Default");
+                    break;
+                case "Y":
+                    {
+                        int a = I(p[1]), b = p.Length > 2 ? I(p[2]) : 0;
+                        if (a >= 0 && b >= 0 && a < MaxLayers && b < MaxLayers)
+                            response[a * MaxLayers + b] = response[b * MaxLayers + a] = (byte)Math.Clamp(p.Length > 3 ? I(p[3]) : 0, 0, 2);
+                        break;
+                    }
                 case "O":
                 case "P":
                     cur = new ObjectDef
@@ -219,6 +258,7 @@ static class Scene
         added.RemoveAll(o => o.IsDestroyed);
         pendingStart.RemoveAll(b => b.GameObject.IsDestroyed);
         contacts.Clear();
+        blendFrom = null;
         current = scene;
         background = scene.Background;
         var used = objects.Concat(added).Select(o => o.Id).ToHashSet();
@@ -239,11 +279,12 @@ static class Scene
         go.Transform.EulerAngles = new(d.RX, d.RY, d.Rot);
         go.Transform.Scale = new(d.SX, d.SY, d.SZ);
         if (d.Shape is { } s)
-            go.Add(new Shape { Kind = (ShapeKind)I(s[0]), Size = new(F(s[1]), F(s[2])), Color = new Color(I(s[3])), Order = I(s[4]) });
+            go.Add(new Shape { Kind = (ShapeKind)I(s[0]), Size = new(F(s[1]), F(s[2])), Color = new Color(I(s[3])), Order = I(s[4]), Screen = s.Length > 5 && s[5] == "1" });
         if (d.Label is { } l)
-            go.Add(new Label { Size = F(l[0]), Color = new Color(I(l[1])), Order = I(l[2]), Align = (TextAlign)I(l[3]), Text = l.Length > 4 ? Unescape(l[4]) : "" });
+            go.Add(new Label { Size = F(l[0]), Color = new Color(I(l[1])), Order = I(l[2]), Align = (TextAlign)I(l[3]), Text = l.Length > 4 ? Unescape(l[4]) : "", Screen = l.Length > 5 && l[5] == "1" });
         if (d.Collider is { } c)
-            go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2]), c.Length > 4 ? F(c[4]) : 32), IsTrigger = c[3] == "1" });
+            go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2]), c.Length > 4 ? F(c[4]) : 32), IsTrigger = c[3] == "1",
+                LayerIndex = c.Length > 5 ? Math.Clamp(I(c[5]), 0, layerNames.Count - 1) : 0 });
         if (d.Rigidbody is { } r)
             go.Add(new Rigidbody { Velocity = new(F(r[0]), F(r[1]), r.Length > 4 ? F(r[4]) : 0), Gravity = F(r[2]), Bounciness = F(r[3]) });
         if (d.Mesh is { } m)
@@ -251,7 +292,21 @@ static class Scene
         if (d.Light is { } lt)
             go.Add(new Light { Color = new Color(I(lt[0])), Intensity = F(lt[1]) });
         if (d.Camera is { } cam)
-            go.Add(new Camera { Fov = F(cam[0]), Near = F(cam[1]), Far = F(cam[2]) });
+        {
+            string At(int i) => i < cam.Length ? cam[i] : "";
+            var cm = new Camera { Fov = F(cam[0]), Near = F(cam[1]), Far = F(cam[2]) };
+            if (cam.Length > 3)
+            {
+                cm.Offset = new(F(At(4)), F(At(5)), F(At(6)));
+                cm.Lag = F(At(7));
+                cm.LookAtTarget = At(8) != "0";
+                cm.LimitBounds = At(9) == "1";
+                cm.BoundsMin = new(F(At(10)), F(At(11)));
+                cm.BoundsMax = new(F(At(12)), F(At(13)));
+                cm.FollowName = Unescape(At(3)); // Offset などを入れたあと（Target の setter は使わない）
+            }
+            go.Add(cm);
+        }
         foreach (var (script, fields) in d.Scripts)
         {
             if (!ScriptTypes.TryGetValue(script, out var t))
@@ -304,6 +359,110 @@ static class Scene
     internal static void DontDestroyOnLoad(GameObject? obj)
     {
         if (obj != null) obj.Persistent = true;
+    }
+
+    // ---- レイヤー ----
+    internal static string LayerName(int i) => i >= 0 && i < layerNames.Count ? layerNames[i] : "Default";
+    internal static int LayerIndexOf(string name)
+    {
+        int i = layerNames.IndexOf(name ?? "");
+        if (i < 0) throw new ArgumentException($"レイヤー「{name}」がありません（プロジェクトの設定にある名前を書きます。いまあるのは {string.Join("・", layerNames)}）");
+        return i;
+    }
+    static byte Response(Collider a, Collider b) => response[a.LayerIndex * MaxLayers + b.LayerIndex];
+
+    // ---- タイマー ----
+    internal static int SetTimer(Behaviour owner, float seconds, Action action, bool loop)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        if (!float.IsFinite(seconds)) throw new ArgumentException("SetTimer の秒数が数ではありません");
+        var t = new TimerEntry { Id = nextTimer++, Owner = owner, Remain = Math.Max(seconds, 0), Interval = Math.Max(seconds, 0), Loop = loop, Fn = action };
+        timers.Add(t);
+        return t.Id;
+    }
+    internal static void ClearTimer(int id)
+    {
+        foreach (var t in timers) if (t.Id == id) t.Dead = true;
+    }
+    internal static float TimerRemaining(int id)
+    {
+        foreach (var t in timers)
+            if (t.Id == id && !t.Dead && !t.Owner.GameObject.IsDestroyed) return Math.Max(t.Remain, 0);
+        return -1;
+    }
+    // 時間を進めて、時間になったタイマーを呼ぶ（このフレームに作られたタイマーは次のフレームから）
+    static void RunTimers(float dt)
+    {
+        foreach (var t in timers.ToList())
+        {
+            if (t.Dead || t.Owner.GameObject.IsDestroyed) continue;
+            t.Remain -= dt;
+            if (t.Remain > 0) continue;
+            if (t.Loop) t.Remain = Math.Max(t.Remain + t.Interval, 0); // 1 フレームに呼ぶのは 1 回まで
+            else t.Dead = true;
+            Call(t.Owner, "のタイマー", t.Fn);
+        }
+        timers.RemoveAll(t => t.Dead || t.Owner.GameObject.IsDestroyed);
+    }
+
+    // ---- カメラ ----
+    internal static Camera? CurrentCamera()
+    {
+        if (viewOverride is { } v && !v.GameObject.IsDestroyed && v.GameObject.Active && v.GameObject.Components.Contains(v)) return v;
+        foreach (var o in objects)
+            if (o.Active && !o.IsDestroyed && o.GetComponent<Camera>() is { } c) return c;
+        return null;
+    }
+    internal static void SwitchCamera(Camera camera, float blend)
+    {
+        ArgumentNullException.ThrowIfNull(camera);
+        var from = ViewPose();
+        viewOverride = camera;
+        if (blend > 0 && float.IsFinite(blend)) { blendFrom = from; blendTime = blend; blendElapsed = 0; }
+        else blendFrom = null;
+    }
+    static Pose CameraPose(Camera? c)
+    {
+        if (c == null) return Is3D ? new Pose(new(0, 1, -10), Vector3.Zero, 60) : new Pose(new(Screen.Width / 2f, Screen.Height / 2f, 0), Vector3.Zero, 60);
+        var t = c.Transform;
+        return new Pose(t.Position, t.EulerAngles, c.Fov);
+    }
+    // いま映している見え方（切りかえの途中なら、前のカメラとのあいだ）
+    static Pose ViewPose()
+    {
+        var to = CameraPose(CurrentCamera());
+        if (blendFrom is not { } from) return to;
+        float k = Math.Clamp(blendElapsed / blendTime, 0, 1);
+        k = k * k * (3 - 2 * k);
+        static float Angle(float a, float b, float k) => a + (((b - a) % 360 + 540) % 360 - 180) * k;
+        return new Pose(Vector3.Lerp(from.Pos, to.Pos, k),
+            new(Angle(from.Rot.X, to.Rot.X, k), Angle(from.Rot.Y, to.Rot.Y, k), Angle(from.Rot.Z, to.Rot.Z, k)),
+            from.Fov + (to.Fov - from.Fov) * k);
+    }
+    // 追いかける相手のいるカメラを動かす（物理のあと。2D の LimitBounds もここ）
+    static void MoveCameras(float dt)
+    {
+        foreach (var o in objects)
+        {
+            if (!o.Active || o.IsDestroyed || o.GetComponent<Camera>() is not { } c) continue;
+            var t = c.Transform;
+            if (c.Target is { } target)
+            {
+                var goal = target.Transform.Position + c.Offset;
+                if (!Is3D) goal.Z = t.Position.Z;
+                float k = !c.Snapped || c.Lag <= 0 ? 1 : 1 - MathF.Exp(-dt / c.Lag);
+                c.Snapped = true;
+                t.Position = Vector3.Lerp(t.Position, goal, k);
+                if (Is3D && c.LookAtTarget) t.LookAt(target.Transform.Position);
+            }
+            if (!Is3D && c.LimitBounds)
+            {
+                static float Fit(float v, float lo, float hi, float half) => hi - lo <= half * 2 ? (lo + hi) / 2 : Math.Clamp(v, lo + half, hi - half);
+                t.Position = new(Fit(t.Position.X, c.BoundsMin.X, c.BoundsMax.X, Screen.Width / 2f),
+                    Fit(t.Position.Y, c.BoundsMin.Y, c.BoundsMax.Y, Screen.Height / 2f), t.Position.Z);
+            }
+        }
+        if (blendFrom != null && (blendElapsed += dt) >= blendTime) blendFrom = null;
     }
 
     internal static void SaveSet(string key, string value)
@@ -360,7 +519,9 @@ static class Scene
                 foreach (var c in o.Components.ToList())
                     if (c is Behaviour b && !o.IsDestroyed) Call(b, "Update", () => b.Update());
             }
-            Physics(dt);
+            RunTimers(dt);
+            Simulate(dt);
+            MoveCameras(dt);
             objects.RemoveAll(o => o.IsDestroyed);
             added.RemoveAll(o => o.IsDestroyed);
             if (pendingScene != null)
@@ -387,7 +548,11 @@ static class Scene
     {
         try { action(); }
         catch (ScriptException) { throw; }
-        catch (Exception e) { throw new ScriptException(Describe(e, $"{b.GetType().Name}.{what}（{b.GameObject.Name}）")); }
+        catch (Exception e)
+        {
+            var name = what.StartsWith("の") ? b.GetType().Name + what : $"{b.GetType().Name}.{what}";
+            throw new ScriptException(Describe(e, $"{name}（{b.GameObject.Name}）"));
+        }
     }
 
     // 例外の説明。スタックトレースはエンジンの中（GameDojo.）と .NET の中（System.）を除いて、あなたのコードの部分だけ残す
@@ -408,7 +573,7 @@ static class Scene
 
     struct Body { public GameObject Obj; public Collider Col; public Rigidbody? Rb; }
 
-    static void Physics(float dt)
+    static void Simulate(float dt)
     {
         foreach (var o in objects)
         {
@@ -436,11 +601,13 @@ static class Scene
                 var a = bodies[i];
                 var b = bodies[j];
                 if (a.Obj.IsDestroyed || b.Obj.IsDestroyed || !a.Obj.Active || !b.Obj.Active) continue;
+                var res = Response(a.Col, b.Col);
+                if (res == 2) continue; // 無視するレイヤーの組
                 if (!Overlap(a, b, out var normal, out var depth)) continue; // normal: b から a へ
                 long key = (long)Math.Min(a.Obj.Id, b.Obj.Id) << 32 | (uint)Math.Max(a.Obj.Id, b.Obj.Id);
                 nextContacts.Add(key);
                 bool isNew = !contacts.Contains(key);
-                if (a.Col.IsTrigger || b.Col.IsTrigger)
+                if (a.Col.IsTrigger || b.Col.IsTrigger || res == 1)
                 {
                     if (!isNew) continue;
                     Each(a.Obj, s => s.OnTrigger(b.Obj), "OnTrigger");
@@ -558,12 +725,101 @@ static class Scene
         return BoxBox(pc, new Vector3(r, r, Is3D ? r : Flat), pb, hb, out normal, out depth);
     }
 
+    // ================= レイキャスト =================
+
+    internal static bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, out RaycastHit hit, string[]? layers)
+    {
+        hit = default;
+        if (!Is3D) { origin.Z = 0; direction.Z = 0; }
+        float len = direction.Length;
+        if (len < 1e-6f || !(maxDistance > 0)) return false;
+        var dir = direction / len;
+        long mask = -1;
+        if (layers is { Length: > 0 })
+        {
+            mask = 0;
+            foreach (var l in layers) mask |= 1L << LayerIndexOf(l);
+        }
+        float best = maxDistance;
+        bool found = false;
+        foreach (var o in objects.Concat(added))
+        {
+            if (!o.Active || o.IsDestroyed || o.GetComponent<Collider>() is not { } col || col.IsTrigger) continue;
+            if ((mask >> col.LayerIndex & 1) == 0) continue;
+            var body = new Body { Obj = o, Col = col };
+            var p = Pos(body);
+            var h = Half(body);
+            if (!(col.Kind == ColliderKind.Circle ? RaySphere(origin, dir, p, h.X, out var t, out var n) : RayBox(origin, dir, p, h, out t, out n))) continue;
+            if (t > best) continue;
+            best = t;
+            found = true;
+            hit = new RaycastHit { GameObject = o, Point = origin + dir * t, Normal = n, Distance = t };
+        }
+        return found;
+    }
+
+    // 箱（軸にそろった）に入る所。始点が中にあれば当たらない
+    static bool RayBox(Vector3 o, Vector3 d, Vector3 p, Vector3 h, out float t, out Vector3 normal)
+    {
+        t = 0;
+        normal = Vector3.Zero;
+        float near = float.NegativeInfinity, far = float.PositiveInfinity;
+        int axis = -1;
+        float sign = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            float oi = i == 0 ? o.X : i == 1 ? o.Y : o.Z, di = i == 0 ? d.X : i == 1 ? d.Y : d.Z;
+            float lo = (i == 0 ? p.X : i == 1 ? p.Y : p.Z) - (i == 0 ? h.X : i == 1 ? h.Y : h.Z);
+            float hi = (i == 0 ? p.X : i == 1 ? p.Y : p.Z) + (i == 0 ? h.X : i == 1 ? h.Y : h.Z);
+            if (MathF.Abs(di) < 1e-9f)
+            {
+                if (oi < lo || oi > hi) return false;
+                continue;
+            }
+            float t1 = (lo - oi) / di, t2 = (hi - oi) / di;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            if (t1 > near) { near = t1; axis = i; sign = di > 0 ? -1 : 1; }
+            far = MathF.Min(far, t2);
+            if (near > far) return false;
+        }
+        if (axis < 0 || near < 0) return false;
+        t = near;
+        normal = axis == 0 ? new(sign, 0, 0) : axis == 1 ? new(0, sign, 0) : new(0, 0, sign);
+        return true;
+    }
+
+    // 球（2D では円）に入る所。始点が中にあれば当たらない
+    static bool RaySphere(Vector3 o, Vector3 d, Vector3 c, float r, out float t, out Vector3 normal)
+    {
+        t = 0;
+        normal = Vector3.Zero;
+        var m = o - c;
+        float b = Vector3.Dot(m, d), cc = Vector3.Dot(m, m) - r * r;
+        if (cc < 0 || b > 0) return false;
+        float disc = b * b - cc;
+        if (disc < 0) return false;
+        t = MathF.Max(-b - MathF.Sqrt(disc), 0);
+        normal = r > 1e-6f ? (o + d * t - c) / r : -d;
+        return true;
+    }
+
     // ================= 描画 =================
 
     static void Render()
     {
+        float left = 0, top = 0; // 2D のカメラが映す範囲の左上（ワールドの座標）
         if (Is3D) Render3D();
-        else Put(Op.Clear, background.Rgb);
+        else
+        {
+            Put(Op.Clear, background.Rgb);
+            if (CurrentCamera() != null || blendFrom != null)
+            {
+                var pose = ViewPose();
+                left = pose.Pos.X - Screen.Width / 2f;
+                top = pose.Pos.Y - Screen.Height / 2f;
+                Put(Op.Cam2D, left, top);
+            }
+        }
         var items = new List<(int Order, int Seq, Component C)>();
         int seq = 0;
         foreach (var o in objects)
@@ -579,26 +835,24 @@ static class Scene
         foreach (var (_, _, c) in items)
         {
             var t = c.Transform;
+            // 2D のカメラが動いていれば、画面に固定するもの（Screen）以外はずらしてかく
+            bool fixedOnScreen = c is Shape { Screen: true } || c is Label { Screen: true };
+            float dx = fixedOnScreen ? 0 : left, dy = fixedOnScreen ? 0 : top;
             if (c is Shape s)
-                Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, t.Position.X, t.Position.Y,
+                Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, t.Position.X - dx, t.Position.Y - dy,
                     s.Size.X * t.Scale.X, s.Size.Y * t.Scale.Y, t.Rotation, s.Color.Rgb);
             else if (c is Label l)
-                PutText(l.Text ?? "", t.Position.X, t.Position.Y, l.Size, l.Color.Rgb, (int)l.Align);
+                PutText(l.Text ?? "", t.Position.X - dx, t.Position.Y - dy, l.Size, l.Color.Rgb, (int)l.Align);
         }
     }
 
     // 3D: カメラ（いちばん上の有効なもの。なければ決まった位置）→ 光 → 形。そのあとの 2D の命令は画面に重ねてかく
     static void Render3D()
     {
-        Camera? cam = null;
-        foreach (var o in objects)
-            if (o.Active && o.GetComponent<Camera>() is { } c) { cam = c; break; }
-        if (cam != null)
-        {
-            var t = cam.Transform;
-            Put(Op.View, background.Rgb, t.Position.X, t.Position.Y, t.Position.Z, t.RotX, t.RotY, t.Rotation, cam.Fov, cam.Near, cam.Far);
-        }
-        else Put(Op.View, background.Rgb, 0, 1, -10, 0, 0, 0, 60, 0.1, 1000);
+        var cam = CurrentCamera();
+        var pose = ViewPose();
+        Put(Op.View, background.Rgb, pose.Pos.X, pose.Pos.Y, pose.Pos.Z, pose.Rot.X, pose.Rot.Y, pose.Rot.Z, pose.Fov,
+            cam?.Near ?? 0.1, cam?.Far ?? 1000);
         foreach (var o in objects)
         {
             if (!o.Active) continue;
@@ -644,13 +898,13 @@ static class Scene
             switch (c)
             {
                 case Shape s:
-                    sb.Append($"S\t{(int)s.Kind}\t{Fmt(s.Size.X)}\t{Fmt(s.Size.Y)}\t{s.Color.Rgb}\t{s.Order}\n");
+                    sb.Append($"S\t{(int)s.Kind}\t{Fmt(s.Size.X)}\t{Fmt(s.Size.Y)}\t{s.Color.Rgb}\t{s.Order}\t{(s.Screen ? 1 : 0)}\n");
                     break;
                 case Label l:
-                    sb.Append($"L\t{Fmt(l.Size)}\t{l.Color.Rgb}\t{l.Order}\t{(int)l.Align}\t{Escape(l.Text ?? "")}\n");
+                    sb.Append($"L\t{Fmt(l.Size)}\t{l.Color.Rgb}\t{l.Order}\t{(int)l.Align}\t{Escape(l.Text ?? "")}\t{(l.Screen ? 1 : 0)}\n");
                     break;
                 case Collider k:
-                    sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\n");
+                    sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\t{k.LayerIndex}\n");
                     break;
                 case Rigidbody r:
                     sb.Append($"R\t{Fmt(r.Velocity.X)}\t{Fmt(r.Velocity.Y)}\t{Fmt(r.Gravity)}\t{Fmt(r.Bounciness)}\t{Fmt(r.Velocity.Z)}\n");
@@ -662,7 +916,8 @@ static class Scene
                     sb.Append($"T\t{l.Color.Rgb}\t{Fmt(l.Intensity)}\n");
                     break;
                 case Camera cm:
-                    sb.Append($"A\t{Fmt(cm.Fov)}\t{Fmt(cm.Near)}\t{Fmt(cm.Far)}\n");
+                    sb.Append($"A\t{Fmt(cm.Fov)}\t{Fmt(cm.Near)}\t{Fmt(cm.Far)}\t{Escape(cm.Target?.Name ?? "")}\t{Fmt(cm.Offset.X)}\t{Fmt(cm.Offset.Y)}\t{Fmt(cm.Offset.Z)}")
+                      .Append($"\t{Fmt(cm.Lag)}\t{(cm.LookAtTarget ? 1 : 0)}\t{(cm.LimitBounds ? 1 : 0)}\t{Fmt(cm.BoundsMin.X)}\t{Fmt(cm.BoundsMin.Y)}\t{Fmt(cm.BoundsMax.X)}\t{Fmt(cm.BoundsMax.Y)}\n");
                     break;
                 case Behaviour b:
                     sb.Append("B\t").Append(b.GetType().Name).Append('\n');
@@ -708,9 +963,23 @@ static class Scene
                 else if (p[1] == "intensity") lt.Intensity = F(value);
                 return;
             case "cam" when o.GetComponent<Camera>() is { } cam:
-                if (p[1] == "fov") cam.Fov = F(value);
-                else if (p[1] == "near") cam.Near = F(value);
-                else if (p[1] == "far") cam.Far = F(value);
+                switch (p[1])
+                {
+                    case "fov": cam.Fov = F(value); break;
+                    case "near": cam.Near = F(value); break;
+                    case "far": cam.Far = F(value); break;
+                    case "follow": cam.Target = null; cam.FollowName = Unescape(value); break; // 名前で探しなおす
+                    case "ox": cam.Offset.X = F(value); break;
+                    case "oy": cam.Offset.Y = F(value); break;
+                    case "oz": cam.Offset.Z = F(value); break;
+                    case "lag": cam.Lag = F(value); break;
+                    case "look": cam.LookAtTarget = value == "1"; break;
+                    case "limit": cam.LimitBounds = value == "1"; break;
+                    case "minx": cam.BoundsMin.X = F(value); break;
+                    case "miny": cam.BoundsMin.Y = F(value); break;
+                    case "maxx": cam.BoundsMax.X = F(value); break;
+                    case "maxy": cam.BoundsMax.Y = F(value); break;
+                }
                 return;
             case "shape" when o.GetComponent<Shape>() is { } s:
                 switch (p[1])
@@ -720,6 +989,7 @@ static class Scene
                     case "h": s.Size.Y = F(value); break;
                     case "color": s.Color = new Color(I(value)); break;
                     case "order": s.Order = I(value); break;
+                    case "screen": s.Screen = value == "1"; break;
                 }
                 return;
             case "label" when o.GetComponent<Label>() is { } l:
@@ -730,6 +1000,7 @@ static class Scene
                     case "color": l.Color = new Color(I(value)); break;
                     case "order": l.Order = I(value); break;
                     case "align": l.Align = (TextAlign)I(value); break;
+                    case "screen": l.Screen = value == "1"; break;
                 }
                 return;
             case "col" when o.GetComponent<Collider>() is { } k:
@@ -740,6 +1011,7 @@ static class Scene
                     case "h": k.Size.Y = F(value); break;
                     case "d": k.Size.Z = F(value); break;
                     case "trigger": k.IsTrigger = value == "1"; break;
+                    case "layer": k.LayerIndex = Math.Clamp(I(value), 0, layerNames.Count - 1); break;
                 }
                 return;
             case "rb" when o.GetComponent<Rigidbody>() is { } r:

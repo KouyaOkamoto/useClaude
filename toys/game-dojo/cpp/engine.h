@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -230,6 +231,7 @@ class Shape : public Component {
   Vector2 size{32, 32};
   Color color = WHITE;
   int order = 0;
+  bool screen = false;  // true なら画面に固定する（2D でカメラが動いても動かない。スコアなどの表示に使う）。3D ではいつも画面に固定
 };
 
 // 文字をかく。位置は transform().position（align が Left なら左上、Center なら上の真ん中）
@@ -240,6 +242,7 @@ class Label : public Component {
   Color color = WHITE;
   int order = 100;
   TextAlign align = TextAlign::Left;
+  bool screen = false;  // true なら画面に固定する（2D でカメラが動いても動かない。スコアなどの表示に使う）。3D ではいつも画面に固定
 };
 
 // 3D の形をかく（3D のプロジェクトだけ）。大きさは 1 × transform().scale（Plane は横 1 × 奥 1 の床）
@@ -256,11 +259,31 @@ class Light : public Component {
   float intensity = 1;  // 明るさ（1 がふつう）
 };
 
-// 3D のカメラ。いちばん上の（有効な）カメラから見た様子をかく。向きは transform().forward()
+// カメラ。いちばん上の（有効な）カメラから見た様子をかく（Camera::switch_to で切りかえられる）。
+// 3D では向きは transform().forward()。2D では transform() の位置が画面の真ん中になる（カメラがなければ (240, 180)）
 class Camera : public Component {
  public:
-  float fov = 60;                  // 縦の見える角度（度）
-  float near = 0.1f, far = 1000;  // これより近い・遠いものはかかない
+  float fov = 60;                  // 縦の見える角度（度。3D だけ）
+  float near = 0.1f, far = 1000;  // これより近い・遠いものはかかない（3D だけ）
+  Vector3 offset;                  // 追いかける相手からどれだけ離れた所にいるか（2D は z を使わない）
+  float lag = 0;                   // 追いつくまでの遅れ（だいたいの秒数。0 ならぴったり付いていく）
+  bool look_at_target = true;      // 3D で、いつも相手の方を向く
+  bool limit_bounds = false;       // 2D で、映す範囲（480 × 360）を bounds_min〜bounds_max の四角（ワールドの座標）の中に限る
+  Vector2 bounds_min, bounds_max{480, 360};
+
+  // 追いかける相手（nullptr なら追いかけない）。インスペクターの Follow で選んだものが入る
+  GameObject* target() const;
+  void set_target(GameObject* t) { target_ = t; follow_name_.clear(); snapped_ = false; }
+  // いまゲーム画面を映しているカメラ（なければ nullptr）
+  static Camera* current();
+  // このカメラに切りかえる。blend_time 秒かけて、いまの見え方からなめらかに移る（0 ならすぐ）
+  static void switch_to(Camera* camera, float blend_time = 0);
+
+ private:
+  friend struct EngineAccess;
+  mutable GameObject* target_ = nullptr;
+  std::string follow_name_;
+  bool snapped_ = false;
 };
 
 // 当たり判定の形。回転は無視する（いつも軸にそろった四角・円。3D では箱・球）
@@ -269,6 +292,13 @@ class Collider : public Component {
   ColliderKind kind = ColliderKind::Box;
   Vector3 size{32, 32, 32};  // 大きさ（× transform().scale）。2D では z を使わない
   bool is_trigger = false;  // true ならすり抜けて、on_trigger だけ呼ばれる
+  // コリジョンのレイヤー（プロジェクトの設定で作る。はじめは "Default"）。レイヤーの組ごとに、ぶつかる・重なるだけ・無視するが決まる
+  const std::string& layer() const;
+  void set_layer(const std::string& name);
+
+ private:
+  friend struct EngineAccess;
+  int layer_ = 0;
 };
 
 // 速さと重力で動く。Collider があれば、ほかの（トリガーでない）Collider に押し返される
@@ -290,6 +320,24 @@ struct Collision {
   Vector3 normal;
 };
 
+// レイキャストで当たったもの・当たった点・その面の向き（長さ 1）・始点からの距離
+struct RaycastHit {
+  GameObject* game_object = nullptr;
+  Vector3 point;
+  Vector3 normal;
+  float distance = 0;
+};
+
+// 当たり判定を調べる（線を飛ばして、最初に当たる Collider を探す）
+namespace Physics {
+// origin から direction の向きに max_distance まで線を飛ばし、最初に当たった Collider を hit に入れる。
+// layers を書くと（{"Ground", "Enemy"} のように）、そのレイヤーの Collider だけに当たる。
+// Trigger と、origin を中に含む Collider（自分自身など）には当たらない
+bool raycast(Vector3 origin, Vector3 direction, float max_distance, RaycastHit& hit, const std::vector<std::string>& layers = {});
+// start から end まで線を飛ばす（raycast と同じ。向きと長さを 2 つの点で書く）
+bool linecast(Vector3 start, Vector3 end, RaycastHit& hit, const std::vector<std::string>& layers = {});
+}  // namespace Physics
+
 // あなたのスクリプトの元になるクラス
 class Behaviour : public Component {
  public:
@@ -298,6 +346,13 @@ class Behaviour : public Component {
   virtual void on_collision(const Collision& collision) {}
   virtual void on_trigger(GameObject* other) {}
   const std::string& script_name() const { return script_name_; }
+
+  // seconds 秒たったら fn を呼ぶ（loop が true なら seconds 秒ごとに）。戻り値はタイマーの番号（clear_timer で止める）。
+  // このオブジェクトが destroy されたら止まる（シーンを切りかえたときも）。例: set_timer(2, [this] { fire(); }, true);
+  int set_timer(float seconds, std::function<void()> fn, bool loop = false);
+  void clear_timer(int timer);                // タイマーを止める（もう止まっていても何もしない）
+  bool is_timer_active(int timer) const;      // タイマーがまだ動いているか
+  float get_timer_remaining(int timer) const; // タイマーが次に呼ぶまでの秒数（止まっていれば -1）
 
  private:
   friend struct EngineAccess;
