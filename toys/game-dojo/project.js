@@ -575,6 +575,30 @@ export function parseObjects(text) {
   return out;
 }
 
+// 再生中の値をシーンのオブジェクトに書き戻す（「変更をシーンに残す」）
+// live: parseSnapshot の selected。touched: 再生中にインスペクターなどで変えた値の path（Rigidbody の速さは、変えたときだけ残す）
+export const KEEP_COMPONENTS = ['shape', 'spr', 'fb', 'tm', 'label', 'col', 'rb', 'mesh', 'light', 'cam'];
+export function keepRuntime(obj, live, touched = new Set()) {
+  obj.name = live.name;
+  obj.tag = live.tag;
+  obj.active = live.active;
+  obj.tf = { ...obj.tf, ...live.tf };
+  const rb = obj.rb;
+  for (const k of KEEP_COMPONENTS) {
+    if (live[k]) obj[k] = structuredClone(live[k]);
+    else delete obj[k];
+  }
+  if (obj.fb) { delete obj.fb.frame; delete obj.fb.playing; }
+  if (obj.tm) fillTilemap(obj.tm);
+  // 動いている途中の速さは残さない（落ちている途中の速さが、最初の速さになってしまうので）
+  if (obj.rb) for (const k of ['vx', 'vy', 'vz']) if (!touched.has(`rb.${k}`)) obj.rb[k] = rb?.[k] ?? 0;
+  for (const s of obj.scripts) {
+    const ls = live.scripts.find((x) => x.name === s.name);
+    if (ls) s.fields = { ...s.fields, ...ls.fields };
+  }
+  return obj;
+}
+
 // 再生中の様子: Z いまのシーン / H id 名前 有効 プレハブから 残す 親 / そのあと選んでいるオブジェクトの全部の値
 export function parseSnapshot(text) {
   const list = [];

@@ -40,6 +40,10 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .pbtn:hover:not(:disabled) { background: #333944; }
 .pbtn:disabled { opacity: .35; cursor: default; }
 .pbtn.on { background: var(--accent); color: #fff; }
+.pbtn.sim { width: auto; padding: 0 8px; font-size: 12px; }
+body.simulating .play-banner { background: #12303b; color: #a8e6ff; border-bottom-color: #18505c; }
+#inspector .keep { display: flex; align-items: center; gap: 4px 8px; padding: 6px 8px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.keep .note { font-size: 11px; opacity: .8; }
 .pbtn.busy { animation: pulse 1s infinite alternate; }
 @keyframes pulse { from { opacity: 1; } to { opacity: .4; } }
 .status { color: var(--muted); min-width: 0; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -387,6 +391,7 @@ body.lang-cpp .cpp-only { display: block; }
 
 /* ---- スマホ・小さい画面: 上から ツールバー → 真ん中 → パネルのタブ → 選んだパネル ---- */
 @media (max-width: 900px) {
+  .pbtn.sim { display: none; }
   body { height: auto; min-height: 100dvh; overflow: auto; }
   .topbar { gap: 6px; }
   .play { order: 10; margin: 0; }

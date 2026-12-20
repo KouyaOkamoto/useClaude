@@ -310,6 +310,8 @@ function editPaths(changes, final) {
     if (!play.selId) return;
     for (const [path, value] of Object.entries(changes)) {
       play.session.set(play.selId, path, value);
+      if (!play.touched.has(play.selId)) play.touched.set(play.selId, new Set());
+      play.touched.get(play.selId).add(path);
       if (play.selected) P.setPath(play.selected, path, String(value));
     }
     scene.invalidate();
@@ -771,6 +773,7 @@ function addObject(kind, parent = 0) {
 // ================= インスペクター =================
 const inspector = new Inspector($('inspector'), {
   onEdit: (path, value, final) => editPaths({ [path]: value }, final),
+  onKeep: () => keepChanges(),
   onAddComponent: (key) => {
     const o = findSelected();
     if (!o || o[key]) return;
@@ -891,11 +894,12 @@ function newPrefab(folder = browser.cur) {
 
 function renderInspector() {
   if (play) {
-    if (!play.selId) inspector.show(null, '再生中です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。');
+    if (!play.selId) inspector.show(null, `${playWord()}です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。気に入った値は「変更をシーンに残す」（K）で残せます。`);
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
     else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
       layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))],
-      parentName: play.list.find((x) => x.id === play.list.find((y) => y.id === play.selId)?.parent)?.name });
+      parentName: play.list.find((x) => x.id === play.list.find((y) => y.id === play.selId)?.parent)?.name,
+      keep: { ...keepTarget(), done: play.kept.has(play.selId) } });
     return;
   }
   if (sel?.kind === 'object' && multi.length > 1) {
@@ -1688,7 +1692,8 @@ async function compileOnly() {
 }
 
 // start: 再生を始めるシーンの番号（ふだんは開いているシーン）
-async function startPlay(start = project.scene) {
+// simulate: シミュレート（シーンビューのまま動かす。キー・マウス・ゲームパッドはゲームに届かない）
+async function startPlay(start = project.scene, simulate = false) {
   if (play || busy) return;
   busy = true;
   updatePlayButtons();
@@ -1705,7 +1710,8 @@ async function startPlay(start = project.scene) {
       status('起動できませんでした', 'err');
       return;
     }
-    play = { session: null, list: [], scene: '', selected: null, selId: sel?.kind === 'object' ? sel.id : 0, frame: null, paused: false, listKey: '' };
+    play = { session: null, list: [], scene: '', selected: null, selId: sel?.kind === 'object' ? sel.id : 0, frame: null, paused: false, listKey: '',
+      simulate, kept: new Set(), touched: new Map(), noteUntil: 0 };
     play.session = new GameSession(handle, {
       onFrame: (cmds, strings) => {
         play.frame = { cmds, strings };
@@ -1715,7 +1721,7 @@ async function startPlay(start = project.scene) {
       onOutput: output,
       onSnapshot: onSnapshot,
       onSave: (text) => { saveData = P.parseSave(text); storeSave(); },
-      onFps: (fps) => { if (!play?.paused) status(`再生中（${fps} fps）`, 'run'); },
+      onFps: (fps) => { if (!play?.paused && performance.now() > play.noteUntil) status(`${playWord()}（${fps} fps）`, 'run'); },
       onStop: ({ error }) => {
         flushOutput();
         endPlay(false);
@@ -1724,12 +1730,22 @@ async function startPlay(start = project.scene) {
           status('エラーで止まりました', 'err');
         }
       },
-    }, () => input.take(), () => play?.selId ?? 0);
+    }, () => {
+      const f = input.take(); // シミュレートでも読んで捨てる（押した記録をためないように）
+      return play?.simulate ? NO_INPUT : f;
+    }, () => play?.selId ?? 0);
     document.body.classList.add('playing');
+    document.body.classList.toggle('simulating', simulate);
     $('playBanner').hidden = false;
-    status('再生中', 'run');
-    showTab('game');
-    $('gameCanvas').focus();
+    $('playBanner').textContent = simulate
+      ? 'シミュレート中です（キー・マウスはゲームに届きません）。ヒエラルキーで選んだ物は、シーンビューのドラッグやインスペクターで動かせます。K で「変更をシーンに残す」、ほかは停止すると元に戻ります'
+      : '再生中です。ここで変えた値は、停止すると元に戻ります（オブジェクトを選んで K を押すと、その値をシーンに残せます）';
+    status(playWord(), 'run');
+    if (simulate) showTab('scene');
+    else {
+      showTab('game');
+      $('gameCanvas').focus();
+    }
     play.session.load(P.toSceneText(project, start, saveData), (Math.random() * 2 ** 31) | 0);
     if (project.scenes.length > 1) log('info', `シーン「${project.scenes[start].name}」から再生します`);
     renderHierarchy();
@@ -1740,6 +1756,9 @@ async function startPlay(start = project.scene) {
     updatePlayButtons();
   }
 }
+
+const NO_INPUT = { down: 0, pressed: 0, mx: 0, my: 0, mflags: 0, lx: 0, ly: 0 };
+const playWord = () => (play?.simulate ? 'シミュレート中' : '再生中');
 
 function onSnapshot(text) {
   if (!play) return;
@@ -1761,7 +1780,7 @@ function endPlay(stopSession = true) {
   if (stopSession) play.session.stop();
   flushOutput();
   play = null;
-  document.body.classList.remove('playing');
+  document.body.classList.remove('playing', 'simulating');
   $('playBanner').hidden = true;
   input.down = 0;
   renderHierarchy();
@@ -1773,14 +1792,47 @@ function endPlay(stopSession = true) {
 
 function stopPlay() {
   if (!play) return;
+  const kept = play.kept.size;
   endPlay(true);
-  status('停止しました（再生中の変更は元に戻りました）');
+  status(kept ? `停止しました（${kept} 個のオブジェクトの変更を残しました。Ctrl + Z で取り消せます。ほかは元に戻りました）` : '停止しました（再生中の変更は元に戻りました）');
   showTab('scene');
 }
 
 function togglePlay() {
   if (play) stopPlay();
   else startPlay(project.scene);
+}
+
+function toggleSimulate() {
+  if (play) stopPlay();
+  else startPlay(project.scene, true);
+}
+
+// ---- 再生中の変更をシーンに残す ----
+// 選んでいる再生中のオブジェクトを、シーンのどのオブジェクトに書き戻せるか（だめなときは why）
+function keepTarget() {
+  if (!play?.selected) return { why: '' };
+  const h = play.list.find((x) => x.id === play.selId);
+  if (h?.fromPrefab) return { why: '再生中に Instantiate で作ったオブジェクトなので、シーンには残せません' };
+  const si = project.scenes.findIndex((sc) => sc.objects.some((o) => o.id === play.selId));
+  if (si < 0) return { why: '再生中に作られたオブジェクトなので、シーンには残せません' };
+  const obj = project.scenes[si].objects.find((o) => o.id === play.selId);
+  if ((play.selected.parent || 0) !== (obj.parent || 0)) return { why: '再生中に親が変わったので残せません（親子はシーンビューかヒエラルキーで直します）' };
+  return { si, obj };
+}
+
+function keepChanges() {
+  const t = keepTarget();
+  if (!t.obj) { if (t.why) { status(t.why, 'err'); play.noteUntil = performance.now() + 4000; } return; }
+  record();
+  P.keepRuntime(t.obj, play.selected, play.touched.get(play.selId));
+  play.kept.add(play.selId);
+  const where = t.si === project.scene ? '' : `（シーン「${project.scenes[t.si].name}」）`;
+  saveSoon();
+  renderProject();
+  renderInspector();
+  status(`「${t.obj.name}」のいまの値をシーンに残しました${where}。停止したあと Ctrl + Z で取り消せます`, 'run');
+  play.noteUntil = performance.now() + 4000;
 }
 
 function togglePause() {
@@ -1799,6 +1851,10 @@ function updatePlayButtons() {
   pb.classList.toggle('on', !!play);
   pb.classList.toggle('busy', busy);
   pb.disabled = busy;
+  const sb = $('simBtn');
+  sb.classList.toggle('on', !!play?.simulate);
+  sb.disabled = busy || (!!play && !play.simulate);
+  sb.title = play?.simulate ? 'シミュレートをやめる（Alt + S）' : 'シミュレート（Alt + S）: シーンビューのまま動かす。キー・マウスはゲームに届かない';
   $('pauseBtn').disabled = !play;
   $('pauseBtn').classList.toggle('on', !!play?.paused);
   $('stepBtn').disabled = !play?.paused;
@@ -2157,6 +2213,7 @@ menu($('playMenuBtn'), $('playMenu'), () => [
   '再生のしかた',
   { label: '開いているシーンから再生', key: 'Ctrl+P', note: `「${project.scenes[project.scene].name}」`, disabled: !!play || busy, run: () => startPlay(project.scene) },
   { label: '最初のシーンから再生', key: '', note: `「${project.scenes[0].name}」（最初のシーン。コンテンツブラウザの右クリックで変えられる）`, disabled: !!play || busy, run: () => startPlay(0) },
+  { label: 'シミュレート', key: 'Alt+S', note: 'シーンビューのまま動かす（キー・マウスはゲームに届かない。物理とスクリプトだけ動く）', disabled: !!play || busy, run: () => startPlay(project.scene, true) },
 ]);
 
 menu($('addObjBtn'), $('addObjMenu'), ADD_ITEMS);
@@ -2278,6 +2335,7 @@ for (const b of $('langTabs').querySelectorAll('button')) b.addEventListener('cl
 
 // ================= ボタンとキー =================
 $('playBtn').addEventListener('click', togglePlay);
+$('simBtn').addEventListener('click', toggleSimulate);
 $('pauseBtn').addEventListener('click', togglePause);
 $('stepBtn').addEventListener('click', () => play?.session.step());
 $('mute').addEventListener('change', () => { sounds.muted = $('mute').checked; });
@@ -2298,6 +2356,7 @@ const typing = (t) => t.closest?.('input, textarea, select, .cm-editor');
 addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); if (e.shiftKey) togglePause(); else togglePlay(); return; }
+  if (e.altKey && !mod && e.code === 'KeyS') { e.preventDefault(); if (!play || play.simulate) toggleSimulate(); return; }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); compileOnly(); return; }
   // コードの中の Ctrl + Space は補完なので、ドロワーは開かない
   if (mod && e.code === 'Space' && !e.target.closest?.('.cm-editor')) { e.preventDefault(); toggleDrawer(); return; }
@@ -2311,6 +2370,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'F2' && sel && !play && (sel.kind === 'prefab' || multi.length === 1)) { e.preventDefault(); startRename(sel.kind, sel.id); return; }
   if (e.key === 'Delete' || (e.key === 'Backspace' && (e.target === $('sceneCanvas') || e.target === scene3d.canvas))) { e.preventDefault(); deleteSelected(); return; }
   if (e.key.toLowerCase() === 'f' && !mod && isSceneTab()) scene.focusSelected();
+  if (play && !mod && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); keepChanges(); return; }
   // タイルマップを選んでいるとき: B ペン / E 消しゴム / G 塗りつぶし / I スポイト / Esc 塗るのをやめる
   if (!mod && !play && sel?.kind === 'object' && multi.length === 1 && findSelected()?.tm) {
     const tool = { b: 'pen', e: 'erase', g: 'fill', i: 'pick', escape: 'move' }[e.key.toLowerCase()];
