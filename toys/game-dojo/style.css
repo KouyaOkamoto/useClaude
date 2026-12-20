@@ -432,3 +432,19 @@ body.lang-cpp .cpp-only { display: block; }
 .input-btns { grid-column: 1 / -1; display: flex; gap: 6px; }
 .scene-settings .killz { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .scene-settings .killz input[type=number] { flex: 1; min-width: 0; }
+
+/* シーンビューの上: スナップの刻み・ワールド / ローカル */
+.snapbar { display: inline-flex; align-items: center; gap: 3px; }
+.snapbar select.mini { padding: 1px 2px; }
+.snapbar.off select { opacity: .45; }
+#spaceBtn.on { border-color: var(--accent); background: #1d3a5c; color: #fff; }
+/* ヒエラルキー: 目（シーンビューで隠す）と鍵（シーンビューで選べなくする） */
+.tree li[data-id] { position: relative; padding-right: 46px; }
+.tree li .ed { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; }
+.tree li .ed button { background: none; border: 0; padding: 0 3px; line-height: 1; color: var(--muted); cursor: pointer; opacity: 0; font-size: 12px; }
+.tree li:hover .ed button, .tree li .ed button.on, .tree li .ed button:focus-visible { opacity: 1; }
+.tree li .ed button.on { color: #fbbf24; }
+.tree li .ed button.inherit { opacity: .45; }
+.tree li .ed button:hover { color: var(--text, #e5e7eb); }
+.tree li.hid > .nm { opacity: .5; font-style: italic; }
+@media (hover: none) { .tree li .ed button { opacity: .6; } } /* 指で操作するときは、いつも出しておく */

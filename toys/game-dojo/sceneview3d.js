@@ -2,10 +2,12 @@
 //   右ドラッグ（または Alt + 左ドラッグ・指 1 本）: 視点を回す ／ 中ドラッグ（または Shift + 右ドラッグ）: 平行移動 ／ ホイール: 近づく・離れる
 //   左クリック: 選ぶ（Shift / Ctrl で足す・外す） ／ 何もない所を左ドラッグ: 範囲選択
 //   選んだもの: 赤・緑・青の矢印をドラッグでその向き（x・y・z）に動かす。本体をドラッグで床と平行に動かす
-//     矢印のあいだのアーチ（分度器）をドラッグで、その色の軸のまわりに回す（ワールドの x・y・z 軸）
+//     矢印のあいだのアーチ（分度器）をドラッグで、その色の軸のまわりに回す
+//     矢印とアーチの向きは、ワールドの x・y・z 軸か、そのもの自身の軸（ローカル）。opts.local() で決める（X キーで切りかえ）
+//     End キー: 選んでいるものを、真下にある面（なければ床 y = 0）まで落とす
 //     Shift を押している間は、矢印がそのものの向きの「大きさの矢印」になる: 矢印でその向きだけ、中心の四角で全体を同じ割合で大きくする
 // 再生中は、最新のゲーム画面の命令から形を取り出して、エディタのカメラで見る（選べるのはヒエラルキーから）。
-import { Renderer3D, camera, toScreen, ray, rotation, turn, add, sub, scale, dot, length, hitMesh, corners, BOX_EDGES, mul3, eulerOf } from './render3d.js';
+import { Renderer3D, camera, toScreen, ray, rotation, turn, unturn, add, sub, scale, dot, length, hitMesh, corners, BOX_EDGES, mul3, eulerOf } from './render3d.js';
 import { frame3d } from './runtime.js';
 
 const AXES = [
@@ -29,6 +31,17 @@ const axisRotation = (axis, deg) => rotation(axis === 0 ? deg : 0, axis === 1 ? 
 const pos = (o) => [o.tf.x, o.tf.y, o.tf.z ?? 0];
 const rot = (o) => [o.tf.rx ?? 0, o.tf.ry ?? 0, o.tf.rot ?? 0];
 const scl = (o) => [o.tf.sx, o.tf.sy, o.tf.sz ?? 1];
+// 板（厚みのない面）に当たる距離。選ぶときは少し厚みを持たせるが、落とすときは面そのものに乗せる
+function hitPlane(r, o) {
+  const R = rotation(...rot(o)), n = turn(R, [0, 1, 0]), dn = dot(r.d, n);
+  if (Math.abs(dn) < 1e-9) return Infinity;
+  const t = dot(sub(pos(o), r.o), n) / dn;
+  if (t < 0) return Infinity;
+  const q = unturn(R, sub(add(r.o, scale(r.d, t)), pos(o))), s = scl(o);
+  return Math.abs(q[0]) <= Math.abs(s[0]) / 2 + 1e-6 && Math.abs(q[2]) <= Math.abs(s[2]) / 2 + 1e-6 ? t : Infinity;
+}
+// g（arrows の結果）の軸 i のまわりに deg 度まわしたときの v。ローカルなら、そのものの向きの軸のまわり
+const turnAbout = (g, i, deg, v) => (g.local ? turn(g.R, turn(axisRotation(i, deg), unturn(g.R, v))) : turn(axisRotation(i, deg), v));
 
 export class SceneView3D {
   // opts は SceneView と同じ（onMoveMany の要素は { id, x, y, z }。onDropPrefab(name, x, y, z)）
@@ -129,7 +142,9 @@ export class SceneView3D {
 
   // ---- 座標 ----
   local(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
-  snapValue(v) { return this.opts.snap() ? Math.round(v * 2) / 2 : Math.round(v * 1000) / 1000; }
+  // スナップ（opts.snap() が { move, rot, scale } を返すときだけ。null ならそろえない）
+  snapValue(v) { const s = this.opts.snap(); return s ? Math.round(Math.round(v / s.move) * s.move * 1000) / 1000 : Math.round(v * 1000) / 1000; }
+  snapAngle(deg) { const s = this.opts.snap(); return s ? Math.round(deg / s.rot) * s.rot : deg; }
   // 画面の点の下にある床（y = 0）の点。床が見えない向きなら、見ている中心と同じ距離の点
   groundAt(p) {
     const r = ray(this.cam(), p.x, p.y);
@@ -153,6 +168,7 @@ export class SceneView3D {
     const r = ray(c, p.x, p.y);
     let best = null, bestT = Infinity;
     for (const o of this.objects()) {
+      if (this.opts.isLocked?.(o.id)) continue; // ロックしたものはシーンビューで選べない（ヒエラルキーからは選べる）
       let t = Infinity;
       if (o.mesh) t = hitMesh(r, o.mesh.kind, pos(o), rotation(...rot(o)), scl(o));
       else {
@@ -165,7 +181,7 @@ export class SceneView3D {
   }
 
   // 選んでいるものの矢印（画面の座標）。なければ null
-  // scaling: 大きさを変える矢印（そのものの向き）。ふだんは動かす矢印（ワールドの向き）と、回すアーチ
+  // scaling: 大きさを変える矢印（そのものの向き）。ふだんは動かす矢印と回すアーチ（ワールドの向きか、ローカルならそのものの向き）
   arrows(scaling = this.shift) {
     const o = this.selectedObject();
     if (!o || (this.selectedIds().length > 1 && this.opts.isPlaying())) return null;
@@ -176,17 +192,18 @@ export class SceneView3D {
     const unit = (2 * s0.depth * Math.tan((c.fov * Math.PI) / 360)) / this.h; // 1 ピクセルあたりの長さ
     const len = ARROW_PX * unit;
     const R = rotation(...rot(o));
-    const dirs = AXES.map((a) => (scaling ? turn(R, a.dir) : a.dir));
+    const local = !scaling && !!this.opts.local?.();
+    const dirs = AXES.map((a) => (scaling || local ? turn(R, a.dir) : a.dir));
     const list = AXES.map((a, i) => ({ ...a, dir: dirs[i], end: toScreen(c, add(center, scale(dirs[i], len))) }));
-    const rings = scaling ? [] : RINGS.map((r) => ({ ...r, color: AXES[r.axis].color, pts: this.ringPoints(c, center, len * ARC_R, r, 0, 90, 16) }));
-    return { o, s0, len, scaling, center, list, rings };
+    const rings = scaling ? [] : RINGS.map((r) => ({ ...r, color: AXES[r.axis].color, pts: this.ringPoints(c, center, len * ARC_R, r, 0, 90, 16, dirs) }));
+    return { o, s0, len, scaling, local, R, center, dirs, list, rings };
   }
-  // アーチの点（画面の座標）。t0〜t1 度（0 が a の矢印、90 が b の矢印）
-  ringPoints(c, center, r, ring, t0, t1, n) {
+  // アーチの点（画面の座標）。t0〜t1 度（0 が a の矢印、90 が b の矢印）。dirs は 3 本の軸の向き
+  ringPoints(c, center, r, ring, t0, t1, n, dirs) {
     const out = [];
     for (let k = 0; k <= n; k++) {
       const t = ((t0 + ((t1 - t0) * k) / n) * Math.PI) / 180;
-      out.push(toScreen(c, add(center, add(scale(AXES[ring.a].dir, r * Math.cos(t)), scale(AXES[ring.b].dir, r * Math.sin(t))))));
+      out.push(toScreen(c, add(center, add(scale(dirs[ring.a], r * Math.cos(t)), scale(dirs[ring.b], r * Math.sin(t))))));
     }
     return out;
   }
@@ -257,19 +274,19 @@ export class SceneView3D {
       const c = this.cam();
       // 回す向きと画面の上での回る向きを合わせる（アーチの点を少し回して、画面でどちらに動くかを見る）
       const r = g.len * ARC_R, rad = (t * Math.PI) / 180;
-      const v0 = add(scale(AXES[ring.a].dir, r * Math.cos(rad)), scale(AXES[ring.b].dir, r * Math.sin(rad)));
-      const q0 = toScreen(c, add(g.center, v0)), q1 = toScreen(c, add(g.center, turn(axisRotation(ring.axis, 5), v0)));
+      const v0 = add(scale(g.dirs[ring.a], r * Math.cos(rad)), scale(g.dirs[ring.b], r * Math.sin(rad)));
+      const q0 = toScreen(c, add(g.center, v0)), q1 = toScreen(c, add(g.center, turnAbout(g, ring.axis, 5, v0)));
       const ang = (q) => Math.atan2(q.y - g.s0.y, q.x - g.s0.x);
       const sign = q0 && q1 && wrap180(((ang(q1) - ang(q0)) * 180) / Math.PI) < 0 ? -1 : 1;
       const a0 = Math.atan2(p.y - g.s0.y, p.x - g.s0.x);
-      this.drag = { mode: 'rotate', ring, v0, sign, last: a0, total: 0, deg: 0, sx: p.x, sy: p.y, lead: g.o.id, start: group(), moved: false };
+      this.drag = { mode: 'rotate', ring, v0, sign, local: g.local, R: g.R, last: a0, total: 0, deg: 0, sx: p.x, sy: p.y, lead: g.o.id, start: group(), moved: false };
       return;
     }
     if (hitArrow) {
       const { axis, g } = hitArrow;
       const dx = axis.end.x - g.s0.x, dy = axis.end.y - g.s0.y;
       const px = Math.hypot(dx, dy) / g.len; // 1 の長さが何ピクセルか
-      this.drag = { mode: 'axis', axis, u: [dx / Math.hypot(dx, dy), dy / Math.hypot(dx, dy)], px, sx: p.x, sy: p.y, lead: g.o.id, start: group(), moved: false };
+      this.drag = { mode: 'axis', axis, local: g.local, u: [dx / Math.hypot(dx, dy), dy / Math.hypot(dx, dy)], px, sx: p.x, sy: p.y, lead: g.o.id, start: group(), moved: false };
       return;
     }
     if (playing) {
@@ -337,8 +354,14 @@ export class SceneView3D {
       const along = ((p.x - d.sx) * d.u[0] + (p.y - d.sy) * d.u[1]) / d.px;
       const lead = d.start.find((q) => q.id === d.lead) ?? d.start[0];
       const i = 'xyz'.indexOf(d.axis.key);
-      const delta = this.snapValue(lead.p[i] + along) - lead.p[i];
-      this.apply(d, (q) => { const v = [...q.p]; v[i] += delta; return v; });
+      if (d.local) {
+        // そのものの軸にそって、動かした長さを刻みにそろえる（まとめて選んでいるときは、それぞれ自分の軸の向きへ）
+        const step = this.snapValue(along);
+        this.apply(d, (q) => add(q.p, scale(turn(rotation(...q.r), AXES[i].dir), step)));
+      } else {
+        const delta = this.snapValue(lead.p[i] + along) - lead.p[i];
+        this.apply(d, (q) => { const v = [...q.p]; v[i] += delta; return v; });
+      }
     } else if (d.mode === 'rotate') {
       if (!d.moved) return;
       const g = this.arrows(false);
@@ -346,19 +369,25 @@ export class SceneView3D {
       const a = Math.atan2(p.y - g.s0.y, p.x - g.s0.x);
       d.total += wrap180(((a - d.last) * 180) / Math.PI);
       d.last = a;
-      let deg = d.sign * d.total;
-      if (this.opts.snap()) deg = Math.round(deg / 15) * 15;
+      const deg = this.snapAngle(d.sign * d.total);
       d.deg = deg;
       const ax = d.ring.axis;
+      const near = (v, ref) => v + 360 * Math.round((ref - v) / 360); // 元の値の近くの表し方にする（-170 と 190 なら元に近い方）
       this.applyTf(d, (q) => {
         const [rx, ry, rz] = q.r;
+        if (d.local) {
+          // そのものの軸のまわり（Ry・Rx・Rz の順なので、z はいつも、x は rz = 0、y は rx = rz = 0 のとき 1 つの値を足せばよい）
+          if (ax === 2) return { rot: rz + deg };
+          if (ax === 0 && Math.abs(rz) < 1e-6) return { rx: rx + deg };
+          if (ax === 1 && Math.abs(rz) < 1e-6 && Math.abs(rx) < 1e-6) return { ry: ry + deg };
+          const e = eulerOf(mul3(rotation(rx, ry, rz), axisRotation(ax, deg)));
+          return { rx: near(e[0], rx), ry: near(e[1], ry), rot: near(e[2], rz) };
+        }
         // そのまま 1 つの値を足せばよいとき（y は Ry が外側なのでいつも。x は ry = 0、z は rx = ry = 0 のとき）
         if (ax === 1) return { ry: ry + deg };
         if (ax === 0 && Math.abs(ry) < 1e-6) return { rx: rx + deg };
         if (ax === 2 && Math.abs(ry) < 1e-6 && Math.abs(rx) < 1e-6) return { rot: rz + deg };
         const e = eulerOf(mul3(axisRotation(ax, deg), rotation(rx, ry, rz)));
-        // 元の値の近くの表し方にする（-170 と 190 なら元に近い方）
-        const near = (v, ref) => v + 360 * Math.round((ref - v) / 360);
         return { rx: near(e[0], rx), ry: near(e[1], ry), rot: near(e[2], rz) };
       });
     } else if (d.mode === 'scale') {
@@ -374,7 +403,8 @@ export class SceneView3D {
       let f = Math.max(0.02, 1 + ((p.x - d.sx) - (p.y - d.sy)) / (ARROW_PX * 2));
       const lead = d.start.find((q) => q.id === d.lead) ?? d.start[0];
       const big = lead.s.reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 1);
-      if (this.opts.snap() && big) f = Math.max(0.1, Math.round(big * f * 10) / 10) / big; // いちばん大きい値を 0.1 ずつに
+      const sn = this.opts.snap();
+      if (sn && big) f = Math.max(sn.scale, Math.round((big * f) / sn.scale) * sn.scale) / big; // いちばん大きい値を刻みにそろえる
       this.applyTf(d, (q) => ({ sx: q.s[0] * f, sy: q.s[1] * f, sz: q.s[2] * f }));
       d.factor = f;
     } else if (d.mode === 'plane') {
@@ -403,10 +433,42 @@ export class SceneView3D {
       if (m) this.opts.onEdit(m.id, Object.fromEntries(TF_KEYS.filter((k) => k in m).map((k) => [`tf.${k}`, m[k]])), false);
     } else this.opts.onMoveMany(moves, false);
   }
-  // 大きさ: 0.1 ずつ（そろえるとき）。0 にはしない
+  // 大きさ: 刻みにそろえる（そろえるとき）。0 にはしない
   snapScale(v) {
-    const sgn = v < 0 ? -1 : 1, a = Math.abs(v);
-    return sgn * (this.opts.snap() ? Math.max(0.1, Math.round(a * 10) / 10) : Math.max(0.01, a));
+    const sgn = v < 0 ? -1 : 1, a = Math.abs(v), s = this.opts.snap();
+    return sgn * (s ? Math.max(s.scale, Math.round(Math.round(a / s.scale) * s.scale * 1000) / 1000) : Math.max(0.01, a));
+  }
+
+  // End キー: 選んでいるものを、真下にある面（ほかの形の上か、床 y = 0）まで落とす。動かしたら true
+  dropToFloor() {
+    if (this.opts.isPlaying()) return false;
+    const ids = new Set(this.selectedIds());
+    const all = this.objects();
+    const byId = new Map(all.map((o) => [o.id, o]));
+    // 選んでいるものと、その子孫（いっしょに動く）には当たらない
+    const moving = (o) => { for (let x = o; x; x = x.parent ? byId.get(x.parent) : null) if (ids.has(x.id)) return true; return false; };
+    const others = all.filter((o) => o.mesh && !moving(o));
+    const moves = [];
+    for (const o of all.filter((x) => ids.has(x.id))) {
+      // 親も選んでいれば、親といっしょに動くので飛ばす
+      if (o.parent && moving(byId.get(o.parent) ?? null)) continue;
+      const p = pos(o);
+      const bottom = o.mesh ? Math.min(...corners(o.mesh.kind, p, rotation(...rot(o)), scl(o)).map((q) => q[1])) : p[1];
+      const r = { o: [p[0], bottom + 1e-4, p[2]], d: [0, -1, 0] };
+      let t = bottom >= -1e-6 ? bottom + 1e-4 : Infinity; // 床
+      for (const x of others) {
+        const h = x.mesh.kind === 2 ? hitPlane(r, x) : hitMesh(r, x.mesh.kind, pos(x), rotation(...rot(x)), scl(x));
+        if (h >= 0 && h < t) t = h;
+      }
+      if (!Number.isFinite(t)) continue;
+      const dy = -(t - 1e-4);
+      if (Math.abs(dy) < 1e-4) continue;
+      moves.push({ id: o.id, x: p[0], y: Math.round((p[1] + dy) * 1000) / 1000, z: p[2] });
+    }
+    if (!moves.length) return false;
+    this.opts.onMoveMany(moves, false);
+    this.opts.onMoveMany([], true);
+    return true;
   }
 
   up(e) {
@@ -435,6 +497,7 @@ export class SceneView3D {
     const c = this.cam();
     const out = [];
     for (const o of this.objects()) {
+      if (this.opts.isLocked?.(o.id)) continue;
       const pts = (o.mesh ? corners(o.mesh.kind, pos(o), rotation(...rot(o)), scl(o)) : [pos(o)]).map((q) => toScreen(c, q)).filter(Boolean);
       if (!pts.length) continue;
       const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
@@ -681,13 +744,13 @@ export class SceneView3D {
     c.lineWidth = 1;
     c.beginPath();
     for (let k = 0; k <= 72; k++) {
-      const q = pt(turn(axisRotation(d.ring.axis, k * 5), u));
+      const q = pt(turnAbout(d, d.ring.axis, k * 5, u));
       if (q) (k ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y));
     }
     c.stroke();
     c.beginPath();
     for (let k = 0; k < 24; k++) {
-      const v = turn(axisRotation(d.ring.axis, k * 15), u);
+      const v = turnAbout(d, d.ring.axis, k * 15, u);
       const q0 = pt(scale(v, k % 6 ? 0.9 : 0.8)), q1 = pt(v);
       if (q0 && q1) { c.moveTo(q0.x, q0.y); c.lineTo(q1.x, q1.y); }
     }
@@ -698,12 +761,12 @@ export class SceneView3D {
     c.beginPath();
     c.moveTo(g.s0.x, g.s0.y);
     for (let k = 0; k <= n; k++) {
-      const q = pt(turn(axisRotation(d.ring.axis, (d.deg * k) / n), u));
+      const q = pt(turnAbout(d, d.ring.axis, (d.deg * k) / n, u));
       if (q) c.lineTo(q.x, q.y);
     }
     c.closePath();
     c.fill();
-    const tip = pt(turn(axisRotation(d.ring.axis, d.deg), scale(u, 1.25)));
+    const tip = pt(turnAbout(d, d.ring.axis, d.deg, scale(u, 1.25)));
     if (tip) this.label(`${axis.key.toUpperCase()} ${d.deg > 0 ? '+' : ''}${Math.round(d.deg * 10) / 10}°`, tip.x, tip.y);
   }
 

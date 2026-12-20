@@ -24,7 +24,8 @@
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
 // GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, fb?, tm?, label?, col?, rb?, mesh?, light?, cam?,
-//               scripts: [{ name, fields: { 名前: 値の文字列 } }], parent?: 親の id }
+//               scripts: [{ name, fields: { 名前: 値の文字列 } }], parent?: 親の id, hide?: true, lock?: true }
+//   hide / lock はエディタだけ（シーンビューで隠す・選べなくする）。シーンの形には書かない
 //   parent があれば tf は親からの値（親の回転・大きさの中で）。objects は親のすぐあとに子孫が続く並び（tree.js の normalizeTree）
 //   tf.rot は 2D の回転（3D では z 軸のまわり）。rx・ry は 3D の x・y 軸のまわりの回転。2D では z・rx・ry・sz は使わない
 //   shape = { kind: 0 四角 | 1 円, w, h, color, order, screen }   label = { text, size, color, order, align: 0 左 | 1 中央, screen }
