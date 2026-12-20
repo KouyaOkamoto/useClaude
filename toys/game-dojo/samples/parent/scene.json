@@ -1,0 +1,506 @@
+{
+ "background": "#0f172a",
+ "scripts": [
+  "Spinner",
+  "Tank",
+  "Bullet"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Wall Top",
+   "tag": "Wall",
+   "tf": {
+    "x": 240,
+    "y": 4
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 2,
+   "name": "Wall Bottom",
+   "tag": "Wall",
+   "tf": {
+    "x": 240,
+    "y": 356
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 3,
+   "name": "Wall Left",
+   "tag": "Wall",
+   "tf": {
+    "x": 4,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 4,
+   "name": "Wall Right",
+   "tag": "Wall",
+   "tf": {
+    "x": 476,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 10,
+   "name": "Sun",
+   "tf": {
+    "x": 100,
+    "y": 104
+   },
+   "shape": {
+    "kind": 1,
+    "w": 44,
+    "h": 44,
+    "color": "#fbbf24",
+    "order": 2
+   },
+   "children": [
+    {
+     "id": 11,
+     "name": "Earth Orbit",
+     "tf": {
+      "x": 0,
+      "y": 0
+     },
+     "scripts": [
+      {
+       "name": "Spinner",
+       "fields": {
+        "speed": 50
+       }
+      }
+     ],
+     "children": [
+      {
+       "id": 12,
+       "name": "Earth",
+       "tf": {
+        "x": 72,
+        "y": 0
+       },
+       "shape": {
+        "kind": 1,
+        "w": 20,
+        "h": 20,
+        "color": "#60a5fa",
+        "order": 3
+       },
+       "children": [
+        {
+         "id": 13,
+         "name": "Moon Orbit",
+         "tf": {
+          "x": 0,
+          "y": 0
+         },
+         "scripts": [
+          {
+           "name": "Spinner",
+           "fields": {
+            "speed": 200
+           }
+          }
+         ],
+         "children": [
+          {
+           "id": 14,
+           "name": "Moon",
+           "tf": {
+            "x": 20,
+            "y": 0
+           },
+           "shape": {
+            "kind": 1,
+            "w": 8,
+            "h": 8,
+            "color": "#e5e7eb",
+            "order": 4
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "name": "Tank",
+   "tag": "Player",
+   "tf": {
+    "x": 200,
+    "y": 280
+   },
+   "shape": {
+    "kind": 0,
+    "w": 36,
+    "h": 28,
+    "color": "#4d7c0f",
+    "order": 10
+   },
+   "col": {
+    "kind": 0,
+    "w": 36,
+    "h": 28,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Tank",
+     "fields": {
+      "speed": 120,
+      "turn": 150,
+      "bullet": 320
+     }
+    }
+   ],
+   "children": [
+    {
+     "id": 21,
+     "name": "Turret",
+     "tf": {
+      "x": 0,
+      "y": 0
+     },
+     "shape": {
+      "kind": 1,
+      "w": 18,
+      "h": 18,
+      "color": "#65a30d",
+      "order": 11
+     },
+     "children": [
+      {
+       "id": 22,
+       "name": "Barrel",
+       "tf": {
+        "x": 0,
+        "y": -14
+       },
+       "shape": {
+        "kind": 0,
+        "w": 6,
+        "h": 18,
+        "color": "#a3e635",
+        "order": 12
+       },
+       "children": [
+        {
+         "id": 23,
+         "name": "Muzzle",
+         "tf": {
+          "x": 0,
+          "y": -11
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "name": "Box (1)",
+   "tag": "Box",
+   "tf": {
+    "x": 330,
+    "y": 120
+   },
+   "shape": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "color": "#b45309",
+    "order": 6
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   }
+  },
+  {
+   "id": 31,
+   "name": "Box (2)",
+   "tag": "Box",
+   "tf": {
+    "x": 400,
+    "y": 210
+   },
+   "shape": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "color": "#b45309",
+    "order": 6
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   }
+  },
+  {
+   "id": 32,
+   "name": "Box (3)",
+   "tag": "Box",
+   "tf": {
+    "x": 170,
+    "y": 230
+   },
+   "shape": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "color": "#b45309",
+    "order": 6
+   },
+   "col": {
+    "kind": 0,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   }
+  },
+  {
+   "id": 40,
+   "name": "Goal",
+   "tag": "Goal",
+   "tf": {
+    "x": 420,
+    "y": 306
+   },
+   "shape": {
+    "kind": 0,
+    "w": 80,
+    "h": 84,
+    "color": "#14532d",
+    "order": 1
+   },
+   "col": {
+    "kind": 0,
+    "w": 80,
+    "h": 84,
+    "trigger": true
+   },
+   "children": [
+    {
+     "id": 41,
+     "name": "Goal Text",
+     "tf": {
+      "x": 0,
+      "y": -8
+     },
+     "label": {
+      "text": "GOAL",
+      "size": 16,
+      "color": "#86efac",
+      "order": 2,
+      "align": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 50,
+   "name": "Target (1)",
+   "tag": "Target",
+   "tf": {
+    "x": 300,
+    "y": 40
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#ef4444",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 51,
+   "name": "Target (2)",
+   "tag": "Target",
+   "tf": {
+    "x": 440,
+    "y": 40
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#ef4444",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 52,
+   "name": "Target (3)",
+   "tag": "Target",
+   "tf": {
+    "x": 250,
+    "y": 170
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#ef4444",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 60,
+   "name": "Info",
+   "tf": {
+    "x": 14,
+    "y": 330
+   },
+   "label": {
+    "text": "",
+    "size": 12,
+    "color": "#ffffff",
+    "order": 100,
+    "align": 0
+   }
+  }
+ ],
+ "prefabs": [
+  {
+   "id": 100,
+   "name": "Bullet",
+   "tag": "Bullet",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "shape": {
+    "kind": 1,
+    "w": 6,
+    "h": 6,
+    "color": "#fde047",
+    "order": 9
+   },
+   "col": {
+    "kind": 1,
+    "w": 6,
+    "h": 6,
+    "trigger": true
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Bullet",
+     "fields": {
+      "life": 1.5
+     }
+    }
+   ],
+   "children": [
+    {
+     "id": 101,
+     "name": "Glow",
+     "tf": {
+      "x": 0,
+      "y": 0
+     },
+     "shape": {
+      "kind": 1,
+      "w": 12,
+      "h": 12,
+      "color": "#78350f",
+      "order": 8
+     }
+    }
+   ]
+  }
+ ]
+}

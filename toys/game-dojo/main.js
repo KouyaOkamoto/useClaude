@@ -9,6 +9,7 @@ import {
 import { AnimEditor } from './animeditor.js';
 import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setImages, onImagesLoaded } from './runtime.js';
 import * as P from './project.js';
+import * as T from './tree.js';
 import { SceneView } from './sceneview.js';
 import { SceneView3D } from './sceneview3d.js';
 import { Renderer3D } from './render3d.js';
@@ -193,6 +194,102 @@ function uniqueName(base, list) {
   const names = new Set(list.map((o) => o.name));
   if (!names.has(base)) return base;
   for (let i = 1; ; i++) if (!names.has(`${base} (${i})`)) return `${base} (${i})`;
+}
+
+// ================= 親子 =================
+const byIdOf = (list = project.objects) => new Map(list.map((o) => [o.id, o]));
+const collapsed = new Set(); // ヒエラルキーで畳んでいるオブジェクトの id
+const round4 = (v) => Math.round(v * 10000) / 10000 || 0;
+const TF_KEYS = ['x', 'y', 'z', 'rot', 'rx', 'ry', 'sx', 'sy', 'sz'];
+const activeIn = (byId, o) => { for (let x = o; x; x = x.parent ? byId.get(x.parent) : null) if (!x.active) return false; return true; };
+// 見た目（ワールドの位置・回転・大きさ）を保ったまま、親を parentId（0 で親なし）にする
+function setParentKeep(o, parentId, byId) {
+  const w = T.worldTf(byId, o);
+  if (parentId) o.parent = parentId; else delete o.parent;
+  const l = T.localTf(byId, parentId, w);
+  for (const k of TF_KEYS) o.tf[k] = round4(l[k]);
+}
+// 複製したオブジェクト（親のあとに子孫が並ぶ）に新しい id を付けて、その中の親の id もつけかえる
+function reid(list) {
+  const map = new Map();
+  for (const o of list) { map.set(o.id, project.nextId); o.id = project.nextId++; }
+  for (const o of list) if (o.parent && map.has(o.parent)) o.parent = map.get(o.parent);
+  return list;
+}
+// o と子孫の複製（新しい id）
+const cloneSubtree = (o) => reid(T.subtree(project.objects, o).map((x) => P.clone(x)));
+// プレハブ（kids も）の複製（新しい id）。いちばん上を返す
+function clonePrefab(p) {
+  const c = P.clone(p);
+  reid([c, ...(c.kids ?? [])]);
+  return c;
+}
+// シーンビュー用: 子は tf をワールドの値にした写し（active も親を見る）
+function worldView(list) {
+  if (!list.some((o) => o.parent)) return list;
+  const byId = byIdOf();
+  return list.map((o) => (o.parent ? { ...o, tf: T.worldTf(byId, o), active: activeIn(byId, o) } : o));
+}
+// シーンビューからのワールドの値の変更を、親から見た値にする（親がなければそのまま）
+function toLocal(o, changes, byId = byIdOf()) {
+  if (!o.parent) return changes;
+  const w = T.worldTf(byId, o);
+  const out = {};
+  let pos = false, rot = false, scl = false;
+  for (const [path, v] of Object.entries(changes)) {
+    const k = path.startsWith('tf.') ? path.slice(3) : null;
+    if (!k || !TF_KEYS.includes(k)) { out[path] = v; continue; }
+    w[k] = +v;
+    if ('xyz'.includes(k)) pos = true; else if (k[0] === 's') scl = true; else rot = true;
+  }
+  const l = T.localTf(byId, o.parent, w);
+  const put = (keys) => { for (const k of keys) out[`tf.${k}`] = round4(l[k]); };
+  if (pos) put(['x', 'y', 'z']);
+  if (rot) put(['rot', 'rx', 'ry']);
+  if (scl) put(['sx', 'sy', 'sz']);
+  return out;
+}
+// ヒエラルキーで兄弟（同じ親の子）の中の位置
+function siblings(o) { return project.objects.filter((x) => (x.parent || 0) === (o.parent || 0)); }
+// ドラッグしたものを、target の前（before）・後ろ（after）・子（inside）・いちばん外（root）へ。見た目の位置は保つ
+function dropObjects(ids, target, where) {
+  const byId = byIdOf();
+  let objs = T.topmost(byId, ids.map((id) => byId.get(id)).filter(Boolean));
+  const parentId = where === 'inside' ? target.id : where === 'root' ? 0 : (target.parent || 0);
+  const parent = parentId ? byId.get(parentId) : null;
+  if (parent) objs = objs.filter((o) => !T.isInside(byId, parent, o)); // 自分の子孫の中には入れられない
+  if (where === 'before' || where === 'after') objs = objs.filter((o) => o !== target);
+  if (!objs.length) return;
+  const before = sceneState();
+  for (const o of objs) if ((o.parent || 0) !== parentId) setParentKeep(o, parentId, byId);
+  const list = project.objects.filter((o) => !objs.includes(o));
+  const at = where === 'before' ? list.indexOf(target) : where === 'after' ? list.indexOf(target) + 1 : list.length;
+  list.splice(at, 0, ...objs);
+  project.objects = T.normalizeTree(list);
+  if (sceneState() === before) return;
+  undoStack.push(before);
+  if (undoStack.length > 200) undoStack.shift();
+  redoStack = [];
+  if (parent) collapsed.delete(parent.id);
+  changed();
+}
+// 選んでいるものを親から外す（いちばん外の、親のすぐ後ろへ）
+function unparentSelected() {
+  if (play) return;
+  const byId = byIdOf();
+  const objs = T.topmost(byId, selectedObjects()).filter((o) => o.parent);
+  if (!objs.length) return;
+  record();
+  for (const o of objs) {
+    let root = o;
+    while (root.parent) root = byId.get(root.parent);
+    setParentKeep(o, 0, byId);
+    const list = project.objects.filter((x) => x !== o);
+    const tree = T.subtree(list, root);
+    list.splice(list.indexOf(tree[tree.length - 1]) + 1, 0, o);
+    project.objects = T.normalizeTree(list);
+  }
+  changed();
 }
 
 // 何かが変わったら呼ぶ（保存して、全部かきなおす）
@@ -436,65 +533,91 @@ function moveScene(i, d) {
 }
 
 // ================= ヒエラルキー =================
-let dragIndex = -1;
+let dragIds = null; // ヒエラルキーでドラッグしているオブジェクトの id
+// 行の ▸ / ▾（子がなければ空き）と、深さの分の字下げ
+function treeToggle(o, hasKids) {
+  if (!hasKids) return el('span', { class: 'tw' });
+  const open = !collapsed.has(o.id);
+  return el('span', { class: 'tw tog', title: open ? '子を畳む' : '子を開く',
+    onclick: (e) => { e.stopPropagation(); if (open) collapsed.add(o.id); else collapsed.delete(o.id); renderHierarchy(); },
+    ondblclick: (e) => e.stopPropagation() }, open ? '▾' : '▸');
+}
+// 畳んだ親の中にあって、いま見えない
+const hiddenIn = (byId, o) => { for (let p = o.parent; p && byId.has(p); p = byId.get(p).parent) if (collapsed.has(p)) return true; return false; };
+// 行の上・真ん中・下のどこに落とすか
+function dropZone(li, e) {
+  const r = li.getBoundingClientRect();
+  const f = (e.clientY - r.top) / r.height;
+  return f < 0.25 ? 'before' : f > 0.75 ? 'after' : 'inside';
+}
 function renderHierarchy() {
   const ul = $('hierarchy');
   const items = [];
   $('sceneName').textContent = play ? `▶ ${play.scene || '…'}` : `— ${project.scenes[project.scene].name}`;
   if (play) {
-    const row = (o) => el('li', { class: [o.id === play.selId ? 'sel' : '', o.active ? '' : 'off', o.persistent ? 'kept' : ''].join(' '), role: 'option', 'data-id': o.id, onclick: () => select({ kind: 'object', id: o.id }) },
-      o.name || '（名前なし）', o.fromPrefab ? el('span', { class: 'clone' }, '(Clone)') : null);
-    for (const o of play.list) if (!o.persistent) items.push(row(o));
-    const kept = play.list.filter((o) => o.persistent);
+    // スナップショットの親の id で木にする（DontDestroyOnLoad したものは下にまとめる）
+    const list = T.normalizeTree(play.list.map((o) => ({ ...o })));
+    const byId = byIdOf(list), kids = T.childMap(list);
+    const row = (o) => el('li', { class: [o.id === play.selId ? 'sel' : '', activeIn(byId, o) ? '' : 'off', o.persistent ? 'kept' : ''].join(' '), role: 'option', 'data-id': o.id,
+      style: `padding-left: ${6 + T.depthOf(byId, o) * 14}px`, onclick: () => select({ kind: 'object', id: o.id }) },
+      treeToggle(o, kids.has(o.id)), o.name || '（名前なし）', o.fromPrefab ? el('span', { class: 'clone' }, '(Clone)') : null);
+    for (const o of list) if (!o.persistent && !hiddenIn(byId, o)) items.push(row(o));
+    const kept = list.filter((o) => o.persistent);
     if (kept.length) {
       items.push(el('li', { class: 'group', title: 'DontDestroyOnLoad したもの。シーンを切りかえても残る' }, 'DontDestroyOnLoad'));
-      for (const o of kept) items.push(row(o));
+      for (const o of kept) if (!hiddenIn(byId, o)) items.push(row(o));
     }
     if (!play.list.length) items.push(el('li', { class: 'empty' }, '読み込み中…'));
   } else {
     const ids = selectedIds();
-    project.objects.forEach((o, i) => {
+    const byId = byIdOf(), kids = T.childMap(project.objects);
+    // 選んでいるものが畳んだ親の中にあれば開く
+    for (const id of ids) for (let p = byId.get(id)?.parent; p && byId.has(p); p = byId.get(p).parent) collapsed.delete(p);
+    for (const o of project.objects) {
+      if (hiddenIn(byId, o)) continue;
       const editingName = renaming?.kind === 'object' && renaming.id === o.id;
       const li = el('li', {
-        class: [ids.includes(o.id) ? 'sel' : '', ids.length > 1 && sel?.id === o.id ? 'primary' : '', o.active ? '' : 'off'].join(' '),
-        role: 'option', 'aria-selected': ids.includes(o.id) ? 'true' : 'false', 'data-id': o.id, draggable: editingName ? 'false' : 'true',
-        title: 'ドラッグで並べかえ。Ctrl / Shift + クリックで複数選ぶ。ダブルクリックでシーンビューの中央へ。右クリックでメニュー',
+        class: [ids.includes(o.id) ? 'sel' : '', ids.length > 1 && sel?.id === o.id ? 'primary' : '', activeIn(byId, o) ? '' : 'off'].join(' '),
+        role: 'option', 'aria-selected': ids.includes(o.id) ? 'true' : 'false', 'aria-level': String(T.depthOf(byId, o) + 1), 'data-id': o.id, draggable: editingName ? 'false' : 'true',
+        style: `padding-left: ${6 + T.depthOf(byId, o) * 14}px`,
+        title: 'ドラッグ: 行の真ん中に落とすとその子に、行の上下のふちに落とすと並べかえ、何もない所に落とすと親から外す。Ctrl / Shift + クリックで複数選ぶ。ダブルクリックでシーンビューの中央へ。右クリックでメニュー',
         onclick: (e) => clickObject(e, o.id),
         ondblclick: () => { showTab('scene'); scene.focusSelected(); },
-        ondragstart: (e) => { dragIndex = i; e.dataTransfer.setData('text/x-object', String(o.id)); e.dataTransfer.effectAllowed = 'move'; },
-        ondragover: (e) => {
-          if (dragIndex < 0 && e.dataTransfer.types.includes('text/x-script')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; li.classList.add('drop-script'); return; }
-          if (dragIndex < 0) return;
-          e.preventDefault();
-          const r = li.getBoundingClientRect();
-          const after = e.clientY > r.top + r.height / 2;
-          li.classList.toggle('drop-before', !after);
-          li.classList.toggle('drop-after', after);
+        ondragstart: (e) => {
+          dragIds = ids.includes(o.id) ? [...ids] : [o.id];
+          e.dataTransfer.setData('text/x-object', String(o.id));
+          e.dataTransfer.effectAllowed = 'move';
         },
-        ondragleave: () => li.classList.remove('drop-before', 'drop-after', 'drop-script'),
+        ondragover: (e) => {
+          if (!dragIds && e.dataTransfer.types.includes('text/x-script')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; li.classList.add('drop-script'); return; }
+          if (!dragIds) return;
+          e.preventDefault();
+          e.stopPropagation();
+          ul.classList.remove('drop-root');
+          const z = dropZone(li, e);
+          li.classList.toggle('drop-before', z === 'before');
+          li.classList.toggle('drop-after', z === 'after');
+          li.classList.toggle('drop-inside', z === 'inside');
+        },
+        ondragleave: () => li.classList.remove('drop-before', 'drop-after', 'drop-inside', 'drop-script'),
         ondrop: (e) => {
           e.preventDefault();
-          li.classList.remove('drop-script');
+          e.stopPropagation();
+          li.classList.remove('drop-script', 'drop-before', 'drop-after', 'drop-inside');
+          ul.classList.remove('drop-root');
           const cls = e.dataTransfer.getData('text/x-script');
-          if (cls && dragIndex < 0) { attachScript(o, cls); return; }
-          const after = li.classList.contains('drop-after');
-          li.classList.remove('drop-before', 'drop-after');
-          if (dragIndex < 0) return;
-          let to = i + (after ? 1 : 0);
-          if (dragIndex < to) to--;
-          if (to !== dragIndex) {
-            record();
-            const [m] = project.objects.splice(dragIndex, 1);
-            project.objects.splice(to, 0, m);
-            changed();
-          }
-          dragIndex = -1;
+          if (cls && !dragIds) { attachScript(o, cls); return; }
+          if (!dragIds) return;
+          const moving = dragIds;
+          dragIds = null;
+          dropObjects(moving, o, dropZone(li, e));
         },
-        ondragend: () => { dragIndex = -1; },
-      }, editingName ? renameInput('object', o) : o.name || '（名前なし）');
+        ondragend: () => { dragIds = null; ul.classList.remove('drop-root'); },
+      }, treeToggle(o, kids.has(o.id)), editingName ? renameInput('object', o) : o.name || '（名前なし）');
       items.push(li);
-    });
+    }
     if (!project.objects.length) items.push(el('li', { class: 'empty' }, '＋ でオブジェクトを追加します'));
+    else items.push(el('li', { class: 'tail', 'aria-hidden': 'true' })); // 何もない所（ここに落とすと親から外す）
   }
   ul.replaceChildren(...items);
   const editing = !play && sel?.kind === 'object';
@@ -517,26 +640,34 @@ function attachScript(o, cls) {
 
 function moveSelected(d) {
   if (play || sel?.kind !== 'object' || multi.length > 1) return;
-  const i = project.objects.findIndex((o) => o.id === sel.id);
-  const j = i + d;
-  if (i < 0 || j < 0 || j >= project.objects.length) return;
+  const o = findObject(sel.id);
+  if (!o) return;
+  // 同じ親の子（兄弟）の中で入れかえる（子孫もいっしょに動く）
+  const sib = siblings(o);
+  const other = sib[sib.indexOf(o) + d];
+  if (!other) return;
   record();
+  const i = project.objects.indexOf(o), j = project.objects.indexOf(other);
   [project.objects[i], project.objects[j]] = [project.objects[j], project.objects[i]];
+  T.normalizeTree(project.objects);
   changed();
 }
 
 function duplicateSelected() {
   if (play) return;
-  if (sel?.kind === 'object' && multi.length > 1) {
+  if (sel?.kind === 'object') {
+    // 子孫ごと複製して、元の子孫のすぐ後ろ（同じ親の中）に置く
+    const roots = T.topmost(byIdOf(), selectedObjects());
+    if (!roots.length) return;
     record();
     const copies = [];
-    for (const o of selectedObjects()) {
-      const c = P.clone(o);
-      c.id = project.nextId++;
-      c.name = uniqueName(o.name, project.objects);
-      nudge(c);
-      project.objects.splice(project.objects.indexOf(o) + 1, 0, c);
-      copies.push(c.id);
+    for (const o of roots) {
+      const tree = T.subtree(project.objects, o);
+      const c = cloneSubtree(o);
+      c[0].name = uniqueName(o.name, project.objects);
+      nudge(c[0]);
+      project.objects.splice(project.objects.indexOf(tree[tree.length - 1]) + 1, 0, ...c);
+      copies.push(c[0].id);
     }
     multi = copies;
     sel = { kind: 'object', id: copies[copies.length - 1] };
@@ -544,16 +675,13 @@ function duplicateSelected() {
     return;
   }
   const o = findSelected();
-  if (!o) return;
+  if (!o || sel.kind !== 'prefab') return;
   record();
-  const c = P.clone(o);
-  c.id = project.nextId++;
-  const list = sel.kind === 'prefab' ? project.prefabs : project.objects;
-  c.name = uniqueName(o.name, list);
-  if (sel.kind === 'object') nudge(c);
-  list.splice(list.indexOf(o) + 1, 0, c);
-  sel = { kind: sel.kind, id: c.id };
-  multi = sel.kind === 'object' ? [c.id] : [];
+  const c = clonePrefab(o);
+  c.name = uniqueName(o.name, project.prefabs);
+  project.prefabs.splice(project.prefabs.indexOf(o) + 1, 0, c);
+  sel = { kind: 'prefab', id: c.id };
+  multi = [];
   changed();
 }
 
@@ -563,14 +691,19 @@ function deleteSelected() {
   if (!o) return;
   record();
   if (sel.kind === 'prefab') project.prefabs = project.prefabs.filter((x) => x !== o);
-  else project.objects = project.objects.filter((x) => !multi.includes(x.id) && x !== o);
+  else {
+    // 子孫もいっしょに消す
+    const gone = new Set(selectedObjects().concat(o).flatMap((x) => T.subtree(project.objects, x)));
+    project.objects = project.objects.filter((x) => !gone.has(x));
+  }
   sel = null;
   multi = [];
   changed();
 }
 
 const KINDS_3D = { empty3: 'GameObject', cube: 'Cube', sphere: 'Sphere', plane: 'Plane', cylinder: 'Cylinder', camera: 'Camera', light: 'Light' };
-function addObject(kind) {
+// parent を渡すと、その子にする（親と同じ所に置く）
+function addObject(kind, parent = 0) {
   if (play) return;
   record();
   const three = kind in KINDS_3D;
@@ -623,7 +756,13 @@ function addObject(kind) {
     Object.assign(o.tf, { x: (o.tm.cols * o.tm.tw) / 2, y: (o.tm.rows * o.tm.th) / 2 });
     if (im) Object.assign(tilePaint, { tool: 'pen', tile: 0 });
   }
+  if (parent && findObject(parent)) {
+    o.parent = parent;
+    Object.assign(o.tf, { x: 0, y: 0, z: 0 });
+    collapsed.delete(parent);
+  }
   project.objects.push(o);
+  T.normalizeTree(project.objects);
   sel = { kind: 'object', id: o.id };
   multi = [o.id];
   changed();
@@ -721,8 +860,12 @@ function makePrefab(folder = browser.cur) {
   const o = findSelected();
   if (!o || sel.kind !== 'object') return;
   record();
-  const p = P.clone(o);
-  p.id = project.nextId++;
+  // 子孫もプレハブに入れる（kids）。いちばん上は、いまの見た目（ワールド）の値にして親を外す
+  const w = T.worldTf(byIdOf(), o);
+  const [p, ...kids] = cloneSubtree(o);
+  delete p.parent;
+  for (const k of TF_KEYS) p.tf[k] = round4(w[k]);
+  if (kids.length) p.kids = kids;
   p.name = uniqueName(o.name, project.prefabs);
   p.folder = folder;
   project.prefabs.push(p);
@@ -751,7 +894,8 @@ function renderInspector() {
     if (!play.selId) inspector.show(null, '再生中です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。');
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
     else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-      layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))] });
+      layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))],
+      parentName: play.list.find((x) => x.id === play.list.find((y) => y.id === play.selId)?.parent)?.name });
     return;
   }
   if (sel?.kind === 'object' && multi.length > 1) {
@@ -775,7 +919,8 @@ function renderInspector() {
   // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
   const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
   inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-    layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(names)] });
+    layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(names)],
+    parentName: sel.kind === 'object' && o.parent ? findObject(o.parent)?.name : undefined, kids: sel.kind === 'prefab' ? o.kids?.length : undefined });
 }
 
 // 何も選んでいないとき: シーンの設定
@@ -846,7 +991,7 @@ function renderLayerSettings(box) {
       changed();
       log('info', `レイヤー「${name}」を「${v}」にしました。スクリプトで "${name}" と書いている所は自分で書きかえます`);
     });
-    const used = project.scenes.flatMap((sc) => sc.objects).concat(project.prefabs).filter((o) => o.col && (o.col.layer ?? 0) === i).length;
+    const used = P.allObjects(project).filter((o) => o.col && (o.col.layer ?? 0) === i).length;
     return el('li', {},
       el('span', { class: 'n' }, String(i)), input,
       el('span', { class: 'used', title: 'このレイヤーの Collider の数（全部のシーンとプレハブ）' }, String(used)),
@@ -938,7 +1083,7 @@ function duplicateAssets(list) {
       const c = P.clone(a.item);
       if (a.kind === 'scene') {
         c.name = uniqueName(a.item.name, project.scenes);
-        for (const o of c.objects) o.id = project.nextId++;
+        reid(c.objects);
         project.scenes.splice(project.scenes.indexOf(a.item) + 1, 0, c);
         if (project.scenes.indexOf(a.item) < project.scene) project.scene++;
         keys.push(`scene:${c.name}`);
@@ -953,7 +1098,7 @@ function duplicateAssets(list) {
         project.anims.splice(project.anims.indexOf(a.item) + 1, 0, c);
         keys.push(`anim:${c.name}`);
       } else {
-        c.id = project.nextId++;
+        reid([c, ...(c.kids ?? [])]);
         c.name = uniqueName(a.item.name, project.prefabs);
         project.prefabs.splice(project.prefabs.indexOf(a.item) + 1, 0, c);
         keys.push(`prefab:${c.id}`);
@@ -1127,8 +1272,9 @@ function placePrefab(name, x, y, z) {
   const p = project.prefabs.find((q) => q.name === name);
   if (!p) return;
   record();
-  const o = P.clone(p);
-  o.id = project.nextId++;
+  const o = clonePrefab(p);
+  const kids = o.kids ?? [];
+  delete o.kids;
   o.name = uniqueName(p.name, project.objects);
   delete o.folder;
   const at = x === undefined ? (is3dProject() && !isHud(p) ? scene3d.spawnPoint() : scene.spawn2d()) : { x, y, z };
@@ -1136,7 +1282,7 @@ function placePrefab(name, x, y, z) {
   o.tf.y = at.y;
   if (at.z !== undefined && is3dProject() && !isHud(p)) o.tf.z = at.z;
   delete o.prefab;
-  project.objects.push(o);
+  project.objects.push(o, ...kids);
   sel = { kind: 'object', id: o.id };
   multi = [o.id];
   changed();
@@ -1676,16 +1822,21 @@ const viewOpts = {
   getBackground: () => project?.background ?? 0,
   getSelected: () => (play ? play.selId : sel?.kind === 'object' ? sel.id : 0),
   getSelectedIds: () => (project ? selectedIds() : []),
-  getRuntimeSelected: () => play?.selected ?? null,
+  // 再生中の子は、親から見た値しか届かないので、シーンビューでは枠を出さない（インスペクターで変える）
+  getRuntimeSelected: () => (play?.selected && !play.selected.parent ? play.selected : null),
   onSelectMany: (ids, primary) => selectObjects(ids, primary),
   onMoveMany: (moves, final) => {
     if (play) return;
     if (moves.length) {
       if (!pendingUndo) pendingUndo = sceneState();
-      for (const m of moves) {
-        const o = findObject(m.id);
+      // ビューの値はワールドの値。子は親から見た値にする（親を先に動かすので、親子をまとめて動かしても子は 2 回動かない）
+      const byId = byIdOf();
+      const list = moves.map((m) => ({ m, o: findObject(m.id) })).filter((q) => q.o).sort((a, b) => T.depthOf(byId, a.o) - T.depthOf(byId, b.o));
+      for (const { m, o } of list) {
+        const ch = {};
         // 位置（2D・3D）と、3D のビューでは回転・大きさも
-        if (o) for (const k of ['x', 'y', 'z', 'rx', 'ry', 'rot', 'sx', 'sy', 'sz']) if (m[k] !== undefined) o.tf[k] = m[k];
+        for (const k of TF_KEYS) if (m[k] !== undefined) ch[`tf.${k}`] = m[k];
+        for (const [path, v] of Object.entries(toLocal(o, ch, byId))) o.tf[path.slice(3)] = +v;
       }
     }
     if (final && pendingUndo) {
@@ -1697,7 +1848,10 @@ const viewOpts = {
     scene.invalidate();
     inspector.refresh();
   },
-  onEdit: (id, changes, final) => editPaths(changes, final),
+  onEdit: (id, changes, final) => {
+    const o = play ? null : findObject(id);
+    editPaths(o ? toLocal(o, changes) : changes, final);
+  },
   onDropPrefab: (name, x, y) => placePrefab(name, x, y),
   onDropImage: (name, x, y) => placeImage(name, x, y),
   onDropAnim: (name, x, y) => placeAnim(name, x, y),
@@ -1709,8 +1863,8 @@ const viewOpts = {
   snap: () => $('snapChk').checked,
   gizmos: () => $('gizmoChk').checked,
 };
-const scene2d = new SceneView($('sceneCanvas'), { ...viewOpts, getObjects: () => (play || !project ? [] : objects2d()) });
-const scene3d = new SceneView3D($('scene3d'), { ...viewOpts, getObjects: () => (play || !project ? [] : objects3d()) });
+const scene2d = new SceneView($('sceneCanvas'), { ...viewOpts, getObjects: () => (play || !project ? [] : worldView(objects2d())) });
+const scene3d = new SceneView3D($('scene3d'), { ...viewOpts, getObjects: () => (play || !project ? [] : worldView(objects3d())) });
 // いま見えている方のビューにまとめて伝える
 const scene = {
   get active() { return use3d() ? scene3d : scene2d; },
@@ -1821,30 +1975,46 @@ function contextMenu(e, items) {
 }
 
 // 作れるオブジェクト（3D のプロジェクトでは、3D のものと、画面に重ねる 2D のもの）
-const ADD_ITEMS = () => (is3dProject() ? [
-  { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty3') },
-  { label: '箱', run: () => addObject('cube') },
-  { label: '球', run: () => addObject('sphere') },
-  { label: '板（床）', run: () => addObject('plane') },
-  { label: '円柱', run: () => addObject('cylinder') },
-  { label: 'カメラ', note: 'いちばん上のカメラから見た様子がゲーム画面になる', run: () => addObject('camera') },
-  { label: '光', run: () => addObject('light') },
+const ADD_ITEMS = (parent = 0) => (is3dProject() ? [
+  { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty3', parent) },
+  { label: '箱', run: () => addObject('cube', parent) },
+  { label: '球', run: () => addObject('sphere', parent) },
+  { label: '板（床）', run: () => addObject('plane', parent) },
+  { label: '円柱', run: () => addObject('cylinder', parent) },
+  { label: 'カメラ', note: 'いちばん上のカメラから見た様子がゲーム画面になる', run: () => addObject('camera', parent) },
+  { label: '光', run: () => addObject('light', parent) },
   '画面に重ねる 2D（スコアなど）',
-  { label: '四角', run: () => addObject('rect') },
-  { label: '円', run: () => addObject('circle') },
-  { label: 'テキスト', run: () => addObject('text') },
-  { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite') },
-  { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook') },
+  { label: '四角', run: () => addObject('rect', parent) },
+  { label: '円', run: () => addObject('circle', parent) },
+  { label: 'テキスト', run: () => addObject('text', parent) },
+  { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite', parent) },
+  { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook', parent) },
 ] : [
-  { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty') },
-  { label: '四角', run: () => addObject('rect') },
-  { label: '円', run: () => addObject('circle') },
-  { label: 'テキスト', run: () => addObject('text') },
-  { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite') },
-  { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook') },
-  { label: 'タイルマップ', note: 'タイルセットの画像をマス目に並べる。インスペクターでタイルを選んで、シーンビューで塗る', run: () => addObject('tilemap') },
-  { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d') },
+  { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty', parent) },
+  { label: '四角', run: () => addObject('rect', parent) },
+  { label: '円', run: () => addObject('circle', parent) },
+  { label: 'テキスト', run: () => addObject('text', parent) },
+  { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite', parent) },
+  { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook', parent) },
+  { label: 'タイルマップ', note: 'タイルセットの画像をマス目に並べる。インスペクターでタイルを選んで、シーンビューで塗る', run: () => addObject('tilemap', parent) },
+  { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d', parent) },
 ]);
+
+// ヒエラルキーの何もない所に落とす: 親から外す（いちばん下へ）
+$('hierarchy').addEventListener('dragover', (e) => {
+  if (!dragIds || e.target.closest('li[data-id]')) return;
+  e.preventDefault();
+  $('hierarchy').classList.add('drop-root');
+});
+$('hierarchy').addEventListener('dragleave', (e) => { if (e.target === $('hierarchy')) $('hierarchy').classList.remove('drop-root'); });
+$('hierarchy').addEventListener('drop', (e) => {
+  $('hierarchy').classList.remove('drop-root');
+  if (!dragIds || e.target.closest('li[data-id]')) return;
+  e.preventDefault();
+  const moving = dragIds;
+  dragIds = null;
+  dropObjects(moving, null, 'root');
+});
 
 // ヒエラルキーの右クリック
 $('hierarchy').addEventListener('contextmenu', (e) => {
@@ -1863,7 +2033,9 @@ $('hierarchy').addEventListener('contextmenu', (e) => {
   if (!selectedIds().includes(id)) select({ kind: 'object', id });
   const objs = selectedObjects();
   const one = objs.length === 1 ? objs[0] : null;
-  const i = one ? project.objects.indexOf(one) : -1;
+  const sib = one ? siblings(one) : [];
+  const i = one ? sib.indexOf(one) : -1;
+  const hasParent = objs.some((o) => o.parent);
   const allOn = objs.every((o) => o.active);
   contextMenu(e, [
     objs.length > 1 ? `${objs.length} 個を選んでいます` : null,
@@ -1873,13 +2045,13 @@ $('hierarchy').addEventListener('contextmenu', (e) => {
     '-',
     { label: allOn ? '無効にする' : '有効にする', key: '', run: () => { record(); for (const o of objs) o.active = !allOn; changed(); } },
     { label: '上へ', key: '', disabled: !one || i <= 0, run: () => moveSelected(-1) },
-    { label: '下へ', key: '', disabled: !one || i >= project.objects.length - 1, run: () => moveSelected(1) },
+    { label: '下へ', key: '', disabled: !one || i >= sib.length - 1, run: () => moveSelected(1) },
+    { label: '親から外す', key: '', disabled: !hasParent, run: unparentSelected },
     '-',
     { label: 'プレハブにする', key: '', disabled: !one, run: makePrefab },
     { label: 'シーンビューで見る', key: 'F', disabled: !one, run: () => { showTab('scene'); scene.focusSelected(); } },
     '-',
-    'オブジェクトを作る',
-    ...ADD_ITEMS(),
+    ...(one ? [`子オブジェクトを作る（「${one.name}」の子）`, ...ADD_ITEMS(one.id)] : ['オブジェクトを作る', ...ADD_ITEMS()]),
   ]);
 });
 

@@ -171,8 +171,10 @@ public sealed class GameObject
     public int Id { get; internal set; }
     public string Name { get; set; } = "";
     public string Tag { get; set; } = "";
-    /// <summary>false のあいだは Update も当たり判定も描画もされない</summary>
+    /// <summary>false のあいだは Update も当たり判定も描画もされない（子も止まる）</summary>
     public bool Active { get; set; } = true;
+    /// <summary>自分と親が全部 Active か（親を無効にすると子も止まる）</summary>
+    public bool ActiveInHierarchy => Active && (Transform.parent == null || Transform.parent.GameObject.ActiveInHierarchy);
     public Transform Transform { get; }
     /// <summary>Destroy されたら true（そのオブジェクトはもう使わない）</summary>
     public bool IsDestroyed { get; internal set; }
@@ -210,13 +212,15 @@ public abstract class Component
 
 public sealed class Transform : Component
 {
-    /// <summary>位置。2D では X・Y だけ使う</summary>
+    /// <summary>位置。親がいれば親からの位置（親の回転・大きさの中で）、いなければワールドの位置。2D では X・Y だけ使う</summary>
     public Vector3 Position;
-    /// <summary>2D の回転（度。時計回り）。3D では z 軸のまわりの回転（EulerAngles.Z と同じ）</summary>
+    /// <summary>2D の回転（度。時計回り）。3D では z 軸のまわりの回転（EulerAngles.Z と同じ）。親がいれば親からの回転</summary>
     public float Rotation;
     internal float RotX, RotY;
-    /// <summary>大きさの倍率。2D では X・Y だけ使う</summary>
+    /// <summary>大きさの倍率。親がいれば親の大きさにさらにかける。2D では X・Y だけ使う</summary>
     public Vector3 Scale = Vector3.One;
+    internal Transform? parent;
+    internal readonly List<Transform> children = new();
 
     /// <summary>3D の回転（度）。z 軸 → x 軸 → y 軸の順にまわす。Transform.EulerAngles = new Vector3(0, 90, 0) のように書く</summary>
     public Vector3 EulerAngles
@@ -227,33 +231,166 @@ public sealed class Transform : Component
     public void Translate(Vector3 delta) => Position += delta;
     /// <summary>いまの向きから、さらに x・y・z 軸のまわりにまわす（度）</summary>
     public void Rotate(float x, float y, float z) { RotX += x; RotY += y; Rotation += z; }
-    /// <summary>3D で target の方を向く（z 軸のまわりの回転は 0 にする）</summary>
+    /// <summary>3D で target（ワールドの位置）の方を向く（z 軸のまわりの回転は 0 にする）</summary>
     public void LookAt(Vector3 target)
     {
-        var d = target - Position;
+        var d = target - WorldPosition;
         float h = MathF.Sqrt(d.X * d.X + d.Z * d.Z);
         if (h < 1e-6f && MathF.Abs(d.Y) < 1e-6f) return;
-        RotY = MathF.Atan2(d.X, d.Z) * 180 / MathF.PI;
-        RotX = MathF.Atan2(-d.Y, h) * 180 / MathF.PI;
-        Rotation = 0;
+        WorldEulerAngles = new(MathF.Atan2(-d.Y, h) * 180 / MathF.PI, MathF.Atan2(d.X, d.Z) * 180 / MathF.PI, 0);
     }
 
-    /// <summary>3D でこのオブジェクトが向いている前（回転 0 なら Vector3.Forward）</summary>
-    public Vector3 Forward => Turn(Vector3.Forward);
-    public Vector3 Right => Turn(Vector3.Right);
-    public Vector3 Up => Turn(Vector3.Up);
+    /// <summary>3D でこのオブジェクトが向いている前（ワールドの向き。回転 0 なら Vector3.Forward）</summary>
+    public Vector3 Forward => Rot3.Turn(WorldEulerAngles, Vector3.Forward);
+    public Vector3 Right => Rot3.Turn(WorldEulerAngles, Vector3.Right);
+    public Vector3 Up => Rot3.Turn(WorldEulerAngles, Vector3.Up);
 
-    // ベクトルを EulerAngles の向きにまわす（z → x → y の順）
-    Vector3 Turn(Vector3 v)
+    // ---- 親子 ----
+
+    /// <summary>親（いなければ null）</summary>
+    public Transform? Parent => parent;
+    /// <summary>いちばん上の親（親がいなければ自分）</summary>
+    public Transform Root { get { var t = this; while (t.parent != null) t = t.parent; return t; } }
+    public int ChildCount => children.Count;
+    /// <summary>i 番目（0 から）の子</summary>
+    public Transform GetChild(int index) => index >= 0 && index < children.Count ? children[index]
+        : throw new ArgumentOutOfRangeException(nameof(index), $"「{GameObject.Name}」の子は {children.Count} 個です（0 から数えます）");
+    /// <summary>子の一覧（その時点の写し）</summary>
+    public Transform[] Children => children.ToArray();
+    /// <summary>名前で子を探す。"Arm/Hand" のように / で孫もたどれる。なければ null</summary>
+    public Transform? Find(string path)
     {
-        const float k = MathF.PI / 180;
-        float cz = MathF.Cos(Rotation * k), sz = MathF.Sin(Rotation * k);
+        var t = this;
+        foreach (var name in (path ?? "").Split('/'))
+        {
+            t = t.children.Find(c => !c.GameObject.IsDestroyed && c.GameObject.Name == name);
+            if (t == null) return null;
+        }
+        return t;
+    }
+    /// <summary>親を変える（null で親から外す）。worldPositionStays なら画面の上の位置・向き・大きさは変えない（Position などを付けかえる）</summary>
+    public void SetParent(Transform? parent, bool worldPositionStays = true) => Scene.SetParent(this, parent, worldPositionStays);
+
+    /// <summary>ワールドの位置（親の位置・回転・大きさを全部かけたもの）。入れると親から見た Position を合わせる</summary>
+    public Vector3 WorldPosition
+    {
+        get { World(out var p, out _, out _); return p; }
+        set
+        {
+            if (parent == null) { Position = value; return; }
+            parent.World(out var pp, out var pe, out var ps);
+            var d = Rot3.Inverse(pe, value - pp);
+            Position = new(Div(d.X, ps.X), Div(d.Y, ps.Y), Div(d.Z, ps.Z));
+        }
+    }
+    /// <summary>ワールドの回転（2D の回転・3D の z 軸のまわり）</summary>
+    public float WorldRotation
+    {
+        get => WorldEulerAngles.Z;
+        set { var e = WorldEulerAngles; WorldEulerAngles = new(e.X, e.Y, value); }
+    }
+    /// <summary>ワールドの 3D の回転（度）</summary>
+    public Vector3 WorldEulerAngles
+    {
+        get { World(out _, out var e, out _); return e; }
+        set
+        {
+            if (parent == null) { EulerAngles = value; return; }
+            parent.World(out _, out var pe, out _);
+            EulerAngles = Rot3.Local(pe, value);
+        }
+    }
+    /// <summary>ワールドの大きさ（親の大きさを全部かけたもの）</summary>
+    public Vector3 WorldScale { get { World(out _, out _, out var s); return s; } }
+    /// <summary>このオブジェクトから見た位置 → ワールドの位置</summary>
+    public Vector3 TransformPoint(Vector3 point)
+    {
+        World(out var p, out var e, out var s);
+        return p + Rot3.Apply(e, new Vector3(point.X * s.X, point.Y * s.Y, point.Z * s.Z));
+    }
+    /// <summary>ワールドの位置 → このオブジェクトから見た位置</summary>
+    public Vector3 InverseTransformPoint(Vector3 point)
+    {
+        World(out var p, out var e, out var s);
+        var d = Rot3.Inverse(e, point - p);
+        return new(Div(d.X, s.X), Div(d.Y, s.Y), Div(d.Z, s.Z));
+    }
+
+    static float Div(float a, float b) => MathF.Abs(b) < 1e-12f ? 0 : a / b;
+
+    // ワールドの位置・回転・大きさ。親がいなければ自分の値のまま
+    internal void World(out Vector3 pos, out Vector3 euler, out Vector3 scale)
+    {
+        if (parent == null) { pos = Position; euler = EulerAngles; scale = Scale; return; }
+        parent.World(out var pp, out var pe, out var ps);
+        scale = new(ps.X * Scale.X, ps.Y * Scale.Y, ps.Z * Scale.Z);
+        pos = pp + Rot3.Apply(pe, new Vector3(Position.X * ps.X, Position.Y * ps.Y, Position.Z * ps.Z));
+        euler = Rot3.Combine(pe, EulerAngles);
+    }
+}
+
+// 回転の計算（EulerAngles は z → x → y の順にまわす）。z だけの回転どうしは足し算で済ませる（2D と同じ値になるように）
+static class Rot3
+{
+    const float K = MathF.PI / 180;
+
+    internal static Vector3 Turn(Vector3 e, Vector3 v)
+    {
+        float cz = MathF.Cos(e.Z * K), sz = MathF.Sin(e.Z * K);
         v = new(v.X * cz - v.Y * sz, v.X * sz + v.Y * cz, v.Z);
-        float cx = MathF.Cos(RotX * k), sx = MathF.Sin(RotX * k);
+        float cx = MathF.Cos(e.X * K), sx = MathF.Sin(e.X * K);
         v = new(v.X, v.Y * cx - v.Z * sx, v.Y * sx + v.Z * cx);
-        float cy = MathF.Cos(RotY * k), sy = MathF.Sin(RotY * k);
+        float cy = MathF.Cos(e.Y * K), sy = MathF.Sin(e.Y * K);
         return new(v.X * cy + v.Z * sy, v.Y, -v.X * sy + v.Z * cy);
     }
+    // 親の回転 e でまわす（回転がなければそのまま）
+    internal static Vector3 Apply(Vector3 e, Vector3 v) => e.X == 0 && e.Y == 0 && e.Z == 0 ? v : Turn(e, v);
+    // 逆にまわす（y → x → z の順に、反対の向きへ）
+    internal static Vector3 Inverse(Vector3 e, Vector3 v)
+    {
+        if (e.X == 0 && e.Y == 0 && e.Z == 0) return v;
+        float cy = MathF.Cos(e.Y * K), sy = MathF.Sin(e.Y * K);
+        v = new(v.X * cy - v.Z * sy, v.Y, v.X * sy + v.Z * cy);
+        float cx = MathF.Cos(e.X * K), sx = MathF.Sin(e.X * K);
+        v = new(v.X, v.Y * cx + v.Z * sx, -v.Y * sx + v.Z * cx);
+        float cz = MathF.Cos(e.Z * K), sz = MathF.Sin(e.Z * K);
+        return new(v.X * cz + v.Y * sz, -v.X * sz + v.Y * cz, v.Z);
+    }
+    // 回転の行列（行ごと 3 つずつ）
+    static float[] Matrix(Vector3 e)
+    {
+        float cx = MathF.Cos(e.X * K), sx = MathF.Sin(e.X * K), cy = MathF.Cos(e.Y * K), sy = MathF.Sin(e.Y * K);
+        float cz = MathF.Cos(e.Z * K), sz = MathF.Sin(e.Z * K);
+        return [cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx,
+                cx * sz, cx * cz, -sx,
+                -sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx];
+    }
+    static float[] Mul(float[] a, float[] b, bool transposeA)
+    {
+        var r = new float[9];
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+            {
+                float v = 0;
+                for (int k = 0; k < 3; k++) v += (transposeA ? a[k * 3 + i] : a[i * 3 + k]) * b[k * 3 + j];
+                r[i * 3 + j] = v;
+            }
+        return r;
+    }
+    static Vector3 Euler(float[] m)
+    {
+        float s = Math.Clamp(-m[5], -1f, 1f);
+        float x = MathF.Asin(s), y, z;
+        if (MathF.Abs(s) < 0.99999f) { y = MathF.Atan2(m[2], m[8]); z = MathF.Atan2(m[3], m[4]); }
+        else { y = MathF.Atan2(-m[6], m[0]); z = 0; }
+        return new(x / K, y / K, z / K);
+    }
+    // 親の回転 p の中で l だけまわした、ワールドの回転
+    internal static Vector3 Combine(Vector3 p, Vector3 l) =>
+        p.X == 0 && p.Y == 0 && l.X == 0 && l.Y == 0 ? new Vector3(0, 0, p.Z + l.Z) : Euler(Mul(Matrix(p), Matrix(l), false));
+    // ワールドの回転 w になるような、親の回転 p から見た回転
+    internal static Vector3 Local(Vector3 p, Vector3 w) =>
+        p.X == 0 && p.Y == 0 && w.X == 0 && w.Y == 0 ? new Vector3(0, 0, w.Z - p.Z) : Euler(Mul(Matrix(p), Matrix(w), true));
 }
 
 /// <summary>四角か円をかく。大きさは Size × Transform.Scale。Order が大きいほど手前</summary>

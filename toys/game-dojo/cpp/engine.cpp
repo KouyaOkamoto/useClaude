@@ -34,6 +34,8 @@ struct ObjectDef {
   std::string name, tag;
   bool active = true;
   float x = 0, y = 0, rot = 0, sx = 1, sy = 1, z = 0, rx = 0, ry = 0, sz = 1;
+  int parent = 0;               // 親の id（0 なら親なし）
+  std::vector<ObjectDef> kids;  // プレハブの子孫（プレハブのいちばん上だけが持つ）
   std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap;  // それぞれの行の値（先頭の記号を除く）
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
@@ -60,6 +62,7 @@ std::vector<SceneDef> scenes;
 int current = -1;        // いまのシーン（scenes の番号）
 int pending_scene = -1;  // load_scene で次に読むシーン（フレームの終わりに切りかえる）
 std::map<std::string, ObjectDef> prefabs;
+std::map<int, std::string> prefab_of;  // プレハブの中の id → そのプレハブの名前
 // セーブ（Save::set_int など）。再生を止めても残すため、変わったら JS に渡す
 std::map<std::string, std::string> save_data;
 bool save_dirty = false;
@@ -195,6 +198,9 @@ struct EngineAccess {
   static void set_grounded(Rigidbody& r, bool g) { r.grounded_ = g; }
   static float& rx(Transform& t) { return t.rx_; }
   static float& ry(Transform& t) { return t.ry_; }
+  static Transform*& parent(Transform& t) { return t.parent_; }
+  static std::vector<Transform*>& children(Transform& t) { return t.children_; }
+  static void world(const Transform& t, Vector3& p, Vector3& e, Vector3& k) { t.world(p, e, k); }
   static std::string& script_name(Behaviour& b) { return b.script_name_; }
   static int& layer(Collider& c) { return c.layer_; }
   static GameObject*& target(Camera& c) { return c.target_; }
@@ -274,9 +280,10 @@ std::string format_tiles(const std::vector<int>& tiles) {
 // マップの左上（ワールド）と 1 マスの大きさ
 struct CellBox { float l, t, w, h; };
 CellBox cells(const Tilemap& m) {
-  const auto& t = m.transform();
-  float cw = std::fabs(m.tile_size.x * t.scale.x), ch = std::fabs(m.tile_size.y * t.scale.y);
-  return {t.position.x - cw * m.columns() / 2, t.position.y - ch * m.rows() / 2, cw, ch};
+  Vector3 p, e, k;
+  EngineAccess::world(m.transform(), p, e, k);
+  float cw = std::fabs(m.tile_size.x * k.x), ch = std::fabs(m.tile_size.y * k.y);
+  return {p.x - cw * m.columns() / 2, p.y - ch * m.rows() / 2, cw, ch};
 }
 }  // namespace
 
@@ -459,14 +466,47 @@ GameObject* create(const ObjectDef& d, int id) {
   return go;
 }
 
+// t が root か、その子孫か
+bool is_inside(Transform* t, Transform* root) {
+  for (Transform* x = t; x; x = x->parent()) if (x == root) return true;
+  return false;
+}
+
+// シーンやプレハブの設計図の親子（parent は設計図の id）を、作ったオブジェクトにつなぐ
+void link(const std::vector<std::pair<const ObjectDef*, GameObject*>>& made) {
+  std::map<int, GameObject*> by_id;
+  for (auto& [d, go] : made) by_id.emplace(d->id, go);
+  for (auto& [d, go] : made) {
+    auto it = by_id.find(d->parent);
+    if (d->parent == 0 || d->parent == d->id || it == by_id.end()) continue;
+    Transform* p = &it->second->transform();
+    if (is_inside(p, &go->transform())) continue;  // 輪になっている設計図は、つながない
+    EngineAccess::parent(go->transform()) = p;
+    EngineAccess::children(*p).push_back(&go->transform());
+  }
+}
+
+// destroy したものを一覧から外す（親の子の一覧からも）
+void prune() {
+  for (auto* list : {&objects, &added})
+    for (auto* o : *list) {
+      Transform* p = o->transform().parent();
+      if (!o->is_destroyed() || !p) continue;
+      auto& ch = EngineAccess::children(*p);
+      ch.erase(std::remove(ch.begin(), ch.end(), &o->transform()), ch.end());
+      EngineAccess::parent(o->transform()) = nullptr;
+    }
+  auto gone = [](GameObject* o) { return o->is_destroyed(); };
+  objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
+  added.erase(std::remove_if(added.begin(), added.end(), gone), added.end());
+}
+
 // シーンに入る: dont_destroy_on_load していないオブジェクトを全部消して、そのシーンのオブジェクトを作る
 bool enter(int index) {
   for (auto* list : {&objects, &added})
     for (auto* o : *list)
-      if (!EngineAccess::persistent(*o)) EngineAccess::destroy(*o);
-  auto gone = [](GameObject* o) { return o->is_destroyed(); };
-  objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
-  added.erase(std::remove_if(added.begin(), added.end(), gone), added.end());
+      if (!EngineAccess::persistent(o->transform().root().game_object())) EngineAccess::destroy(*o);
+  prune();
   pending_start.erase(std::remove_if(pending_start.begin(), pending_start.end(),
                                      [](Behaviour* b) { return b->game_object().is_destroyed(); }),
                       pending_start.end());
@@ -477,12 +517,15 @@ bool enter(int index) {
   std::set<int> used;
   for (auto* list : {&objects, &added})
     for (auto* o : *list) used.insert(o->id());
+  std::vector<std::pair<const ObjectDef*, GameObject*>> made;
   for (auto& d : scenes[index].objects) {
     // 残したオブジェクトと番号がかさなるとき（同じシーンを読み直したときなど）は、新しい番号にする
     GameObject* go = create(d, used.count(d.id) ? next_id++ : d.id);
     if (!go) return false;
     objects.push_back(go);
+    made.push_back({&d, go});
   }
+  link(made);
   return true;
 }
 
@@ -493,7 +536,7 @@ int scene_index(const std::string& name) {
 }
 
 std::string load(const std::string& text, std::uint32_t seed) {
-  objects.clear(); added.clear(); pending_start.clear(); prefabs.clear(); owned.clear();
+  objects.clear(); added.clear(); pending_start.clear(); prefabs.clear(); prefab_of.clear(); owned.clear();
   scenes.clear(); current = pending_scene = -1;
   save_data.clear(); save_dirty = false;
   contacts.clear(); next_contacts.clear();
@@ -553,8 +596,20 @@ std::string load(const std::string& text, std::uint32_t seed) {
       d.id = to_i(at(p, 1)); d.name = unescape(at(p, 2)); d.tag = unescape(at(p, 3)); d.active = at(p, 4) == "1";
       d.x = to_f(at(p, 5)); d.y = to_f(at(p, 6)); d.rot = to_f(at(p, 7)); d.sx = to_f(at(p, 8)); d.sy = to_f(at(p, 9));
       if (p.size() > 13) { d.z = to_f(at(p, 10)); d.rx = to_f(at(p, 11)); d.ry = to_f(at(p, 12)); d.sz = to_f(at(p, 13)); }
+      if (p.size() > 14) d.parent = to_i(at(p, 14));
+      auto root = prefab_of.find(d.parent);
       if (k == "O") { auto& sc = scene0(); sc.objects.push_back(d); cur = &sc.objects.back(); }
-      else { prefabs[d.name] = d; cur = &prefabs[d.name]; }
+      else if (d.parent != 0 && root != prefab_of.end()) {  // プレハブの子
+        auto& kids = prefabs[root->second].kids;
+        prefab_of[d.id] = root->second;
+        kids.push_back(d);
+        cur = &kids.back();
+      } else {
+        d.parent = 0;
+        prefab_of[d.id] = d.name;
+        prefabs[d.name] = d;
+        cur = &prefabs[d.name];
+      }
     } else if (!cur) continue;
     else if (k == "S") cur->shape = rest;
     else if (k == "L") cur->label = rest;
@@ -612,13 +667,183 @@ GameObject* instantiate(const std::string& prefab, Vector3 position) {
   EngineAccess::from_prefab(*go) = true;
   go->transform().position = position;
   added.push_back(go);
+  if (it->second.kids.empty()) return go;
+  std::vector<std::pair<const ObjectDef*, GameObject*>> made{{&it->second, go}};
+  for (auto& k : it->second.kids) {
+    GameObject* kid = create(k, next_id++);
+    where_now = saved;
+    if (!kid) fail(error);
+    EngineAccess::from_prefab(*kid) = true;
+    added.push_back(kid);
+    made.push_back({&k, kid});
+  }
+  link(made);
   return go;
 }
 void destroy(GameObject* obj) {
-  if (obj) EngineAccess::destroy(*obj);
+  if (!obj) return;
+  EngineAccess::destroy(*obj);
+  for (Transform* c : obj->transform().children()) destroy(&c->game_object());  // 子も消える
 }
 void dont_destroy_on_load(GameObject* obj) {
-  if (obj) EngineAccess::persistent(*obj) = true;
+  if (obj) EngineAccess::persistent(obj->transform().root().game_object()) = true;  // 親ごと残す
+}
+
+// ================= 親子と、ワールドの位置・回転・大きさ =================
+
+namespace {
+// 回転の計算（euler_angles は z → x → y の順にまわす）。z だけの回転どうしは足し算で済ませる（2D と同じ値になるように）
+namespace rot3 {
+const float K = 3.14159265f / 180;
+Vector3 turn(Vector3 e, Vector3 v) {
+  float cz = std::cos(e.z * K), sz = std::sin(e.z * K);
+  v = {v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z};
+  float cx = std::cos(e.x * K), sx = std::sin(e.x * K);
+  v = {v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx};
+  float cy = std::cos(e.y * K), sy = std::sin(e.y * K);
+  return {v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy};
+}
+// 親の回転 e でまわす（回転がなければそのまま）
+Vector3 apply(Vector3 e, Vector3 v) { return e.x == 0 && e.y == 0 && e.z == 0 ? v : turn(e, v); }
+// 逆にまわす（y → x → z の順に、反対の向きへ）
+Vector3 inverse(Vector3 e, Vector3 v) {
+  if (e.x == 0 && e.y == 0 && e.z == 0) return v;
+  float cy = std::cos(e.y * K), sy = std::sin(e.y * K);
+  v = {v.x * cy - v.z * sy, v.y, v.x * sy + v.z * cy};
+  float cx = std::cos(e.x * K), sx = std::sin(e.x * K);
+  v = {v.x, v.y * cx + v.z * sx, -v.y * sx + v.z * cx};
+  float cz = std::cos(e.z * K), sz = std::sin(e.z * K);
+  return {v.x * cz + v.y * sz, -v.x * sz + v.y * cz, v.z};
+}
+struct M3 { float m[9]; };
+M3 matrix(Vector3 e) {
+  float cx = std::cos(e.x * K), sx = std::sin(e.x * K), cy = std::cos(e.y * K), sy = std::sin(e.y * K);
+  float cz = std::cos(e.z * K), sz = std::sin(e.z * K);
+  return {{cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx,
+           cx * sz, cx * cz, -sx,
+           -sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx}};
+}
+M3 mul(const M3& a, const M3& b, bool transpose_a) {
+  M3 r{};
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++) {
+      float v = 0;
+      for (int k = 0; k < 3; k++) v += (transpose_a ? a.m[k * 3 + i] : a.m[i * 3 + k]) * b.m[k * 3 + j];
+      r.m[i * 3 + j] = v;
+    }
+  return r;
+}
+Vector3 euler(const M3& m) {
+  float s = std::clamp(-m.m[5], -1.0f, 1.0f);
+  float x = std::asin(s), y, z;
+  if (std::fabs(s) < 0.99999f) { y = std::atan2(m.m[2], m.m[8]); z = std::atan2(m.m[3], m.m[4]); }
+  else { y = std::atan2(-m.m[6], m.m[0]); z = 0; }
+  return {x / K, y / K, z / K};
+}
+// 親の回転 p の中で l だけまわした、ワールドの回転
+Vector3 combine(Vector3 p, Vector3 l) {
+  return p.x == 0 && p.y == 0 && l.x == 0 && l.y == 0 ? Vector3{0, 0, p.z + l.z} : euler(mul(matrix(p), matrix(l), false));
+}
+// ワールドの回転 w になるような、親の回転 p から見た回転
+Vector3 local(Vector3 p, Vector3 w) {
+  return p.x == 0 && p.y == 0 && w.x == 0 && w.y == 0 ? Vector3{0, 0, w.z - p.z} : euler(mul(matrix(p), matrix(w), true));
+}
+}  // namespace rot3
+float div0(float a, float b) { return std::fabs(b) < 1e-12f ? 0 : a / b; }
+}  // namespace
+
+bool GameObject::active_in_hierarchy() const {
+  return active && (!transform_->parent() || transform_->parent()->game_object().active_in_hierarchy());
+}
+
+void Transform::world(Vector3& pos, Vector3& e, Vector3& k) const {
+  if (!parent_) { pos = position; e = euler_angles(); k = scale; return; }
+  Vector3 pp, pe, ps;
+  parent_->world(pp, pe, ps);
+  k = {ps.x * scale.x, ps.y * scale.y, ps.z * scale.z};
+  pos = pp + rot3::apply(pe, Vector3{position.x * ps.x, position.y * ps.y, position.z * ps.z});
+  e = rot3::combine(pe, euler_angles());
+}
+Vector3 Transform::world_position() const { Vector3 p, e, k; world(p, e, k); return p; }
+void Transform::set_world_position(Vector3 v) {
+  if (!parent_) { position = v; return; }
+  Vector3 pp, pe, ps;
+  parent_->world(pp, pe, ps);
+  Vector3 d = rot3::inverse(pe, v - pp);
+  position = {div0(d.x, ps.x), div0(d.y, ps.y), div0(d.z, ps.z)};
+}
+Vector3 Transform::world_euler_angles() const { Vector3 p, e, k; world(p, e, k); return e; }
+void Transform::set_world_euler_angles(Vector3 v) {
+  if (!parent_) { set_euler_angles(v); return; }
+  Vector3 pp, pe, ps;
+  parent_->world(pp, pe, ps);
+  set_euler_angles(rot3::local(pe, v));
+}
+float Transform::world_rotation() const { return world_euler_angles().z; }
+void Transform::set_world_rotation(float r) { Vector3 e = world_euler_angles(); set_world_euler_angles({e.x, e.y, r}); }
+Vector3 Transform::world_scale() const { Vector3 p, e, k; world(p, e, k); return k; }
+Vector3 Transform::transform_point(Vector3 v) const {
+  Vector3 p, e, k;
+  world(p, e, k);
+  return p + rot3::apply(e, Vector3{v.x * k.x, v.y * k.y, v.z * k.z});
+}
+Vector3 Transform::inverse_transform_point(Vector3 v) const {
+  Vector3 p, e, k;
+  world(p, e, k);
+  Vector3 d = rot3::inverse(e, v - p);
+  return {div0(d.x, k.x), div0(d.y, k.y), div0(d.z, k.z)};
+}
+void Transform::look_at(Vector3 target) {
+  Vector3 d = target - world_position();
+  float h = std::sqrt(d.x * d.x + d.z * d.z);
+  if (h < 1e-6f && std::fabs(d.y) < 1e-6f) return;
+  set_world_euler_angles({std::atan2(-d.y, h) * 180 / 3.14159265f, std::atan2(d.x, d.z) * 180 / 3.14159265f, 0});
+}
+Vector3 Transform::forward() const { return rot3::turn(world_euler_angles(), Vector3::forward()); }
+Vector3 Transform::right() const { return rot3::turn(world_euler_angles(), Vector3::right()); }
+Vector3 Transform::up() const { return rot3::turn(world_euler_angles(), Vector3::up()); }
+
+Transform& Transform::root() {
+  Transform* t = this;
+  while (t->parent_) t = t->parent_;
+  return *t;
+}
+Transform* Transform::get_child(int index) const {
+  if (index < 0 || index >= child_count())
+    fail("「" + game_object().name + "」の子は " + std::to_string(child_count()) + " 個です（0 から数えます）");
+  return children_[index];
+}
+Transform* Transform::find(const std::string& path) const {
+  const Transform* t = this;
+  for (auto& name : split(path, '/')) {
+    const Transform* next = nullptr;
+    for (Transform* c : t->children_)
+      if (!c->game_object().is_destroyed() && c->game_object().name == name) { next = c; break; }
+    if (!next) return nullptr;
+    t = next;
+  }
+  return const_cast<Transform*>(t);
+}
+void Transform::set_parent(Transform* p, bool keep_world) {
+  if (game_object().is_destroyed() || parent_ == p) return;
+  if (p) {
+    if (p->game_object().is_destroyed()) fail("「" + p->game_object().name + "」は destroy されているので、親にできません");
+    if (is_inside(p, this))
+      fail(p == this ? "「" + game_object().name + "」を自分の子にはできません"
+                     : "「" + game_object().name + "」を、自分の子孫の「" + p->game_object().name + "」の子にはできません");
+  }
+  Vector3 wp, we, ws;
+  world(wp, we, ws);
+  if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());
+  parent_ = p;
+  if (p) p->children_.push_back(this);
+  if (!keep_world) return;
+  set_world_euler_angles(we);
+  if (p) {
+    Vector3 ps = p->world_scale();
+    scale = {div0(ws.x, ps.x), div0(ws.y, ps.y), div0(ws.z, ps.z)};
+  } else scale = ws;
+  set_world_position(wp);
 }
 
 namespace SceneManager {
@@ -771,7 +996,7 @@ namespace {
 // 1 フレームぶん進める（カメラのあと、かく前）
 void advance_flipbooks(float dt) {
   for (auto* o : objects) {
-    if (!o->active || o->is_destroyed()) continue;
+    if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
     for (auto& c : EngineAccess::components(*o)) {
       auto* fb = dynamic_cast<Flipbook*>(c.get());
       if (!fb || !fb->is_playing()) continue;
@@ -873,10 +1098,10 @@ GameObject* Camera::target() const {
 Camera* Camera::current() {
   if (view_override) {
     GameObject& o = view_override->game_object();
-    if (!o.is_destroyed() && o.active) return view_override;
+    if (!o.is_destroyed() && o.active_in_hierarchy()) return view_override;
   }
   for (auto* o : objects)
-    if (o->active && !o->is_destroyed())
+    if (o->active_in_hierarchy() && !o->is_destroyed())
       if (auto* c = o->get_component<Camera>()) return c;
   return nullptr;
 }
@@ -884,7 +1109,9 @@ namespace {
 Pose camera_pose(Camera* c) {
   if (!c) return is_3d ? Pose{{0, 1, -10}, {}, 60} : Pose{{Screen::WIDTH / 2.0f, Screen::HEIGHT / 2.0f, 0}, {}, 60};
   auto& t = c->transform();
-  return {t.position, t.euler_angles(), c->fov};
+  Vector3 p, e, k;
+  EngineAccess::world(t, p, e, k);
+  return {p, e, c->fov};
 }
 // いま映している見え方（切りかえの途中なら、前のカメラとのあいだ）
 Pose view_pose() {
@@ -909,23 +1136,25 @@ namespace {
 // 追いかける相手のいるカメラを動かす（物理のあと。2D の limit_bounds もここ）
 void move_cameras(float dt) {
   for (auto* o : objects) {
-    if (!o->active || o->is_destroyed()) continue;
+    if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
     auto* c = o->get_component<Camera>();
     if (!c) continue;
     auto& t = c->transform();
     if (GameObject* target = c->target()) {
-      Vector3 goal = target->transform().position + c->offset;
-      if (!is_3d) goal.z = t.position.z;
+      Vector3 goal = target->transform().world_position() + c->offset;
+      Vector3 now = t.world_position();
+      if (!is_3d) goal.z = now.z;
       bool& snapped = EngineAccess::snapped(*c);
       float k = !snapped || c->lag <= 0 ? 1 : 1 - std::exp(-dt / c->lag);
       snapped = true;
-      t.position = Vector3::lerp(t.position, goal, k);
-      if (is_3d && c->look_at_target) t.look_at(target->transform().position);
+      t.set_world_position(Vector3::lerp(now, goal, k));
+      if (is_3d && c->look_at_target) t.look_at(target->transform().world_position());
     }
     if (!is_3d && c->limit_bounds) {
       auto fit = [](float v, float lo, float hi, float half) { return hi - lo <= half * 2 ? (lo + hi) / 2 : std::clamp(v, lo + half, hi - half); };
-      t.position = {fit(t.position.x, c->bounds_min.x, c->bounds_max.x, Screen::WIDTH / 2.0f),
-                    fit(t.position.y, c->bounds_min.y, c->bounds_max.y, Screen::HEIGHT / 2.0f), t.position.z};
+      Vector3 now = t.world_position();
+      t.set_world_position({fit(now.x, c->bounds_min.x, c->bounds_max.x, Screen::WIDTH / 2.0f),
+                            fit(now.y, c->bounds_min.y, c->bounds_max.y, Screen::HEIGHT / 2.0f), now.z});
     }
   }
   if (blending && (blend_elapsed += dt) >= blend_time) blending = false;
@@ -996,13 +1225,13 @@ void bounce(Rigidbody* rb, Vector3 n) {
 constexpr float kFlat = 1e9f;
 
 Vector3 half(const Body& b) {
-  auto& s = b.obj->transform().scale;
+  Vector3 s = b.obj->transform().world_scale();
   auto& z = b.col->size;
   return {std::fabs(z.x * s.x) / 2, std::fabs(z.y * s.y) / 2, is_3d ? std::fabs(z.z * s.z) / 2 : kFlat};
 }
 
 Vector3 pos(const Body& b) {
-  Vector3 p = b.obj->transform().position;
+  Vector3 p = b.obj->transform().world_position();
   if (!is_3d) p.z = 0;
   return p;
 }
@@ -1091,7 +1320,7 @@ bool tile_overlap(const Tilemap& m, int x, int y, Vector3 p, Vector3 h, bool cir
 void collide_tilemaps(const std::vector<Body>& bodies) {
   if (is_3d) return;
   for (auto* mo : objects) {
-    if (!mo->active || mo->is_destroyed()) continue;
+    if (!mo->active_in_hierarchy() || mo->is_destroyed()) continue;
     auto* tm = mo->get_component<Tilemap>();
     if (!tm || !tm->solid || tm->columns() == 0 || tm->rows() == 0) continue;
     CellBox cb = cells(*tm);
@@ -1100,7 +1329,7 @@ void collide_tilemaps(const std::vector<Body>& bodies) {
     auto& tiles = EngineAccess::tiles(*tm);
     int cols = tm->columns(), rows = tm->rows();
     for (const Body& b : bodies) {
-      if (!b.rb || b.obj == mo || b.obj->is_destroyed() || !b.obj->active || mo->is_destroyed() || !mo->active) continue;
+      if (!b.rb || b.obj == mo || b.obj->is_destroyed() || !b.obj->active_in_hierarchy() || mo->is_destroyed() || !mo->active_in_hierarchy()) continue;
       unsigned char res = response_table[EngineAccess::layer(*b.col) * MAX_LAYERS + EngineAccess::layer(*tm)];
       if (res == 2) continue;
       bool trigger = b.col->is_trigger || res == 1, circle = b.col->kind == ColliderKind::Circle, touched = false;
@@ -1117,7 +1346,7 @@ void collide_tilemaps(const std::vector<Body>& bodies) {
           if (!tile_overlap(*tm, x, y, pos(b), h, circle, c, hc, trigger, n, depth)) continue;
           if (!touched) { touched = true; first = n; }
           if (trigger) break;
-          b.obj->transform().position += n * depth;
+          b.obj->transform().set_world_position(b.obj->transform().world_position() + n * depth);
           bounce(b.rb, n);
         }
       }
@@ -1186,17 +1415,17 @@ bool ray_tiles(Tilemap& m, Vector3 o, Vector3 d, float max_distance, float& t, V
 
 void physics(float dt) {
   for (auto* o : objects) {
-    if (!o->active || o->is_destroyed()) continue;
+    if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
     auto* rb = o->get_component<Rigidbody>();
     if (!rb) continue;
     EngineAccess::set_grounded(*rb, false);
     rb->velocity.y += (is_3d ? -rb->gravity : rb->gravity) * dt;  // 2D は画面の下（+y）、3D は下（-y）
-    o->transform().position += rb->velocity * dt;
+    o->transform().set_world_position(o->transform().world_position() + rb->velocity * dt);
   }
 
   std::vector<Body> bodies;
   for (auto* o : objects) {
-    if (!o->active || o->is_destroyed()) continue;
+    if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
     if (auto* col = o->get_component<Collider>()) bodies.push_back({o, col, o->get_component<Rigidbody>()});
   }
 
@@ -1204,7 +1433,7 @@ void physics(float dt) {
   for (size_t i = 0; i < bodies.size(); i++) {
     for (size_t j = i + 1; j < bodies.size(); j++) {
       Body a = bodies[i], b = bodies[j];
-      if (a.obj->is_destroyed() || b.obj->is_destroyed() || !a.obj->active || !b.obj->active) continue;
+      if (a.obj->is_destroyed() || b.obj->is_destroyed() || !a.obj->active_in_hierarchy() || !b.obj->active_in_hierarchy()) continue;
       unsigned char res = response(a.col, b.col);
       if (res == 2) continue;  // 無視するレイヤーの組
       Vector3 normal;
@@ -1221,8 +1450,8 @@ void physics(float dt) {
       }
       if (a.rb || b.rb) {
         float share_a = !a.rb ? 0 : !b.rb ? 1 : 0.5f;
-        a.obj->transform().position += normal * (depth * share_a);
-        b.obj->transform().position -= normal * (depth * (1 - share_a));
+        if (a.rb) a.obj->transform().set_world_position(a.obj->transform().world_position() + normal * (depth * share_a));
+        if (b.rb) b.obj->transform().set_world_position(b.obj->transform().world_position() - normal * (depth * (1 - share_a)));
         if (a.rb) bounce(a.rb, normal);
         if (b.rb) bounce(b.rb, -normal);
       }
@@ -1289,7 +1518,7 @@ bool raycast(Vector3 origin, Vector3 direction, float max_distance, RaycastHit& 
   bool found = false;
   for (auto* list : {&objects, &added})
     for (auto* o : *list) {
-      if (!o->active || o->is_destroyed()) continue;
+      if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
       auto* col = o->get_component<Collider>();
       if (!col || col->is_trigger || !(mask >> EngineAccess::layer(*col) & 1)) continue;
       Body body{o, col, nullptr};
@@ -1304,7 +1533,7 @@ bool raycast(Vector3 origin, Vector3 direction, float max_distance, RaycastHit& 
   if (!is_3d)
     for (auto* list : {&objects, &added})
       for (auto* o : *list) {
-        if (!o->active || o->is_destroyed()) continue;
+        if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
         auto* tm = o->get_component<Tilemap>();
         if (!tm || !tm->solid || !(mask >> EngineAccess::layer(*tm) & 1)) continue;
         float t = 0;
@@ -1331,14 +1560,15 @@ void render_3d() {
   put({OP_VIEW, float(background.rgb), v.pos.x, v.pos.y, v.pos.z, v.rot.x, v.rot.y, v.rot.z, v.fov, cam ? cam->near : 0.1f,
        cam ? cam->far : 1000});
   for (auto* o : objects) {
-    if (!o->active) continue;
-    auto& t = o->transform();
+    if (!o->active_in_hierarchy()) continue;
     for (auto& c : EngineAccess::components(*o)) {
-      if (auto* l = dynamic_cast<Light*>(c.get()))
-        put({OP_LIGHT, EngineAccess::rx(t), EngineAccess::ry(t), t.rotation, float(l->color.rgb), l->intensity});
-      else if (auto* m = dynamic_cast<Mesh*>(c.get()))
-        put({OP_MESH, float(int(m->kind)), t.position.x, t.position.y, t.position.z, EngineAccess::rx(t), EngineAccess::ry(t),
-             t.rotation, t.scale.x, t.scale.y, t.scale.z, float(m->color.rgb)});
+      auto* l = dynamic_cast<Light*>(c.get());
+      auto* m = dynamic_cast<Mesh*>(c.get());
+      if (!l && !m) continue;
+      Vector3 p, e, k;
+      EngineAccess::world(o->transform(), p, e, k);
+      if (l) put({OP_LIGHT, e.x, e.y, e.z, float(l->color.rgb), l->intensity});
+      else put({OP_MESH, float(int(m->kind)), p.x, p.y, p.z, e.x, e.y, e.z, k.x, k.y, k.z, float(m->color.rgb)});
     }
   }
 }
@@ -1379,7 +1609,7 @@ void render() {
   std::vector<Item> items;
   int seq = 0;
   for (auto* o : objects) {
-    if (!o->active) continue;
+    if (!o->active_in_hierarchy()) continue;
     for (auto& c : EngineAccess::components(*o)) {
       if (auto* s = dynamic_cast<Shape*>(c.get())) items.push_back({s->order, seq++, s});
       else if (auto* l = dynamic_cast<Label*>(c.get())) items.push_back({l->order, seq++, l});
@@ -1391,21 +1621,22 @@ void render() {
     return x.order != y.order ? x.order < y.order : x.seq < y.seq;
   });
   for (auto& it : items) {
-    auto& t = it.c->transform();
+    Vector3 wp, we, ws;
+    EngineAccess::world(it.c->transform(), wp, we, ws);
     // 2D のカメラが動いていれば、画面に固定するもの（screen）以外はずらしてかく
     if (auto* s = dynamic_cast<Shape*>(it.c)) {
       float dx = s->screen ? 0 : left, dy = s->screen ? 0 : top;
-      put({float(s->kind == ShapeKind::Circle ? OP_ELLIPSE : OP_RECT), t.position.x - dx, t.position.y - dy, s->size.x * t.scale.x,
-           s->size.y * t.scale.y, t.rotation, float(s->color.rgb)});
+      put({float(s->kind == ShapeKind::Circle ? OP_ELLIPSE : OP_RECT), wp.x - dx, wp.y - dy, s->size.x * ws.x,
+           s->size.y * ws.y, we.z, float(s->color.rgb)});
     } else if (auto* l = dynamic_cast<Label*>(it.c)) {
       float dx = l->screen ? 0 : left, dy = l->screen ? 0 : top;
-      put_text(l->text, t.position.x - dx, t.position.y - dy, l->size, l->color, int(l->align));
+      put_text(l->text, wp.x - dx, wp.y - dy, l->size, l->color, int(l->align));
     } else if (auto* sp = dynamic_cast<Sprite*>(it.c)) {
       int img = find_image(sp->image());
       if (img < 0) continue;
       float dx = sp->screen ? 0 : left, dy = sp->screen ? 0 : top;
-      put({float(OP_IMAGE), float(img), t.position.x - dx, t.position.y - dy, sp->size.x * t.scale.x, sp->size.y * t.scale.y,
-           t.rotation, float(sp->color.rgb), float((sp->flip_x ? 1 : 0) | (sp->flip_y ? 2 : 0)), sp->region.x, sp->region.y,
+      put({float(OP_IMAGE), float(img), wp.x - dx, wp.y - dy, sp->size.x * ws.x, sp->size.y * ws.y,
+           we.z, float(sp->color.rgb), float((sp->flip_x ? 1 : 0) | (sp->flip_y ? 2 : 0)), sp->region.x, sp->region.y,
            sp->region.width, sp->region.height});
     } else if (auto* tm = dynamic_cast<Tilemap*>(it.c)) {
       int img = find_image(tm->image());
@@ -1428,7 +1659,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
       if (!b->game_object().is_destroyed()) call(b, "start", [&] { b->start(); });
   }
   for (auto* o : std::vector<GameObject*>(objects)) {
-    if (!o->active || o->is_destroyed()) continue;
+    if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
     std::vector<Behaviour*> list;
     for (auto& c : EngineAccess::components(*o))
       if (auto b = dynamic_cast<Behaviour*>(c.get())) list.push_back(b);
@@ -1440,9 +1671,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
   move_cameras(dt);
   advance_flipbooks(dt);
   where_now.clear();
-  auto gone = [](GameObject* o) { return o->is_destroyed(); };
-  objects.erase(std::remove_if(objects.begin(), objects.end(), gone), objects.end());
-  added.erase(std::remove_if(added.begin(), added.end(), gone), added.end());
+  prune();
   if (pending_scene >= 0) {
     int next = pending_scene;
     pending_scene = -1;
@@ -1462,7 +1691,7 @@ void write_object(std::string& s, GameObject* o) {
   s += "O\t" + std::to_string(o->id()) + "\t" + escape(o->name) + "\t" + escape(o->tag) + "\t" + (o->active ? "1" : "0") +
        "\t" + fmt(t.position.x) + "\t" + fmt(t.position.y) + "\t" + fmt(t.rotation) + "\t" + fmt(t.scale.x) + "\t" +
        fmt(t.scale.y) + "\t" + fmt(t.position.z) + "\t" + fmt(EngineAccess::rx(t)) + "\t" + fmt(EngineAccess::ry(t)) + "\t" +
-       fmt(t.scale.z) + "\n";
+       fmt(t.scale.z) + "\t" + std::to_string(t.parent() ? t.parent()->game_object().id() : 0) + "\n";
   for (auto& c : EngineAccess::components(*o)) {
     if (auto* sh = dynamic_cast<Shape*>(c.get()))
       s += "S\t" + std::to_string(int(sh->kind)) + "\t" + fmt(sh->size.x) + "\t" + fmt(sh->size.y) + "\t" +
@@ -1513,7 +1742,9 @@ std::string snapshot(int selected) {
     for (auto* o : *list) {
       if (o->is_destroyed()) continue;
       s += "H\t" + std::to_string(o->id()) + "\t" + escape(o->name) + "\t" + (o->active ? "1" : "0") + "\t" +
-           (EngineAccess::from_prefab(*o) ? "1" : "0") + "\t" + (EngineAccess::persistent(*o) ? "1" : "0") + "\n";
+           (EngineAccess::from_prefab(*o) ? "1" : "0") + "\t" +
+           (EngineAccess::persistent(o->transform().root().game_object()) ? "1" : "0") + "\t" +
+           std::to_string(o->transform().parent() ? o->transform().parent()->game_object().id() : 0) + "\n";
       if (o->id() == selected) sel = o;
     }
   if (sel) write_object(s, sel);

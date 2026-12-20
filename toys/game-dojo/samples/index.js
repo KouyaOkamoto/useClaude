@@ -11,5 +11,6 @@ export const SAMPLES = [
   { id: 'sprites', title: 'スプライト（画像）', note: '画像をかく Sprite・進む向きで反転（FlipX）・色をかけて点滅（Color）・1 枚のシートから切り出す（Region）・画面に固定したライフ' },
   { id: 'flipbook', title: 'パラパラアニメ（フリップブック）', note: 'アニメのアセット（1 枚のシートをマス目で切る）・Flipbook.Play で立ち・歩き・ジャンプを切りかえ・回るコイン・くり返さないアニメが終わったら消す' },
   { id: 'tilemap', title: 'タイルマップ', note: 'タイルセットの画像をマス目に並べた横スクロール・当たる地面と飾りとアイテムでタイルマップを分ける・下から叩くと SetTile でブロックが壊れる・GetTileAt でコインを拾う' },
+  { id: 'parent', title: '親子（アタッチ）', note: '子は親といっしょに動く・回る: 太陽と惑星と月・砲台が回る戦車・Transform.Find("a/b") で孫を探す・SetParent で荷物を頭の上に乗せて運ぶ・砲口の WorldPosition から撃つ・子付きのプレハブ' },
   { id: 'stages', title: 'ステージセレクト', note: 'シーンの切りかえ（LoadScene）・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く' },
 ];
