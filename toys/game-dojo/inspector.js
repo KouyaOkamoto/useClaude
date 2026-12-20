@@ -43,9 +43,9 @@ export function placeMenu(menu, anchor) {
   addEventListener('resize', close);
 }
 
-const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
+const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', button: '▣', bar: '▬', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
-const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr) && !obj.mesh && !obj.light && !obj.cam);
+const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr || obj.bar) && !obj.mesh && !obj.light && !obj.cam);
 const SCREEN_NOTE = '画面に固定: カメラが動いても画面の同じ所にかく（スコアなど）';
 
 export class Inspector {
@@ -244,7 +244,7 @@ export class Inspector {
         ...this.row('Color', this.color('shape.color')),
         ...this.row('Order', this.number('shape.order', { int: true })),
         ...(target.dim === 3 ? [] : this.row('画面に固定', this.check('shape.screen'))),
-        el('p', { class: 'note' }, 'Order が大きいほど手前にかきます' + (target.dim === 3 ? '' : `。${SCREEN_NOTE}`)),
+        el('p', { class: 'note' }, 'Order が大きいほど手前にかきます' + (target.dim === 3 ? '' : `。${SCREEN_NOTE}`) + (obj.button ? '。Button が付いているので、色は Button の色になります' : '')),
       ]));
     }
     if (obj.spr) out.push(this.spriteComp(target));
@@ -258,6 +258,31 @@ export class Inspector {
         ...this.row('Align', this.select('label.align', [['0', '左そろえ'], ['1', '中央']])),
         ...this.row('Order', this.number('label.order', { int: true })),
         ...(target.dim === 3 ? [] : [...this.row('画面に固定', this.check('label.screen')), el('p', { class: 'note' }, SCREEN_NOTE)]),
+      ]));
+    }
+    if (obj.button) {
+      const cs = target.lang !== 'cpp';
+      out.push(this.comp('button', 'Button（押せるボタン）', [
+        ...this.row('Interactable', this.check('button.interactable')),
+        ...this.row('Normal', this.color('button.normal')),
+        ...this.row('Hover', this.color('button.hover')),
+        ...this.row('Pressed', this.color('button.pressed')),
+        ...this.row('Disabled', this.color('button.disabled')),
+        el('p', { class: 'note' }, (obj.shape || obj.spr ? '' : '⚠ Shape か Sprite がいります（その形のところを押せる）。')
+          + `押して、ボタンの上で離すと、このオブジェクトのスクリプトの ${cs ? 'OnClick()' : 'on_click()'} が呼ばれます。色は Shape（Sprite）の色を、ふつう・マウスが乗った・押している・押せない（Interactable を外す）の色に変えて見せます。重なっていれば、いちばん手前のボタンだけが押されます`),
+      ]));
+    }
+    if (obj.bar) {
+      const cs = target.lang !== 'cpp';
+      out.push(this.comp('bar', 'Bar（HP・ゲージ）', [
+        ...this.row('Value', this.number('bar.value', { step: 0.05 }), 0.05),
+        ...pair('Size', 'bar.w', 'bar.h', 1, 'W', 'H'),
+        ...this.row('Fill', this.color('bar.fill')),
+        ...this.row('Back', this.color('bar.back')),
+        ...this.row('Direction', this.select('bar.dir', [['0', '左から'], ['1', '右から'], ['2', '下から'], ['3', '上から']])),
+        ...this.row('Order', this.number('bar.order', { int: true })),
+        ...(target.dim === 3 ? [] : this.row('画面に固定', this.check('bar.screen'))),
+        el('p', { class: 'note' }, `Value は 0〜1。スクリプトで ${cs ? 'GetComponent<Bar>().Value = hp / maxHp' : 'get_component<Bar>()->value = hp / max_hp'} のように動かします`),
       ]));
     }
     if (obj.col) {

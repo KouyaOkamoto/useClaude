@@ -179,7 +179,7 @@ const selectedObjects = () => { const ids = selectedIds(); return play ? [] : pr
 const scriptNames = () => [...new Set([...project.scripts.map((s) => P.className(s.name)), ...Object.keys(project.meta ?? {})])];
 
 // 3D のプロジェクトで、2D の画面に重ねるもの（Shape・Label だけで、3D の部品がないもの）
-const isHud = (o) => !!(o.shape || o.label || o.spr) && !o.mesh && !o.light && !o.cam;
+const isHud = (o) => !!(o.shape || o.label || o.spr || o.bar) && !o.mesh && !o.light && !o.cam;
 const is3dProject = () => P.dimOf(project) === 3;
 // シーンビューに出すもの: 2D のプロジェクトは全部。3D は、「# シーン」タブに 3D のもの、「# 2D（画面）」タブに重ねるもの
 const objects2d = () => (is3dProject() ? project.objects.filter(isHud) : project.objects);
@@ -711,7 +711,8 @@ function addObject(kind, parent = 0) {
   const three = kind in KINDS_3D;
   // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
   if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
-  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', flipbook: 'Flipbook', tilemap: 'Tilemap', camera2d: 'Main Camera', ...KINDS_3D };
+  const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', flipbook: 'Flipbook', tilemap: 'Tilemap', camera2d: 'Main Camera',
+    button: 'Button', bar: 'Bar', panel: 'Panel', uiimage: 'Image', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
   if (three) {
@@ -733,6 +734,24 @@ function addObject(kind, parent = 0) {
     o.shape.color = kind === 'circle' ? 0xfbbf24 : 0x60a5fa;
   }
   if (kind === 'text') o.label = P.COMPONENTS.label.make();
+  // UI: 画面に固定して、ゲームのものより手前（Order 200〜）にかく
+  let kid = null;
+  if (kind === 'button') {
+    o.shape = { ...P.COMPONENTS.shape.make(), w: 140, h: 40, color: 0x3b82f6, order: 200, screen: true };
+    o.button = P.buttonDefaults(0x3b82f6);
+    // 文字は子のテキスト（ボタンといっしょに動く）
+    kid = P.newObject(project.nextId++, 'Text', 0, 0, 0);
+    kid.label = { ...P.COMPONENTS.label.make(), text: 'ボタン', size: 18, align: 1, order: 201, screen: true };
+    kid.tf.y = -11;
+  }
+  if (kind === 'bar') o.bar = P.barDefaults();
+  if (kind === 'panel') o.shape = { ...P.COMPONENTS.shape.make(), w: 260, h: 180, color: 0x1f2937, order: 150, screen: true };
+  if (kind === 'uiimage') {
+    const picked = browser.selected().filter((a) => a.kind === 'image');
+    const im = picked.length === 1 ? picked[0].item : null;
+    o.spr = { ...(im ? { ...P.spriteDefaults(null, im.name), w: im.w, h: im.h } : P.spriteDefaults(null)), order: 200, screen: true };
+    if (im) o.name = uniqueName(im.name, project.objects);
+  }
   if (kind === 'sprite') {
     // コンテンツブラウザで画像を 1 つ選んでいれば、それを使う
     const picked = browser.selected().filter((a) => a.kind === 'image');
@@ -764,6 +783,10 @@ function addObject(kind, parent = 0) {
     collapsed.delete(parent);
   }
   project.objects.push(o);
+  if (kid) {
+    kid.parent = o.id;
+    project.objects.push(kid);
+  }
   T.normalizeTree(project.objects);
   sel = { kind: 'object', id: o.id };
   multi = [o.id];
@@ -2136,6 +2159,11 @@ const ADD_ITEMS = (parent = 0) => (is3dProject() ? [
   { label: 'テキスト', run: () => addObject('text', parent) },
   { label: 'スプライト（画像）', note: '画像はコンテンツブラウザでインポートして、インスペクターで選ぶ', run: () => addObject('sprite', parent) },
   { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook', parent) },
+  'UI（画面に固定。ボタンは OnClick）',
+  { label: 'ボタン', note: '四角 + Button + 子のテキスト。押すとスクリプトの OnClick', run: () => addObject('button', parent) },
+  { label: 'バー（HP・ゲージ）', note: 'Bar。Value（0〜1）の分だけ色をぬる', run: () => addObject('bar', parent) },
+  { label: 'パネル', note: 'ボタンやテキストを乗せる板（画面に固定した四角）', run: () => addObject('panel', parent) },
+  { label: '画像', note: '画面に固定した Sprite', run: () => addObject('uiimage', parent) },
 ] : [
   { label: '空のオブジェクト', note: '位置だけ。スクリプトを付けて使う', run: () => addObject('empty', parent) },
   { label: '四角', run: () => addObject('rect', parent) },
@@ -2145,6 +2173,11 @@ const ADD_ITEMS = (parent = 0) => (is3dProject() ? [
   { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook', parent) },
   { label: 'タイルマップ', note: 'タイルセットの画像をマス目に並べる。インスペクターでタイルを選んで、シーンビューで塗る', run: () => addObject('tilemap', parent) },
   { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d', parent) },
+  'UI（画面に固定。ボタンは OnClick）',
+  { label: 'ボタン', note: '四角 + Button + 子のテキスト。押すとスクリプトの OnClick', run: () => addObject('button', parent) },
+  { label: 'バー（HP・ゲージ）', note: 'Bar。Value（0〜1）の分だけ色をぬる', run: () => addObject('bar', parent) },
+  { label: 'パネル', note: 'ボタンやテキストを乗せる板（画面に固定した四角）', run: () => addObject('panel', parent) },
+  { label: '画像', note: '画面に固定した Sprite', run: () => addObject('uiimage', parent) },
 ]);
 
 // ヒエラルキーの何もない所に落とす: 親から外す（いちばん下へ）

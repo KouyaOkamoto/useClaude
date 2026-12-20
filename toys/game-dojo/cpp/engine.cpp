@@ -1,7 +1,7 @@
 // engine.cpp — エンジン本体: シーンの読み込み、毎フレームの処理、当たり判定、描画命令、再生中のインスペクター用の値。
 // C# 版（csharp/src/Engine.cs）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
-// 1 フレームの流れ: 入力 → start（まだのもの）→ update → タイマー → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger）
+// 1 フレームの流れ: 入力 → start（まだのもの）→ UI のボタン（on_click）→ update → タイマー → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger）
 //                  → カメラが追いかける → アニメ（Flipbook）を進める → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる → 描画命令を作る
 // destroy したオブジェクトのメモリは、再生を止めるまで解放しない（ポインタを持ち続けても壊れないように）
 #include "engine.h"
@@ -36,7 +36,7 @@ struct ObjectDef {
   float x = 0, y = 0, rot = 0, sx = 1, sy = 1, z = 0, rx = 0, ry = 0, sz = 1;
   int parent = 0;               // 親の id（0 なら親なし）
   std::vector<ObjectDef> kids;  // プレハブの子孫（プレハブのいちばん上だけが持つ）
-  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap;  // それぞれの行の値（先頭の記号を除く）
+  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap, button, bar;  // それぞれの行の値（先頭の記号を除く）
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
@@ -52,6 +52,10 @@ std::uint32_t keys_down = 0, keys_pressed = 0;
 Vector2 mouse;
 int mouse_flags = 0;
 Vector2 stick;
+bool mouse_over_ui_ = false;
+bool mouse_was_down = false;      // 前のフレームでマウスを押していたか（離した瞬間を知るため）
+Button* pressed_button = nullptr;  // ボタンの上で押し始めたもの（離すまで）
+bool ui_capture = false;           // ボタンの上で押し始めてから離すまで（ゲームにマウスを渡さない）
 // 入力アクション（E 行）。keys / neg はキーのビット、stick は 0 なし / 1 左スティックの x / 2 y
 struct ActionDef { std::string name; bool axis = false; std::uint32_t keys = 0, neg = 0; int stick = 0; float value = 0; bool held = false, was = false, pressed = false; };
 std::vector<ActionDef> actions;
@@ -198,6 +202,7 @@ const std::string& at(const std::vector<std::string>& v, size_t i) {
 
 // エンジンからだけ触る private なもの
 struct EngineAccess {
+  static void button_state(Button& b, bool hovered, bool pressed, bool clicked) { b.hovered_ = hovered; b.pressed_ = pressed; b.clicked_ = clicked; }
   static std::string& image(Sprite& s) { return s.image_; }
   static void set_id(GameObject& o, int id) { o.id_ = id; }
   static void add(GameObject& o, Component* c) {
@@ -355,6 +360,8 @@ Registrar::Registrar(const char* name, Behaviour* (*make)(), std::vector<FieldIn
 // ================= 読み込み =================
 
 namespace {
+bool i_has(const std::vector<std::string>& v, size_t i) { return i < v.size() && !v[i].empty(); }
+
 GameObject* create(const ObjectDef& d, int id) {
   GameObject* go = make_object(id);
   go->name = d.name;
@@ -384,6 +391,28 @@ GameObject* create(const ObjectDef& d, int id) {
     s->region = {to_f(num(7)), to_f(num(8)), to_f(num(9)), to_f(num(10))};
     s->screen = num(11) == "1";
     EngineAccess::add(*go, s);
+  }
+  if (!d.button.empty()) {
+    auto* b = new Button();
+    auto num = [&](size_t i) { return i < d.button.size() ? d.button[i] : std::string(); };
+    b->interactable = num(0) != "0";
+    if (!num(1).empty()) b->normal_color = Color(std::uint32_t(to_i(num(1))));
+    if (!num(2).empty()) b->hover_color = Color(std::uint32_t(to_i(num(2))));
+    if (!num(3).empty()) b->pressed_color = Color(std::uint32_t(to_i(num(3))));
+    if (!num(4).empty()) b->disabled_color = Color(std::uint32_t(to_i(num(4))));
+    EngineAccess::add(*go, b);
+  }
+  if (!d.bar.empty()) {
+    auto* b = new Bar();
+    auto num = [&](size_t i, const char* def) { return i < d.bar.size() && !d.bar[i].empty() ? d.bar[i] : std::string(def); };
+    b->value = std::clamp(to_f(num(0, "1")), 0.0f, 1.0f);
+    b->size = {to_f(num(1, "120")), to_f(num(2, "12"))};
+    if (i_has(d.bar, 3)) b->fill_color = Color(std::uint32_t(to_i(d.bar[3])));
+    if (i_has(d.bar, 4)) b->back_color = Color(std::uint32_t(to_i(d.bar[4])));
+    b->direction = BarDirection(std::clamp(to_i(num(5, "0")), 0, 3));
+    b->order = to_i(num(6, "100"));
+    b->screen = num(7, "1") != "0";
+    EngineAccess::add(*go, b);
   }
   if (!d.label.empty()) {
     auto* l = new Label();
@@ -562,6 +591,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
   timers.clear(); next_timer = 1;
   view_override = nullptr; blending = false;
   keys_down = keys_pressed = 0; mouse_flags = 0; stick = {};
+  mouse_over_ui_ = mouse_was_down = ui_capture = false; pressed_button = nullptr;
   actions.clear();
   rng = seed ? seed : 2463534242u;
   background = BLACK;
@@ -637,6 +667,8 @@ std::string load(const std::string& text, std::uint32_t seed) {
     } else if (!cur) continue;
     else if (k == "S") cur->shape = rest;
     else if (k == "L") cur->label = rest;
+    else if (k == "BN") cur->button = rest;
+    else if (k == "BR") cur->bar = rest;
     else if (k == "I") cur->sprite = rest;
     else if (k == "J") cur->flipbook = rest;
     else if (k == "U") cur->tilemap = rest;
@@ -1212,6 +1244,7 @@ float get_axis(const std::string& name) { return action(name).value; }
 Vector2 mouse_position() { return mouse; }
 bool get_mouse_button() { return mouse_flags & 1; }
 bool get_mouse_button_down() { return mouse_flags & 2; }
+bool mouse_over_ui() { return mouse_over_ui_; }
 }  // namespace Input
 
 namespace Time {
@@ -1656,6 +1689,7 @@ void render() {
       else if (auto* l = dynamic_cast<Label*>(c.get())) items.push_back({l->order, seq++, l});
       else if (auto* sp = dynamic_cast<Sprite*>(c.get())) items.push_back({sp->order, seq++, sp});
       else if (auto* tm = dynamic_cast<Tilemap*>(c.get()); tm && !is_3d) items.push_back({tm->order, seq++, tm});
+      else if (auto* br = dynamic_cast<Bar*>(c.get())) items.push_back({br->order, seq++, br});
     }
   }
   std::sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
@@ -1682,8 +1716,93 @@ void render() {
     } else if (auto* tm = dynamic_cast<Tilemap*>(it.c)) {
       int img = find_image(tm->image());
       if (img >= 0) draw_tilemap(*tm, img, left, top);
+    } else if (auto* br = dynamic_cast<Bar*>(it.c)) {
+      float dx = br->screen ? 0 : left, dy = br->screen ? 0 : top;
+      float w = br->size.x * ws.x, h = br->size.y * ws.y;
+      float v = std::isfinite(br->value) ? std::clamp(br->value, 0.0f, 1.0f) : 0;
+      put({float(OP_RECT), wp.x - dx, wp.y - dy, w, h, we.z, float(br->back_color.rgb)});
+      if (v > 0) {
+        // 伸びる向きに合わせて、中の四角の大きさと真ん中（回転の前の、バーから見た位置）を決める
+        BarDirection d = br->direction;
+        bool horiz = d == BarDirection::LeftToRight || d == BarDirection::RightToLeft;
+        float fw = horiz ? w * v : w, fh = horiz ? h : h * v;
+        float ox = d == BarDirection::LeftToRight ? (fw - w) / 2 : d == BarDirection::RightToLeft ? (w - fw) / 2 : 0;
+        float oy = d == BarDirection::TopToBottom ? (fh - h) / 2 : d == BarDirection::BottomToTop ? (h - fh) / 2 : 0;
+        float ra = we.z * 3.14159265358979f / 180;
+        put({float(OP_RECT), wp.x - dx + ox * std::cos(ra) - oy * std::sin(ra), wp.y - dy + ox * std::sin(ra) + oy * std::cos(ra), fw, fh,
+             we.z, float(br->fill_color.rgb)});
+      }
     }
   }
+}
+
+// ---- UI のボタン ----
+// マウスがボタン o の形（Shape か Sprite）の中にあれば true と、その order
+bool button_hit(GameObject* o, float left, float top, int& order) {
+  float w, h;
+  bool screen, circle = false;
+  if (auto* s = o->get_component<Shape>()) { w = s->size.x; h = s->size.y; order = s->order; screen = s->screen; circle = s->kind == ShapeKind::Circle; }
+  else if (auto* sp = o->get_component<Sprite>()) { w = sp->size.x; h = sp->size.y; order = sp->order; screen = sp->screen; }
+  else return false;
+  Vector3 wp, we, ws;
+  EngineAccess::world(o->transform(), wp, we, ws);
+  float px = mouse.x + (screen || is_3d ? 0 : left), py = mouse.y + (screen || is_3d ? 0 : top);
+  // 2D の回転（z）だけを戻して、形から見た位置にする
+  float a = -we.z * 3.14159265358979f / 180, dx = px - wp.x, dy = py - wp.y;
+  float lx = dx * std::cos(a) - dy * std::sin(a), ly = dx * std::sin(a) + dy * std::cos(a);
+  float hw = std::fabs(w * ws.x) / 2, hh = std::fabs(h * ws.y) / 2;
+  if (hw <= 0 || hh <= 0) return false;
+  return circle ? (lx * lx) / (hw * hw) + (ly * ly) / (hh * hh) <= 1 : std::fabs(lx) <= hw && std::fabs(ly) <= hh;
+}
+
+// マウスの下のいちばん手前のボタンを探して、乗った・押した・離したを調べる。押して、同じボタンの上で離したら on_click
+void update_buttons(bool mouse_down) {
+  bool pressed_now = (mouse_flags & 2) != 0 || (mouse_down && !mouse_was_down);
+  bool released = (mouse_was_down || pressed_now) && !mouse_down;  // 1 フレームの中で押して離したときも
+  mouse_was_down = mouse_down;
+  float left = 0, top = 0;
+  if (!is_3d && (Camera::current() || blending)) {
+    Pose v = view_pose();
+    left = v.pos.x - Screen::WIDTH / 2.0f;
+    top = v.pos.y - Screen::HEIGHT / 2.0f;
+  }
+  Button* hover = nullptr;
+  int best = -2147483647 - 1;
+  for (auto* o : objects) {
+    if (o->is_destroyed() || !o->active_in_hierarchy()) continue;
+    auto* b = o->get_component<Button>();
+    if (!b) continue;
+    int order;
+    if (button_hit(o, left, top, order) && order >= best) { best = order; hover = b; }
+  }
+  if (pressed_button) {
+    GameObject& g = pressed_button->game_object();
+    if (g.is_destroyed() || !g.active_in_hierarchy() || !pressed_button->interactable) pressed_button = nullptr;
+  }
+  if (pressed_now && hover) {
+    ui_capture = true;
+    if (hover->interactable) pressed_button = hover;
+  }
+  Button* clicked = nullptr;
+  if (released) {
+    if (pressed_button && pressed_button == hover) clicked = pressed_button;
+    pressed_button = nullptr;
+  }
+  mouse_over_ui_ = hover || ui_capture;
+  if (ui_capture) mouse_flags = 0;  // ボタンで押し始めたら、離すまでゲームにはマウスを渡さない
+  if (released || !mouse_down) ui_capture = false;
+  for (auto* o : objects) {
+    if (o->is_destroyed()) continue;
+    auto* b = o->get_component<Button>();
+    if (!b) continue;
+    bool hv = b == hover, pr = b == pressed_button && b == hover;
+    EngineAccess::button_state(*b, hv, pr, b == clicked);
+    Color col = !b->interactable ? b->disabled_color : pr ? b->pressed_color
+              : hv && (!pressed_button || pressed_button == b) ? b->hover_color : b->normal_color;
+    if (auto* s = o->get_component<Shape>()) s->color = col;
+    else if (auto* sp = o->get_component<Sprite>()) sp->color = col;
+  }
+  if (clicked) each(&clicked->game_object(), "on_click", [&](Behaviour* s) { s->on_click(); });
 }
 
 int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my, int mflags, float lx, float ly) {
@@ -1708,6 +1827,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
     for (auto* b : list)
       if (!b->game_object().is_destroyed()) call(b, "start", [&] { b->start(); });
   }
+  update_buttons((mflags & 1) != 0);
   for (auto* o : std::vector<GameObject*>(objects)) {
     if (!o->active_in_hierarchy() || o->is_destroyed()) continue;
     std::vector<Behaviour*> list;
@@ -1746,6 +1866,13 @@ void write_object(std::string& s, GameObject* o) {
     if (auto* sh = dynamic_cast<Shape*>(c.get()))
       s += "S\t" + std::to_string(int(sh->kind)) + "\t" + fmt(sh->size.x) + "\t" + fmt(sh->size.y) + "\t" +
            std::to_string(sh->color.rgb) + "\t" + std::to_string(sh->order) + "\t" + (sh->screen ? "1" : "0") + "\n";
+    else if (auto* bn = dynamic_cast<Button*>(c.get()))
+      s += "BN\t" + std::string(bn->interactable ? "1" : "0") + "\t" + std::to_string(bn->normal_color.rgb) + "\t" + std::to_string(bn->hover_color.rgb) +
+           "\t" + std::to_string(bn->pressed_color.rgb) + "\t" + std::to_string(bn->disabled_color.rgb) + "\n";
+    else if (auto* br = dynamic_cast<Bar*>(c.get()))
+      s += "BR\t" + fmt(std::isfinite(br->value) ? std::clamp(br->value, 0.0f, 1.0f) : 0) + "\t" + fmt(br->size.x) + "\t" + fmt(br->size.y) + "\t" +
+           std::to_string(br->fill_color.rgb) + "\t" + std::to_string(br->back_color.rgb) + "\t" + std::to_string(int(br->direction)) + "\t" +
+           std::to_string(br->order) + "\t" + (br->screen ? "1" : "0") + "\n";
     else if (auto* l = dynamic_cast<Label*>(c.get()))
       s += "L\t" + fmt(l->size) + "\t" + std::to_string(l->color.rgb) + "\t" + std::to_string(l->order) + "\t" +
            std::to_string(int(l->align)) + "\t" + escape(l->text) + "\t" + (l->screen ? "1" : "0") + "\n";
@@ -1874,6 +2001,25 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "rw") sp->region.width = to_f(value);
       else if (b == "rh") sp->region.height = to_f(value);
       else if (b == "screen") sp->screen = value == "1";
+    }
+  } else if (a == "button") {
+    if (auto* bn = o->get_component<Button>()) {
+      if (b == "interactable") bn->interactable = value == "1";
+      else if (b == "normal") bn->normal_color = Color(std::uint32_t(to_i(value)));
+      else if (b == "hover") bn->hover_color = Color(std::uint32_t(to_i(value)));
+      else if (b == "pressed") bn->pressed_color = Color(std::uint32_t(to_i(value)));
+      else if (b == "disabled") bn->disabled_color = Color(std::uint32_t(to_i(value)));
+    }
+  } else if (a == "bar") {
+    if (auto* br = o->get_component<Bar>()) {
+      if (b == "value") br->value = std::clamp(to_f(value), 0.0f, 1.0f);
+      else if (b == "w") br->size.x = to_f(value);
+      else if (b == "h") br->size.y = to_f(value);
+      else if (b == "fill") br->fill_color = Color(std::uint32_t(to_i(value)));
+      else if (b == "back") br->back_color = Color(std::uint32_t(to_i(value)));
+      else if (b == "dir") br->direction = BarDirection(std::clamp(to_i(value), 0, 3));
+      else if (b == "order") br->order = to_i(value);
+      else if (b == "screen") br->screen = value == "1";
     }
   } else if (a == "label") {
     if (auto* l = o->get_component<Label>()) {

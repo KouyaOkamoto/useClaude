@@ -4,11 +4,11 @@
 // 再生中は、最新のゲーム画面の上に、選んでいるオブジェクトの枠をかく（再生中に選べるのはヒエラルキーから）。
 import { render, measureText, hex, drawImageCmd, WIDTH, HEIGHT } from './runtime.js';
 import { OP } from './workers/protocol.js';
-import { tileCells, cellAt, tilesetSize } from './project.js';
+import { tileCells, cellAt, tilesetSize, buttonColor } from './project.js';
 
 const HANDLE = 5; // 角の四角の半分の大きさ（画面のピクセル）
 const ROT_DIST = 26; // 回転の○が枠からどれだけ離れているか
-const hasBody = (o) => o.shape || o.label || o.spr || o.tm; // 形のあるオブジェクト（ないものは + の印でかく）
+const hasBody = (o) => o.shape || o.label || o.spr || o.tm || o.bar; // 形のあるオブジェクト（ないものは + の印でかく）
 
 // エンジンの Render と同じ順で命令を作る（Order の小さい順。同じなら並び順）
 // images: project.images（Sprite の画像の名前 → IMAGE 命令の番号）
@@ -21,17 +21,31 @@ export function sceneCmds(objects, background, images = []) {
     if (o.spr) items.push({ order: o.spr.order, seq: seq++, o, kind: 'spr' });
     if (o.tm) items.push({ order: o.tm.order, seq: seq++, o, kind: 'tm' });
     if (o.label) items.push({ order: o.label.order, seq: seq++, o, kind: 'label' });
+    if (o.bar) items.push({ order: o.bar.order, seq: seq++, o, kind: 'bar' });
   }
   items.sort((a, b) => a.order - b.order || a.seq - b.seq);
   const cmds = [OP.CLEAR, background];
   const strings = [];
   for (const { o, kind } of items) {
     const t = o.tf;
-    if (kind === 'shape') cmds.push(o.shape.kind === 1 ? OP.ELLIPSE : OP.RECT, t.x, t.y, o.shape.w * t.sx, o.shape.h * t.sy, t.rot, o.shape.color);
+    if (kind === 'shape') cmds.push(o.shape.kind === 1 ? OP.ELLIPSE : OP.RECT, t.x, t.y, o.shape.w * t.sx, o.shape.h * t.sy, t.rot, buttonColor(o, o.shape.color));
+    else if (kind === 'bar') {
+      // エンジンの Bar と同じ: 後ろの四角と、Value の分の中の四角
+      const b = o.bar, w = b.w * t.sx, h = b.h * t.sy, v = Math.min(1, Math.max(0, +b.value || 0));
+      cmds.push(OP.RECT, t.x, t.y, w, h, t.rot, b.back);
+      if (v > 0) {
+        const horiz = b.dir === 0 || b.dir === 1;
+        const fw = horiz ? w * v : w, fh = horiz ? h : h * v;
+        const ox = b.dir === 0 ? (fw - w) / 2 : b.dir === 1 ? (w - fw) / 2 : 0;
+        const oy = b.dir === 3 ? (fh - h) / 2 : b.dir === 2 ? (h - fh) / 2 : 0;
+        const ra = (t.rot * Math.PI) / 180;
+        cmds.push(OP.RECT, t.x + ox * Math.cos(ra) - oy * Math.sin(ra), t.y + ox * Math.sin(ra) + oy * Math.cos(ra), fw, fh, t.rot, b.fill);
+      }
+    }
     else if (kind === 'spr') {
       const s = o.spr;
       const img = images.findIndex((im) => im.name === s.image);
-      if (img >= 0) cmds.push(OP.IMAGE, img, t.x, t.y, s.w * t.sx, s.h * t.sy, t.rot, s.color, (s.flipx ? 1 : 0) | (s.flipy ? 2 : 0), s.rx ?? 0, s.ry ?? 0, s.rw ?? 0, s.rh ?? 0);
+      if (img >= 0) cmds.push(OP.IMAGE, img, t.x, t.y, s.w * t.sx, s.h * t.sy, t.rot, o.shape ? s.color : buttonColor(o, s.color), (s.flipx ? 1 : 0) | (s.flipy ? 2 : 0), s.rx ?? 0, s.ry ?? 0, s.rw ?? 0, s.rh ?? 0);
     } else if (kind === 'tm') {
       // タイルマップ: マスごとに IMAGE 命令（エンジンの DrawTilemap と同じ。4 はマスの端をピクセルにそろえる）
       const m = o.tm, img = images.findIndex((im) => im.name === m.image);
@@ -151,7 +165,7 @@ export class SceneView {
       const c = tileCells(o);
       return { cx: t.x, cy: t.y, w: c.w * o.tm.cols, h: c.h * o.tm.rows, rot: 0, scalable: false };
     }
-    const box = o.shape ?? o.spr; // 四角と円、画像は Size × Scale
+    const box = o.shape ?? o.spr ?? o.bar; // 四角と円、画像、バーは Size × Scale
     if (box) return { cx: t.x, cy: t.y, w: Math.abs(box.w * t.sx), h: Math.abs(box.h * t.sy), rot: t.rot, scalable: true };
     if (o.label) {
       const m = measureText(this.ctx, o.label.text, o.label.size);

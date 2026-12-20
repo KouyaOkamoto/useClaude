@@ -1,0 +1,637 @@
+{
+ "scripts": [
+  "Game",
+  "Player",
+  "Ball",
+  "MenuButton",
+  "Title"
+ ],
+ "scenes": [
+  {
+   "name": "Title",
+   "background": "#0f172a",
+   "objects": [
+    {
+     "id": 1,
+     "name": "TitleText",
+     "tf": {
+      "x": 240,
+      "y": 60
+     },
+     "label": {
+      "text": "ボールよけ",
+      "size": 40,
+      "color": "#ffffff",
+      "order": 100,
+      "align": 1,
+      "screen": true
+     }
+    },
+    {
+     "id": 2,
+     "name": "Help",
+     "tf": {
+      "x": 240,
+      "y": 125
+     },
+     "label": {
+      "text": "← → でよける。HP が 0 になったら終わり",
+      "size": 14,
+      "color": "#94a3b8",
+      "order": 100,
+      "align": 1,
+      "screen": true
+     }
+    },
+    {
+     "id": 3,
+     "name": "Best",
+     "tf": {
+      "x": 240,
+      "y": 155
+     },
+     "label": {
+      "text": "ベスト --",
+      "size": 16,
+      "color": "#fbbf24",
+      "order": 100,
+      "align": 1
+     },
+     "scripts": [
+      {
+       "name": "Title",
+       "fields": {}
+      }
+     ]
+    },
+    {
+     "id": 4,
+     "name": "StartButton",
+     "tf": {
+      "x": 240,
+      "y": 230
+     },
+     "shape": {
+      "kind": 0,
+      "w": 170,
+      "h": 48,
+      "color": "#3b82f6",
+      "order": 200,
+      "screen": true
+     },
+     "button": {
+      "interactable": true,
+      "normal": "#3b82f6",
+      "hover": "#60a5fa",
+      "pressed": "#1d4ed8",
+      "disabled": "#4b5563"
+     },
+     "scripts": [
+      {
+       "name": "MenuButton",
+       "fields": {
+        "command": "start"
+       }
+      }
+     ],
+     "children": [
+      {
+       "id": 5,
+       "name": "Text",
+       "tf": {
+        "x": 0,
+        "y": -14
+       },
+       "label": {
+        "text": "スタート",
+        "size": 22,
+        "color": "#ffffff",
+        "order": 201,
+        "align": 1,
+        "screen": true
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Game",
+   "background": "#111827",
+   "objects": [
+    {
+     "id": 6,
+     "name": "GameController",
+     "tag": "GameController",
+     "tf": {
+      "x": 24,
+      "y": 340
+     },
+     "scripts": [
+      {
+       "name": "Game",
+       "fields": {
+        "maxHp": 5,
+        "interval": 0.5
+       }
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Player",
+     "tf": {
+      "x": 240,
+      "y": 330
+     },
+     "shape": {
+      "kind": 0,
+      "w": 44,
+      "h": 16,
+      "color": "#f59e0b",
+      "order": 10
+     },
+     "col": {
+      "kind": 0,
+      "w": 44,
+      "h": 16
+     },
+     "scripts": [
+      {
+       "name": "Player",
+       "fields": {
+        "speed": 260
+       }
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "name": "HPLabel",
+     "tf": {
+      "x": 14,
+      "y": 12
+     },
+     "label": {
+      "text": "HP",
+      "size": 14,
+      "color": "#ffffff",
+      "order": 100,
+      "align": 0,
+      "screen": true
+     }
+    },
+    {
+     "id": 9,
+     "name": "HPBar",
+     "tf": {
+      "x": 110,
+      "y": 21
+     },
+     "bar": {
+      "value": 1,
+      "w": 140,
+      "h": 12,
+      "fill": "#22c55e",
+      "back": "#374151",
+      "dir": 0,
+      "order": 100,
+      "screen": true
+     }
+    },
+    {
+     "id": 10,
+     "name": "Score",
+     "tf": {
+      "x": 300,
+      "y": 10
+     },
+     "label": {
+      "text": "0.0 秒",
+      "size": 16,
+      "color": "#ffffff",
+      "order": 100,
+      "align": 1,
+      "screen": true
+     }
+    },
+    {
+     "id": 11,
+     "name": "PauseButton",
+     "tf": {
+      "x": 450,
+      "y": 22
+     },
+     "shape": {
+      "kind": 0,
+      "w": 36,
+      "h": 28,
+      "color": "#475569",
+      "order": 200,
+      "screen": true
+     },
+     "button": {
+      "interactable": true,
+      "normal": "#475569",
+      "hover": "#64748b",
+      "pressed": "#334155",
+      "disabled": "#4b5563"
+     },
+     "scripts": [
+      {
+       "name": "MenuButton",
+       "fields": {
+        "command": "pause"
+       }
+      }
+     ],
+     "children": [
+      {
+       "id": 12,
+       "name": "Text",
+       "tf": {
+        "x": 0,
+        "y": -9
+       },
+       "label": {
+        "text": "II",
+        "size": 14,
+        "color": "#ffffff",
+        "order": 201,
+        "align": 1,
+        "screen": true
+       }
+      }
+     ]
+    },
+    {
+     "id": 19,
+     "name": "PausePanel",
+     "active": false,
+     "tf": {
+      "x": 240,
+      "y": 185
+     },
+     "shape": {
+      "kind": 0,
+      "w": 260,
+      "h": 200,
+      "color": "#1f2937",
+      "order": 150,
+      "screen": true
+     },
+     "children": [
+      {
+       "id": 20,
+       "name": "Title",
+       "tf": {
+        "x": 0,
+        "y": -90
+       },
+       "label": {
+        "text": "一時停止",
+        "size": 22,
+        "color": "#ffffff",
+        "order": 160,
+        "align": 1,
+        "screen": true
+       }
+      },
+      {
+       "id": 13,
+       "name": "ResumeButton",
+       "tf": {
+        "x": 0,
+        "y": -35
+       },
+       "shape": {
+        "kind": 0,
+        "w": 180,
+        "h": 40,
+        "color": "#3b82f6",
+        "order": 200,
+        "screen": true
+       },
+       "button": {
+        "interactable": true,
+        "normal": "#3b82f6",
+        "hover": "#60a5fa",
+        "pressed": "#1d4ed8",
+        "disabled": "#4b5563"
+       },
+       "scripts": [
+        {
+         "name": "MenuButton",
+         "fields": {
+          "command": "resume"
+         }
+        }
+       ],
+       "children": [
+        {
+         "id": 14,
+         "name": "Text",
+         "tf": {
+          "x": 0,
+          "y": -11
+         },
+         "label": {
+          "text": "つづける",
+          "size": 18,
+          "color": "#ffffff",
+          "order": 201,
+          "align": 1,
+          "screen": true
+         }
+        }
+       ]
+      },
+      {
+       "id": 15,
+       "name": "RetryButton",
+       "tf": {
+        "x": 0,
+        "y": 15
+       },
+       "shape": {
+        "kind": 0,
+        "w": 180,
+        "h": 40,
+        "color": "#3b82f6",
+        "order": 200,
+        "screen": true
+       },
+       "button": {
+        "interactable": true,
+        "normal": "#3b82f6",
+        "hover": "#60a5fa",
+        "pressed": "#1d4ed8",
+        "disabled": "#4b5563"
+       },
+       "scripts": [
+        {
+         "name": "MenuButton",
+         "fields": {
+          "command": "retry"
+         }
+        }
+       ],
+       "children": [
+        {
+         "id": 16,
+         "name": "Text",
+         "tf": {
+          "x": 0,
+          "y": -11
+         },
+         "label": {
+          "text": "やり直す",
+          "size": 18,
+          "color": "#ffffff",
+          "order": 201,
+          "align": 1,
+          "screen": true
+         }
+        }
+       ]
+      },
+      {
+       "id": 17,
+       "name": "TitleButton",
+       "tf": {
+        "x": 0,
+        "y": 65
+       },
+       "shape": {
+        "kind": 0,
+        "w": 180,
+        "h": 40,
+        "color": "#475569",
+        "order": 200,
+        "screen": true
+       },
+       "button": {
+        "interactable": true,
+        "normal": "#475569",
+        "hover": "#64748b",
+        "pressed": "#334155",
+        "disabled": "#4b5563"
+       },
+       "scripts": [
+        {
+         "name": "MenuButton",
+         "fields": {
+          "command": "title"
+         }
+        }
+       ],
+       "children": [
+        {
+         "id": 18,
+         "name": "Text",
+         "tf": {
+          "x": 0,
+          "y": -11
+         },
+         "label": {
+          "text": "タイトルへ",
+          "size": 18,
+          "color": "#ffffff",
+          "order": 201,
+          "align": 1,
+          "screen": true
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": 26,
+     "name": "OverPanel",
+     "active": false,
+     "tf": {
+      "x": 240,
+      "y": 185
+     },
+     "shape": {
+      "kind": 0,
+      "w": 260,
+      "h": 200,
+      "color": "#1f2937",
+      "order": 150,
+      "screen": true
+     },
+     "children": [
+      {
+       "id": 27,
+       "name": "Title",
+       "tf": {
+        "x": 0,
+        "y": -90
+       },
+       "label": {
+        "text": "ゲームオーバー",
+        "size": 22,
+        "color": "#ffffff",
+        "order": 160,
+        "align": 1,
+        "screen": true
+       }
+      },
+      {
+       "id": 21,
+       "name": "Result",
+       "tf": {
+        "x": 0,
+        "y": -55
+       },
+       "label": {
+        "text": "",
+        "size": 16,
+        "color": "#fbbf24",
+        "order": 160,
+        "align": 1,
+        "screen": true
+       }
+      },
+      {
+       "id": 22,
+       "name": "RetryButton",
+       "tf": {
+        "x": 0,
+        "y": 15
+       },
+       "shape": {
+        "kind": 0,
+        "w": 180,
+        "h": 40,
+        "color": "#3b82f6",
+        "order": 200,
+        "screen": true
+       },
+       "button": {
+        "interactable": true,
+        "normal": "#3b82f6",
+        "hover": "#60a5fa",
+        "pressed": "#1d4ed8",
+        "disabled": "#4b5563"
+       },
+       "scripts": [
+        {
+         "name": "MenuButton",
+         "fields": {
+          "command": "retry"
+         }
+        }
+       ],
+       "children": [
+        {
+         "id": 23,
+         "name": "Text",
+         "tf": {
+          "x": 0,
+          "y": -11
+         },
+         "label": {
+          "text": "やり直す",
+          "size": 18,
+          "color": "#ffffff",
+          "order": 201,
+          "align": 1,
+          "screen": true
+         }
+        }
+       ]
+      },
+      {
+       "id": 24,
+       "name": "TitleButton",
+       "tf": {
+        "x": 0,
+        "y": 65
+       },
+       "shape": {
+        "kind": 0,
+        "w": 180,
+        "h": 40,
+        "color": "#475569",
+        "order": 200,
+        "screen": true
+       },
+       "button": {
+        "interactable": true,
+        "normal": "#475569",
+        "hover": "#64748b",
+        "pressed": "#334155",
+        "disabled": "#4b5563"
+       },
+       "scripts": [
+        {
+         "name": "MenuButton",
+         "fields": {
+          "command": "title"
+         }
+        }
+       ],
+       "children": [
+        {
+         "id": 25,
+         "name": "Text",
+         "tf": {
+          "x": 0,
+          "y": -11
+         },
+         "label": {
+          "text": "タイトルへ",
+          "size": 18,
+          "color": "#ffffff",
+          "order": 201,
+          "align": 1,
+          "screen": true
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "prefabs": [
+  {
+   "id": 28,
+   "name": "Ball",
+   "tag": "Ball",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "shape": {
+    "kind": 1,
+    "w": 20,
+    "h": 20,
+    "color": "#ef4444",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 20,
+    "h": 20,
+    "trigger": true
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 60,
+    "gravity": 220,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Ball",
+     "fields": {}
+    }
+   ]
+  }
+ ]
+}

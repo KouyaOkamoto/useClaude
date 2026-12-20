@@ -46,12 +46,25 @@ export const COMPONENTS = {
   fb: { title: 'Flipbook', dims: [2, 3], make: () => ({ anim: '', speed: 1, auto: true }) },
   tm: { title: 'Tilemap', dims: [2], make: () => tilemapDefaults() },
   label: { title: 'Label', dims: [2, 3], make: () => ({ text: 'テキスト', size: 16, color: 0xffffff, order: 100, align: 0 }) },
+  button: { title: 'Button', dims: [2, 3], make: (o) => buttonDefaults(o?.shape?.color ?? (o?.spr ? 0xffffff : undefined)) },
+  bar: { title: 'Bar', dims: [2, 3], make: () => barDefaults() },
   col: { title: 'Collider', dims: [2, 3], make: (o, dim = 2) => (dim === 3 ? meshCollider(o?.mesh) : { kind: o?.shape?.kind ?? 0, w: o?.shape?.w ?? o?.spr?.w ?? 32, h: o?.shape?.h ?? o?.spr?.h ?? 32, d: 32, trigger: false }) },
   rb: { title: 'Rigidbody', dims: [2, 3], make: (o, dim = 2) => ({ vx: 0, vy: 0, vz: 0, gravity: dim === 3 ? 20 : 0, bounciness: 0 }) },
   mesh: { title: 'Mesh', dims: [3], make: () => ({ kind: 0, color: 0xd1d5db }) },
   light: { title: 'Light', dims: [3], make: () => ({ color: 0xffffff, intensity: 1 }) },
   cam: { title: 'Camera', dims: [2, 3], make: (o, dim = 2) => camDefaults(dim) },
 };
+// normal を決めると、乗った色は少し明るく、押した色は少し暗くする
+export function buttonDefaults(normal) {
+  if (normal === undefined) return { interactable: true, normal: 0x3b82f6, hover: 0x60a5fa, pressed: 0x1d4ed8, disabled: 0x4b5563 };
+  const mix = (c, t, k) => [16, 8, 0].reduce((v, sh) => v | (Math.round(((c >> sh) & 255) * (1 - k) + ((t >> sh) & 255) * k) << sh), 0);
+  return { interactable: true, normal, hover: mix(normal, 0xffffff, 0.25), pressed: mix(normal, 0x000000, 0.3), disabled: 0x4b5563 };
+}
+// ボタンの付いた形の色（エンジンは Shape / Sprite の色をボタンの色にする）
+export const buttonColor = (o, fallback) => (o?.button ? (o.button.interactable === false ? o.button.disabled : o.button.normal) : fallback);
+export function barDefaults() {
+  return { value: 1, w: 120, h: 12, fill: 0x22c55e, back: 0x1f2937, dir: 0, order: 100, screen: true };
+}
 export function spriteDefaults(shape, image = '') {
   return { image, w: shape?.w ?? 32, h: shape?.h ?? 32, color: 0xffffff, order: shape?.order ?? 0, flipx: false, flipy: false,
     rx: 0, ry: 0, rw: 0, rh: 0, screen: false };
@@ -78,6 +91,8 @@ const PATH_TYPES = {
   'spr.rx': 'float', 'spr.ry': 'float', 'spr.rw': 'float', 'spr.rh': 'float', 'spr.screen': 'bool',
   'fb.anim': 'string', 'fb.speed': 'float', 'fb.auto': 'bool',
   'tm.image': 'string', 'tm.tw': 'float', 'tm.th': 'float', 'tm.order': 'int', 'tm.solid': 'bool', 'tm.layer': 'int',
+  'button.interactable': 'bool', 'button.normal': 'Color', 'button.hover': 'Color', 'button.pressed': 'Color', 'button.disabled': 'Color',
+  'bar.value': 'float', 'bar.w': 'float', 'bar.h': 'float', 'bar.fill': 'Color', 'bar.back': 'Color', 'bar.dir': 'int', 'bar.order': 'int', 'bar.screen': 'bool',
   'label.text': 'string', 'label.size': 'float', 'label.color': 'Color', 'label.order': 'int', 'label.align': 'int', 'label.screen': 'bool',
   'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.d': 'float', 'col.trigger': 'bool', 'col.layer': 'int',
   'rb.vx': 'float', 'rb.vy': 'float', 'rb.vz': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
@@ -487,6 +502,8 @@ function writeObject(lines, head, o) {
   }
   if (o.fb) lines.push(['J', escape(o.fb.anim ?? ''), fmt(o.fb.speed ?? 1), o.fb.auto === false ? 0 : 1].join('\t'));
   if (o.label) lines.push(['L', fmt(o.label.size), o.label.color, o.label.order, o.label.align, escape(o.label.text), o.label.screen ? 1 : 0].join('\t'));
+  if (o.button) { const b = o.button; lines.push(['BN', b.interactable === false ? 0 : 1, b.normal, b.hover, b.pressed, b.disabled].join('\t')); }
+  if (o.bar) { const b = o.bar; lines.push(['BR', fmt(b.value), fmt(b.w), fmt(b.h), b.fill, b.back, b.dir, b.order, b.screen === false ? 0 : 1].join('\t')); }
   if (o.col) lines.push(['C', o.col.kind, fmt(o.col.w), fmt(o.col.h), o.col.trigger ? 1 : 0, fmt(o.col.d ?? 32), o.col.layer ?? 0].join('\t'));
   if (o.rb) lines.push(['R', fmt(o.rb.vx), fmt(o.rb.vy), fmt(o.rb.gravity), fmt(o.rb.bounciness), fmt(o.rb.vz ?? 0)].join('\t'));
   if (o.mesh) lines.push(['W', o.mesh.kind, o.mesh.color].join('\t'));
@@ -560,6 +577,8 @@ export function parseObjects(text) {
         cur.tm = { image: unescape(p[1] ?? ''), tw: num(p[2]), th: num(p[3]), cols, rows, order: +p[6] || 0, solid: p[7] === '1', layer: +p[8] || 0,
           tiles: decodeTiles(p[9] ?? '', cols * rows) };
       } break;
+      case 'BN': if (cur) cur.button = { interactable: p[1] !== '0', normal: +p[2], hover: +p[3], pressed: +p[4], disabled: +p[5] }; break;
+      case 'BR': if (cur) cur.bar = { value: num(p[1]), w: num(p[2]), h: num(p[3]), fill: +p[4], back: +p[5], dir: +p[6] || 0, order: +p[7] || 0, screen: p[8] !== '0' }; break;
       case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p[5] ?? ''), screen: p[6] === '1' }; break;
       case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1', layer: +(p[6] ?? 0) || 0 }; break;
       case 'R': if (cur) cur.rb = { vx: num(p[1]), vy: num(p[2]), vz: p.length > 5 ? num(p[5]) : 0, gravity: num(p[3]), bounciness: num(p[4]) }; break;
@@ -577,7 +596,7 @@ export function parseObjects(text) {
 
 // 再生中の値をシーンのオブジェクトに書き戻す（「変更をシーンに残す」）
 // live: parseSnapshot の selected。touched: 再生中にインスペクターなどで変えた値の path（Rigidbody の速さは、変えたときだけ残す）
-export const KEEP_COMPONENTS = ['shape', 'spr', 'fb', 'tm', 'label', 'col', 'rb', 'mesh', 'light', 'cam'];
+export const KEEP_COMPONENTS = ['shape', 'spr', 'fb', 'tm', 'label', 'button', 'bar', 'col', 'rb', 'mesh', 'light', 'cam'];
 export function keepRuntime(obj, live, touched = new Set()) {
   obj.name = live.name;
   obj.tag = live.tag;
@@ -589,6 +608,8 @@ export function keepRuntime(obj, live, touched = new Set()) {
     else delete obj[k];
   }
   if (obj.fb) { delete obj.fb.frame; delete obj.fb.playing; }
+  // ボタンの形の色は、乗った・押した色になっていることがあるので、ふつうの色に戻す
+  if (obj.button) { const c = buttonColor(obj); if (obj.shape) obj.shape.color = c; else if (obj.spr) obj.spr.color = c; }
   if (obj.tm) fillTilemap(obj.tm);
   // 動いている途中の速さは残さない（落ちている途中の速さが、最初の速さになってしまうので）
   if (obj.rb) for (const k of ['vx', 'vy', 'vz']) if (!touched.has(`rb.${k}`)) obj.rb[k] = rb?.[k] ?? 0;
@@ -780,6 +801,8 @@ export async function loadSample(entry, lang) {
     const v = clone({ tag: '', active: true, scripts: [], ...o, tf: { x: 240, y: 180, z: 0, rot: 0, rx: 0, ry: 0, sx: 1, sy: 1, sz: 1, ...o.tf } });
     if (v.spr) v.spr = { ...spriteDefaults(null), ...v.spr };
     if (v.fb) v.fb = { ...COMPONENTS.fb.make(), ...v.fb };
+    if (v.button) { v.button = { ...buttonDefaults(), ...v.button }; for (const k of ['normal', 'hover', 'pressed', 'disabled']) v.button[k] = color(v.button[k]); }
+    if (v.bar) { v.bar = { ...barDefaults(), ...v.bar }; for (const k of ['fill', 'back']) v.bar[k] = color(v.bar[k]); }
     if (v.tm) v.tm = sampleTilemap(v.tm, layerOf);
     for (const k of ['shape', 'spr', 'label', 'mesh', 'light']) if (v[k]) v[k].color = color(v[k].color);
     if (v.col && typeof v.col.layer === 'string') v.col.layer = layerOf(v.col.layer);
