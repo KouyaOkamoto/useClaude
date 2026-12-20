@@ -1,15 +1,17 @@
 // エンジン本体: シーンの読み込み、毎フレームの処理、当たり判定、描画命令、再生中のインスペクター用の値。
 // C++ 版（cpp/engine.cpp）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
-// 1 フレームの流れ: 入力 → Start（まだのもの）→ UI のボタン（OnClick）→ Update → タイマー → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger）
-//                  → カメラが追いかける → Destroy されたものを消す → （LoadScene されていれば）シーンを切りかえる → 描画命令を作る
+// 1 フレームの流れ: 入力 → Start（まだのもの）→ UI のボタン（OnClick）→ Update → タイマー
+//                  → 物理（Rigidbody を動かす・当たり判定・OnCollision / OnTrigger → 離れたものの OnCollisionExit / OnTriggerExit → Kill Z）
+//                  → カメラが追いかける（揺れも減らす）→ Destroy されたものを消す → （LoadScene されていれば）シーンを切りかえる
+//                  → 描画命令を作る（Debug.DrawLine などはいちばん最後）
 using System.Globalization;
 using System.Reflection;
 using System.Text;
 
 namespace GameDojo;
 
-enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D, Image }
+enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D, Image, Line, Line3 }
 
 // シーンの文字列から読んだ 1 オブジェクト分の設計図（シーンのオブジェクトとプレハブの両方）
 sealed class ObjectDef
@@ -29,6 +31,9 @@ sealed class SceneDef
 {
     public string Name = "";
     public Color Background = Color.Black;
+    public float GravityScale = 1;  // 重力の倍率
+    public bool KillZOn;            // Kill Z を使うか
+    public float KillZ;
     public readonly List<ObjectDef> Objects = new();
 }
 
@@ -66,7 +71,13 @@ static class Scene
     static readonly List<GameObject> objects = new();
     static readonly List<GameObject> added = new();          // このフレームに作られたもの（次の Start で加わる）
     static readonly List<Behaviour> pendingStart = new();
-    static HashSet<long> contacts = new(), nextContacts = new();
+    // いま触れている組（前のフレームと、このフレーム）。並びは見つけた順（離れたときに呼ぶ順を C++ 版とそろえる）
+    sealed record Contact(long Key, GameObject A, GameObject B, bool Trigger);
+    static List<Contact> contacts = new(), nextContacts = new();
+    static HashSet<long> contactKeys = new(), nextKeys = new();
+    // シーンの設定（N 行）。スクリプトから Physics.GravityScale などで変えられる
+    internal static float GravityScale = 1, KillZ;
+    internal static bool KillZOn;
     static int nextId = 100000;
     internal static string Error = "";
 
@@ -94,6 +105,12 @@ static class Scene
 
     // ---- カメラの切りかえ（Camera.SwitchTo） ----
     record struct Pose(Vector3 Pos, Vector3 Rot, float Fov);
+    static float shakeStrength, shakeTime, shakeLeft; // Camera.Shake
+
+    // ---- デバッグ描画（Debug.DrawLine など）。Kind 0 線 / 1 箱 / 2 文字 ----
+    sealed class DebugDraw { public int Kind; public Vector3 A, B; public string Text = ""; public int Color; public float Left; }
+    static readonly List<DebugDraw> debugDraws = new();
+    const int MaxDebugDraws = 4096;
     static Camera? viewOverride;
     static Pose? blendFrom;
     static float blendTime, blendElapsed;
@@ -238,7 +255,9 @@ static class Scene
         objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear(); prefabOf.Clear(); scenes.Clear();
         current = null; pendingScene = null;
         SaveData.Clear(); SaveDirty = false;
-        contacts.Clear(); nextContacts.Clear();
+        contacts.Clear(); nextContacts.Clear(); contactKeys.Clear(); nextKeys.Clear();
+        debugDraws.Clear(); shakeLeft = 0;
+        GravityScale = 1; KillZOn = false; KillZ = 0;
         nextId = 100000; Frames = 0; Elapsed = 0; DeltaTime = 0;
         layerNames.Clear(); layerNames.Add("Default");
         Array.Clear(response);
@@ -270,7 +289,10 @@ static class Scene
                 case "G": background = new Color(I(p[1])); if (scenes.Count > 0) scenes[^1].Background = background; break;
                 case "D": Is3D = I(p[1]) == 3; break;
                 case "M": start = Unescape(p[1]); break;
-                case "N": scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0) }); break;
+                case "N":
+                    scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0),
+                        GravityScale = p.Length > 3 && p[3] != "" ? F(p[3]) : 1, KillZOn = p.Length > 4 && p[4] == "1", KillZ = p.Length > 5 ? F(p[5]) : 0 });
+                    break;
                 case "Q": images.Add((Unescape(p[1]), p.Length > 2 ? I(p[2]) : 0, p.Length > 3 ? I(p[3]) : 0)); break;
                 case "K":
                 {
@@ -336,10 +358,12 @@ static class Scene
         foreach (var o in objects.Concat(added)) if (!o.Transform.Root.GameObject.Persistent) o.IsDestroyed = true;
         Prune();
         pendingStart.RemoveAll(b => b.GameObject.IsDestroyed);
-        contacts.Clear();
+        contacts.Clear(); contactKeys.Clear();
+        debugDraws.Clear(); shakeLeft = 0;
         blendFrom = null;
         current = scene;
         background = scene.Background;
+        GravityScale = scene.GravityScale; KillZOn = scene.KillZOn; KillZ = scene.KillZ;
         var used = objects.Concat(added).Select(o => o.Id).ToHashSet();
         var made = new List<(ObjectDef, GameObject)>();
         foreach (var d in scene.Objects)
@@ -475,9 +499,9 @@ static class Scene
         }
         if (d.Collider is { } c)
             go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2]), c.Length > 4 ? F(c[4]) : 32), IsTrigger = c[3] == "1",
-                LayerIndex = c.Length > 5 ? Math.Clamp(I(c[5]), 0, layerNames.Count - 1) : 0 });
+                LayerIndex = c.Length > 5 ? Math.Clamp(I(c[5]), 0, layerNames.Count - 1) : 0, Friction = c.Length > 6 ? F(c[6]) : 0 });
         if (d.Rigidbody is { } r)
-            go.Add(new Rigidbody { Velocity = new(F(r[0]), F(r[1]), r.Length > 4 ? F(r[4]) : 0), Gravity = F(r[2]), Bounciness = F(r[3]) });
+            go.Add(new Rigidbody { Velocity = new(F(r[0]), F(r[1]), r.Length > 4 ? F(r[4]) : 0), Gravity = F(r[2]), Bounciness = F(r[3]), Drag = r.Length > 5 ? F(r[5]) : 0 });
         if (d.Mesh is { } m)
             go.Add(new Mesh { Kind = (MeshKind)I(m[0]), Color = new Color(I(m[1])) });
         if (d.Light is { } lt)
@@ -777,13 +801,13 @@ static class Scene
                         if (!touched) { touched = true; first = n; }
                         if (trigger) break;
                         b.Obj.Transform.WorldPosition += n * depth;
-                        Bounce(b.Rb, n);
+                        Bounce(b.Rb, n, b.Col.Friction);
                     }
                 }
                 if (!touched) continue;
                 long key = (long)Math.Min(b.Obj.Id, mo.Id) << 32 | (uint)Math.Max(b.Obj.Id, mo.Id);
-                nextContacts.Add(key);
-                if (contacts.Contains(key)) continue;
+                Touch(key, b.Obj, mo, trigger);
+                if (contactKeys.Contains(key)) continue;
                 if (trigger)
                 {
                     Each(b.Obj, s => s.OnTrigger(mo), "OnTrigger");
@@ -961,6 +985,86 @@ static class Scene
             }
         }
         if (blendFrom != null && (blendElapsed += dt) >= blendTime) blendFrom = null;
+        if (shakeLeft > 0) shakeLeft -= dt;
+    }
+
+    internal static void Shake(float strength, float seconds)
+    {
+        if (!float.IsFinite(strength) || !float.IsFinite(seconds) || strength <= 0 || seconds <= 0) { shakeLeft = 0; return; }
+        shakeStrength = strength; shakeTime = seconds; shakeLeft = seconds;
+    }
+    // 揺れのずれ（だんだん小さくなる。乱数は使わない）
+    static Vector3 ShakeOffset()
+    {
+        if (shakeLeft <= 0) return Vector3.Zero;
+        float k = shakeStrength * (shakeLeft / shakeTime), t = Elapsed;
+        return new(k * MathF.Sin(t * 71.3f), k * MathF.Sin(t * 89.7f + 1.7f), Is3D ? k * MathF.Sin(t * 61.1f + 3.1f) : 0);
+    }
+    // 描画に使う見え方（揺れを足したもの）
+    static Pose DrawPose()
+    {
+        var p = ViewPose();
+        return p with { Pos = p.Pos + ShakeOffset() };
+    }
+
+    // ---- デバッグ描画 ----
+    static void AddDebug(DebugDraw d, float seconds)
+    {
+        if (debugDraws.Count >= MaxDebugDraws) return;
+        d.Left = float.IsFinite(seconds) && seconds > 0 ? seconds : 0;
+        debugDraws.Add(d);
+    }
+    internal static void DebugLine(Vector3 a, Vector3 b, Color c, float seconds) => AddDebug(new DebugDraw { Kind = 0, A = a, B = b, Color = c.Rgb }, seconds);
+    internal static void DebugBox(Vector3 center, Vector3 size, Color c, float seconds) => AddDebug(new DebugDraw { Kind = 1, A = center, B = size, Color = c.Rgb }, seconds);
+    internal static void DebugText(Vector3 p, string text, Color c, float seconds) => AddDebug(new DebugDraw { Kind = 2, A = p, Text = text ?? "", Color = c.Rgb }, seconds);
+
+    // デバッグ描画の命令（2D はカメラの左上 left, top を引いた画面の位置。3D は線は LINE3、文字は画面に写した位置）
+    static void RenderDebug(float left, float top)
+    {
+        foreach (var d in debugDraws)
+        {
+            if (d.Kind == 2)
+            {
+                if (!Is3D) PutText(d.Text, d.A.X - left, d.A.Y - top, 14, d.Color, 1);
+                else if (ToScreen(d.A) is { } sp) PutText(d.Text, sp.X, sp.Y, 14, d.Color, 1);
+                continue;
+            }
+            if (d.Kind == 0) { DebugSegment(d.A, d.B, d.Color, left, top); continue; }
+            var h = d.B * 0.5f;
+            if (!Is3D)
+            {
+                float x0 = d.A.X - h.X, x1 = d.A.X + h.X, y0 = d.A.Y - h.Y, y1 = d.A.Y + h.Y;
+                DebugSegment(new(x0, y0, 0), new(x1, y0, 0), d.Color, left, top);
+                DebugSegment(new(x1, y0, 0), new(x1, y1, 0), d.Color, left, top);
+                DebugSegment(new(x1, y1, 0), new(x0, y1, 0), d.Color, left, top);
+                DebugSegment(new(x0, y1, 0), new(x0, y0, 0), d.Color, left, top);
+                continue;
+            }
+            // 3D の箱: 8 つの角を結ぶ 12 本
+            Vector3 Corner(int i) => new(d.A.X + ((i & 1) != 0 ? h.X : -h.X), d.A.Y + ((i & 2) != 0 ? h.Y : -h.Y), d.A.Z + ((i & 4) != 0 ? h.Z : -h.Z));
+            for (int i = 0; i < 8; i++)
+                for (int bit = 1; bit < 8; bit <<= 1)
+                    if ((i & bit) == 0) DebugSegment(Corner(i), Corner(i | bit), d.Color, left, top);
+        }
+        float dt = DeltaTime;
+        foreach (var d in debugDraws) d.Left -= dt;
+        debugDraws.RemoveAll(d => d.Left <= 0);
+    }
+    static void DebugSegment(Vector3 a, Vector3 b, int color, float left, float top)
+    {
+        if (Is3D) Put(Op.Line3, a.X, a.Y, a.Z, b.X, b.Y, b.Z, color);
+        else Put(Op.Line, a.X - left, a.Y - top, b.X - left, b.Y - top, color);
+    }
+    // 3D のワールドの点 → ゲーム画面の位置（カメラの後ろなら null）。render3d.js の camera / toScreen と同じ計算
+    static Vector2? ToScreen(Vector3 p)
+    {
+        var pose = DrawPose();
+        var d = Rot3.Inverse(pose.Rot, p - pose.Pos);
+        float near = CurrentCamera()?.Near ?? 0.1f;
+        if (d.Z <= MathF.Max(1e-4f, near)) return null;
+        float t = 1 / MathF.Tan(Math.Clamp(pose.Fov, 1, 179) * MathF.PI / 360);
+        float aspect = Screen.Width / (float)Screen.Height;
+        return new Vector2((d.X * t / aspect / d.Z + 1) / 2 * Screen.Width, (1 - d.Y * t / d.Z) / 2 * Screen.Height);
     }
 
     internal static void SaveSet(string key, string value)
@@ -988,8 +1092,33 @@ static class Scene
 
     static IEnumerable<GameObject> Alive() => objects.Concat(added).Where(o => !o.IsDestroyed);
     internal static GameObject? Find(string name) => Alive().FirstOrDefault(o => o.Name == name);
-    internal static GameObject? FindWithTag(string tag) => Alive().FirstOrDefault(o => o.Tag == tag);
-    internal static List<GameObject> FindAllWithTag(string tag) => Alive().Where(o => o.Tag == tag).ToList();
+    internal static GameObject? FindWithTag(string tag) => Alive().FirstOrDefault(o => HasTag(o.Tag, tag));
+    internal static List<GameObject> FindAllWithTag(string tag) => Alive().Where(o => HasTag(o.Tag, tag)).ToList();
+
+    // ---- タグ（"Enemy,Enemy.Flying" のように , でつなぐ。. は階層）----
+    internal static string[] SplitTags(string tags) => (tags ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    // "Enemy" は "Enemy" と "Enemy.Flying" に当たる（"EnemyBoss" には当たらない）
+    internal static bool HasTag(string tags, string tag)
+    {
+        tag = (tag ?? "").Trim();
+        if (tag == "") return false;
+        foreach (var t in SplitTags(tags))
+            if (t == tag || (t.Length > tag.Length && t[tag.Length] == '.' && t.StartsWith(tag, StringComparison.Ordinal))) return true;
+        return false;
+    }
+    internal static string AddTag(string tags, string tag)
+    {
+        tag = (tag ?? "").Trim();
+        var list = SplitTags(tags).ToList();
+        if (tag == "" || tag.Contains(',') || list.Contains(tag)) return string.Join(",", list);
+        list.Add(tag);
+        return string.Join(",", list);
+    }
+    internal static string RemoveTag(string tags, string tag)
+    {
+        tag = (tag ?? "").Trim();
+        return string.Join(",", SplitTags(tags).Where(t => t != tag));
+    }
 
     // ================= 1 フレーム =================
 
@@ -1082,7 +1211,8 @@ static class Scene
             var rb = o.GetComponent<Rigidbody>();
             if (rb == null) continue;
             rb.Grounded = false;
-            rb.Velocity.Y += (Is3D ? -rb.Gravity : rb.Gravity) * dt; // 2D は画面の下（+Y）、3D は下（-Y）
+            rb.Velocity.Y += (Is3D ? -rb.Gravity : rb.Gravity) * GravityScale * dt; // 2D は画面の下（+Y）、3D は下（-Y）
+            if (rb.Drag > 0) rb.Velocity *= MathF.Max(0, 1 - rb.Drag * dt);
             o.Transform.WorldPosition += rb.Velocity * dt;
         }
 
@@ -1094,7 +1224,7 @@ static class Scene
             if (col != null) bodies.Add(new Body { Obj = o, Col = col, Rb = o.GetComponent<Rigidbody>() });
         }
 
-        nextContacts.Clear();
+        nextContacts.Clear(); nextKeys.Clear();
         for (int i = 0; i < bodies.Count; i++)
         {
             for (int j = i + 1; j < bodies.Count; j++)
@@ -1106,9 +1236,10 @@ static class Scene
                 if (res == 2) continue; // 無視するレイヤーの組
                 if (!Overlap(a, b, out var normal, out var depth)) continue; // normal: b から a へ
                 long key = (long)Math.Min(a.Obj.Id, b.Obj.Id) << 32 | (uint)Math.Max(a.Obj.Id, b.Obj.Id);
-                nextContacts.Add(key);
-                bool isNew = !contacts.Contains(key);
-                if (a.Col.IsTrigger || b.Col.IsTrigger || res == 1)
+                bool trigger = a.Col.IsTrigger || b.Col.IsTrigger || res == 1;
+                Touch(key, a.Obj, b.Obj, trigger);
+                bool isNew = !contactKeys.Contains(key);
+                if (trigger)
                 {
                     if (!isNew) continue;
                     Each(a.Obj, s => s.OnTrigger(b.Obj), "OnTrigger");
@@ -1120,8 +1251,9 @@ static class Scene
                     float shareA = a.Rb == null ? 0 : b.Rb == null ? 1 : 0.5f;
                     if (a.Rb != null) a.Obj.Transform.WorldPosition += normal * (depth * shareA);
                     if (b.Rb != null) b.Obj.Transform.WorldPosition -= normal * (depth * (1 - shareA));
-                    if (a.Rb != null) Bounce(a.Rb, normal);
-                    if (b.Rb != null) Bounce(b.Rb, -normal);
+                    float friction = MathF.Max(a.Col.Friction, b.Col.Friction);
+                    if (a.Rb != null) Bounce(a.Rb, normal, friction);
+                    if (b.Rb != null) Bounce(b.Rb, -normal, friction);
                 }
                 if (!isNew) continue;
                 Each(a.Obj, s => s.OnCollision(new Collision(b.Obj, normal)), "OnCollision");
@@ -1129,7 +1261,31 @@ static class Scene
             }
         }
         CollideTilemaps(bodies);
+        // 前のフレームで触れていて、このフレームでは触れていない組（相手が消えた・無効になったときも）
+        foreach (var c in contacts)
+        {
+            if (nextKeys.Contains(c.Key)) continue;
+            if (!c.A.IsDestroyed && c.A.ActiveInHierarchy)
+                Each(c.A, s => { if (c.Trigger) s.OnTriggerExit(c.B); else s.OnCollisionExit(c.B); }, c.Trigger ? "OnTriggerExit" : "OnCollisionExit");
+            if (!c.B.IsDestroyed && c.B.ActiveInHierarchy)
+                Each(c.B, s => { if (c.Trigger) s.OnTriggerExit(c.A); else s.OnCollisionExit(c.A); }, c.Trigger ? "OnTriggerExit" : "OnCollisionExit");
+        }
         (contacts, nextContacts) = (nextContacts, contacts);
+        (contactKeys, nextKeys) = (nextKeys, contactKeys);
+        // Kill Z: Rigidbody のあるものが下に落ちすぎたら消す
+        if (KillZOn)
+            foreach (var o in objects)
+            {
+                if (o.IsDestroyed || !o.ActiveInHierarchy || o.GetComponent<Rigidbody>() == null) continue;
+                float y = o.Transform.WorldPosition.Y;
+                if (Is3D ? y < KillZ : y > KillZ) Destroy(o);
+            }
+    }
+
+    // このフレームで触れている組を覚える（同じ組は 1 回だけ）
+    static void Touch(long key, GameObject a, GameObject b, bool trigger)
+    {
+        if (nextKeys.Add(key)) nextContacts.Add(new Contact(key, a, b, trigger));
     }
 
     // ---- UI のボタン ----
@@ -1211,10 +1367,20 @@ static class Scene
     }
 
     // 相手に向かって進んでいる分の速さを、跳ね返りに合わせて反対に向ける
-    static void Bounce(Rigidbody rb, Vector3 n)
+    // 摩擦（friction）があれば、押し返された強さ（-vn）に合わせて、面に沿った速さも落とす
+    static void Bounce(Rigidbody rb, Vector3 n, float friction)
     {
         float vn = Vector3.Dot(rb.Velocity, n);
-        if (vn < 0) rb.Velocity -= n * ((1 + rb.Bounciness) * vn);
+        if (vn < 0)
+        {
+            rb.Velocity -= n * ((1 + rb.Bounciness) * vn);
+            if (friction > 0)
+            {
+                var vt = rb.Velocity - n * Vector3.Dot(rb.Velocity, n);
+                float lt = vt.Length;
+                if (lt > 1e-6f) rb.Velocity -= vt * (MathF.Min(friction * -vn, lt) / lt);
+            }
+        }
         if (Is3D ? n.Y > 0.5f : n.Y < -0.5f) rb.Grounded = true; // 下から押し返された
     }
 
@@ -1397,9 +1563,9 @@ static class Scene
         else
         {
             Put(Op.Clear, background.Rgb);
-            if (CurrentCamera() != null || blendFrom != null)
+            if (CurrentCamera() != null || blendFrom != null || shakeLeft > 0)
             {
-                var pose = ViewPose();
+                var pose = DrawPose();
                 left = pose.Pos.X - Screen.Width / 2f;
                 top = pose.Pos.Y - Screen.Height / 2f;
                 Put(Op.Cam2D, left, top);
@@ -1452,13 +1618,14 @@ static class Scene
                 }
             }
         }
+        RenderDebug(left, top);
     }
 
     // 3D: カメラ（いちばん上の有効なもの。なければ決まった位置）→ 光 → 形。そのあとの 2D の命令は画面に重ねてかく
     static void Render3D()
     {
         var cam = CurrentCamera();
-        var pose = ViewPose();
+        var pose = DrawPose();
         Put(Op.View, background.Rgb, pose.Pos.X, pose.Pos.Y, pose.Pos.Z, pose.Rot.X, pose.Rot.Y, pose.Rot.Z, pose.Fov,
             cam?.Near ?? 0.1, cam?.Far ?? 1000);
         foreach (var o in objects)
@@ -1530,10 +1697,10 @@ static class Scene
                     sb.Append($"U\t{Escape(tm.Image)}\t{Fmt(tm.TileSize.X)}\t{Fmt(tm.TileSize.Y)}\t{tm.cols}\t{tm.rows}\t{tm.Order}\t{(tm.Solid ? 1 : 0)}\t{tm.LayerIndex}\t{FormatTiles(tm.tiles)}\n");
                     break;
                 case Collider k:
-                    sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\t{k.LayerIndex}\n");
+                    sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\t{k.LayerIndex}\t{Fmt(k.Friction)}\n");
                     break;
                 case Rigidbody r:
-                    sb.Append($"R\t{Fmt(r.Velocity.X)}\t{Fmt(r.Velocity.Y)}\t{Fmt(r.Gravity)}\t{Fmt(r.Bounciness)}\t{Fmt(r.Velocity.Z)}\n");
+                    sb.Append($"R\t{Fmt(r.Velocity.X)}\t{Fmt(r.Velocity.Y)}\t{Fmt(r.Gravity)}\t{Fmt(r.Bounciness)}\t{Fmt(r.Velocity.Z)}\t{Fmt(r.Drag)}\n");
                     break;
                 case Mesh m:
                     sb.Append($"W\t{(int)m.Kind}\t{m.Color.Rgb}\n");
@@ -1701,6 +1868,7 @@ static class Scene
                     case "d": k.Size.Z = F(value); break;
                     case "trigger": k.IsTrigger = value == "1"; break;
                     case "layer": k.LayerIndex = Math.Clamp(I(value), 0, layerNames.Count - 1); break;
+                    case "friction": k.Friction = F(value); break;
                 }
                 return;
             case "rb" when o.GetComponent<Rigidbody>() is { } r:
@@ -1711,6 +1879,7 @@ static class Scene
                     case "vz": r.Velocity.Z = F(value); break;
                     case "gravity": r.Gravity = F(value); break;
                     case "bounciness": r.Bounciness = F(value); break;
+                    case "drag": r.Drag = F(value); break;
                 }
                 return;
             case "B" when p.Length == 3:

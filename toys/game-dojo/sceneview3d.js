@@ -465,7 +465,7 @@ export class SceneView3D {
     if (playing) {
       const f = this.opts.getFrame();
       const g = f ? frame3d(f.cmds, this.w, this.h) : null;
-      frame = { bg: g?.bg ?? 0x1b1e24, cam, lights: g?.lights ?? [], meshes: g?.meshes ?? [] };
+      frame = { bg: g?.bg ?? 0x1b1e24, cam, lights: g?.lights ?? [], meshes: g?.meshes ?? [], linesOnTop: g?.linesOnTop }; // Debug.DrawLine の線も見せる
     } else {
       frame = {
         bg: this.opts.getBackground(), cam,

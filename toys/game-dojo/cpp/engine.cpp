@@ -1,8 +1,10 @@
 // engine.cpp — エンジン本体: シーンの読み込み、毎フレームの処理、当たり判定、描画命令、再生中のインスペクター用の値。
 // C# 版（csharp/src/Engine.cs）と同じ動きにする。シーンの形と命令の形は README.md を参照。
 //
-// 1 フレームの流れ: 入力 → start（まだのもの）→ UI のボタン（on_click）→ update → タイマー → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger）
-//                  → カメラが追いかける → アニメ（Flipbook）を進める → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる → 描画命令を作る
+// 1 フレームの流れ: 入力 → start（まだのもの）→ UI のボタン（on_click）→ update → タイマー
+//                  → 物理（Rigidbody を動かす・当たり判定・on_collision / on_trigger → 離れたものの on_collision_exit / on_trigger_exit → Kill Z）
+//                  → カメラが追いかける（揺れも減らす）→ アニメ（Flipbook）を進める → destroy されたものを外す → （load_scene されていれば）シーンを切りかえる
+//                  → 描画命令を作る（Debug::draw_line などはいちばん最後）
 // destroy したオブジェクトのメモリは、再生を止めるまで解放しない（ポインタを持ち続けても壊れないように）
 #include "engine.h"
 
@@ -17,7 +19,7 @@
 struct EngineAccess;
 
 namespace {
-enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D, OP_IMAGE };
+enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D, OP_IMAGE, OP_LINE, OP_LINE3 };
 
 struct ScriptInfo {
   Behaviour* (*make)();
@@ -44,6 +46,9 @@ struct ObjectDef {
 struct SceneDef {
   std::string name;
   Color background = BLACK;
+  float gravity_scale = 1;  // 重力の倍率
+  bool kill_z_on = false;   // Kill Z を使うか
+  float kill_z = 0;
   std::vector<ObjectDef> objects;
 };
 
@@ -79,7 +84,13 @@ bool save_dirty = false;
 std::vector<GameObject*> objects, added;
 std::vector<std::unique_ptr<GameObject>> owned;  // 作ったものすべて（止めるまで解放しない）
 std::vector<Behaviour*> pending_start;
-std::set<long long> contacts, next_contacts;
+// いま触れている組（前のフレームと、このフレーム）。並びは見つけた順（離れたときに呼ぶ順を C# 版とそろえる）
+struct Contact { long long key; GameObject* a; GameObject* b; bool trigger; };
+std::vector<Contact> contacts, next_contacts;
+std::set<long long> contact_keys, next_keys;
+// シーンの設定（N 行）。スクリプトから Physics::set_gravity_scale などで変えられる
+float gravity_scale_ = 1, kill_z_ = 0;
+bool kill_z_on_ = false;
 int next_id = 100000;
 std::string error;
 
@@ -115,6 +126,12 @@ Camera* view_override = nullptr;
 bool blending = false;
 Pose blend_from{};
 float blend_time = 0, blend_elapsed = 0;
+float shake_strength = 0, shake_time = 0, shake_left = 0;  // Camera::shake
+
+// ---- デバッグ描画（Debug::draw_line など）。kind 0 線 / 1 箱 / 2 文字 ----
+struct DebugDraw { int kind; Vector3 a, b; std::string text; std::uint32_t color; float left; };
+std::vector<DebugDraw> debug_draws;
+constexpr size_t MAX_DEBUG_DRAWS = 4096;
 std::string where_now;  // いま呼んでいるスクリプトの関数（トラップしたときの説明に使う）
 
 // ---- 描画命令 ----
@@ -453,6 +470,7 @@ GameObject* create(const ObjectDef& d, int id) {
     c->size = {to_f(at(d.collider, 1)), to_f(at(d.collider, 2)), d.collider.size() > 4 ? to_f(at(d.collider, 4)) : 32.0f};
     c->is_trigger = at(d.collider, 3) == "1";
     EngineAccess::layer(*c) = std::clamp(to_i(at(d.collider, 5)), 0, int(layer_names.size()) - 1);
+    c->friction = to_f(at(d.collider, 6));
     EngineAccess::add(*go, c);
   }
   if (!d.rigidbody.empty()) {
@@ -460,6 +478,7 @@ GameObject* create(const ObjectDef& d, int id) {
     r->velocity = {to_f(at(d.rigidbody, 0)), to_f(at(d.rigidbody, 1)), to_f(at(d.rigidbody, 4))};
     r->gravity = to_f(at(d.rigidbody, 2));
     r->bounciness = to_f(at(d.rigidbody, 3));
+    r->drag = to_f(at(d.rigidbody, 5));
     EngineAccess::add(*go, r);
   }
   if (!d.mesh.empty()) {
@@ -553,10 +572,12 @@ bool enter(int index) {
   pending_start.erase(std::remove_if(pending_start.begin(), pending_start.end(),
                                      [](Behaviour* b) { return b->game_object().is_destroyed(); }),
                       pending_start.end());
-  contacts.clear();
+  contacts.clear(); contact_keys.clear();
+  debug_draws.clear(); shake_left = 0;
   blending = false;
   current = index;
   background = scenes[index].background;
+  gravity_scale_ = scenes[index].gravity_scale; kill_z_on_ = scenes[index].kill_z_on; kill_z_ = scenes[index].kill_z;
   std::set<int> used;
   for (auto* list : {&objects, &added})
     for (auto* o : *list) used.insert(o->id());
@@ -582,7 +603,9 @@ std::string load(const std::string& text, std::uint32_t seed) {
   objects.clear(); added.clear(); pending_start.clear(); prefabs.clear(); prefab_of.clear(); owned.clear();
   scenes.clear(); current = pending_scene = -1;
   save_data.clear(); save_dirty = false;
-  contacts.clear(); next_contacts.clear();
+  contacts.clear(); next_contacts.clear(); contact_keys.clear(); next_keys.clear();
+  debug_draws.clear(); shake_left = 0;
+  gravity_scale_ = 1; kill_z_on_ = false; kill_z_ = 0;
   next_id = 100000; frames = 0; elapsed_time = 0; delta = 0;
   layer_names.assign(1, "Default");
   std::memset(response_table, 0, sizeof response_table);
@@ -615,7 +638,16 @@ std::string load(const std::string& text, std::uint32_t seed) {
       if (!scenes.empty()) scenes.back().background = background;
     } else if (k == "D") is_3d = to_i(at(p, 1)) == 3;
     else if (k == "M") start = unescape(at(p, 1));
-    else if (k == "N") { scenes.push_back({unescape(at(p, 1)), Color(std::uint32_t(to_i(at(p, 2)))), {}}); cur = nullptr; }
+    else if (k == "N") {
+      SceneDef sd;
+      sd.name = unescape(at(p, 1));
+      sd.background = Color(std::uint32_t(to_i(at(p, 2))));
+      sd.gravity_scale = at(p, 3).empty() ? 1 : to_f(at(p, 3));
+      sd.kill_z_on = at(p, 4) == "1";
+      sd.kill_z = to_f(at(p, 5));
+      scenes.push_back(std::move(sd));
+      cur = nullptr;
+    }
     else if (k == "Q") images.push_back({unescape(at(p, 1)), to_i(at(p, 2)), to_i(at(p, 3))});
     else if (k == "K") {
       AnimDef a;
@@ -964,13 +996,55 @@ GameObject* find(const std::string& name) {
   return nullptr;
 }
 GameObject* find_with_tag(const std::string& tag) {
-  for (auto* o : alive()) if (o->tag == tag) return o;
+  for (auto* o : alive()) if (o->has_tag(tag)) return o;
   return nullptr;
 }
 std::vector<GameObject*> find_all_with_tag(const std::string& tag) {
   std::vector<GameObject*> v;
-  for (auto* o : alive()) if (o->tag == tag) v.push_back(o);
+  for (auto* o : alive()) if (o->has_tag(tag)) v.push_back(o);
   return v;
+}
+
+// ---- タグ（"Enemy,Enemy.Flying" のように , でつなぐ。. は階層）----
+namespace {
+std::string trim(const std::string& s) {
+  size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+  return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+std::vector<std::string> split_tags(const std::string& tags) {
+  std::vector<std::string> v;
+  for (auto& t : split(tags, ',')) {
+    std::string x = trim(t);
+    if (!x.empty()) v.push_back(x);
+  }
+  return v;
+}
+std::string join_tags(const std::vector<std::string>& v) {
+  std::string s;
+  for (auto& t : v) s += (s.empty() ? "" : ",") + t;
+  return s;
+}
+}  // namespace
+std::vector<std::string> GameObject::tags() const { return split_tags(tag); }
+// "Enemy" は "Enemy" と "Enemy.Flying" に当たる（"EnemyBoss" には当たらない）
+bool GameObject::has_tag(const std::string& t0) const {
+  std::string t = trim(t0);
+  if (t.empty()) return false;
+  for (auto& x : split_tags(tag))
+    if (x == t || (x.size() > t.size() && x[t.size()] == '.' && x.compare(0, t.size(), t) == 0)) return true;
+  return false;
+}
+void GameObject::add_tag(const std::string& t0) {
+  std::string t = trim(t0);
+  auto v = split_tags(tag);
+  if (!t.empty() && t.find(',') == std::string::npos && std::find(v.begin(), v.end(), t) == v.end()) v.push_back(t);
+  tag = join_tags(v);
+}
+void GameObject::remove_tag(const std::string& t0) {
+  std::string t = trim(t0);
+  auto v = split_tags(tag);
+  v.erase(std::remove(v.begin(), v.end(), t), v.end());
+  tag = join_tags(v);
 }
 
 // ---- レイヤー ----
@@ -1214,8 +1288,25 @@ void move_cameras(float dt) {
     }
   }
   if (blending && (blend_elapsed += dt) >= blend_time) blending = false;
+  if (shake_left > 0) shake_left -= dt;
+}
+// 揺れのずれ（だんだん小さくなる。乱数は使わない）
+Vector3 shake_offset() {
+  if (shake_left <= 0) return {};
+  float k = shake_strength * (shake_left / shake_time), t = elapsed_time;
+  return {k * std::sin(t * 71.3f), k * std::sin(t * 89.7f + 1.7f), is_3d ? k * std::sin(t * 61.1f + 3.1f) : 0};
+}
+// 描画に使う見え方（揺れを足したもの）
+Pose draw_pose() {
+  Pose p = view_pose();
+  p.pos = p.pos + shake_offset();
+  return p;
 }
 }  // namespace
+void Camera::shake(float strength, float seconds) {
+  if (!std::isfinite(strength) || !std::isfinite(seconds) || strength <= 0 || seconds <= 0) { shake_left = 0; return; }
+  shake_strength = strength; shake_time = seconds; shake_left = seconds;
+}
 
 namespace Input {
 bool get_key(Key k) { return keys_down >> int(k) & 1; }
@@ -1269,7 +1360,24 @@ void log(const std::string& s) {
   std::fputs(s.c_str(), stdout);
   std::fputc('\n', stdout);
 }
+static void add_debug(DebugDraw d, float seconds) {
+  if (debug_draws.size() >= MAX_DEBUG_DRAWS) return;
+  d.left = std::isfinite(seconds) && seconds > 0 ? seconds : 0;
+  debug_draws.push_back(std::move(d));
+}
+void draw_line(Vector3 from, Vector3 to, Color color, float seconds) { add_debug({0, from, to, "", color.rgb, 0}, seconds); }
+void draw_box(Vector3 center, Vector3 size, Color color, float seconds) { add_debug({1, center, size, "", color.rgb, 0}, seconds); }
+void draw_text(Vector3 position, const std::string& text, Color color, float seconds) { add_debug({2, position, {}, text, color.rgb, 0}, seconds); }
 }  // namespace Debug
+
+namespace Physics {
+float gravity_scale() { return gravity_scale_; }
+void set_gravity_scale(float scale) { gravity_scale_ = std::isfinite(scale) ? scale : 1; }
+bool kill_z_enabled() { return kill_z_on_; }
+void set_kill_z_enabled(bool enabled) { kill_z_on_ = enabled; }
+float kill_z() { return kill_z_; }
+void set_kill_z(float z) { kill_z_ = std::isfinite(z) ? z : 0; }
+}  // namespace Physics
 
 // ================= 物理と当たり判定 =================
 
@@ -1289,14 +1397,27 @@ void each(GameObject* o, const char* what, const std::function<void(Behaviour*)>
 }
 
 // 相手に向かって進んでいる分の速さを、跳ね返りに合わせて反対に向ける
-void bounce(Rigidbody* rb, Vector3 n) {
+// 摩擦（friction）があれば、押し返された強さ（-vn）に合わせて、面に沿った速さも落とす
+void bounce(Rigidbody* rb, Vector3 n, float friction) {
   float vn = Vector3::dot(rb->velocity, n);
-  if (vn < 0) rb->velocity -= n * ((1 + rb->bounciness) * vn);
+  if (vn < 0) {
+    rb->velocity -= n * ((1 + rb->bounciness) * vn);
+    if (friction > 0) {
+      Vector3 vt = rb->velocity - n * Vector3::dot(rb->velocity, n);
+      float lt = vt.length();
+      if (lt > 1e-6f) rb->velocity -= vt * (std::min(friction * -vn, lt) / lt);
+    }
+  }
   if (is_3d ? n.y > 0.5f : n.y < -0.5f) EngineAccess::set_grounded(*rb, true);  // 下から押し返された
 }
 
 // 2D では z の向きにはいつも重なっているものとして、同じ計算で済ませる
 constexpr float kFlat = 1e9f;
+
+// このフレームで触れている組を覚える（同じ組は 1 回だけ）
+void touch(long long key, GameObject* a, GameObject* b, bool trigger) {
+  if (next_keys.insert(key).second) next_contacts.push_back({key, a, b, trigger});
+}
 
 Vector3 half(const Body& b) {
   Vector3 s = b.obj->transform().world_scale();
@@ -1421,13 +1542,13 @@ void collide_tilemaps(const std::vector<Body>& bodies) {
           if (!touched) { touched = true; first = n; }
           if (trigger) break;
           b.obj->transform().set_world_position(b.obj->transform().world_position() + n * depth);
-          bounce(b.rb, n);
+          bounce(b.rb, n, b.col->friction);
         }
       }
       if (!touched) continue;
       long long key = (long long)std::min(b.obj->id(), mo->id()) << 32 | unsigned(std::max(b.obj->id(), mo->id()));
-      next_contacts.insert(key);
-      if (contacts.count(key)) continue;
+      touch(key, b.obj, mo, trigger);
+      if (contact_keys.count(key)) continue;
       GameObject* other = b.obj;
       if (trigger) {
         each(other, "on_trigger", [&](Behaviour* s) { s->on_trigger(mo); });
@@ -1493,7 +1614,8 @@ void physics(float dt) {
     auto* rb = o->get_component<Rigidbody>();
     if (!rb) continue;
     EngineAccess::set_grounded(*rb, false);
-    rb->velocity.y += (is_3d ? -rb->gravity : rb->gravity) * dt;  // 2D は画面の下（+y）、3D は下（-y）
+    rb->velocity.y += (is_3d ? -rb->gravity : rb->gravity) * gravity_scale_ * dt;  // 2D は画面の下（+y）、3D は下（-y）
+    if (rb->drag > 0) rb->velocity *= std::max(0.0f, 1 - rb->drag * dt);
     o->transform().set_world_position(o->transform().world_position() + rb->velocity * dt);
   }
 
@@ -1503,7 +1625,7 @@ void physics(float dt) {
     if (auto* col = o->get_component<Collider>()) bodies.push_back({o, col, o->get_component<Rigidbody>()});
   }
 
-  next_contacts.clear();
+  next_contacts.clear(); next_keys.clear();
   for (size_t i = 0; i < bodies.size(); i++) {
     for (size_t j = i + 1; j < bodies.size(); j++) {
       Body a = bodies[i], b = bodies[j];
@@ -1514,9 +1636,10 @@ void physics(float dt) {
       float depth = 0;
       if (!overlap(a, b, normal, depth)) continue;
       long long key = (long long)std::min(a.obj->id(), b.obj->id()) << 32 | unsigned(std::max(a.obj->id(), b.obj->id()));
-      next_contacts.insert(key);
-      bool is_new = !contacts.count(key);
-      if (a.col->is_trigger || b.col->is_trigger || res == 1) {
+      bool trigger = a.col->is_trigger || b.col->is_trigger || res == 1;
+      touch(key, a.obj, b.obj, trigger);
+      bool is_new = !contact_keys.count(key);
+      if (trigger) {
         if (!is_new) continue;
         each(a.obj, "on_trigger", [&](Behaviour* s) { s->on_trigger(b.obj); });
         each(b.obj, "on_trigger", [&](Behaviour* s) { s->on_trigger(a.obj); });
@@ -1526,8 +1649,9 @@ void physics(float dt) {
         float share_a = !a.rb ? 0 : !b.rb ? 1 : 0.5f;
         if (a.rb) a.obj->transform().set_world_position(a.obj->transform().world_position() + normal * (depth * share_a));
         if (b.rb) b.obj->transform().set_world_position(b.obj->transform().world_position() - normal * (depth * (1 - share_a)));
-        if (a.rb) bounce(a.rb, normal);
-        if (b.rb) bounce(b.rb, -normal);
+        float friction = std::max(a.col->friction, b.col->friction);
+        if (a.rb) bounce(a.rb, normal, friction);
+        if (b.rb) bounce(b.rb, -normal, friction);
       }
       if (!is_new) continue;
       each(a.obj, "on_collision", [&](Behaviour* s) { s->on_collision(Collision{b.obj, normal}); });
@@ -1535,7 +1659,24 @@ void physics(float dt) {
     }
   }
   collide_tilemaps(bodies);
+  // 前のフレームで触れていて、このフレームでは触れていない組（相手が消えた・無効になったときも）
+  for (const Contact& c : contacts) {
+    if (next_keys.count(c.key)) continue;
+    const char* what = c.trigger ? "on_trigger_exit" : "on_collision_exit";
+    if (!c.a->is_destroyed() && c.a->active_in_hierarchy())
+      each(c.a, what, [&](Behaviour* s) { if (c.trigger) s->on_trigger_exit(c.b); else s->on_collision_exit(c.b); });
+    if (!c.b->is_destroyed() && c.b->active_in_hierarchy())
+      each(c.b, what, [&](Behaviour* s) { if (c.trigger) s->on_trigger_exit(c.a); else s->on_collision_exit(c.a); });
+  }
   std::swap(contacts, next_contacts);
+  std::swap(contact_keys, next_keys);
+  // Kill Z: Rigidbody のあるものが下に落ちすぎたら消す
+  if (kill_z_on_)
+    for (auto* o : objects) {
+      if (o->is_destroyed() || !o->active_in_hierarchy() || !o->get_component<Rigidbody>()) continue;
+      float y = o->transform().world_position().y;
+      if (is_3d ? y < kill_z_ : y > kill_z_) destroy(o);
+    }
 }
 
 // ================= レイキャスト =================
@@ -1630,7 +1771,7 @@ namespace {
 // 3D: カメラ（いちばん上の有効なもの。なければ決まった位置）→ 光 → 形。そのあとの 2D の命令は画面に重ねてかく
 void render_3d() {
   Camera* cam = Camera::current();
-  Pose v = view_pose();
+  Pose v = draw_pose();
   put({OP_VIEW, float(background.rgb), v.pos.x, v.pos.y, v.pos.z, v.rot.x, v.rot.y, v.rot.z, v.fov, cam ? cam->near : 0.1f,
        cam ? cam->far : 1000});
   for (auto* o : objects) {
@@ -1645,6 +1786,54 @@ void render_3d() {
       else put({OP_MESH, float(int(m->kind)), p.x, p.y, p.z, e.x, e.y, e.z, k.x, k.y, k.z, float(m->color.rgb)});
     }
   }
+}
+
+// 3D のワールドの点 → ゲーム画面の位置（カメラの後ろなら false）。render3d.js の camera / toScreen と同じ計算
+bool to_screen(Vector3 p, Vector2& out) {
+  Pose pose = draw_pose();
+  Vector3 d = rot3::inverse(pose.rot, p - pose.pos);
+  Camera* cam = Camera::current();
+  float near = cam ? cam->near : 0.1f;
+  if (d.z <= std::max(1e-4f, near)) return false;
+  float t = 1 / std::tan(std::clamp(pose.fov, 1.0f, 179.0f) * 3.14159265358979f / 360);
+  float aspect = Screen::WIDTH / float(Screen::HEIGHT);
+  out = {(d.x * t / aspect / d.z + 1) / 2 * Screen::WIDTH, (1 - d.y * t / d.z) / 2 * Screen::HEIGHT};
+  return true;
+}
+void debug_segment(Vector3 a, Vector3 b, std::uint32_t color, float left, float top) {
+  if (is_3d) put({float(OP_LINE3), a.x, a.y, a.z, b.x, b.y, b.z, float(color)});
+  else put({float(OP_LINE), a.x - left, a.y - top, b.x - left, b.y - top, float(color)});
+}
+// デバッグ描画の命令（2D はカメラの左上 left, top を引いた画面の位置。3D は線は LINE3、文字は画面に写した位置）
+void render_debug(float left, float top) {
+  for (auto& d : debug_draws) {
+    if (d.kind == 2) {
+      Vector2 sp;
+      if (!is_3d) put_text(d.text, d.a.x - left, d.a.y - top, 14, Color(d.color), 1);
+      else if (to_screen(d.a, sp)) put_text(d.text, sp.x, sp.y, 14, Color(d.color), 1);
+      continue;
+    }
+    if (d.kind == 0) { debug_segment(d.a, d.b, d.color, left, top); continue; }
+    Vector3 h = d.b * 0.5f;
+    if (!is_3d) {
+      float x0 = d.a.x - h.x, x1 = d.a.x + h.x, y0 = d.a.y - h.y, y1 = d.a.y + h.y;
+      debug_segment({x0, y0, 0}, {x1, y0, 0}, d.color, left, top);
+      debug_segment({x1, y0, 0}, {x1, y1, 0}, d.color, left, top);
+      debug_segment({x1, y1, 0}, {x0, y1, 0}, d.color, left, top);
+      debug_segment({x0, y1, 0}, {x0, y0, 0}, d.color, left, top);
+      continue;
+    }
+    // 3D の箱: 8 つの角を結ぶ 12 本
+    auto corner = [&](int i) {
+      return Vector3{d.a.x + ((i & 1) ? h.x : -h.x), d.a.y + ((i & 2) ? h.y : -h.y), d.a.z + ((i & 4) ? h.z : -h.z)};
+    };
+    for (int i = 0; i < 8; i++)
+      for (int bit = 1; bit < 8; bit <<= 1)
+        if (!(i & bit)) debug_segment(corner(i), corner(i | bit), d.color, left, top);
+  }
+  float dt = delta;
+  for (auto& d : debug_draws) d.left -= dt;
+  debug_draws.erase(std::remove_if(debug_draws.begin(), debug_draws.end(), [](const DebugDraw& d) { return d.left <= 0; }), debug_draws.end());
 }
 
 void draw_tilemap(Tilemap& m, int img, float left, float top) {
@@ -1672,8 +1861,8 @@ void render() {
   if (is_3d) render_3d();
   else {
     put({OP_CLEAR, float(background.rgb)});
-    if (Camera::current() || blending) {
-      Pose v = view_pose();
+    if (Camera::current() || blending || shake_left > 0) {
+      Pose v = draw_pose();
       left = v.pos.x - Screen::WIDTH / 2.0f;
       top = v.pos.y - Screen::HEIGHT / 2.0f;
       put({OP_CAM2D, left, top});
@@ -1734,6 +1923,7 @@ void render() {
       }
     }
   }
+  render_debug(left, top);
 }
 
 // ---- UI のボタン ----
@@ -1889,10 +2079,10 @@ void write_object(std::string& s, GameObject* o) {
            "\t" + (fb->is_playing() ? "1" : "0") + "\n";
     else if (auto* k = dynamic_cast<Collider*>(c.get()))
       s += "C\t" + std::to_string(int(k->kind)) + "\t" + fmt(k->size.x) + "\t" + fmt(k->size.y) + "\t" +
-           (k->is_trigger ? "1" : "0") + "\t" + fmt(k->size.z) + "\t" + std::to_string(EngineAccess::layer(*k)) + "\n";
+           (k->is_trigger ? "1" : "0") + "\t" + fmt(k->size.z) + "\t" + std::to_string(EngineAccess::layer(*k)) + "\t" + fmt(k->friction) + "\n";
     else if (auto* r = dynamic_cast<Rigidbody*>(c.get()))
       s += "R\t" + fmt(r->velocity.x) + "\t" + fmt(r->velocity.y) + "\t" + fmt(r->gravity) + "\t" + fmt(r->bounciness) + "\t" +
-           fmt(r->velocity.z) + "\n";
+           fmt(r->velocity.z) + "\t" + fmt(r->drag) + "\n";
     else if (auto* m = dynamic_cast<Mesh*>(c.get()))
       s += "W\t" + std::to_string(int(m->kind)) + "\t" + std::to_string(m->color.rgb) + "\n";
     else if (auto* li = dynamic_cast<Light*>(c.get()))
@@ -2061,6 +2251,7 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "d") k->size.z = to_f(value);
       else if (b == "trigger") k->is_trigger = value == "1";
       else if (b == "layer") EngineAccess::layer(*k) = std::clamp(to_i(value), 0, int(layer_names.size()) - 1);
+      else if (b == "friction") k->friction = to_f(value);
     }
   } else if (a == "rb") {
     if (auto* r = o->get_component<Rigidbody>()) {
@@ -2069,6 +2260,7 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "vz") r->velocity.z = to_f(value);
       else if (b == "gravity") r->gravity = to_f(value);
       else if (b == "bounciness") r->bounciness = to_f(value);
+      else if (b == "drag") r->drag = to_f(value);
     }
   } else if (a == "B" && p.size() == 3) {
     // B.<何番目のスクリプトか>.<フィールド名>

@@ -19,8 +19,9 @@
 //   そのあとの命令はもう画面の座標になっている（シーンビューが、再生中のゲーム画面をワールドの位置に重ねるのに使う）
 //   11 IMAGE img cx cy w h rot c flags rx ry rw rh（Sprite。img は Q 行の画像の番号、c はかける色、flags は 1 左右反転 / 2 上下反転、
 //   rx ry rw rh は画像の中の使う範囲（ピクセル。大きさ 0 なら全部））
-export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6, VIEW: 7, LIGHT: 8, MESH: 9, CAM2D: 10, IMAGE: 11 };
-export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3, 7: 11, 8: 6, 9: 12, 10: 3, 11: 13 }; // 命令ごとの数の個数（命令の番号を含む）
+//   12 LINE x1 y1 x2 y2 c（Debug.DrawLine などの線。画面の座標） / 13 LINE3 x1 y1 z1 x2 y2 z2 c（3D の線。ワールドの座標。いちばん手前にかく）
+export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6, VIEW: 7, LIGHT: 8, MESH: 9, CAM2D: 10, IMAGE: 11, LINE: 12, LINE3: 13 };
+export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3, 7: 11, 8: 6, 9: 12, 10: 3, 11: 13, 12: 6, 13: 8 }; // 命令ごとの数の個数（命令の番号を含む）
 export const MAX_OUT = 20000; // 1 回に送る出力の上限（出しすぎで固まらないように）
 
 // cmds の TEXT の (位置, 長さ) を strings の番号に置きかえる。text(off, len) が文字列を返す

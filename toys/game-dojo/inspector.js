@@ -194,13 +194,18 @@ export class Inspector {
   build(target) {
     const { mode, obj, meta } = target;
     const out = [];
+    // タグ（, でいくつも。. で階層）。プロジェクトで使っているタグを候補に出す
+    const tagInput = Object.assign(this.text('tag'), { placeholder: 'なし（例: Player / Enemy,Boss）',
+      title: 'タグ。いくつも付けるときは , でつなぐ（Enemy,Boss）。Enemy.Flying のように . で階層にすると、HasTag("Enemy") にも当たる' });
+    tagInput.setAttribute('list', 'tag-suggest');
     const kindText = mode === 'prefab' ? 'プレハブ（Instantiate で作る元）' : mode === 'runtime' ? `再生中のオブジェクト（id ${obj.id}）` : 'シーンのオブジェクト';
     out.push(el('div', { class: 'top' },
       el('div', { class: 'kind' + (mode === 'runtime' ? ' runtime' : '') }, kindText),
       this.check('active'),
       this.text('name'),
       el('span', { class: 'field-label' }, 'Tag'),
-      Object.assign(this.text('tag'), { placeholder: 'なし（例: Player, Enemy）' })));
+      tagInput,
+      el('datalist', { id: 'tag-suggest' }, (target.tags ?? []).map((t) => el('option', { value: t })))));
     if (mode === 'runtime' && target.keep) {
       const k = target.keep;
       out.push(el('div', { class: 'keep' },
@@ -291,33 +296,39 @@ export class Inspector {
         ? el('button', { type: 'button', class: 'mini', title: is3d ? 'Mesh の形に合わせる' : obj.shape ? 'Shape と同じ大きさ・形にする' : 'Sprite と同じ大きさにする', onclick: () => this.h.onFitCollider() },
           is3d ? 'Mesh に合わせる' : obj.shape ? 'Shape に合わせる' : 'Sprite に合わせる') : null;
       const layers = target.layers?.length ? target.layers : ['Default'];
+      const friction = this.row('Friction', this.number('col.friction', { step: 0.1, get: () => fmt(this.value('col.friction') ?? 0) }), 0.1);
       const layerRow = this.row('Layer', this.select('col.layer', layers.map((n, i) => [String(i), n]), { get: () => String(this.value('col.layer') ?? 0) }));
       out.push(this.comp('col', 'Collider（当たり判定）', is3d ? [
         ...this.row('Kind', this.select('col.kind', [['0', '箱'], ['1', '球']])),
         ...this.triple('Size', ['col.w', 'col.h', 'col.d'].map((p) => this.number(p, { step: 0.1 })), 0.1),
         ...this.row('Is Trigger', this.check('col.trigger')),
         ...layerRow,
-        el('p', { class: 'note' }, '大きさは Size × Transform の Scale（1 なら形と同じ）。回転は効きません（いつも軸にそろった箱）。球の半径は X の半分。Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます'),
+        ...friction,
+        el('p', { class: 'note' }, '大きさは Size × Transform の Scale（1 なら形と同じ）。回転は効きません（いつも軸にそろった箱）。球の半径は X の半分。Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます（離れたら OnTriggerExit）'),
       ] : [
         ...this.row('Kind', this.select('col.kind', [['0', '四角'], ['1', '円']])),
         ...pair('Size', 'col.w', 'col.h', 1, 'W', 'H'),
         ...this.row('Is Trigger', this.check('col.trigger')),
         ...layerRow,
-        el('p', { class: 'note' }, 'Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます。円の半径は W の半分。レイヤーの組ごとの当たり方は、何も選ばないときのインスペクター（プロジェクトの設定）で決めます'),
+        ...friction,
+        el('p', { class: 'note' }, 'Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます（離れたら OnTriggerExit）。Friction は 0 でつるつる（氷）、1 でよく止まる（ぶつかった 2 つの大きい方が効く）。円の半径は W の半分。レイヤーの組ごとの当たり方は、何も選ばないときのインスペクター（プロジェクトの設定）で決めます'),
       ], { extra: fitBtn }));
     }
     if (obj.rb) {
       const is3d = transform3d(target);
+      const drag = this.row('Drag', this.number('rb.drag', { step: 0.1, get: () => fmt(this.value('rb.drag') ?? 0) }), 0.1);
       out.push(this.comp('rb', 'Rigidbody（動き）', is3d ? [
         ...this.triple('Velocity', ['rb.vx', 'rb.vy', 'rb.vz'].map((p) => this.number(p, { step: 0.1 })), 0.1),
         ...this.row('Gravity', this.number('rb.gravity', { step: 1 }), 0.5),
         ...this.row('Bounciness', this.number('rb.bounciness', { step: 0.1 }), 0.1),
+        ...drag,
         el('p', { class: 'note' }, '3D: Gravity は下（-Y）向きの加速度（メートル/秒²。地球は 9.8、ゲームでは 20 くらいがきびきび）。速さはメートル/秒'),
       ] : [
         ...pair('Velocity', 'rb.vx', 'rb.vy'),
         ...this.row('Gravity', this.number('rb.gravity', { step: 10 }), 10),
         ...this.row('Bounciness', this.number('rb.bounciness', { step: 0.1 }), 0.1),
-        el('p', { class: 'note' }, 'Gravity は下向きの加速度（ピクセル/秒²。例: 900）。Bounciness は 0 で止まり 1 でそのまま跳ね返る'),
+        ...drag,
+        el('p', { class: 'note' }, 'Gravity は下向きの加速度（ピクセル/秒²。例: 900。シーンの「重力の倍率」がかかる）。Bounciness は 0 で止まり 1 でそのまま跳ね返る。Drag は空気の抵抗（0 で減らない。2 なら 1 秒でだいぶゆっくりに）'),
       ]));
     }
     if (obj.mesh) {

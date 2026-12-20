@@ -25,6 +25,8 @@ const CS = {
       ['public override void Update()', '毎フレーム（だいたい 1 秒に 60 回）'],
       ['public override void OnCollision(Collision c)', 'ぶつかった瞬間。c.Other が相手、c.Normal が相手から自分への向き'],
       ['public override void OnTrigger(GameObject other)', 'Is Trigger の Collider と重なった瞬間（どちらかが Trigger）'],
+      ['public override void OnCollisionExit(GameObject other)', 'ぶつかっていた相手と離れた瞬間（相手が Destroy・無効になったときも）'],
+      ['public override void OnTriggerExit(GameObject other)', 'Trigger で重なっていた相手と離れた瞬間（ゾーンから出たときなど）'],
     ]],
     ['Behaviour の中で使えるもの', [
       ['GameObject / Transform', '自分のオブジェクト / 自分の Transform'],
@@ -32,7 +34,8 @@ const CS = {
       ['Instantiate("Bullet", pos)', 'プレハブから作る。作った GameObject が返る'],
       ['Destroy(obj)', 'オブジェクトを消す（そのフレームの終わりに）。自分なら Destroy(GameObject)'],
       ['Find("名前") / FindWithTag("Tag")', 'オブジェクトを探す（なければ null）'],
-      ['FindAllWithTag("Enemy")', 'その Tag のオブジェクト全部（List）'],
+      ['FindAllWithTag("Enemy")', 'その Tag のオブジェクト全部（List）。"Enemy.Flying" のような下の階層のタグも当たる'],
+      ['obj.HasTag("Enemy") / AddTag / RemoveTag / Tags', 'タグを持っているか（"Enemy.Flying" にも当たる）/ 足す / 外す / 一覧。Tag は "Enemy,Boss" のように , でいくつも付けられる'],
       ['DontDestroyOnLoad(GameObject)', 'シーンを切りかえても消さない（スコアやクリアの記録を持つオブジェクトに）。再生中はヒエラルキーの「DontDestroyOnLoad」に出る'],
     ]],
     ['タイマー（UE の Set Timer）', [
@@ -59,6 +62,7 @@ const CS = {
       ['camera.Target = obj', 'スクリプトで追いかける相手を変える（null で止める）'],
       ['Camera.Current', 'いまゲーム画面を映しているカメラ（ふつうはヒエラルキーでいちばん上の有効なカメラ）'],
       ['Camera.SwitchTo(cam, 1.5f)', 'cam に切りかえる。1.5 秒かけてなめらかに移る（0 ならすぐ）'],
+      ['Camera.Shake(10, 0.5f)', '画面を揺らす（強さ 10 ピクセルから 0.5 秒で止まる。3D は長さ）。画面に固定したものは揺れない'],
       ['2D のカメラ', 'カメラの位置が画面の真ん中になる（横スクロールなど）。LimitBounds・BoundsMin・BoundsMax で映す範囲をステージの中に限る。動かしたくない表示は Shape・Label の Screen（画面に固定）を true に'],
     ]],
     ['シーンとセーブ', [
@@ -112,7 +116,11 @@ const CS = {
       ['Tilemap.Columns / Rows / TileSize', '列の数 / 行の数 / 1 マスの大きさ（ピクセル）'],
       ['Tilemap.Image / Order / Solid / Layer', 'タイルセットの画像の名前 / かく順 / タイルに当たり判定があるか / レイヤーの名前'],
       ['Collider.Kind / Size / IsTrigger / Layer', '当たり判定（ColliderKind.Box・Circle）/ レイヤーの名前。回転は効きません'],
+      ['Collider.Friction', '摩擦（0: 氷のようにすべる 〜 1: よく止まる）。2 つのうち大きい方が効く'],
       ['Rigidbody.Velocity / Gravity / Bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
+      ['Rigidbody.Drag', '空気の抵抗（0 で減らない。2 なら 1 秒でだいぶゆっくりに。落ちる速さにも効く）'],
+      ['Physics.GravityScale', '重力の倍率（シーンの設定。全部の Rigidbody にかかる）。0.3 で月のように'],
+      ['Physics.KillZEnabled / KillZ', 'Kill Z（シーンの設定）。Rigidbody のあるものが下に落ちすぎたら Destroy（2D は Y が KillZ より大きい、3D は小さい）'],
       ['Rigidbody.Grounded', '下にあるものに乗っているか（ジャンプの判定に）'],
     ]],
     ['3D（新しいプロジェクトで 3D を選んだとき）', [
@@ -154,6 +162,8 @@ const CS = {
       ['Rand.Range(lo, hi) / Rand.Int(lo, hi) / Rand.Chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
       ['Screen.Width / Screen.Height', '480 / 360'],
       ['Debug.Log(x)', 'コンソールに出す'],
+      ['Debug.DrawLine(a, b, Color.Red, 1)', '線をかく（ワールドの位置。1 秒残る。秒を省くとそのフレームだけ、色を省くと黄色）'],
+      ['Debug.DrawBox(center, size) / DrawText(pos, "文字")', '箱の枠 / 文字をかく（いちばん手前。当たり判定や値の確かめに）'],
     ]],
     ['Vector2 と Color', [
       ['new Vector2(x, y) / v.X / v.Y', '2 次元のベクトル。+ - * / が使える'],
@@ -192,6 +202,8 @@ REGISTER_SCRIPT(Player, speed);`,
       ['void update() override', '毎フレーム（だいたい 1 秒に 60 回）'],
       ['void on_collision(const Collision& c) override', 'ぶつかった瞬間。c.other が相手、c.normal が相手から自分への向き'],
       ['void on_trigger(GameObject* other) override', 'is_trigger の Collider と重なった瞬間（どちらかが Trigger）'],
+      ['void on_collision_exit(GameObject* other) override', 'ぶつかっていた相手と離れた瞬間（相手が destroy・無効になったときも）'],
+      ['void on_trigger_exit(GameObject* other) override', 'Trigger で重なっていた相手と離れた瞬間（ゾーンから出たときなど）'],
       ['REGISTER_SCRIPT(Player, speed, jump)', 'スクリプトを登録する（必ず書く）。インスペクターに出すフィールドを並べる（float int bool std::string Color Vector2）'],
     ]],
     ['Behaviour の中で使えるもの', [
@@ -200,7 +212,8 @@ REGISTER_SCRIPT(Player, speed);`,
       ['instantiate("Bullet", pos)', 'プレハブから作る。作った GameObject* が返る'],
       ['destroy(obj)', 'オブジェクトを消す（そのフレームの終わりに）。自分なら destroy(&game_object())'],
       ['find("名前") / find_with_tag("Tag")', 'オブジェクトを探す（なければ nullptr）'],
-      ['find_all_with_tag("Enemy")', 'その Tag のオブジェクト全部（std::vector<GameObject*>）'],
+      ['find_all_with_tag("Enemy")', 'その Tag のオブジェクト全部（std::vector<GameObject*>）。"Enemy.Flying" のような下の階層のタグも当たる'],
+      ['obj->has_tag("Enemy") / add_tag / remove_tag / tags()', 'タグを持っているか（"Enemy.Flying" にも当たる）/ 足す / 外す / 一覧。tag は "Enemy,Boss" のように , でいくつも付けられる'],
       ['dont_destroy_on_load(&game_object())', 'シーンを切りかえても消さない（スコアやクリアの記録を持つオブジェクトに）。再生中はヒエラルキーの「DontDestroyOnLoad」に出る'],
     ]],
     ['タイマー（UE の Set Timer）', [
@@ -227,6 +240,7 @@ REGISTER_SCRIPT(Player, speed);`,
       ['camera->set_target(obj) / target()', 'スクリプトで追いかける相手を変える（nullptr で止める）/ いまの相手'],
       ['Camera::current()', 'いまゲーム画面を映しているカメラ（ふつうはヒエラルキーでいちばん上の有効なカメラ）'],
       ['Camera::switch_to(cam, 1.5f)', 'cam に切りかえる。1.5 秒かけてなめらかに移る（0 ならすぐ）'],
+      ['Camera::shake(10, 0.5f)', '画面を揺らす（強さ 10 ピクセルから 0.5 秒で止まる。3D は長さ）。画面に固定したものは揺れない'],
       ['2D のカメラ', 'カメラの位置が画面の真ん中になる（横スクロールなど）。limit_bounds・bounds_min・bounds_max で映す範囲をステージの中に限る。動かしたくない表示は Shape・Label の screen（画面に固定）を true に'],
     ]],
     ['シーンとセーブ', [
@@ -279,7 +293,11 @@ REGISTER_SCRIPT(Player, speed);`,
       ['tilemap->columns() / rows() / tile_size', '列の数 / 行の数 / 1 マスの大きさ（ピクセル）'],
       ['tilemap->image() / set_image(name) / order / solid / layer()', 'タイルセットの画像の名前 / 取りかえる / かく順 / タイルに当たり判定があるか / レイヤーの名前'],
       ['collider->kind / size / is_trigger / layer()', '当たり判定（ColliderKind::Box・Circle）/ レイヤーの名前。回転は効きません'],
+      ['collider->friction', '摩擦（0: 氷のようにすべる 〜 1: よく止まる）。2 つのうち大きい方が効く'],
       ['rigidbody->velocity / gravity / bounciness', '速さ（ピクセル/秒）/ 下向きの加速度 / 跳ね返り（0〜1）'],
+      ['rigidbody->drag', '空気の抵抗（0 で減らない。2 なら 1 秒でだいぶゆっくりに。落ちる速さにも効く）'],
+      ['Physics::gravity_scale() / set_gravity_scale(0.3f)', '重力の倍率（シーンの設定。全部の Rigidbody にかかる）'],
+      ['Physics::set_kill_z_enabled(true) / set_kill_z(600)', 'Kill Z（シーンの設定）。Rigidbody のあるものが下に落ちすぎたら destroy（2D は y が kill_z より大きい、3D は小さい）'],
       ['rigidbody->grounded()', '下にあるものに乗っているか（ジャンプの判定に）'],
     ]],
     ['3D（新しいプロジェクトで 3D を選んだとき）', [
@@ -321,6 +339,8 @@ REGISTER_SCRIPT(Player, speed);`,
       ['Rand::range(lo, hi) / Rand::integer(lo, hi) / Rand::chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
       ['Screen::WIDTH / Screen::HEIGHT', '480 / 360'],
       ['Debug::log(x)', 'コンソールに出す（文字・数・Vector2）。std::to_string(n) で数を文字に'],
+      ['Debug::draw_line(a, b, RED, 1)', '線をかく（ワールドの位置。1 秒残る。秒を省くとそのフレームだけ、色を省くと黄色）'],
+      ['Debug::draw_box(center, size) / draw_text(pos, "文字")', '箱の枠 / 文字をかく（いちばん手前。当たり判定や値の確かめに）'],
     ]],
     ['Vector2 と Color', [
       ['Vector2{x, y} / v.x / v.y', '2 次元のベクトル。+ - * / が使える'],
@@ -344,7 +364,7 @@ export function renderApi(root, lang) {
     <p>${esc(a.intro)}</p>
     <h3>しくみ</h3>
     <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Tilemap・Label・Button・Bar・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
-    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ほかの Collider やタイルマップのタイルにぶつかったら OnCollision / OnTrigger）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → かく」。
+    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ほかの Collider やタイルマップのタイルにぶつかったら OnCollision / OnTrigger、離れたら OnCollisionExit / OnTriggerExit）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → かく」。
     座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
     <pre><code>${esc(a.example)}</code></pre>

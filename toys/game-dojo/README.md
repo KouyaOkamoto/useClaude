@@ -22,7 +22,7 @@ learning-platform の「ゲーム開発道場」にする前の試作で、ま�
 - **シーンビュー**: クリックで選ぶ（Shift / Ctrl + クリックで足す・外す）、ドラッグで移動（複数選んでいればまとめて）、何もない所のドラッグで範囲選択、角で大きさ、○で回転（1 つだけ選んでいるとき）、右ドラッグ（中ボタン・Alt + ドラッグでも）で視点移動、ホイールでズーム。指で操作するときは、何もない所のドラッグが視点移動。複数選ぶと、インスペクターには個数が出る。8px にそろえる、当たり判定の表示。プレハブをドロップすると置ける。画像をドロップすると、その画像の Sprite のオブジェクトができる。アニメをドロップすると Sprite + Flipbook のオブジェクトができる（Flipbook の付いた Sprite は、シーンビューでアニメの最初のコマをかく）。画像のない Sprite（名前が変わった・消した）はピンクの点線の四角でかく。再生中は最新のゲーム画面の上に、選んだものの枠が出る（ドラッグで動かせる）。
 - **タイルマップを塗る**（シーンビュー。タイルマップを 1 つ選んでいるとき）: マス目と、ペンの下に置くタイルの影が出る。インスペクターのパレットでタイルを選んで、クリック・ドラッグで塗る（速く動かしても途中のマスを塗る。1 回のドラッグが Ctrl + Z 1 回分）。道具は B ペン / E 消しゴム / G 塗りつぶし（つながった同じタイルのマスを全部）/ I スポイト（Alt + クリックでもそのマスのタイルを拾ってペンに戻る）/ Esc で塗るのをやめて、ふつうに選ぶ・動かすに戻る。タイルマップの中で選べるのはタイルのあるマスだけ（空のマスをクリックすると後ろのものを選ぶ）。
 - **3D のシーンビュー**（3D のプロジェクト）: クリックで選ぶ、赤緑青の矢印のドラッグでその軸の向きに動かす、本体のドラッグで床と平行に動かす（0.5 ずつそろえられる）、矢印のあいだのアーチ（分度器）のドラッグでその色の軸のまわりに回す（ワールドの軸。そろえるときは 15 度ずつ）、Shift を押している間は矢印がそのものの向きの四角い矢印になり、ドラッグでその向きの大きさ、中心の四角のドラッグで形を保ったまま全体の大きさを変える（右か上で大きく。そろえるときは 0.1 ずつ）、何もない所のドラッグで範囲選択、右ドラッグ（Alt + ドラッグでも）で視点を回す、中ドラッグ（Shift + 右）で平行移動、ホイールで近づく。指のドラッグは視点を回す。カメラ（四角すい）・光（太陽と向きの線）・空のオブジェクト（十字）は線でかく。「当たり判定を表示」で Collider を緑の線（Trigger は点線）でかく。箱・球・板・円柱を置くと Collider も付く（板は厚さ 0 の箱、円柱は箱で近似）。画面に重ねるもの（Shape か Label があって、Mesh・Light・Camera のないオブジェクト）は、となりの「# 2D（画面）」タブの 2D のシーンビューで編集する（ヒエラルキーでダブルクリック・F を押すと、そのものを編集する方のタブになる。タブを行き来しても、それぞれの視点は残る）。
-- **インスペクター**: 名前・Tag・有効、Transform、各コンポーネント（Sprite は画像を選ぶ欄・使う範囲の小さな絵・大きさ・Color・Order・反転・Region・画面に固定と、「画像の大きさにする」ボタン。Flipbook はアニメを選ぶ欄・Speed・Auto Play と「アニメを開く」ボタン。再生中はいまのコマと流れているか。Tilemap はタイルセットの画像・Tile Size・Map Size（列・行。変えても左上のタイルはそのまま。再生中は変えられない）・Order・当たり判定・Layer と、道具のボタン・パレット（タイルセットをマスに切った絵。クリックでそのタイルを持つ）・「全部消す」）、Button（Interactable と 4 つの色）・Bar（Value・Size・色・向き・Order・画面に固定）、スクリプトの public フィールド（C++ は `REGISTER_SCRIPT` に書いたもの）。項目名を左右にドラッグすると数が変わる。何も選ばないとシーンの背景色。
+- **インスペクター**: 名前・Tag（`Enemy,Boss` のように , でいくつも。プロジェクトで使っているタグが候補に出る）・有効、Transform、各コンポーネント（Sprite は画像を選ぶ欄・使う範囲の小さな絵・大きさ・Color・Order・反転・Region・画面に固定と、「画像の大きさにする」ボタン。Flipbook はアニメを選ぶ欄・Speed・Auto Play と「アニメを開く」ボタン。再生中はいまのコマと流れているか。Tilemap はタイルセットの画像・Tile Size・Map Size（列・行。変えても左上のタイルはそのまま。再生中は変えられない）・Order・当たり判定・Layer と、道具のボタン・パレット（タイルセットをマスに切った絵。クリックでそのタイルを持つ）・「全部消す」）、Collider の Friction・Rigidbody の Drag、Button（Interactable と 4 つの色）・Bar（Value・Size・色・向き・Order・画面に固定）、スクリプトの public フィールド（C++ は `REGISTER_SCRIPT` に書いたもの）。項目名を左右にドラッグすると数が変わる。何も選ばないとシーンの設定（背景色・重力の倍率・Kill Z）。
 - **コンテンツブラウザ**（下のパネルの最初のタブ）: シーン・スクリプト・プレハブ・画像・アニメ（アセット）を、自分で作ったフォルダで整理する所。ヒエラルキー（開いているシーンの中身）とは別のもの。
   - 左はフォルダの木（いちばん上が「コンテンツ」）。右の上に ＋ 追加・戻る / 進む（Alt + ← / →）・パンくず（コンテンツ › Scenes › …）・検索（いまのフォルダとその下）・種類でしぼる。右はタイル（フォルダ、シーンは中身の小さな絵、スクリプトはコードと C# / C++ の印、プレハブは見た目の小さな絵）。シーンには「最初」「開いている」、開いているコード・インスペクターに出ているプレハブには「編集中」の印が付く。
   - ＋ 追加（右クリックでも）: いまのフォルダにフォルダ・シーン・スクリプト・空のプレハブ・選んでいるオブジェクトからプレハブを作る。
@@ -82,13 +82,19 @@ REGISTER_SCRIPT(Player, speed);  // 登録と、インスペクターに出す�
 C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同じ並びで、名前の付け方だけ各言語に合わせてある（`GetComponent<T>()` ↔ `get_component<T>()`、`Time.DeltaTime` ↔ `Time::delta_time()` など）。
 一覧はエディタの「? API」タブ（`api.js`）。
 
-1 フレームの順番: 入力 → `Start`（まだのもの）→ `Update` → タイマー → 物理（Collider どうしのあとに、タイルマップのタイル）→ カメラの追従 → アニメのコマを進める（Flipbook が Sprite の画像と Region を書きかえる）→ Destroy したものを消す →（LoadScene されていれば）シーンを切りかえる → かく。
+1 フレームの順番: 入力 → `Start`（まだのもの）→ `Update` → タイマー → 物理（Collider どうしのあとに、タイルマップのタイル。そのあと離れた組の Exit、Kill Z）→ カメラの追従（揺れも減らす）→ アニメのコマを進める（Flipbook が Sprite の画像と Region を書きかえる）→ Destroy したものを消す →（LoadScene されていれば）シーンを切りかえる → かく（Debug.Draw… はいちばん最後）。
 
 - シーン: `SceneManager.LoadScene("名前")`（C++ は `SceneManager::load_scene`）で切りかえる。フレームの終わりに、`DontDestroyOnLoad` したもの以外を全部消して、そのシーンのオブジェクトを作る（Start は次のフレーム）。同じシーンを読み直すとやりなおしになる。ないシーンの名前を書くと、その場でエラーになる。プレハブはどのシーンからでも使える。
 - シーンをまたいで値を持つには、`DontDestroyOnLoad` したオブジェクトのフィールドか、`Save`（再生を止めても残る）。DontDestroyOnLoad したオブジェクトがいるシーンに戻ると、そのシーンのものがもう 1 つ作られるので、サンプル（stages の GameManager）のように「前からいるなら自分を消す」を書く。
 - C# の static フィールドは、スクリプトを変えずに再生しなおすと前の再生の値が残ることがある（コンパイルの結果を使い回すため）。前の再生のオブジェクトは `IsDestroyed` が true になる。
 
 - 物理: Rigidbody は `Velocity` と `Gravity`（下向き。3D では -Y）で動く。`Collider.Size`・`Rigidbody.Velocity`・`Collision.Normal` は `Vector3`（2D では Z を使わず、`Vector2` のままでも書ける）。Collider どうしが重なると、どちらかに Rigidbody があれば押し返して（`Bounciness` で跳ね返る）、重なった瞬間に `OnCollision`。どちらかが Trigger なら押し返さずに `OnTrigger`。下から押し返されたら `Grounded`。
+- 離れた瞬間: 前のフレームで触れていて、このフレームで触れていない組に `OnCollisionExit(相手)` / `OnTriggerExit(相手)`（C++ は `on_collision_exit` / `on_trigger_exit`）。相手が Destroy された・無効になったときも呼ばれる（消えた側・無効な側には呼ばない）。シーンを切りかえたときは呼ばない。順番は、触れた組を見つけた順（C# と C++ で同じ）。
+- 摩擦と空気の抵抗: `Collider.Friction`（0〜1。2 つのうち大きい方）があると、押し返したときに、押し返した強さ（めり込む向きの速さ）× Friction だけ面に沿った速さを落とす。重力で床に乗っていれば、だいたい Gravity × Friction の減速になる（0 なら氷のようにすべる。はじめは 0）。`Rigidbody.Drag` は毎フレーム速さに (1 − Drag × 秒) をかける（重力で落ちる速さにも効くので、ふわふわ落ちる）。
+- シーンの設定（N 行）: 重力の倍率（`Physics.GravityScale`。全部の Rigidbody の Gravity にかける）と Kill Z（`Physics.KillZEnabled` / `Physics.KillZ`。Rigidbody のあるものが、2D は Y が KillZ より大きく、3D は小さくなったら Destroy）。スクリプトで変えても、シーンを切りかえるとそのシーンの設定にもどる。
+- 画面の揺れ: `Camera.Shake(強さ, 秒)` で、かく見え方を強さ（2D はピクセル、3D は長さ）から 0 までだんだん小さく揺らす。乱数は使わない（`Rand` の並びは変わらない）。画面に固定したものと、ボタンの当たる所は揺れない。
+- タグ: `Tag` は `"Enemy,Boss"` のように , でつないでいくつも付けられる。`HasTag("Enemy")` は `Enemy` と、`.` でつないだ下の階層（`Enemy.Flying`）に当たる（`EnemyBoss` には当たらない）。`AddTag` / `RemoveTag` / `Tags`（C++ は `has_tag` / `add_tag` / `remove_tag` / `tags()`）。`FindWithTag` / `FindAllWithTag` も HasTag と同じ当たり方。
+- デバッグ描画: `Debug.DrawLine(始点, 終点, 色, 秒)`・`DrawBox(真ん中, 大きさ, 色, 秒)`・`DrawText(位置, 文字, 色, 秒)`（C++ は `Debug::draw_line` など。色を省くと黄色）。ワールドの位置でかき、いちばん手前に重なる。秒を省くか 0 ならそのフレームだけ。3D の線はほかの形に隠れない。いちどに 4096 個まで。
 - 当たり判定は軸にそろった四角と円（回転は効かない）。大きさは Size × Transform.Scale、円の半径は幅の半分。
 - タイルマップ（2D だけ）: 1 マスの大きさは TileSize × Transform.Scale、Transform.Position がマップ全体の中心（回転は効かない）。マス (x, y) は左上が (0, 0)。タイルの番号 i はタイルセットの画像を TileSize のマスに切って、左上から右へ、下の段へと数えたもの（-1 は空）。`Solid` なら、Rigidbody のある Collider をタイルのあるマスから押し返す。となりのマスもタイルなら、その面からは押さない（タイルのつなぎ目に引っかからない）。レイヤーの応答表も効く（重なるだけなら OnTrigger）。OnCollision / OnTrigger はタイルマップごとに 1 回（相手はタイルマップのオブジェクト）。レイキャストもタイルに当たる。描くのは画面に見えるマスだけで、マスのふちを画面のピクセルにそろえる（すき間が出ない）。
 - 座標は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。回転は度で時計回り。
@@ -128,7 +134,7 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | --- | --- |
 | `D 次元` | 2 か 3（なければ 2） |
 | `M 名前` | 再生を始めるシーン |
-| `N 名前 背景色` | シーン（このあとの O 行がそのシーンのオブジェクト）。前の形の `G 背景色` だけでもよい（シーン「Main」1 つ） |
+| `N 名前 背景色 重力の倍率 KillZを使う KillZ` | シーン（このあとの O 行がそのシーンのオブジェクト）。重力の倍率はなければ 1、KillZ を使うは 0 / 1。前の形の `G 背景色` だけでもよい（シーン「Main」1 つ） |
 | `O id 名前 Tag 有効 x y 回転 sx sy z rx ry sz 親` | シーンのオブジェクト（このあとの行がそのコンポーネント）。id はシーンをまたいでかさならない。z〜sz は 3D 用（なくてもよい）。親は親の id（0 かなければ親なし）。親がいれば x〜sz は親から見た値。子は親より後ろに書く |
 | `P …` | プレハブ（O と同じ形。名前で Instantiate する）。親がすぐ前のプレハブの中の id の P 行は、そのプレハブの子（名前では Instantiate できない。Instantiate するといっしょに新しい id で作られる） |
 | `X 名前0 名前1 …` | コリジョンのレイヤーの名前（0 は Default） |
@@ -143,8 +149,8 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | `I 画像 w h 色 Order 左右反転 上下反転 rx ry rw rh 画面` | Sprite（画像は名前。色は絵にかける色。rx〜rh は画像の中の使う範囲で、rw・rh が 0 なら全部） |
 | `J アニメ Speed AutoPlay` | Flipbook（I 行のあと。snapshot では後ろに `いまのコマ 流れているか` が付く） |
 | `U 画像 tw th 列 行 Order 当たり判定 レイヤー タイル` | Tilemap（画像は名前、tw th は 1 マスの大きさ。タイルは左上から行ごとに並べた番号を、続けて同じものを `番号*数` にまとめてカンマでつなぐ。`.` は空（-1）。例 `.*40,1*10,2`。snapshot ではいまのタイル） |
-| `C 形 w h Trigger d レイヤー` | Collider（d は 3D の奥行き。なければ 32。レイヤーは番号） |
-| `R vx vy 重力 跳ね返り vz` | Rigidbody（vz は 3D 用） |
+| `C 形 w h Trigger d レイヤー 摩擦` | Collider（d は 3D の奥行き。なければ 32。レイヤーは番号。摩擦はなければ 0） |
+| `R vx vy 重力 跳ね返り vz 空気の抵抗` | Rigidbody（vz は 3D 用。空気の抵抗（Drag）はなければ 0） |
 | `W 形 色` | Mesh（形は 0 箱 / 1 球 / 2 板 / 3 円柱。大きさ 1 が Scale 1） |
 | `T 色 明るさ` | Light |
 | `A 視野角 near far 追う相手 ox oy oz Lag 向く 範囲 minx miny maxx maxy` | Camera（追う相手は名前、空なら追わない。範囲は 2D の LimitBounds） |
@@ -161,8 +167,8 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 インスペクターとシーンビューは、編集中も再生中も同じ「パス」で値を書きかえる（編集中は `project.js` の `setPath`、再生中はエンジンの `Set` / `gd_set`）。
 
 `name` `tag` `active` / `tf.x` `tf.y` `tf.rot` `tf.sx` `tf.sy` / `shape.kind` `shape.w` `shape.h` `shape.color` `shape.order` /
-`label.text` `label.size` `label.color` `label.order` `label.align` / `col.kind` `col.w` `col.h` `col.d` `col.trigger` /
-`rb.vx` `rb.vy` `rb.vz` `rb.gravity` `rb.bounciness` / `tf.z` `tf.rx` `tf.ry` `tf.sz` / `mesh.kind` `mesh.color` / `light.color` `light.intensity` / `cam.fov` `cam.near` `cam.far` /
+`label.text` `label.size` `label.color` `label.order` `label.align` / `col.kind` `col.w` `col.h` `col.d` `col.trigger` `col.friction` /
+`rb.vx` `rb.vy` `rb.vz` `rb.gravity` `rb.bounciness` `rb.drag` / `tf.z` `tf.rx` `tf.ry` `tf.sz` / `mesh.kind` `mesh.color` / `light.color` `light.intensity` / `cam.fov` `cam.near` `cam.far` /
 `cam.follow` `cam.ox` `cam.oy` `cam.oz` `cam.lag` `cam.look` `cam.limit` `cam.minx` `cam.miny` `cam.maxx` `cam.maxy` / `shape.screen` `label.screen` `col.layer` /
 `spr.image` `spr.w` `spr.h` `spr.color` `spr.order` `spr.flipx` `spr.flipy` `spr.rx` `spr.ry` `spr.rw` `spr.rh` `spr.screen` / `fb.anim` `fb.speed` `fb.auto`（`fb.anim` を変えると最初から流す）/ `tm.image` `tm.tw` `tm.th` `tm.order` `tm.solid` `tm.layer`（タイルそのものはスクリプトの SetTile。エディタではシーンビューで塗る）/ `B.<スクリプトの番号>.<フィールド>`
 
@@ -181,6 +187,10 @@ Float32 の列（`workers/protocol.js`）。文字は (位置, 長さ) を Worke
 | 9 MESH | 形、x y z rx ry rz、sx sy sz、色 |
 | 10 CAM2D | 2D でカメラがあるとき CLEAR のすぐあと。カメラが見ている所の左上 x y（このあとの命令は画面の座標になっている。シーンビューはこれで再生中の画面の位置を決める） |
 | 11 IMAGE | 画像の番号、中心 x y、幅、高さ、回転、色、フラグ（1 左右反転 / 2 上下反転 / 4 ふちを画面のピクセルにそろえる。タイルマップのマス）、使う範囲 rx ry rw rh |
+| 12 LINE | x1 y1 x2 y2、色（Debug.DrawLine・DrawBox の線。画面の座標） |
+| 13 LINE3 | x1 y1 z1 x2 y2 z2、色（3D の Debug の線。ワールドの座標。VIEW のところでまとめて、ほかの形の手前にかく） |
+
+2D でカメラがないときも、画面が揺れている（Camera.Shake）あいだは CAM2D が付く。
 
 画像は `runtime.js` の `setImages`（`project.images` の順番）で登録しておき、IMAGE 命令の番号で引く。色をかけた絵は（乗算してから元の形で切り抜いて）色ごとに作りおきする。ドット絵の画像は `imageSmoothingEnabled = false` でかく。
 シーンビューも、シーンのデータから同じ命令を作って同じ関数（`runtime.js` の `render`）でかく。
@@ -229,6 +239,7 @@ C++ 版と C# 版は同じ動き。
 | tilemap | タイルマップ（タイルはこのページのオリジナル。90 × 23 マスの横に長いステージをカメラが追いかける。当たる地面・当たらない飾り・アイテムの 3 枚のタイルマップ。下から叩いたレンガを SetTile で壊し、？ブロックは使ったブロックに。足もとのコインやトゲは WorldToCell / GetTileAt で調べる。scene.json の `tm` に `map`（1 文字 1 マスの行の並び）と `legend`（文字 → タイルの番号）で書く） |
 | parent | 親子（太陽のまわりを回る地球と、そのまわりを回る月は、空の「軌道」オブジェクトを回すだけ。戦車は本体の子の砲台を Z / X で回し、`Transform.Find("Turret/Barrel/Muzzle")` の砲口の WorldPosition から撃つ。荷物に触れると SetParent(Transform, false) で頭の上に乗せて運び、C で SetParent(null) して下ろす（見た目の位置はそのまま）。弾は子（Glow）付きのプレハブ） |
 | ui | UI（タイトルのスタートボタン・HP の Bar・時間のスコア・右上の一時停止ボタン。一時停止とゲームオーバーは、子にボタンを乗せたパネルを Active で出し入れする。ボタンはどれも MenuButton スクリプトの `command` で動きを変える。ゲームオーバーのあとは一時停止ボタンを Interactable = false にする） |
+| physics | 物理いろいろ（ふつうの床は Friction 0.8、氷は 0 で、←→ で加速するプレイヤーが氷の上ではすべる。触れている床を OnCollision / OnCollisionExit で覚えて「氷の上」などと出す（タグ `Ground` と `Ground.Ice` を HasTag("Ground") でまとめて調べる）。Drag でふわふわ落ちる葉っぱ（タグ `Item.Leaf`）を拾う。低重力ゾーンは OnTrigger で `Physics.GravityScale` を下げ、OnTriggerExit でもどす。穴に落ちるとシーンの Kill Z で消え、出しなおして Camera.Shake。C キーで当たり判定の箱・速さの線・数を Debug.Draw… で出す） |
 | stages | ステージセレクト（シーンが 4 つ。LoadScene・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く。GameManager の unlockAll で全部開けるデバッグ） |
 
 ## ビルド（GitHub Actions）

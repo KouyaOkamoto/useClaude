@@ -8,6 +8,7 @@
 //       public override void Update() { }         // 毎フレーム
 //       public override void OnCollision(Collision c) { }   // ぶつかった瞬間
 //       public override void OnTrigger(GameObject other) { } // トリガーに入った瞬間
+//       public override void OnCollisionExit(GameObject other) { } // 離れた瞬間（OnTriggerExit も）
 //   }
 //
 // 2D: 座標はピクセル。画面の左上が (0, 0)、右が x のプラス、下が y のプラス。回転は度（時計回り）。
@@ -176,7 +177,16 @@ public sealed class GameObject
 {
     public int Id { get; internal set; }
     public string Name { get; set; } = "";
+    /// <summary>タグ。いくつも付けるときは "Enemy,Boss" のように , でつなぐ。"Enemy.Flying" のように . で階層にできる</summary>
     public string Tag { get; set; } = "";
+    /// <summary>タグの一覧（Tag を , で分けたもの）</summary>
+    public string[] Tags => Scene.SplitTags(Tag);
+    /// <summary>タグを持っているか。"Enemy" は "Enemy" にも "Enemy.Flying" にも当たる（下の階層も含む）</summary>
+    public bool HasTag(string tag) => Scene.HasTag(Tag, tag);
+    /// <summary>タグを足す（もうあれば何もしない）</summary>
+    public void AddTag(string tag) => Tag = Scene.AddTag(Tag, tag);
+    /// <summary>タグを外す（同じ名前のものだけ。下の階層は残る）</summary>
+    public void RemoveTag(string tag) => Tag = Scene.RemoveTag(Tag, tag);
     /// <summary>false のあいだは Update も当たり判定も描画もされない（子も止まる）</summary>
     public bool Active { get; set; } = true;
     /// <summary>自分と親が全部 Active か（親を無効にすると子も止まる）</summary>
@@ -603,6 +613,9 @@ public sealed class Camera : Component
     public static Camera? Current => Scene.CurrentCamera();
     /// <summary>このカメラに切りかえる。blendTime 秒かけて、いまの見え方からなめらかに移る（0 ならすぐ）</summary>
     public static void SwitchTo(Camera camera, float blendTime = 0) => Scene.SwitchCamera(camera, blendTime);
+    /// <summary>画面を揺らす。strength は揺れの大きさ（2D はピクセル、3D は長さ）、seconds 秒かけて小さくなって止まる。
+    /// 画面に固定したもの（Screen）は揺れない</summary>
+    public static void Shake(float strength, float seconds) => Scene.Shake(strength, seconds);
 }
 
 /// <summary>当たり判定の形。回転は無視する（いつも軸にそろった四角・円。3D では箱・球）</summary>
@@ -613,6 +626,8 @@ public sealed class Collider : Component
     public Vector3 Size = new(32, 32, 32);
     /// <summary>true ならすり抜けて、OnTrigger だけ呼ばれる</summary>
     public bool IsTrigger;
+    /// <summary>摩擦（0: つるつる 〜 1: よく止まる）。ぶつかった 2 つのうち大きい方が効き、面に沿った速さを落とす</summary>
+    public float Friction;
     internal int LayerIndex;
     /// <summary>コリジョンのレイヤー（プロジェクトの設定で作る。はじめは "Default"）。レイヤーの組ごとに、ぶつかる・重なるだけ・無視するが決まる</summary>
     public string Layer { get => Scene.LayerName(LayerIndex); set => LayerIndex = Scene.LayerIndexOf(value); }
@@ -626,6 +641,8 @@ public sealed class Rigidbody : Component
     public float Gravity;
     /// <summary>跳ね返り（0: 止まる 〜 1: 同じ速さで跳ね返る）</summary>
     public float Bounciness;
+    /// <summary>空気の抵抗（0 なら減らない）。1 秒に速さの Drag 倍ぶん減る。重力で落ちる速さにも効く</summary>
+    public float Drag;
     /// <summary>このフレームで、下にあるものの上に乗ったら true</summary>
     public bool Grounded { get; internal set; }
 }
@@ -657,6 +674,12 @@ public static class Physics
     /// <summary>start から end まで線を飛ばす（Raycast と同じ。向きと長さを 2 つの点で書く）</summary>
     public static bool Linecast(Vector3 start, Vector3 end, out RaycastHit hit, params string[] layers) =>
         Scene.Raycast(start, end - start, (end - start).Length, out hit, layers);
+    /// <summary>重力の倍率（シーンの設定。全部の Rigidbody の Gravity にかける。0.3 なら月のように軽く）。シーンを切りかえるとその設定にもどる</summary>
+    public static float GravityScale { get => Scene.GravityScale; set => Scene.GravityScale = float.IsFinite(value) ? value : 1; }
+    /// <summary>Kill Z を使うか（シーンの設定）。true なら、Rigidbody のあるものが KillZ より下に落ちたら Destroy する</summary>
+    public static bool KillZEnabled { get => Scene.KillZOn; set => Scene.KillZOn = value; }
+    /// <summary>Kill Z の高さ（シーンの設定）。2D は Y がこれより大きく（画面の下へ）、3D は Y がこれより小さくなったら消える</summary>
+    public static float KillZ { get => Scene.KillZ; set => Scene.KillZ = float.IsFinite(value) ? value : 0; }
 }
 
 /// <summary>あなたのスクリプトの元になるクラス。public なフィールドはインスペクターで値を変えられる</summary>
@@ -666,6 +689,10 @@ public abstract class Behaviour : Component
     public virtual void Update() { }
     public virtual void OnCollision(Collision collision) { }
     public virtual void OnTrigger(GameObject other) { }
+    /// <summary>ぶつかっていた相手と離れたとき（相手が Destroy されたり無効になったりしたときも）</summary>
+    public virtual void OnCollisionExit(GameObject other) { }
+    /// <summary>トリガーで重なっていた相手と離れたとき（相手が Destroy されたり無効になったりしたときも）</summary>
+    public virtual void OnTriggerExit(GameObject other) { }
     /// <summary>このオブジェクトの Button が押されたとき（押して、ボタンの上で離したとき）</summary>
     public virtual void OnClick() { }
 
@@ -685,6 +712,7 @@ public abstract class Behaviour : Component
     public static void Destroy(GameObject obj) => Scene.Destroy(obj);
     /// <summary>名前でオブジェクトを探す。なければ null</summary>
     public static GameObject? Find(string name) => Scene.Find(name);
+    /// <summary>タグを持つオブジェクトを探す（HasTag と同じく下の階層も当たる）。なければ null</summary>
     public static GameObject? FindWithTag(string tag) => Scene.FindWithTag(tag);
     public static List<GameObject> FindAllWithTag(string tag) => Scene.FindAllWithTag(tag);
     /// <summary>シーンを切りかえても消さないようにする（スコアやクリアの記録を持つオブジェクトなど）</summary>
@@ -779,4 +807,13 @@ public static class Debug
 {
     /// <summary>コンソールに出す（Console.WriteLine と同じ）</summary>
     public static void Log(object? value) => Console.WriteLine(value);
+    /// <summary>線をかく（ワールドの位置。2D では Z を使わない）。seconds 秒のあいだ残る（0 ならこのフレームだけ）。いちばん手前にかく</summary>
+    public static void DrawLine(Vector3 from, Vector3 to, Color color, float seconds = 0) => Scene.DebugLine(from, to, color, seconds);
+    public static void DrawLine(Vector3 from, Vector3 to) => Scene.DebugLine(from, to, Color.Yellow, 0);
+    /// <summary>箱の枠をかく（center が真ん中、size が大きさ。2D は四角）</summary>
+    public static void DrawBox(Vector3 center, Vector3 size, Color color, float seconds = 0) => Scene.DebugBox(center, size, color, seconds);
+    public static void DrawBox(Vector3 center, Vector3 size) => Scene.DebugBox(center, size, Color.Yellow, 0);
+    /// <summary>文字をかく（position はワールドの位置。文字の上の真ん中になる）</summary>
+    public static void DrawText(Vector3 position, string text, Color color, float seconds = 0) => Scene.DebugText(position, text, color, seconds);
+    public static void DrawText(Vector3 position, string text) => Scene.DebugText(position, text, Color.Yellow, 0);
 }

@@ -159,6 +159,7 @@ export const FONT = 'system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif';
 // 命令の中の 3D の部分（VIEW・LIGHT・MESH）を、Renderer3D.draw に渡す形にする。3D でなければ null
 export function frame3d(cmds, w, h) {
   let f = null;
+  const lines = []; // LINE3（Debug.DrawLine など）。いちばん手前にかく
   for (let i = 0; i < cmds.length && LEN[cmds[i]];) {
     const c = (k) => cmds[i + k];
     switch (cmds[i]) {
@@ -167,9 +168,15 @@ export function frame3d(cmds, w, h) {
         break;
       case OP.LIGHT: f?.lights.push({ rot: [c(1), c(2), c(3)], color: c(4), intensity: c(5) }); break;
       case OP.MESH: f?.meshes.push({ kind: c(1), pos: [c(2), c(3), c(4)], rot: [c(5), c(6), c(7)], scale: [c(8), c(9), c(10)], color: c(11) }); break;
+      case OP.LINE3: {
+        const k = c(7) >>> 0, r = ((k >> 16) & 255) / 255, g = ((k >> 8) & 255) / 255, b = (k & 255) / 255;
+        lines.push(c(1), c(2), c(3), r, g, b, 1, c(4), c(5), c(6), r, g, b, 1);
+        break;
+      }
     }
     i += LEN[cmds[i]];
   }
+  if (f && lines.length) f.linesOnTop = new Float32Array(lines);
   return f;
 }
 
@@ -274,7 +281,18 @@ export function render(ctx, cmds, strings, sounds, gl = null) {
         break;
       case OP.LIGHT:
       case OP.MESH:
+      case OP.LINE3:
         break; // VIEW のところでまとめてかいた
+      case OP.LINE:
+        ctx.save();
+        ctx.strokeStyle = hex(cmds[i + 5]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cmds[i + 1], cmds[i + 2]);
+        ctx.lineTo(cmds[i + 3], cmds[i + 4]);
+        ctx.stroke();
+        ctx.restore();
+        break;
       case OP.CAM2D:
         break; // 2D のカメラの位置（命令はもう画面の座標。シーンビューが使う）
       case OP.RECT:

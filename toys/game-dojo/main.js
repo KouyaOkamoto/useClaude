@@ -946,7 +946,7 @@ function renderInspector() {
   // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
   const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
   inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-    layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(names)],
+    layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(names)], tags: P.allTags(project),
     parentName: sel.kind === 'object' && o.parent ? findObject(o.parent)?.name : undefined, kids: sel.kind === 'prefab' ? o.kids?.length : undefined });
 }
 
@@ -963,10 +963,36 @@ function sceneSettings() {
       saveSoon();
     });
     color.addEventListener('change', () => { if (pendingUndo) { undoStack.push(pendingUndo); redoStack = []; pendingUndo = null; } });
+    // 重力の倍率と Kill Z（シーンごと）
+    const cur = () => project.scenes[project.scene];
+    const grav = el('input', { type: 'number', step: 0.1, class: 'scene-gravity', title: '全部の Rigidbody の Gravity にかける倍率（1 がそのまま。0.3 なら月のように軽く、0 なら重力なし）' });
+    grav.addEventListener('change', () => {
+      const v = Number.parseFloat(grav.value);
+      record();
+      cur().gravity = Number.isFinite(v) ? v : 1;
+      if (cur().gravity === 1) delete cur().gravity;
+      changed();
+    });
+    const killOn = el('input', { type: 'checkbox', class: 'scene-killz-on', title: 'Rigidbody のあるものが、この高さより下に落ちたら Destroy する' });
+    const killZ = el('input', { type: 'number', step: 10, class: 'scene-killz' });
+    const setKill = () => {
+      record();
+      if (!killOn.checked) delete cur().killZ;
+      else {
+        const v = Number.parseFloat(killZ.value);
+        cur().killZ = Number.isFinite(v) ? v : is3dProject() ? -20 : 600;
+      }
+      changed();
+    };
+    killOn.addEventListener('change', setKill);
+    killZ.addEventListener('change', () => { if (killOn.checked) setKill(); });
     box = el('section', { class: 'comp scene-settings' },
       el('header', {}, el('span', { class: 'cicon' }, '◎'), el('span', { class: 'ctitle' }, 'シーン')),
       el('div', { class: 'rows' },
         el('span', { class: 'field-label' }, '背景色'), color,
+        el('span', { class: 'field-label' }, '重力の倍率'), grav,
+        el('span', { class: 'field-label' }, 'Kill Z'), el('span', { class: 'killz' }, killOn, killZ),
+        el('p', { class: 'note killz-note' }),
         el('p', { class: 'note' }, 'ゲーム画面は 480 × 360。オブジェクトを選ぶと、ここにその中身が出ます。')));
     root.replaceChildren(box);
     const dim = el('select', { class: 'dim-select', title: '2D か 3D か（プロジェクト全体）' }, el('option', { value: '2' }, '2D'), el('option', { value: '3' }, '3D'));
@@ -1005,6 +1031,20 @@ function sceneSettings() {
     : '2D: 座標は画面のピクセル。Collider・Rigidbody で当たり判定と重力が使えます';
   box.querySelector('.ctitle').textContent = `シーン「${project.scenes[project.scene].name}」`;
   box.querySelector('input[type=color]').value = '#' + (project.background >>> 0).toString(16).padStart(6, '0').slice(-6);
+  const sc = project.scenes[project.scene];
+  const kz = typeof sc.killZ === 'number';
+  box.querySelector('.scene-gravity').value = String(sc.gravity ?? 1);
+  box.querySelector('.scene-killz-on').checked = kz;
+  const kzInput = box.querySelector('.scene-killz');
+  kzInput.disabled = !kz;
+  // 切っているあいだも、前に書いた高さは残しておく（また入れたときにその値にもどる）
+  if (kz) kzInput.value = String(sc.killZ);
+  else if (kzInput.value === '' || kzInput.dataset.scene !== sc.name) kzInput.value = String(d3 ? -20 : 600);
+  kzInput.dataset.scene = sc.name;
+  box.querySelector('.killz-note').textContent = (d3
+    ? 'Kill Z: Rigidbody のあるものの Y がこれより小さくなったら（下に落ちたら）Destroy します。'
+    : 'Kill Z: Rigidbody のあるものの Y がこれより大きくなったら（画面の下へ落ちたら）Destroy します。')
+    + ' 重力の倍率は全部の Rigidbody の Gravity にかかります。スクリプトからは Physics.GravityScale・Physics.KillZ' + (lang === 'cpp' ? '（C++ は Physics::set_gravity_scale など）' : '');
 }
 
 // プロジェクトの設定の「コリジョンのレイヤー」: レイヤーの一覧（名前・消す・足す）と、組ごとの応答の表
