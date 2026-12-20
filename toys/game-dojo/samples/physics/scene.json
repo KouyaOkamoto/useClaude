@@ -1,0 +1,344 @@
+{
+ "scripts": [
+  "Game",
+  "Player",
+  "GravityZone"
+ ],
+ "scenes": [
+  {
+   "name": "Main",
+   "background": "#1e293b",
+   "killZ": 420,
+   "objects": [
+    {
+     "id": 1,
+     "name": "Camera",
+     "tf": {
+      "x": 240,
+      "y": 180
+     },
+     "cam": {}
+    },
+    {
+     "id": 2,
+     "name": "Game",
+     "tf": {
+      "x": 0,
+      "y": 0
+     },
+     "scripts": [
+      {
+       "name": "Game",
+       "fields": {}
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "name": "GroundL",
+     "tf": {
+      "x": 90,
+      "y": 340
+     },
+     "tag": "Ground",
+     "shape": {
+      "kind": 0,
+      "w": 180,
+      "h": 40,
+      "color": "#4d7c0f",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 180,
+      "h": 40,
+      "trigger": false,
+      "friction": 0.8
+     }
+    },
+    {
+     "id": 4,
+     "name": "Ice",
+     "tf": {
+      "x": 255,
+      "y": 340
+     },
+     "tag": "Ground.Ice",
+     "shape": {
+      "kind": 0,
+      "w": 150,
+      "h": 40,
+      "color": "#7dd3fc",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 150,
+      "h": 40,
+      "trigger": false,
+      "friction": 0
+     }
+    },
+    {
+     "id": 5,
+     "name": "IceText",
+     "tf": {
+      "x": 255,
+      "y": 332
+     },
+     "label": {
+      "text": "こおり（Friction 0）",
+      "size": 12,
+      "color": "#0c4a6e",
+      "order": 1,
+      "align": 1,
+      "screen": false
+     }
+    },
+    {
+     "id": 6,
+     "name": "GroundR",
+     "tf": {
+      "x": 430,
+      "y": 340
+     },
+     "tag": "Ground",
+     "shape": {
+      "kind": 0,
+      "w": 100,
+      "h": 40,
+      "color": "#4d7c0f",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 100,
+      "h": 40,
+      "trigger": false,
+      "friction": 0.8
+     }
+    },
+    {
+     "id": 7,
+     "name": "Zone",
+     "tf": {
+      "x": 430,
+      "y": 210
+     },
+     "shape": {
+      "kind": 0,
+      "w": 100,
+      "h": 220,
+      "color": "#312e81",
+      "order": -5
+     },
+     "col": {
+      "kind": 0,
+      "w": 100,
+      "h": 220,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "GravityZone",
+       "fields": {
+        "scale": "0.35"
+       }
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "name": "ZoneText",
+     "tf": {
+      "x": 430,
+      "y": 108
+     },
+     "label": {
+      "text": "低重力ゾーン",
+      "size": 12,
+      "color": "#c7d2fe",
+      "order": 1,
+      "align": 1,
+      "screen": false
+     }
+    },
+    {
+     "id": 9,
+     "name": "WallL",
+     "tf": {
+      "x": -10,
+      "y": 180
+     },
+     "col": {
+      "kind": 0,
+      "w": 20,
+      "h": 400,
+      "trigger": false
+     }
+    },
+    {
+     "id": 10,
+     "name": "WallR",
+     "tf": {
+      "x": 490,
+      "y": 180
+     },
+     "col": {
+      "kind": 0,
+      "w": 20,
+      "h": 400,
+      "trigger": false
+     }
+    },
+    {
+     "id": 11,
+     "name": "Player",
+     "tf": {
+      "x": 60,
+      "y": 300
+     },
+     "tag": "Player",
+     "shape": {
+      "kind": 0,
+      "w": 24,
+      "h": 24,
+      "color": "#fbbf24",
+      "order": 5
+     },
+     "col": {
+      "kind": 0,
+      "w": 24,
+      "h": 24,
+      "trigger": false
+     },
+     "rb": {
+      "vx": 0,
+      "vy": 0,
+      "gravity": 1200,
+      "bounciness": 0
+     },
+     "scripts": [
+      {
+       "name": "Player",
+       "fields": {}
+      }
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Score",
+     "tf": {
+      "x": 10,
+      "y": 8
+     },
+     "label": {
+      "text": "葉っぱ 0",
+      "size": 18,
+      "color": "#ffffff",
+      "order": 100,
+      "align": 0,
+      "screen": true
+     }
+    },
+    {
+     "id": 13,
+     "name": "State",
+     "tf": {
+      "x": 10,
+      "y": 32
+     },
+     "label": {
+      "text": "",
+      "size": 14,
+      "color": "#fde68a",
+      "order": 100,
+      "align": 0,
+      "screen": true
+     }
+    },
+    {
+     "id": 14,
+     "name": "Help",
+     "tf": {
+      "x": 10,
+      "y": 52
+     },
+     "label": {
+      "text": "←→ 移動（床の摩擦で止まる）  Space ジャンプ  C デバッグ表示",
+      "size": 12,
+      "color": "#94a3b8",
+      "order": 100,
+      "align": 0,
+      "screen": true
+     }
+    }
+   ]
+  }
+ ],
+ "prefabs": [
+  {
+   "id": 100,
+   "name": "Player",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "tag": "Player",
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#fbbf24",
+    "order": 5
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1200,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Player",
+     "fields": {}
+    }
+   ]
+  },
+  {
+   "id": 101,
+   "name": "Leaf",
+   "tag": "Item.Leaf",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "shape": {
+    "kind": 1,
+    "w": 12,
+    "h": 12,
+    "color": "#84cc16",
+    "order": 4
+   },
+   "col": {
+    "kind": 1,
+    "w": 14,
+    "h": 14,
+    "trigger": true
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 300,
+    "bounciness": 0,
+    "drag": 2
+   }
+  }
+ ]
+}

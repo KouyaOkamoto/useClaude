@@ -2,7 +2,8 @@
 //
 // project = {
 //   version: 3, lang: 'cpp' | 'csharp', sample, dim: 2 | 3（2D か 3D か。作るときに選ぶ。プロジェクトの設定で変えられる）
-//   scenes: [{ name, background, objects: [GameObject...] }]   シーン（objects はヒエラルキーの並び順）。一番上が「最初のシーン」
+//   scenes: [{ name, background, gravity?, killZ?, objects: [GameObject...] }]   シーン（objects はヒエラルキーの並び順）。一番上が「最初のシーン」
+//     gravity は重力の倍率（なければ 1）、killZ は Rigidbody のあるものを消す高さ（null・なしなら使わない）
 //   scene: 開いているシーンの番号
 //   （project.objects / project.background は、開いているシーンのものを指す。attachScenes で付ける）
 //   prefabs: [GameObject...]   Instantiate("名前") で作れるもの（どのシーンからでも使える）。子のあるプレハブは kids: [子孫...] を持つ
@@ -32,7 +33,7 @@
 //   fb = { anim: アニメの名前, speed: 速さの倍率, auto: はじめから再生 }（Flipbook。同じオブジェクトの spr の image と rx〜rh をコマに合わせて書きかえる）
 //   tm = { image: タイルセットの画像, tw, th: 1 マスの大きさ, cols, rows, order, solid: 当たり判定, layer, tiles: [番号 | -1 空き]（cols × rows。左上から右へ、下の段へ） }
 //     （Tilemap。2D だけ。位置はマップ全体の中心。エンジンには U 行で、タイルは .*40,1*10,2 のようにまとめて渡す）
-//   col = { kind: 0 四角（箱）| 1 円（球）, w, h, d, trigger, layer }   rb = { vx, vy, vz, gravity, bounciness }（d・vz は 3D 用）
+//   col = { kind: 0 四角（箱）| 1 円（球）, w, h, d, trigger, layer, friction? }   rb = { vx, vy, vz, gravity, bounciness, drag? }（d・vz は 3D 用）
 //   mesh = { kind: 0 箱 | 1 球 | 2 板 | 3 円柱, color }  light = { color, intensity }（この 2 つは 3D だけ）
 //   cam = { fov, near, far, follow: 追いかけるオブジェクトの名前, ox, oy, oz: 相手からのずれ, lag: 遅れ（秒）, look: 3D で相手を向く,
 //           limit: 2D で映す範囲を限る, minx, miny, maxx, maxy: その範囲 }（fov・near・far・look は 3D、limit〜maxy は 2D だけ使う）
@@ -94,8 +95,8 @@ const PATH_TYPES = {
   'button.interactable': 'bool', 'button.normal': 'Color', 'button.hover': 'Color', 'button.pressed': 'Color', 'button.disabled': 'Color',
   'bar.value': 'float', 'bar.w': 'float', 'bar.h': 'float', 'bar.fill': 'Color', 'bar.back': 'Color', 'bar.dir': 'int', 'bar.order': 'int', 'bar.screen': 'bool',
   'label.text': 'string', 'label.size': 'float', 'label.color': 'Color', 'label.order': 'int', 'label.align': 'int', 'label.screen': 'bool',
-  'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.d': 'float', 'col.trigger': 'bool', 'col.layer': 'int',
-  'rb.vx': 'float', 'rb.vy': 'float', 'rb.vz': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
+  'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.d': 'float', 'col.trigger': 'bool', 'col.layer': 'int', 'col.friction': 'float',
+  'rb.vx': 'float', 'rb.vy': 'float', 'rb.vz': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float', 'rb.drag': 'float',
 };
 
 // project.objects / project.background を、開いているシーンのものにつなぐ（JSON には出ない）
@@ -179,6 +180,12 @@ export function renameImage(p, oldName, newName) {
   for (const a of p.anims ?? []) if (a.image === oldName) a.image = newName;
 }
 // 画像を使っている Sprite の数
+// プロジェクトで使っているタグ（, で分けたもの。全部のシーンとプレハブ）。インスペクターの候補に出す
+export function allTags(project) {
+  const set = new Set();
+  for (const o of allObjects(project)) for (const t of String(o.tag ?? '').split(',')) if (t.trim()) set.add(t.trim());
+  return [...set].sort();
+}
 export const imageUses = (p, name) => allObjects(p).filter((o) => o.spr?.image === name || o.tm?.image === name).length;
 // 画像を使っているアニメの数
 export const imageAnimUses = (p, name) => (p.anims ?? []).filter((a) => a.image === name).length;
@@ -504,8 +511,8 @@ function writeObject(lines, head, o) {
   if (o.label) lines.push(['L', fmt(o.label.size), o.label.color, o.label.order, o.label.align, escape(o.label.text), o.label.screen ? 1 : 0].join('\t'));
   if (o.button) { const b = o.button; lines.push(['BN', b.interactable === false ? 0 : 1, b.normal, b.hover, b.pressed, b.disabled].join('\t')); }
   if (o.bar) { const b = o.bar; lines.push(['BR', fmt(b.value), fmt(b.w), fmt(b.h), b.fill, b.back, b.dir, b.order, b.screen === false ? 0 : 1].join('\t')); }
-  if (o.col) lines.push(['C', o.col.kind, fmt(o.col.w), fmt(o.col.h), o.col.trigger ? 1 : 0, fmt(o.col.d ?? 32), o.col.layer ?? 0].join('\t'));
-  if (o.rb) lines.push(['R', fmt(o.rb.vx), fmt(o.rb.vy), fmt(o.rb.gravity), fmt(o.rb.bounciness), fmt(o.rb.vz ?? 0)].join('\t'));
+  if (o.col) lines.push(['C', o.col.kind, fmt(o.col.w), fmt(o.col.h), o.col.trigger ? 1 : 0, fmt(o.col.d ?? 32), o.col.layer ?? 0, fmt(o.col.friction ?? 0)].join('\t'));
+  if (o.rb) lines.push(['R', fmt(o.rb.vx), fmt(o.rb.vy), fmt(o.rb.gravity), fmt(o.rb.bounciness), fmt(o.rb.vz ?? 0), fmt(o.rb.drag ?? 0)].join('\t'));
   if (o.mesh) lines.push(['W', o.mesh.kind, o.mesh.color].join('\t'));
   if (o.light) lines.push(['T', o.light.color, fmt(o.light.intensity)].join('\t'));
   if (o.cam) {
@@ -530,7 +537,8 @@ export function toSceneText(project, start = project.scene ?? 0, save = {}) {
     lines.push(['K', escape(a.name), escape(a.image ?? ''), fmt(a.fps), a.loop === false ? 0 : 1, ...a.frames.flatMap((f) => [fmt(f.x), fmt(f.y), fmt(f.w), fmt(f.h)])].join('\t'));
   }
   for (const sc of project.scenes) {
-    lines.push(`N\t${escape(sc.name)}\t${sc.background}`);
+    const kz = typeof sc.killZ === 'number' && Number.isFinite(sc.killZ);
+    lines.push(['N', escape(sc.name), sc.background, fmt(sc.gravity ?? 1), kz ? 1 : 0, fmt(kz ? sc.killZ : 0)].join('\t'));
     for (const o of sc.objects) writeObject(lines, 'O', o);
   }
   for (const o of project.prefabs) for (const x of [o, ...(o.kids ?? [])]) writeObject(lines, 'P', x);
@@ -580,8 +588,8 @@ export function parseObjects(text) {
       case 'BN': if (cur) cur.button = { interactable: p[1] !== '0', normal: +p[2], hover: +p[3], pressed: +p[4], disabled: +p[5] }; break;
       case 'BR': if (cur) cur.bar = { value: num(p[1]), w: num(p[2]), h: num(p[3]), fill: +p[4], back: +p[5], dir: +p[6] || 0, order: +p[7] || 0, screen: p[8] !== '0' }; break;
       case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p[5] ?? ''), screen: p[6] === '1' }; break;
-      case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1', layer: +(p[6] ?? 0) || 0 }; break;
-      case 'R': if (cur) cur.rb = { vx: num(p[1]), vy: num(p[2]), vz: p.length > 5 ? num(p[5]) : 0, gravity: num(p[3]), bounciness: num(p[4]) }; break;
+      case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1', layer: +(p[6] ?? 0) || 0, friction: p.length > 7 ? num(p[7]) : 0 }; break;
+      case 'R': if (cur) cur.rb = { vx: num(p[1]), vy: num(p[2]), vz: p.length > 5 ? num(p[5]) : 0, gravity: num(p[3]), bounciness: num(p[4]), drag: p.length > 6 ? num(p[6]) : 0 }; break;
       case 'W': if (cur) cur.mesh = { kind: +p[1], color: +p[2] }; break;
       case 'T': if (cur) cur.light = { color: +p[1], intensity: num(p[2]) }; break;
       case 'A': if (cur) cur.cam = p.length > 4 ? { fov: num(p[1]), near: num(p[2]), far: num(p[3]), follow: unescape(p[4] ?? ''), ox: num(p[5]), oy: num(p[6]), oz: num(p[7]),
@@ -790,7 +798,7 @@ export async function loadSample(entry, lang) {
     if (parent) v.parent = parent;
     return [v, ...flat(children ?? [], v.id)];
   });
-  const scenes = (scene.scenes ?? [{ name: 'Main', background: scene.background, objects: scene.objects }]).map((sc) => ({ ...sc, objects: flat(sc.objects) }));
+  const scenes = (scene.scenes ?? [{ name: 'Main', background: scene.background, gravity: scene.gravity, killZ: scene.killZ, objects: scene.objects }]).map((sc) => ({ ...sc, objects: flat(sc.objects) }));
   const prefabList = scene.prefabs.map((o) => { const [root, ...kids] = flat([o]); return kids.length ? { ...root, kids } : root; });
   const all = [...scenes.flatMap((sc) => sc.objects), ...prefabList.flatMap((o) => [o, ...(o.kids ?? [])])];
   // 色は "#rrggbb" でも書ける
@@ -812,7 +820,8 @@ export async function loadSample(entry, lang) {
   };
   const p = {
     version: 3, lang, sample: entry.id, dim: scene.dim === 3 ? 3 : 2,
-    scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
+    scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), ...(sc.gravity !== undefined ? { gravity: sc.gravity } : {}),
+      ...(sc.killZ !== undefined ? { killZ: sc.killZ } : {}), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
     prefabs: prefabList.map((o) => ({ ...fill(o), ...(o.kids ? { kids: o.kids.map(fill) } : {}), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
     nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images, inputs: scene.inputs,
     anims: (scene.anims ?? []).map((a) => {

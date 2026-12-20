@@ -10,6 +10,7 @@
 //     void update() override {}                            // 毎フレーム
 //     void on_collision(const Collision& c) override {}    // ぶつかった瞬間
 //     void on_trigger(GameObject* other) override {}       // トリガーに入った瞬間
+//     void on_collision_exit(GameObject* other) override {} // 離れた瞬間（on_trigger_exit も）
 //   };
 //   REGISTER_SCRIPT(Player, speed);                        // クラス名と、インスペクターに出すフィールド
 //
@@ -406,6 +407,9 @@ class Camera : public Component {
   static Camera* current();
   // このカメラに切りかえる。blend_time 秒かけて、いまの見え方からなめらかに移る（0 ならすぐ）
   static void switch_to(Camera* camera, float blend_time = 0);
+  // 画面を揺らす。strength は揺れの大きさ（2D はピクセル、3D は長さ）、seconds 秒かけて小さくなって止まる。
+  // 画面に固定したもの（screen）は揺れない
+  static void shake(float strength, float seconds);
 
  private:
   friend struct EngineAccess;
@@ -420,6 +424,7 @@ class Collider : public Component {
   ColliderKind kind = ColliderKind::Box;
   Vector3 size{32, 32, 32};  // 大きさ（× transform().scale）。2D では z を使わない
   bool is_trigger = false;  // true ならすり抜けて、on_trigger だけ呼ばれる
+  float friction = 0;       // 摩擦（0: つるつる 〜 1: よく止まる）。ぶつかった 2 つのうち大きい方が効き、面に沿った速さを落とす
   // コリジョンのレイヤー（プロジェクトの設定で作る。はじめは "Default"）。レイヤーの組ごとに、ぶつかる・重なるだけ・無視するが決まる
   const std::string& layer() const;
   void set_layer(const std::string& name);
@@ -435,6 +440,7 @@ class Rigidbody : public Component {
   Vector3 velocity;
   float gravity = 0;     // 下向きの重力（1 秒あたりに速さが増える量）。2D は +y、3D は -y の向きにかかる
   float bounciness = 0;  // 跳ね返り（0: 止まる 〜 1: 同じ速さで跳ね返る）
+  float drag = 0;        // 空気の抵抗（0 なら減らない）。1 秒に速さの drag 倍ぶん減る。重力で落ちる速さにも効く
   bool grounded() const { return grounded_; }  // このフレームで、下にあるものの上に乗ったら true
 
  private:
@@ -464,6 +470,13 @@ namespace Physics {
 bool raycast(Vector3 origin, Vector3 direction, float max_distance, RaycastHit& hit, const std::vector<std::string>& layers = {});
 // start から end まで線を飛ばす（raycast と同じ。向きと長さを 2 つの点で書く）
 bool linecast(Vector3 start, Vector3 end, RaycastHit& hit, const std::vector<std::string>& layers = {});
+// シーンの設定（シーンを切りかえるとその設定にもどる）
+float gravity_scale();                // 重力の倍率（全部の Rigidbody の gravity にかける。0.3 なら月のように軽く）
+void set_gravity_scale(float scale);
+bool kill_z_enabled();                // Kill Z を使うか。true なら、Rigidbody のあるものが kill_z より下に落ちたら destroy する
+void set_kill_z_enabled(bool enabled);
+float kill_z();                       // Kill Z の高さ。2D は y がこれより大きく（画面の下へ）、3D は y がこれより小さくなったら消える
+void set_kill_z(float z);
 }  // namespace Physics
 
 // あなたのスクリプトの元になるクラス
@@ -473,6 +486,8 @@ class Behaviour : public Component {
   virtual void update() {}
   virtual void on_collision(const Collision& collision) {}
   virtual void on_trigger(GameObject* other) {}
+  virtual void on_collision_exit(GameObject* other) {}  // ぶつかっていた相手と離れたとき（相手が destroy されたり無効になったりしたときも）
+  virtual void on_trigger_exit(GameObject* other) {}    // トリガーで重なっていた相手と離れたとき（同じ）
   virtual void on_click() {}  // このオブジェクトの Button が押されたとき（押して、ボタンの上で離したとき）
   const std::string& script_name() const { return script_name_; }
 
@@ -492,12 +507,16 @@ class GameObject {
  public:
   int id() const { return id_; }
   std::string name;
-  std::string tag;
+  std::string tag;  // タグ。いくつも付けるときは "Enemy,Boss" のように , でつなぐ。"Enemy.Flying" のように . で階層にできる
   bool active = true;  // false のあいだは update も当たり判定も描画もされない（子も止まる）
   bool active_in_hierarchy() const;  // 自分と親が全部 active か（親を無効にすると子も止まる）
   Transform& transform() { return *transform_; }
   bool is_destroyed() const { return destroyed_; }  // destroy されたら true（そのオブジェクトはもう使わない）
   void set_active(bool a) { active = a; }
+  std::vector<std::string> tags() const;          // タグの一覧（tag を , で分けたもの）
+  bool has_tag(const std::string& t) const;       // タグを持っているか。"Enemy" は "Enemy" にも "Enemy.Flying" にも当たる
+  void add_tag(const std::string& t);             // タグを足す（もうあれば何もしない）
+  void remove_tag(const std::string& t);          // タグを外す（同じ名前のものだけ。下の階層は残る）
 
   // 付いているコンポーネント（スクリプトを含む）を探す。なければ nullptr
   template <class T> T* get_component() const {
@@ -524,7 +543,7 @@ template <class T> T* Component::get_component() const { return owner_->get_comp
 GameObject* instantiate(const std::string& prefab, Vector3 position);  // プレハブ（Project の Prefabs）から作る
 void destroy(GameObject* obj);                                          // フレームの終わりに消える
 GameObject* find(const std::string& name);                              // なければ nullptr
-GameObject* find_with_tag(const std::string& tag);
+GameObject* find_with_tag(const std::string& tag);  // has_tag と同じく下の階層も当たる
 std::vector<GameObject*> find_all_with_tag(const std::string& tag);
 void dont_destroy_on_load(GameObject* obj);  // シーンを切りかえても消さない（スコアやクリアの記録を持つオブジェクトなど）
 
@@ -600,6 +619,10 @@ inline void log(double v) { log(std::to_string(v)); }
 inline void log(bool v) { log(std::string(v ? "true" : "false")); }
 inline void log(Vector2 v) { log(v.to_string()); }
 inline void log(Vector3 v) { log(v.to_string()); }
+// 線・箱の枠・文字をかく（ワールドの位置。2D では z を使わない）。seconds 秒のあいだ残る（0 ならこのフレームだけ）。いちばん手前にかく
+void draw_line(Vector3 from, Vector3 to, Color color = YELLOW, float seconds = 0);
+void draw_box(Vector3 center, Vector3 size, Color color = YELLOW, float seconds = 0);  // center が真ん中、size が大きさ（2D は四角）
+void draw_text(Vector3 position, const std::string& text, Color color = YELLOW, float seconds = 0);  // position が文字の上の真ん中
 }  // namespace Debug
 
 // ---- スクリプトの登録（エンジンが使う部分。ふつうは読まなくてよい） ----

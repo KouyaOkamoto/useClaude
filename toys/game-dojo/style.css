@@ -430,3 +430,5 @@ body.lang-cpp .cpp-only { display: block; }
 .input-list .chip.add { padding: 0 8px; cursor: pointer; color: var(--accent); }
 .input-list .chip.add.capturing { color: #fbbf24; border-color: #fbbf24; }
 .input-btns { grid-column: 1 / -1; display: flex; gap: 6px; }
+.scene-settings .killz { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.scene-settings .killz input[type=number] { flex: 1; min-width: 0; }
