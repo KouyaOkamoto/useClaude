@@ -2,11 +2,13 @@
 // 何もない所の左ドラッグで範囲選択、右ドラッグ（または中ボタン・Alt + ドラッグ）で視点を動かす。
 // Shift / Ctrl + クリックで選ぶものを足したり外したりする。選んだものはまとめて動かせる。
 // 再生中は、最新のゲーム画面の上に、選んでいるオブジェクトの枠をかく（再生中に選べるのはヒエラルキーから）。
-import { render, measureText, hex, WIDTH, HEIGHT } from './runtime.js';
+import { render, measureText, hex, drawImageCmd, WIDTH, HEIGHT } from './runtime.js';
 import { OP } from './workers/protocol.js';
+import { tileCells, cellAt, tilesetSize } from './project.js';
 
 const HANDLE = 5; // 角の四角の半分の大きさ（画面のピクセル）
 const ROT_DIST = 26; // 回転の○が枠からどれだけ離れているか
+const hasBody = (o) => o.shape || o.label || o.spr || o.tm; // 形のあるオブジェクト（ないものは + の印でかく）
 
 // エンジンの Render と同じ順で命令を作る（Order の小さい順。同じなら並び順）
 // images: project.images（Sprite の画像の名前 → IMAGE 命令の番号）
@@ -17,6 +19,7 @@ export function sceneCmds(objects, background, images = []) {
     if (!o.active) continue;
     if (o.shape) items.push({ order: o.shape.order, seq: seq++, o, kind: 'shape' });
     if (o.spr) items.push({ order: o.spr.order, seq: seq++, o, kind: 'spr' });
+    if (o.tm) items.push({ order: o.tm.order, seq: seq++, o, kind: 'tm' });
     if (o.label) items.push({ order: o.label.order, seq: seq++, o, kind: 'label' });
   }
   items.sort((a, b) => a.order - b.order || a.seq - b.seq);
@@ -29,6 +32,19 @@ export function sceneCmds(objects, background, images = []) {
       const s = o.spr;
       const img = images.findIndex((im) => im.name === s.image);
       if (img >= 0) cmds.push(OP.IMAGE, img, t.x, t.y, s.w * t.sx, s.h * t.sy, t.rot, s.color, (s.flipx ? 1 : 0) | (s.flipy ? 2 : 0), s.rx ?? 0, s.ry ?? 0, s.rw ?? 0, s.rh ?? 0);
+    } else if (kind === 'tm') {
+      // タイルマップ: マスごとに IMAGE 命令（エンジンの DrawTilemap と同じ。4 はマスの端をピクセルにそろえる）
+      const m = o.tm, img = images.findIndex((im) => im.name === m.image);
+      const { per, count } = tilesetSize(images[img], m.tw | 0, m.th | 0);
+      const c = tileCells(o);
+      if (img < 0 || !count || !(c.w > 0 && c.h > 0)) continue;
+      for (let y = 0; y < m.rows; y++) {
+        for (let x = 0; x < m.cols; x++) {
+          const v = m.tiles[y * m.cols + x];
+          if (v < 0 || v >= count) continue;
+          cmds.push(OP.IMAGE, img, c.l + (x + 0.5) * c.w, c.t + (y + 0.5) * c.h, c.w, c.h, 0, 0xffffff, 4, (v % per) * (m.tw | 0), Math.floor(v / per) * (m.th | 0), m.tw | 0, m.th | 0);
+        }
+      }
     } else {
       strings.push(o.label.text);
       cmds.push(OP.TEXT, t.x, t.y, o.label.size, o.label.color, o.label.align, strings.length - 1, 0);
@@ -131,6 +147,10 @@ export class SceneView {
   // オブジェクトの枠（ワールド座標）。cx, cy が中心、w, h が大きさ、rot が回転（度）
   bounds(o) {
     const t = o.tf;
+    if (o.tm) {
+      const c = tileCells(o);
+      return { cx: t.x, cy: t.y, w: c.w * o.tm.cols, h: c.h * o.tm.rows, rot: 0, scalable: false };
+    }
     const box = o.shape ?? o.spr; // 四角と円、画像は Size × Scale
     if (box) return { cx: t.x, cy: t.y, w: Math.abs(box.w * t.sx), h: Math.abs(box.h * t.sy), rot: t.rot, scalable: true };
     if (o.label) {
@@ -154,6 +174,11 @@ export class SceneView {
     return { x: top.x + Math.sin(r) * ROT_DIST, y: top.y - Math.cos(r) * ROT_DIST, top };
   }
   inside(o, wx, wy) {
+    if (o.tm) {
+      // タイルマップはタイルのあるマスだけ（空いている所をクリックすると、うしろのものや範囲選択になる）
+      const cell = cellAt(o, wx, wy);
+      return !!cell?.inside && o.tm.tiles[cell.y * o.tm.cols + cell.x] >= 0;
+    }
     const b = this.bounds(o);
     const r = (-b.rot * Math.PI) / 180;
     const dx = wx - b.cx, dy = wy - b.cy;
@@ -171,7 +196,7 @@ export class SceneView {
     const objs = this.opts.getObjects();
     const { order } = sceneCmds(objs, 0);
     for (let i = order.length - 1; i >= 0; i--) if (this.inside(order[i].o, wx, wy)) return order[i].o;
-    for (const o of objs) if (!o.shape && !o.label && !o.spr && this.inside(o, wx, wy)) return o; // 形のないオブジェクト
+    for (const o of objs) if (!hasBody(o) && this.inside(o, wx, wy)) return o; // 形のないオブジェクト
     return null;
   }
 
@@ -184,6 +209,21 @@ export class SceneView {
     const p = this.local(e);
     const w = this.screenToWorld(p.x, p.y);
     const playing = this.opts.isPlaying();
+    const paint = playing ? null : this.painting();
+    if (paint && e.button === 0) {
+      // タイルを塗る（Alt + クリックはスポイト）
+      const cell = cellAt(paint.o, w.x, w.y);
+      if (!cell) return;
+      const tool = e.altKey ? 'pick' : paint.tool;
+      if (tool === 'pick' || tool === 'fill') {
+        if (cell.inside) this.opts.onPaint(paint.o.id, tool, [cell], 'once');
+        return;
+      }
+      this.drag = { mode: 'paint', id: paint.o.id, tool, last: cell };
+      this.opts.onPaint(paint.o.id, tool, cell.inside ? [cell] : [], 'start');
+      this.dirty = true;
+      return;
+    }
     if (e.button === 2 || e.button === 1 || e.altKey) {
       this.drag = { mode: 'pan', sx: p.x, sy: p.y, cam: { ...this.cam } };
       this.canvas.style.cursor = 'grabbing';
@@ -236,7 +276,7 @@ export class SceneView {
     const out = [];
     for (const o of this.opts.getObjects()) {
       let pts;
-      if (!o.shape && !o.label && !o.spr) pts = [this.worldToScreen(o.tf.x, o.tf.y)];
+      if (!hasBody(o)) pts = [this.worldToScreen(o.tf.x, o.tf.y)];
       else pts = this.corners(this.bounds(o));
       const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
       if (Math.max(...xs) >= x0 && Math.min(...xs) <= x1 && Math.max(...ys) >= y0 && Math.min(...ys) <= y1) out.push(o.id);
@@ -250,7 +290,22 @@ export class SceneView {
     if (!d) { this.updateCursor(p); return; }
     const w = this.screenToWorld(p.x, p.y);
     const o = d.id ? this.selectedObject() : null;
-    if (d.mode === 'pan') {
+    if (d.mode === 'paint') {
+      const paint = this.painting();
+      const cell = paint && cellAt(paint.o, w.x, w.y);
+      this.hover = cell;
+      if (!cell || (cell.x === d.last.x && cell.y === d.last.y)) { this.dirty = true; return; }
+      // 速く動かしても間が空かないように、前のマスからの線の上を全部塗る
+      const cells = [];
+      const n = Math.max(Math.abs(cell.x - d.last.x), Math.abs(cell.y - d.last.y));
+      for (let i = 1; i <= n; i++) {
+        const x = Math.round(d.last.x + ((cell.x - d.last.x) * i) / n), y = Math.round(d.last.y + ((cell.y - d.last.y) * i) / n);
+        if (x >= 0 && y >= 0 && x < paint.o.tm.cols && y < paint.o.tm.rows) cells.push({ x, y });
+      }
+      d.last = cell;
+      if (cells.length) this.opts.onPaint(d.id, d.tool, cells, 'move');
+      this.dirty = true;
+    } else if (d.mode === 'pan') {
       if (Math.hypot(p.x - d.sx, p.y - d.sy) > 3) d.moved = true;
       this.cam.x = d.cam.x - (p.x - d.sx) / this.cam.zoom;
       this.cam.y = d.cam.y - (p.y - d.sy) / this.cam.zoom;
@@ -302,6 +357,7 @@ export class SceneView {
     const d = this.drag;
     this.drag = null;
     if (!d) return;
+    if (d.mode === 'paint') { this.opts.onPaint(d.id, d.tool, [], 'end'); this.updateCursor(this.local(e)); return; }
     if (d.mode === 'pan' && d.deselect && !d.moved) this.opts.onSelectMany([]);
     if (d.mode === 'box') {
       if (!d.moved && !d.base.length) this.opts.onSelectMany([]); // 何もない所をクリック: 選ぶのをやめる
@@ -322,9 +378,27 @@ export class SceneView {
     else { this.cam.x += e.deltaX / this.cam.zoom; this.dirty = true; }
   }
 
+  // タイルを塗る道具を選んでいて、タイルマップを 1 つだけ選んでいれば { o, tool, tile }
+  painting() {
+    const t = this.opts.paintTool?.();
+    if (!t || this.opts.isPlaying() || this.selectedIds().length !== 1) return null;
+    const o = this.selectedObject();
+    return o?.tm ? { o, ...t } : null;
+  }
+
   updateCursor(p) {
     const sel = this.selectedObject();
     let c = 'default';
+    const paint = this.painting();
+    if (paint) {
+      const w = this.screenToWorld(p.x, p.y);
+      const cell = cellAt(paint.o, w.x, w.y);
+      const key = cell?.inside ? `${cell.x},${cell.y}` : '';
+      if (key !== this.hoverKey) { this.hoverKey = key; this.hover = cell?.inside ? cell : null; this.dirty = true; }
+      if (this.canvas.style.cursor !== 'crosshair') this.canvas.style.cursor = 'crosshair';
+      return;
+    }
+    if (this.hover) { this.hover = null; this.hoverKey = ''; this.dirty = true; }
     const ids = this.selectedIds();
     const w = this.screenToWorld(p.x, p.y);
     if (sel && ids.length === 1) {
@@ -417,22 +491,11 @@ export class SceneView {
     if (!playing) {
       // 形のないオブジェクトの印 / 無効なオブジェクトの薄い影
       for (const o of this.opts.getObjects()) {
-        if (!o.shape && !o.label && !o.spr) this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563');
+        if (!hasBody(o)) this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563');
+        else if (o.tm && !(this.opts.getImages?.() ?? []).some((im) => im.name === o.tm.image)) this.missing(o, o.tm.image ? `「${o.tm.image}」がない` : 'タイルセットなし');
         else if (o.spr && !(this.opts.getImages?.() ?? []).some((im) => im.name === o.spr.image)) {
           // 画像を選んでいない（ない画像の）Sprite: 点線の四角と「画像なし」
-          const b = this.bounds(o);
-          c.save();
-          c.setLineDash([4 / z, 3 / z]);
-          c.strokeStyle = '#f472b6';
-          c.translate(b.cx, b.cy);
-          c.rotate((b.rot * Math.PI) / 180);
-          c.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
-          c.fillStyle = '#f472b6';
-          c.font = `${10 / z}px system-ui, sans-serif`;
-          c.textAlign = 'center';
-          c.textBaseline = 'middle';
-          c.fillText(o.spr.image ? `「${o.spr.image}」がない` : '画像なし', 0, 0);
-          c.restore();
+          this.missing(o, o.spr.image ? `「${o.spr.image}」がない` : '画像なし');
         } else if (!o.active) {
           const b = this.bounds(o);
           c.save();
@@ -449,6 +512,7 @@ export class SceneView {
     const ids = this.selectedIds();
     const others = playing || ids.length < 2 ? [] : this.opts.getObjects().filter((o) => ids.includes(o.id) && o !== sel);
     if (this.opts.gizmos()) for (const o of [...others, sel]) if (o?.col) this.collider(o);
+    if (!playing && sel?.tm && ids.length < 2) this.tileGrid(sel, !!this.painting());
     c.restore();
     for (const o of others) this.selection(o, false);
     if (sel) this.selection(sel, ids.length < 2);
@@ -464,6 +528,53 @@ export class SceneView {
     c.fillStyle = '#ffffff55';
     c.font = '11px system-ui, sans-serif';
     c.fillText(`${Math.round(z * 100)}%`, 6, this.h - 6);
+  }
+
+  // 画像のないもの: 点線の四角と文字
+  missing(o, text) {
+    const c = this.ctx, z = this.cam.zoom, b = this.bounds(o);
+    c.save();
+    c.setLineDash([4 / z, 3 / z]);
+    c.strokeStyle = '#f472b6';
+    c.translate(b.cx, b.cy);
+    c.rotate((b.rot * Math.PI) / 180);
+    c.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
+    c.fillStyle = '#f472b6';
+    c.font = `${10 / z}px system-ui, sans-serif`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(text, 0, 0);
+    c.restore();
+  }
+
+  // 選んでいるタイルマップのマス目。塗っているときは、カーソルの下のマスと置くタイルの見本も
+  tileGrid(o, painting) {
+    const c = this.ctx, z = this.cam.zoom, m = o.tm, cb = tileCells(o);
+    if (!(cb.w > 0 && cb.h > 0) || cb.w * z < 3) return;
+    c.save();
+    c.lineWidth = 1 / z;
+    c.strokeStyle = painting ? '#ffffff40' : '#ffffff1c';
+    c.beginPath();
+    for (let x = 0; x <= m.cols; x++) { c.moveTo(cb.l + x * cb.w, cb.t); c.lineTo(cb.l + x * cb.w, cb.t + m.rows * cb.h); }
+    for (let y = 0; y <= m.rows; y++) { c.moveTo(cb.l, cb.t + y * cb.h); c.lineTo(cb.l + m.cols * cb.w, cb.t + y * cb.h); }
+    c.stroke();
+    const h = painting ? this.hover : null;
+    if (h?.inside) {
+      const x = cb.l + h.x * cb.w, y = cb.t + h.y * cb.h;
+      const t = this.opts.paintTool?.();
+      const images = this.opts.getImages?.() ?? [];
+      const img = images.findIndex((im) => im.name === m.image);
+      const { per, count } = tilesetSize(images[img], m.tw | 0, m.th | 0);
+      if (t?.tool === 'pen' && t.tile >= 0 && t.tile < count) {
+        c.globalAlpha = 0.7;
+        drawImageCmd(c, img, x + cb.w / 2, y + cb.h / 2, cb.w, cb.h, 0, 0xffffff, 0, (t.tile % per) * (m.tw | 0), Math.floor(t.tile / per) * (m.th | 0), m.tw | 0, m.th | 0);
+        c.globalAlpha = 1;
+      }
+      c.lineWidth = 2 / z;
+      c.strokeStyle = t?.tool === 'erase' ? '#f87171' : '#fbbf24';
+      c.strokeRect(x, y, cb.w, cb.h);
+    }
+    c.restore();
   }
 
   cross(x, y, color) {

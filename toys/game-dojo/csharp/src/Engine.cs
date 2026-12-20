@@ -18,7 +18,7 @@ sealed class ObjectDef
     public string Name = "", Tag = "";
     public bool Active = true;
     public float X, Y, Rot, SX = 1, SY = 1, Z, RX, RY, SZ = 1;
-    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook; // それぞれの行の値（先頭の記号を除く）
+    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap; // それぞれの行の値（先頭の記号を除く）
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
@@ -252,6 +252,7 @@ static class Scene
                 case "L": if (cur != null) cur.Label = p[1..]; break;
                 case "I": if (cur != null) cur.Sprite = p[1..]; break;
                 case "J": if (cur != null) cur.Flipbook = p[1..]; break;
+                case "U": if (cur != null) cur.Tilemap = p[1..]; break;
                 case "C": if (cur != null) cur.Collider = p[1..]; break;
                 case "R": if (cur != null) cur.Rigidbody = p[1..]; break;
                 case "W": if (cur != null) cur.Mesh = p[1..]; break;
@@ -316,6 +317,16 @@ static class Scene
                 fb.playing = fb.AutoPlay;
                 ApplyFrame(fb, an); // 止まっていても最初のコマを見せる
             }
+        }
+        if (d.Tilemap is { } tmd)
+        {
+            string At(int i) => i < tmd.Length ? tmd[i] : "0";
+            var tm = new Tilemap { TileSize = new(F(At(1)), F(At(2))), Order = I(At(5)), Solid = At(6) == "1",
+                LayerIndex = Math.Clamp(I(At(7)), 0, layerNames.Count - 1) };
+            tm.SetImageUnchecked(Unescape(tmd[0]));
+            ResizeTiles(tm, I(At(3)), I(At(4)));
+            if (tmd.Length > 8) ParseTiles(tm.tiles, tmd[8]);
+            go.Add(tm);
         }
         if (d.Collider is { } c)
             go.Add(new Collider { Kind = (ColliderKind)I(c[0]), Size = new(F(c[1]), F(c[2]), c.Length > 4 ? F(c[4]) : 32), IsTrigger = c[3] == "1",
@@ -485,6 +496,220 @@ static class Scene
     }
 
     static byte Response(Collider a, Collider b) => response[a.LayerIndex * MaxLayers + b.LayerIndex];
+
+    // ---- タイルマップ ----
+    const int MaxTileSide = 1000, MaxTiles = 250000;
+
+    static void ResizeTiles(Tilemap tm, int cols, int rows)
+    {
+        cols = Math.Clamp(cols, 0, MaxTileSide);
+        rows = Math.Clamp(rows, 0, MaxTileSide);
+        if ((long)cols * rows > MaxTiles) rows = MaxTiles / Math.Max(cols, 1);
+        tm.cols = cols;
+        tm.rows = rows;
+        tm.tiles = new int[cols * rows];
+        Array.Fill(tm.tiles, -1);
+    }
+
+    // タイルの並び: "," で区切り、1 つは「番号」か「番号*いくつ」。空きは "."（例: .*40,1*10,2）
+    static void ParseTiles(int[] tiles, string s)
+    {
+        int i = 0;
+        foreach (var tok in s.Split(','))
+        {
+            if (tok.Length == 0) continue;
+            int star = tok.IndexOf('*');
+            var head = star < 0 ? tok : tok[..star];
+            int v = head == "." ? -1 : Math.Max(I(head), -1);
+            int k = star < 0 ? 1 : I(tok[(star + 1)..]);
+            for (; k > 0 && i < tiles.Length; k--) tiles[i++] = v;
+        }
+    }
+
+    static string FormatTiles(int[] tiles)
+    {
+        var sb = new StringBuilder();
+        for (int i = 0; i < tiles.Length;)
+        {
+            int j = i;
+            while (j < tiles.Length && tiles[j] == tiles[i]) j++;
+            if (sb.Length > 0) sb.Append(',');
+            sb.Append(tiles[i] < 0 ? "." : tiles[i].ToString(Inv));
+            if (j - i > 1) sb.Append('*').Append(j - i);
+            i = j;
+        }
+        return sb.ToString();
+    }
+
+    // マップの左上（ワールド）と 1 マスの大きさ
+    static (float L, float T, float W, float H) Cells(Tilemap tm)
+    {
+        var t = tm.Transform;
+        float cw = MathF.Abs(tm.TileSize.X * t.Scale.X), ch = MathF.Abs(tm.TileSize.Y * t.Scale.Y);
+        return (t.Position.X - cw * tm.cols / 2, t.Position.Y - ch * tm.rows / 2, cw, ch);
+    }
+
+    internal static Vector2 WorldToCell(Tilemap tm, Vector2 p)
+    {
+        var (l, t, cw, ch) = Cells(tm);
+        if (cw <= 0 || ch <= 0) return new(-1, -1);
+        return new(MathF.Floor((p.X - l) / cw), MathF.Floor((p.Y - t) / ch));
+    }
+
+    internal static Vector2 CellToWorld(Tilemap tm, int x, int y)
+    {
+        var (l, t, cw, ch) = Cells(tm);
+        return new(l + (x + 0.5f) * cw, t + (y + 0.5f) * ch);
+    }
+
+    static bool Filled(Tilemap tm, int x, int y) => tm.GetTile(x, y) >= 0;
+
+    // タイル 1 マスとのかさなり。隣もタイルの面（つなぎ目）からは押し返さないので、並んだタイルの上を引っかからずに進める。
+    // anyFace なら面を選ばない（トリガー用）
+    static bool TileOverlap(Tilemap tm, int x, int y, Vector3 p, Vector3 h, bool circle, Vector3 c, Vector3 hc, bool anyFace,
+        out Vector3 normal, out float depth)
+    {
+        normal = Vector3.Zero;
+        depth = 0;
+        if (circle)
+        {
+            if (!CircleBox(p, h.X, c, hc, out normal, out depth)) return false;
+            if (anyFace) return true;
+            int nx = 0, ny = 0;
+            if (MathF.Abs(normal.X) >= MathF.Abs(normal.Y)) nx = normal.X < 0 ? -1 : 1; else ny = normal.Y < 0 ? -1 : 1;
+            return !Filled(tm, x + nx, y + ny);
+        }
+        var d = p - c;
+        float ox = h.X + hc.X - MathF.Abs(d.X), oy = h.Y + hc.Y - MathF.Abs(d.Y);
+        if (ox <= 0 || oy <= 0) return false;
+        int sx = d.X < 0 ? -1 : 1, sy = d.Y < 0 ? -1 : 1;
+        bool canX = anyFace || !Filled(tm, x + sx, y), canY = anyFace || !Filled(tm, x, y + sy);
+        if (!canX && !canY) return false;
+        if (canX && (!canY || ox <= oy)) { normal = new(sx, 0, 0); depth = ox; }
+        else { normal = new(0, sy, 0); depth = oy; }
+        return true;
+    }
+
+    // Solid のタイルマップと、Rigidbody のある当たり判定（2D だけ）
+    static void CollideTilemaps(List<Body> bodies)
+    {
+        if (Is3D) return;
+        foreach (var mo in objects)
+        {
+            if (!mo.Active || mo.IsDestroyed || mo.GetComponent<Tilemap>() is not { Solid: true } tm || tm.cols == 0 || tm.rows == 0) continue;
+            var (L, T, cw, ch) = Cells(tm);
+            if (cw <= 0 || ch <= 0) continue;
+            var hc = new Vector3(cw / 2, ch / 2, Flat);
+            foreach (var b in bodies)
+            {
+                if (b.Rb == null || b.Obj == mo || b.Obj.IsDestroyed || !b.Obj.Active || mo.IsDestroyed || !mo.Active) continue;
+                var res = response[b.Col.LayerIndex * MaxLayers + tm.LayerIndex];
+                if (res == 2) continue;
+                bool trigger = b.Col.IsTrigger || res == 1, circle = b.Col.Kind == ColliderKind.Circle, touched = false;
+                var first = Vector3.Zero;
+                var h = Half(b);
+                var p0 = Pos(b);
+                int x0 = Math.Max(0, (int)MathF.Floor((p0.X - h.X - L) / cw)), x1 = Math.Min(tm.cols - 1, (int)MathF.Floor((p0.X + h.X - L) / cw));
+                int y0 = Math.Max(0, (int)MathF.Floor((p0.Y - h.Y - T) / ch)), y1 = Math.Min(tm.rows - 1, (int)MathF.Floor((p0.Y + h.Y - T) / ch));
+                for (int y = y0; y <= y1 && !(trigger && touched); y++)
+                {
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        if (tm.tiles[y * tm.cols + x] < 0) continue;
+                        var c = new Vector3(L + (x + 0.5f) * cw, T + (y + 0.5f) * ch, 0);
+                        if (!TileOverlap(tm, x, y, Pos(b), h, circle, c, hc, trigger, out var n, out var depth)) continue;
+                        if (!touched) { touched = true; first = n; }
+                        if (trigger) break;
+                        b.Obj.Transform.Position += n * depth;
+                        Bounce(b.Rb, n);
+                    }
+                }
+                if (!touched) continue;
+                long key = (long)Math.Min(b.Obj.Id, mo.Id) << 32 | (uint)Math.Max(b.Obj.Id, mo.Id);
+                nextContacts.Add(key);
+                if (contacts.Contains(key)) continue;
+                if (trigger)
+                {
+                    Each(b.Obj, s => s.OnTrigger(mo), "OnTrigger");
+                    Each(mo, s => s.OnTrigger(b.Obj), "OnTrigger");
+                }
+                else
+                {
+                    Each(b.Obj, s => s.OnCollision(new Collision(mo, first)), "OnCollision");
+                    Each(mo, s => s.OnCollision(new Collision(b.Obj, -first)), "OnCollision");
+                }
+            }
+        }
+    }
+
+    // タイルマップのマス目に沿って線を進め、最初に入るタイルを探す。始点が入っているマスには当たらない
+    static bool RayTiles(Tilemap tm, Vector3 o, Vector3 d, float maxDistance, out float t, out Vector3 normal)
+    {
+        t = 0;
+        normal = Vector3.Zero;
+        if (tm.cols == 0 || tm.rows == 0) return false;
+        var (L, T, cw, ch) = Cells(tm);
+        if (cw <= 0 || ch <= 0) return false;
+        float tmin = 0, tmax = maxDistance;
+        int axis = -1;
+        for (int i = 0; i < 2; i++)
+        {
+            float oi = i == 0 ? o.X : o.Y, di = i == 0 ? d.X : d.Y;
+            float lo = i == 0 ? L : T, hi = lo + (i == 0 ? cw * tm.cols : ch * tm.rows);
+            if (MathF.Abs(di) < 1e-9f)
+            {
+                if (oi < lo || oi > hi) return false;
+                continue;
+            }
+            float t1 = (lo - oi) / di, t2 = (hi - oi) / di;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            if (t1 > tmin) { tmin = t1; axis = i; }
+            tmax = MathF.Min(tmax, t2);
+        }
+        if (tmin > tmax) return false;
+        int cx = Math.Clamp((int)MathF.Floor((o.X + d.X * tmin - L) / cw), 0, tm.cols - 1);
+        int cy = Math.Clamp((int)MathF.Floor((o.Y + d.Y * tmin - T) / ch), 0, tm.rows - 1);
+        int stepX = d.X > 0 ? 1 : d.X < 0 ? -1 : 0, stepY = d.Y > 0 ? 1 : d.Y < 0 ? -1 : 0;
+        float nextX = stepX == 0 ? float.PositiveInfinity : (L + (cx + (stepX > 0 ? 1 : 0)) * cw - o.X) / d.X;
+        float nextY = stepY == 0 ? float.PositiveInfinity : (T + (cy + (stepY > 0 ? 1 : 0)) * ch - o.Y) / d.Y;
+        float deltaX = stepX == 0 ? float.PositiveInfinity : cw / MathF.Abs(d.X), deltaY = stepY == 0 ? float.PositiveInfinity : ch / MathF.Abs(d.Y);
+        float cur = tmin;
+        bool start = tmin <= 0; // 始点がマップの中: 最初のマスは飛ばす
+        for (int guard = tm.cols + tm.rows + 2; guard > 0; guard--)
+        {
+            if (!start && tm.tiles[cy * tm.cols + cx] >= 0)
+            {
+                t = cur;
+                normal = axis == 0 ? new(-stepX, 0, 0) : axis == 1 ? new(0, -stepY, 0) : -d;
+                return true;
+            }
+            start = false;
+            if (nextX < nextY) { cur = nextX; cx += stepX; nextX += deltaX; axis = 0; }
+            else { cur = nextY; cy += stepY; nextY += deltaY; axis = 1; }
+            if (cur > tmax || cx < 0 || cy < 0 || cx >= tm.cols || cy >= tm.rows) return false;
+        }
+        return false;
+    }
+
+    static void DrawTilemap(Tilemap tm, int img, float left, float top)
+    {
+        var (L, T, cw, ch) = Cells(tm);
+        int tw = (int)tm.TileSize.X, th = (int)tm.TileSize.Y;
+        if (cw <= 0 || ch <= 0 || tw <= 0 || th <= 0) return;
+        int perRow = images[img].W / tw, count = perRow * (images[img].H / th);
+        if (count <= 0) return;
+        int x0 = Math.Max(0, (int)MathF.Floor((left - L) / cw)), x1 = Math.Min(tm.cols - 1, (int)MathF.Floor((left + Screen.Width - L) / cw));
+        int y0 = Math.Max(0, (int)MathF.Floor((top - T) / ch)), y1 = Math.Min(tm.rows - 1, (int)MathF.Floor((top + Screen.Height - T) / ch));
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                int v = tm.tiles[y * tm.cols + x];
+                if (v < 0 || v >= count) continue;
+                // 4: マスの端をピクセルにそろえる（タイルのあいだにすき間が見えないように）
+                Put(Op.Image, img, L + (x + 0.5f) * cw - left, T + (y + 0.5f) * ch - top, cw, ch, 0, Color.White.Rgb, 4,
+                    v % perRow * tw, v / perRow * th, tw, th);
+            }
+    }
 
     // ---- タイマー ----
     internal static int SetTimer(Behaviour owner, float seconds, Action action, bool loop)
@@ -743,6 +968,7 @@ static class Scene
                 Each(b.Obj, s => s.OnCollision(new Collision(a.Obj, -normal)), "OnCollision");
             }
         }
+        CollideTilemaps(bodies);
         (contacts, nextContacts) = (nextContacts, contacts);
     }
 
@@ -871,6 +1097,17 @@ static class Scene
             found = true;
             hit = new RaycastHit { GameObject = o, Point = origin + dir * t, Normal = n, Distance = t };
         }
+        if (!Is3D)
+        {
+            foreach (var o in objects.Concat(added))
+            {
+                if (!o.Active || o.IsDestroyed || o.GetComponent<Tilemap>() is not { Solid: true } tm || (mask >> tm.LayerIndex & 1) == 0) continue;
+                if (!RayTiles(tm, origin, dir, best, out var t, out var n) || t > best) continue;
+                best = t;
+                found = true;
+                hit = new RaycastHit { GameObject = o, Point = origin + dir * t, Normal = n, Distance = t };
+            }
+        }
         return found;
     }
 
@@ -946,6 +1183,7 @@ static class Scene
                 if (c is Shape s) items.Add((s.Order, seq++, s));
                 else if (c is Label l) items.Add((l.Order, seq++, l));
                 else if (c is Sprite sp) items.Add((sp.Order, seq++, sp));
+                else if (c is Tilemap tm && !Is3D) items.Add((tm.Order, seq++, tm));
             }
         }
         items.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Seq.CompareTo(y.Seq));
@@ -963,6 +1201,8 @@ static class Scene
             else if (c is Sprite sp && FindImage(sp.Image) is var img and >= 0)
                 Put(Op.Image, img, t.Position.X - dx, t.Position.Y - dy, sp.Size.X * t.Scale.X, sp.Size.Y * t.Scale.Y, t.Rotation, sp.Color.Rgb,
                     (sp.FlipX ? 1 : 0) | (sp.FlipY ? 2 : 0), sp.Region.X, sp.Region.Y, sp.Region.Width, sp.Region.Height);
+            else if (c is Tilemap tm && FindImage(tm.Image) is var ti and >= 0)
+                DrawTilemap(tm, ti, left, top);
         }
     }
 
@@ -1029,6 +1269,9 @@ static class Scene
                     break;
                 case Flipbook fb:
                     sb.Append($"J\t{Escape(fb.current)}\t{Fmt(fb.Speed)}\t{(fb.AutoPlay ? 1 : 0)}\t{fb.frame}\t{(fb.playing ? 1 : 0)}\n");
+                    break;
+                case Tilemap tm:
+                    sb.Append($"U\t{Escape(tm.Image)}\t{Fmt(tm.TileSize.X)}\t{Fmt(tm.TileSize.Y)}\t{tm.cols}\t{tm.rows}\t{tm.Order}\t{(tm.Solid ? 1 : 0)}\t{tm.LayerIndex}\t{FormatTiles(tm.tiles)}\n");
                     break;
                 case Collider k:
                     sb.Append($"C\t{(int)k.Kind}\t{Fmt(k.Size.X)}\t{Fmt(k.Size.Y)}\t{(k.IsTrigger ? 1 : 0)}\t{Fmt(k.Size.Z)}\t{k.LayerIndex}\n");
@@ -1157,6 +1400,17 @@ static class Scene
                         break;
                     case "speed": fb.Speed = F(value); break;
                     case "auto": fb.AutoPlay = value == "1"; break;
+                }
+                return;
+            case "tm" when o.GetComponent<Tilemap>() is { } tm:
+                switch (p[1])
+                {
+                    case "image": tm.SetImageUnchecked(Unescape(value)); break;
+                    case "tw": tm.TileSize.X = F(value); break;
+                    case "th": tm.TileSize.Y = F(value); break;
+                    case "order": tm.Order = I(value); break;
+                    case "solid": tm.Solid = value == "1"; break;
+                    case "layer": tm.LayerIndex = Math.Clamp(I(value), 0, layerNames.Count - 1); break;
                 }
                 return;
             case "col" when o.GetComponent<Collider>() is { } k:

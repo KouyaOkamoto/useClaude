@@ -219,6 +219,12 @@ body:not(.dim3) .only3d { display: none; }
 .anim-frame .btns button { font-size: 9px; line-height: 1; padding: 2px 3px; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); color: var(--text); }
 .anim-frame .btns button:disabled { opacity: 0.35; }
 .fb-state { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--play); }
+.tm-paint { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 4px; }
+.tm-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.tm-tools .mini.on { border-color: var(--accent); background: #1d3a5c; color: #fff; }
+.tm-pal-wrap { max-height: 260px; overflow: auto; background: repeating-conic-gradient(#2a2e36 0% 25%, #22262d 0% 50%) 0 0 / 12px 12px; border: 1px solid var(--line); border-radius: 4px; padding: 4px; justify-self: start; max-width: 100%; }
+.tm-palette { display: block; cursor: pointer; image-rendering: pixelated; }
+.tm-paint .note { margin: 0; }
 .insp input[type=text], .insp input[type=number], .insp select, .insp textarea {
   width: 100%; min-width: 0; background: var(--input); border: 1px solid var(--line); border-radius: 3px; padding: 3px 5px;
 }

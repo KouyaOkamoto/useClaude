@@ -20,13 +20,15 @@
 //     （コマは画像の中の範囲。Flipbook は name でさす。エンジンには K 行で渡す）
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
-// GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, fb?, label?, col?, rb?, mesh?, light?, cam?,
+// GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, fb?, tm?, label?, col?, rb?, mesh?, light?, cam?,
 //               scripts: [{ name, fields: { 名前: 値の文字列 } }] }
 //   tf.rot は 2D の回転（3D では z 軸のまわり）。rx・ry は 3D の x・y 軸のまわりの回転。2D では z・rx・ry・sz は使わない
 //   shape = { kind: 0 四角 | 1 円, w, h, color, order, screen }   label = { text, size, color, order, align: 0 左 | 1 中央, screen }
 //     screen: 画面に固定（2D でカメラが動いても動かない。3D ではいつも画面に固定）
 //   spr = { image: 画像の名前, w, h, color: かける色, order, flipx, flipy, rx, ry, rw, rh: 画像の中の使う範囲（rw・rh が 0 なら全部）, screen }
 //   fb = { anim: アニメの名前, speed: 速さの倍率, auto: はじめから再生 }（Flipbook。同じオブジェクトの spr の image と rx〜rh をコマに合わせて書きかえる）
+//   tm = { image: タイルセットの画像, tw, th: 1 マスの大きさ, cols, rows, order, solid: 当たり判定, layer, tiles: [番号 | -1 空き]（cols × rows。左上から右へ、下の段へ） }
+//     （Tilemap。2D だけ。位置はマップ全体の中心。エンジンには U 行で、タイルは .*40,1*10,2 のようにまとめて渡す）
 //   col = { kind: 0 四角（箱）| 1 円（球）, w, h, d, trigger, layer }   rb = { vx, vy, vz, gravity, bounciness }（d・vz は 3D 用）
 //   mesh = { kind: 0 箱 | 1 球 | 2 板 | 3 円柱, color }  light = { color, intensity }（この 2 つは 3D だけ）
 //   cam = { fov, near, far, follow: 追いかけるオブジェクトの名前, ox, oy, oz: 相手からのずれ, lag: 遅れ（秒）, look: 3D で相手を向く,
@@ -38,6 +40,7 @@ export const COMPONENTS = {
   shape: { title: 'Shape', dims: [2, 3], make: () => ({ kind: 0, w: 32, h: 32, color: 0xffffff, order: 0 }) },
   spr: { title: 'Sprite', dims: [2, 3], make: (o) => spriteDefaults(o?.shape) },
   fb: { title: 'Flipbook', dims: [2, 3], make: () => ({ anim: '', speed: 1, auto: true }) },
+  tm: { title: 'Tilemap', dims: [2], make: () => tilemapDefaults() },
   label: { title: 'Label', dims: [2, 3], make: () => ({ text: 'テキスト', size: 16, color: 0xffffff, order: 100, align: 0 }) },
   col: { title: 'Collider', dims: [2, 3], make: (o, dim = 2) => (dim === 3 ? meshCollider(o?.mesh) : { kind: o?.shape?.kind ?? 0, w: o?.shape?.w ?? o?.spr?.w ?? 32, h: o?.shape?.h ?? o?.spr?.h ?? 32, d: 32, trigger: false }) },
   rb: { title: 'Rigidbody', dims: [2, 3], make: (o, dim = 2) => ({ vx: 0, vy: 0, vz: 0, gravity: dim === 3 ? 20 : 0, bounciness: 0 }) },
@@ -48,6 +51,9 @@ export const COMPONENTS = {
 export function spriteDefaults(shape, image = '') {
   return { image, w: shape?.w ?? 32, h: shape?.h ?? 32, color: 0xffffff, order: shape?.order ?? 0, flipx: false, flipy: false,
     rx: 0, ry: 0, rw: 0, rh: 0, screen: false };
+}
+export function tilemapDefaults(image = '', tw = 16, th = 16, cols = 30, rows = 22) {
+  return { image, tw, th, cols, rows, order: -10, solid: true, layer: 0, tiles: new Array(cols * rows).fill(-1) };
 }
 export function camDefaults(dim = 2) {
   return { fov: 60, near: 0.1, far: 1000, follow: '', ox: 0, oy: dim === 3 ? 3 : 0, oz: dim === 3 ? -8 : 0, lag: 0, look: true,
@@ -67,6 +73,7 @@ const PATH_TYPES = {
   'spr.image': 'string', 'spr.w': 'float', 'spr.h': 'float', 'spr.color': 'Color', 'spr.order': 'int', 'spr.flipx': 'bool', 'spr.flipy': 'bool',
   'spr.rx': 'float', 'spr.ry': 'float', 'spr.rw': 'float', 'spr.rh': 'float', 'spr.screen': 'bool',
   'fb.anim': 'string', 'fb.speed': 'float', 'fb.auto': 'bool',
+  'tm.image': 'string', 'tm.tw': 'float', 'tm.th': 'float', 'tm.order': 'int', 'tm.solid': 'bool', 'tm.layer': 'int',
   'label.text': 'string', 'label.size': 'float', 'label.color': 'Color', 'label.order': 'int', 'label.align': 'int', 'label.screen': 'bool',
   'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.d': 'float', 'col.trigger': 'bool', 'col.layer': 'int',
   'rb.vx': 'float', 'rb.vy': 'float', 'rb.vz': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float',
@@ -97,7 +104,10 @@ export function migrate(p) {
   if (p.version !== 3 || !Array.isArray(p.scenes) || !p.scenes.length) return null;
   p.scene = Math.min(Math.max(0, p.scene | 0), p.scenes.length - 1);
   p.dim = p.dim === 3 ? 3 : 2;
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects ?? []), ...(p.prefabs ?? [])]) fillTransform(o);
+  for (const o of [...p.scenes.flatMap((sc) => sc.objects ?? []), ...(p.prefabs ?? [])]) {
+    fillTransform(o);
+    if (o.tm) fillTilemap(o.tm);
+  }
   p.prefabs ??= [];
   p.scripts ??= [];
   p.meta ??= {};
@@ -130,11 +140,14 @@ export function renameImage(p, oldName, newName) {
   const im = p.images.find((x) => x.name === oldName);
   if (!im) return;
   im.name = newName;
-  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) if (o.spr?.image === oldName) o.spr.image = newName;
+  for (const o of [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs]) {
+    if (o.spr?.image === oldName) o.spr.image = newName;
+    if (o.tm?.image === oldName) o.tm.image = newName;
+  }
   for (const a of p.anims ?? []) if (a.image === oldName) a.image = newName;
 }
 // 画像を使っている Sprite の数
-export const imageUses = (p, name) => [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs].filter((o) => o.spr?.image === name).length;
+export const imageUses = (p, name) => [...p.scenes.flatMap((sc) => sc.objects), ...p.prefabs].filter((o) => o.spr?.image === name || o.tm?.image === name).length;
 // 画像を使っているアニメの数
 export const imageAnimUses = (p, name) => (p.anims ?? []).filter((a) => a.image === name).length;
 // 画像だけでどれくらいの大きさか（文字数 ≒ バイト）
@@ -323,6 +336,94 @@ export function setPath(obj, path, value) {
   else if (obj[a]) obj[a][b] = v;
 }
 
+// ---- タイルマップ ----
+export const MAX_TILE_SIDE = 1000, MAX_TILES = 250000; // エンジンと同じ
+// tm の形を直す（tiles の長さを cols × rows に合わせる）
+export function fillTilemap(tm) {
+  const d = tilemapDefaults();
+  for (const k of ['tw', 'th', 'order', 'layer']) if (typeof tm[k] !== 'number' || !Number.isFinite(tm[k])) tm[k] = d[k];
+  tm.image = typeof tm.image === 'string' ? tm.image : '';
+  tm.solid = tm.solid !== false;
+  tm.cols = Math.max(0, Math.min(MAX_TILE_SIDE, tm.cols | 0));
+  tm.rows = Math.max(0, Math.min(MAX_TILE_SIDE, tm.rows | 0));
+  if (tm.cols * tm.rows > MAX_TILES) tm.rows = Math.floor(MAX_TILES / Math.max(tm.cols, 1));
+  const n = tm.cols * tm.rows;
+  const src = Array.isArray(tm.tiles) ? tm.tiles : typeof tm.tiles === 'string' ? decodeTiles(tm.tiles, n) : [];
+  tm.tiles = Array.from({ length: n }, (_, i) => (Number.isInteger(src[i]) && src[i] >= 0 ? src[i] : -1));
+  return tm;
+}
+// エンジンに渡す形（"," で区切り、1 つは「番号」か「番号*いくつ」。空きは "."）
+export function encodeTiles(tiles) {
+  const out = [];
+  for (let i = 0; i < tiles.length;) {
+    let j = i;
+    while (j < tiles.length && tiles[j] === tiles[i]) j++;
+    out.push((tiles[i] < 0 ? '.' : tiles[i]) + (j - i > 1 ? `*${j - i}` : ''));
+    i = j;
+  }
+  return out.join(',');
+}
+export function decodeTiles(s, n) {
+  const out = new Array(n).fill(-1);
+  let i = 0;
+  for (const tok of s.split(',')) {
+    if (!tok) continue;
+    const [head, k] = tok.split('*');
+    const v = head === '.' ? -1 : Math.max(-1, Math.trunc(+head) || 0);
+    for (let c = k === undefined ? 1 : Math.trunc(+k) || 0; c > 0 && i < n; c--) out[i++] = v;
+  }
+  return out;
+}
+// 列・行の数を変える。左上の中身と、ワールドでの左上の位置はそのまま（中心がずれる分 tf を動かす）
+export function resizeTilemap(o, cols, rows) {
+  const tm = o.tm;
+  cols = Math.max(1, Math.min(MAX_TILE_SIDE, cols | 0));
+  rows = Math.max(1, Math.min(MAX_TILE_SIDE, rows | 0));
+  if (cols * rows > MAX_TILES) rows = Math.floor(MAX_TILES / cols);
+  const tiles = new Array(cols * rows).fill(-1);
+  for (let y = 0; y < Math.min(rows, tm.rows); y++) for (let x = 0; x < Math.min(cols, tm.cols); x++) tiles[y * cols + x] = tm.tiles[y * tm.cols + x];
+  o.tf.x += ((cols - tm.cols) * tm.tw * Math.abs(o.tf.sx)) / 2;
+  o.tf.y += ((rows - tm.rows) * tm.th * Math.abs(o.tf.sy)) / 2;
+  Object.assign(tm, { cols, rows, tiles });
+}
+// マップの左上（ワールド）と 1 マスの大きさ（エンジンの Cells と同じ）
+export function tileCells(o) {
+  const cw = Math.abs(o.tm.tw * o.tf.sx), ch = Math.abs(o.tm.th * o.tf.sy);
+  return { l: o.tf.x - (cw * o.tm.cols) / 2, t: o.tf.y - (ch * o.tm.rows) / 2, w: cw, h: ch };
+}
+export function cellAt(o, wx, wy) {
+  const c = tileCells(o);
+  if (!(c.w > 0 && c.h > 0)) return null;
+  const x = Math.floor((wx - c.l) / c.w), y = Math.floor((wy - c.t) / c.h);
+  return { x, y, inside: x >= 0 && y >= 0 && x < o.tm.cols && y < o.tm.rows };
+}
+// 同じ番号でつながった所（上下左右）を tile にする。変えたマスの数を返す
+export function floodTiles(tm, x, y, tile) {
+  const { cols, rows, tiles } = tm;
+  if (x < 0 || y < 0 || x >= cols || y >= rows) return 0;
+  const from = tiles[y * cols + x];
+  if (from === tile) return 0;
+  const stack = [y * cols + x];
+  let n = 0;
+  while (stack.length) {
+    const i = stack.pop();
+    if (tiles[i] !== from) continue;
+    tiles[i] = tile;
+    n++;
+    const cx = i % cols, cy = (i - cx) / cols;
+    if (cx > 0) stack.push(i - 1);
+    if (cx < cols - 1) stack.push(i + 1);
+    if (cy > 0) stack.push(i - cols);
+    if (cy < rows - 1) stack.push(i + cols);
+  }
+  return n;
+}
+// タイルセットの画像を切ったときのマスの数（横・全部）
+export function tilesetSize(im, tw, th) {
+  const per = tw > 0 ? Math.floor((im?.w ?? 0) / tw) : 0, rows = th > 0 ? Math.floor((im?.h ?? 0) / th) : 0;
+  return { per, rows, count: per * rows };
+}
+
 // ---- シーンの形（エンジンに渡す文字列。README の「シーンの形」） ----
 export const escape = (s) => String(s).replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n');
 export function unescape(s) {
@@ -338,6 +439,10 @@ function writeObject(lines, head, o) {
     const s = o.spr;
     lines.push(['I', escape(s.image ?? ''), fmt(s.w), fmt(s.h), s.color, s.order, s.flipx ? 1 : 0, s.flipy ? 1 : 0, fmt(s.rx ?? 0), fmt(s.ry ?? 0),
       fmt(s.rw ?? 0), fmt(s.rh ?? 0), s.screen ? 1 : 0].join('\t'));
+  }
+  if (o.tm) {
+    const m = o.tm;
+    lines.push(['U', escape(m.image ?? ''), fmt(m.tw), fmt(m.th), m.cols, m.rows, m.order, m.solid ? 1 : 0, m.layer ?? 0, encodeTiles(m.tiles)].join('\t'));
   }
   if (o.fb) lines.push(['J', escape(o.fb.anim ?? ''), fmt(o.fb.speed ?? 1), o.fb.auto === false ? 0 : 1].join('\t'));
   if (o.label) lines.push(['L', fmt(o.label.size), o.label.color, o.label.order, o.label.align, escape(o.label.text), o.label.screen ? 1 : 0].join('\t'));
@@ -406,6 +511,11 @@ export function parseObjects(text) {
       case 'J': if (cur) {
         cur.fb = { anim: unescape(p[1] ?? ''), speed: p.length > 2 ? num(p[2]) : 1, auto: p[3] !== '0' };
         if (p.length > 4) Object.assign(cur.fb, { frame: +p[4] || 0, playing: p[5] === '1' }); // 再生中の様子だけ
+      } break;
+      case 'U': if (cur) {
+        const cols = +p[4] || 0, rows = +p[5] || 0;
+        cur.tm = { image: unescape(p[1] ?? ''), tw: num(p[2]), th: num(p[3]), cols, rows, order: +p[6] || 0, solid: p[7] === '1', layer: +p[8] || 0,
+          tiles: decodeTiles(p[9] ?? '', cols * rows) };
       } break;
       case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p[5] ?? ''), screen: p[6] === '1' }; break;
       case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1', layer: +(p[6] ?? 0) || 0 }; break;
@@ -595,6 +705,7 @@ export async function loadSample(entry, lang) {
     const v = clone({ tag: '', active: true, scripts: [], ...o, tf: { x: 240, y: 180, z: 0, rot: 0, rx: 0, ry: 0, sx: 1, sy: 1, sz: 1, ...o.tf } });
     if (v.spr) v.spr = { ...spriteDefaults(null), ...v.spr };
     if (v.fb) v.fb = { ...COMPONENTS.fb.make(), ...v.fb };
+    if (v.tm) v.tm = sampleTilemap(v.tm, layerOf);
     for (const k of ['shape', 'spr', 'label', 'mesh', 'light']) if (v[k]) v[k].color = color(v[k].color);
     if (v.col && typeof v.col.layer === 'string') v.col.layer = layerOf(v.col.layer);
     if (v.cam) v.cam = { ...camDefaults(scene.dim === 3 ? 3 : 2), ...v.cam };
@@ -617,6 +728,19 @@ export async function loadSample(entry, lang) {
     for (const it of [...p.scenes, ...p.prefabs, ...p.scripts, ...p.images, ...p.anims]) if (names.includes(it.name) || names.includes(className(it.name))) it.folder = folder;
   }
   return attachScenes(fillLayers(fillFolders(fillAnims(fillImages(p)))));
+}
+
+// サンプルの tm は、map（1 行 1 文字列）と legend（文字 → タイルの番号。書いていない文字は空き）でも書ける
+function sampleTilemap(m, layerOf) {
+  const tm = { ...tilemapDefaults(), ...m, layer: typeof m.layer === 'string' ? layerOf(m.layer) : m.layer ?? 0 };
+  if (Array.isArray(m.map)) {
+    tm.rows = m.map.length;
+    tm.cols = Math.max(0, ...m.map.map((r) => [...r].length));
+    tm.tiles = m.map.flatMap((r) => { const ch = [...r]; return Array.from({ length: tm.cols }, (_, i) => m.legend?.[ch[i]] ?? -1); });
+    delete tm.map;
+    delete tm.legend;
+  }
+  return fillTilemap(tm);
 }
 
 // PNG の大きさ（IHDR）

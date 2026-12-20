@@ -34,7 +34,7 @@ struct ObjectDef {
   std::string name, tag;
   bool active = true;
   float x = 0, y = 0, rot = 0, sx = 1, sy = 1, z = 0, rx = 0, ry = 0, sz = 1;
-  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook;  // それぞれの行の値（先頭の記号を除く）
+  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap;  // それぞれの行の値（先頭の記号を除く）
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
@@ -204,6 +204,11 @@ struct EngineAccess {
   static float& time(Flipbook& f) { return f.time_; }
   static int& frame(Flipbook& f) { return f.frame_; }
   static bool& playing(Flipbook& f) { return f.playing_; }
+  static std::string& image(Tilemap& m) { return m.image_; }
+  static int& cols(Tilemap& m) { return m.cols_; }
+  static int& rows(Tilemap& m) { return m.rows_; }
+  static int& layer(Tilemap& m) { return m.layer_; }
+  static std::vector<int>& tiles(Tilemap& m) { return m.tiles_; }
 };
 namespace {
 const AnimDef* find_anim(const std::string& name) {
@@ -220,6 +225,58 @@ void apply_frame(Flipbook& fb, const AnimDef& a) {
     EngineAccess::image(*sp) = a.image;
     sp->region = a.frames[f];
   }
+}
+}  // namespace
+
+// ---- タイルマップ ----
+namespace {
+constexpr int MAX_TILE_SIDE = 1000, MAX_TILES = 250000;
+
+void resize_tiles(Tilemap& m, int cols, int rows) {
+  cols = std::clamp(cols, 0, MAX_TILE_SIDE);
+  rows = std::clamp(rows, 0, MAX_TILE_SIDE);
+  if ((long long)cols * rows > MAX_TILES) rows = MAX_TILES / std::max(cols, 1);
+  EngineAccess::cols(m) = cols;
+  EngineAccess::rows(m) = rows;
+  EngineAccess::tiles(m).assign(size_t(cols) * rows, -1);
+}
+
+// タイルの並び: "," で区切り、1 つは「番号」か「番号*いくつ」。空きは "."（例: .*40,1*10,2）
+void parse_tiles(std::vector<int>& tiles, const std::string& s) {
+  size_t i = 0, pos = 0;
+  while (pos <= s.size()) {
+    size_t end = s.find(',', pos);
+    if (end == std::string::npos) end = s.size();
+    std::string tok = s.substr(pos, end - pos);
+    pos = end + 1;
+    if (tok.empty()) continue;
+    size_t star = tok.find('*');
+    std::string head = star == std::string::npos ? tok : tok.substr(0, star);
+    int v = head == "." ? -1 : std::max(to_i(head), -1);
+    int k = star == std::string::npos ? 1 : to_i(tok.substr(star + 1));
+    for (; k > 0 && i < tiles.size(); k--) tiles[i++] = v;
+  }
+}
+
+std::string format_tiles(const std::vector<int>& tiles) {
+  std::string out;
+  for (size_t i = 0; i < tiles.size();) {
+    size_t j = i;
+    while (j < tiles.size() && tiles[j] == tiles[i]) j++;
+    if (!out.empty()) out += ',';
+    out += tiles[i] < 0 ? std::string(".") : std::to_string(tiles[i]);
+    if (j - i > 1) out += "*" + std::to_string(j - i);
+    i = j;
+  }
+  return out;
+}
+
+// マップの左上（ワールド）と 1 マスの大きさ
+struct CellBox { float l, t, w, h; };
+CellBox cells(const Tilemap& m) {
+  const auto& t = m.transform();
+  float cw = std::fabs(m.tile_size.x * t.scale.x), ch = std::fabs(m.tile_size.y * t.scale.y);
+  return {t.position.x - cw * m.columns() / 2, t.position.y - ch * m.rows() / 2, cw, ch};
 }
 }  // namespace
 
@@ -327,6 +384,18 @@ GameObject* create(const ObjectDef& d, int id) {
       EngineAccess::playing(*fb) = fb->auto_play;
       apply_frame(*fb, *an);  // 止まっていても最初のコマを見せる
     }
+  }
+  if (!d.tilemap.empty()) {
+    auto* m = new Tilemap();
+    auto num = [&](size_t i) { return i < d.tilemap.size() ? d.tilemap[i] : std::string("0"); };
+    EngineAccess::image(*m) = unescape(d.tilemap[0]);
+    m->tile_size = {to_f(num(1)), to_f(num(2))};
+    m->order = to_i(num(5));
+    m->solid = num(6) == "1";
+    EngineAccess::layer(*m) = std::clamp(to_i(num(7)), 0, int(layer_names.size()) - 1);
+    resize_tiles(*m, to_i(num(3)), to_i(num(4)));
+    if (d.tilemap.size() > 8) parse_tiles(EngineAccess::tiles(*m), d.tilemap[8]);
+    EngineAccess::add(*go, m);
   }
   if (!d.collider.empty()) {
     auto* c = new Collider();
@@ -491,6 +560,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "L") cur->label = rest;
     else if (k == "I") cur->sprite = rest;
     else if (k == "J") cur->flipbook = rest;
+    else if (k == "U") cur->tilemap = rest;
     else if (k == "C") cur->collider = rest;
     else if (k == "R") cur->rigidbody = rest;
     else if (k == "W") cur->mesh = rest;
@@ -644,13 +714,18 @@ int find_image(const std::string& name) {
   return -1;
 }
 }  // namespace
+namespace {
+// ない画像の名前ならエラー（"" はよい）
+void require_image(const std::string& name) {
+  if (name.empty() || find_image(name) >= 0) return;
+  if (images.empty()) fail("画像「" + name + "」がありません（コンテンツブラウザの ＋ 追加 で画像をインポートします）");
+  std::string names;
+  for (auto& im : images) names += (names.empty() ? "" : "・") + im.name;
+  fail("画像「" + name + "」がありません（コンテンツブラウザにある名前を書きます。いまあるのは " + names + "）");
+}
+}  // namespace
 void Sprite::set_image(const std::string& name) {
-  if (!name.empty() && find_image(name) < 0) {
-    if (images.empty()) fail("画像「" + name + "」がありません（コンテンツブラウザの ＋ 追加 で画像をインポートします）");
-    std::string names;
-    for (auto& im : images) names += (names.empty() ? "" : "・") + im.name;
-    fail("画像「" + name + "」がありません（コンテンツブラウザにある名前を書きます。いまあるのは " + names + "）");
-  }
+  require_image(name);
   image_ = name;
 }
 Vector2 Sprite::image_size() const {
@@ -729,6 +804,25 @@ const std::string& Collider::layer() const {
   return layer_ >= 0 && layer_ < int(layer_names.size()) ? layer_names[layer_] : def;
 }
 void Collider::set_layer(const std::string& name) { layer_ = layer_index(name); }
+
+void Tilemap::set_image(const std::string& name) {
+  require_image(name);
+  image_ = name;
+}
+const std::string& Tilemap::layer() const {
+  static const std::string def = "Default";
+  return layer_ >= 0 && layer_ < int(layer_names.size()) ? layer_names[layer_] : def;
+}
+void Tilemap::set_layer(const std::string& name) { layer_ = layer_index(name); }
+Vector2 Tilemap::world_to_cell(Vector2 p) const {
+  CellBox c = cells(*this);
+  if (c.w <= 0 || c.h <= 0) return {-1, -1};
+  return {std::floor((p.x - c.l) / c.w), std::floor((p.y - c.t) / c.h)};
+}
+Vector2 Tilemap::cell_to_world(int x, int y) const {
+  CellBox c = cells(*this);
+  return {c.l + (x + 0.5f) * c.w, c.t + (y + 0.5f) * c.h};
+}
 
 // ---- タイマー ----
 int Behaviour::set_timer(float seconds, std::function<void()> fn, bool loop) {
@@ -966,6 +1060,130 @@ bool overlap(const Body& a, const Body& b, Vector3& normal, float& depth) {
   return true;
 }
 
+bool filled(const Tilemap& m, int x, int y) { return m.get_tile(x, y) >= 0; }
+
+// タイル 1 マスとのかさなり。隣もタイルの面（つなぎ目）からは押し返さないので、並んだタイルの上を引っかからずに進める。
+// any_face なら面を選ばない（トリガー用）
+bool tile_overlap(const Tilemap& m, int x, int y, Vector3 p, Vector3 h, bool circle, Vector3 c, Vector3 hc, bool any_face,
+                  Vector3& normal, float& depth) {
+  normal = {};
+  depth = 0;
+  if (circle) {
+    if (!circle_box(p, h.x, c, hc, normal, depth)) return false;
+    if (any_face) return true;
+    int nx = 0, ny = 0;
+    if (std::fabs(normal.x) >= std::fabs(normal.y)) nx = normal.x < 0 ? -1 : 1;
+    else ny = normal.y < 0 ? -1 : 1;
+    return !filled(m, x + nx, y + ny);
+  }
+  Vector3 d = p - c;
+  float ox = h.x + hc.x - std::fabs(d.x), oy = h.y + hc.y - std::fabs(d.y);
+  if (ox <= 0 || oy <= 0) return false;
+  int sx = d.x < 0 ? -1 : 1, sy = d.y < 0 ? -1 : 1;
+  bool can_x = any_face || !filled(m, x + sx, y), can_y = any_face || !filled(m, x, y + sy);
+  if (!can_x && !can_y) return false;
+  if (can_x && (!can_y || ox <= oy)) { normal = {float(sx), 0, 0}; depth = ox; }
+  else { normal = {0, float(sy), 0}; depth = oy; }
+  return true;
+}
+
+// solid のタイルマップと、Rigidbody のある当たり判定（2D だけ）
+void collide_tilemaps(const std::vector<Body>& bodies) {
+  if (is_3d) return;
+  for (auto* mo : objects) {
+    if (!mo->active || mo->is_destroyed()) continue;
+    auto* tm = mo->get_component<Tilemap>();
+    if (!tm || !tm->solid || tm->columns() == 0 || tm->rows() == 0) continue;
+    CellBox cb = cells(*tm);
+    if (cb.w <= 0 || cb.h <= 0) continue;
+    Vector3 hc{cb.w / 2, cb.h / 2, kFlat};
+    auto& tiles = EngineAccess::tiles(*tm);
+    int cols = tm->columns(), rows = tm->rows();
+    for (const Body& b : bodies) {
+      if (!b.rb || b.obj == mo || b.obj->is_destroyed() || !b.obj->active || mo->is_destroyed() || !mo->active) continue;
+      unsigned char res = response_table[EngineAccess::layer(*b.col) * MAX_LAYERS + EngineAccess::layer(*tm)];
+      if (res == 2) continue;
+      bool trigger = b.col->is_trigger || res == 1, circle = b.col->kind == ColliderKind::Circle, touched = false;
+      Vector3 first;
+      Vector3 h = half(b), p0 = pos(b);
+      int x0 = std::max(0, int(std::floor((p0.x - h.x - cb.l) / cb.w))), x1 = std::min(cols - 1, int(std::floor((p0.x + h.x - cb.l) / cb.w)));
+      int y0 = std::max(0, int(std::floor((p0.y - h.y - cb.t) / cb.h))), y1 = std::min(rows - 1, int(std::floor((p0.y + h.y - cb.t) / cb.h)));
+      for (int y = y0; y <= y1 && !(trigger && touched); y++) {
+        for (int x = x0; x <= x1; x++) {
+          if (tiles[size_t(y) * cols + x] < 0) continue;
+          Vector3 c{cb.l + (x + 0.5f) * cb.w, cb.t + (y + 0.5f) * cb.h, 0};
+          Vector3 n;
+          float depth = 0;
+          if (!tile_overlap(*tm, x, y, pos(b), h, circle, c, hc, trigger, n, depth)) continue;
+          if (!touched) { touched = true; first = n; }
+          if (trigger) break;
+          b.obj->transform().position += n * depth;
+          bounce(b.rb, n);
+        }
+      }
+      if (!touched) continue;
+      long long key = (long long)std::min(b.obj->id(), mo->id()) << 32 | unsigned(std::max(b.obj->id(), mo->id()));
+      next_contacts.insert(key);
+      if (contacts.count(key)) continue;
+      GameObject* other = b.obj;
+      if (trigger) {
+        each(other, "on_trigger", [&](Behaviour* s) { s->on_trigger(mo); });
+        each(mo, "on_trigger", [&](Behaviour* s) { s->on_trigger(other); });
+      } else {
+        each(other, "on_collision", [&](Behaviour* s) { s->on_collision(Collision{mo, first}); });
+        each(mo, "on_collision", [&](Behaviour* s) { s->on_collision(Collision{other, -first}); });
+      }
+    }
+  }
+}
+
+// タイルマップのマス目に沿って線を進め、最初に入るタイルを探す。始点が入っているマスには当たらない
+bool ray_tiles(Tilemap& m, Vector3 o, Vector3 d, float max_distance, float& t, Vector3& normal) {
+  t = 0;
+  normal = {};
+  int cols = m.columns(), rows = m.rows();
+  if (cols == 0 || rows == 0) return false;
+  CellBox cb = cells(m);
+  if (cb.w <= 0 || cb.h <= 0) return false;
+  float tmin = 0, tmax = max_distance;
+  int axis = -1;
+  for (int i = 0; i < 2; i++) {
+    float oi = i == 0 ? o.x : o.y, di = i == 0 ? d.x : d.y;
+    float lo = i == 0 ? cb.l : cb.t, hi = lo + (i == 0 ? cb.w * cols : cb.h * rows);
+    if (std::fabs(di) < 1e-9f) {
+      if (oi < lo || oi > hi) return false;
+      continue;
+    }
+    float t1 = (lo - oi) / di, t2 = (hi - oi) / di;
+    if (t1 > t2) std::swap(t1, t2);
+    if (t1 > tmin) { tmin = t1; axis = i; }
+    tmax = std::min(tmax, t2);
+  }
+  if (tmin > tmax) return false;
+  int cx = std::clamp(int(std::floor((o.x + d.x * tmin - cb.l) / cb.w)), 0, cols - 1);
+  int cy = std::clamp(int(std::floor((o.y + d.y * tmin - cb.t) / cb.h)), 0, rows - 1);
+  int step_x = d.x > 0 ? 1 : d.x < 0 ? -1 : 0, step_y = d.y > 0 ? 1 : d.y < 0 ? -1 : 0;
+  const float inf = INFINITY;
+  float next_x = step_x == 0 ? inf : (cb.l + (cx + (step_x > 0 ? 1 : 0)) * cb.w - o.x) / d.x;
+  float next_y = step_y == 0 ? inf : (cb.t + (cy + (step_y > 0 ? 1 : 0)) * cb.h - o.y) / d.y;
+  float delta_x = step_x == 0 ? inf : cb.w / std::fabs(d.x), delta_y = step_y == 0 ? inf : cb.h / std::fabs(d.y);
+  float cur = tmin;
+  bool start = tmin <= 0;  // 始点がマップの中: 最初のマスは飛ばす
+  auto& tiles = EngineAccess::tiles(m);
+  for (int guard = cols + rows + 2; guard > 0; guard--) {
+    if (!start && tiles[size_t(cy) * cols + cx] >= 0) {
+      t = cur;
+      normal = axis == 0 ? Vector3{float(-step_x), 0, 0} : axis == 1 ? Vector3{0, float(-step_y), 0} : -d;
+      return true;
+    }
+    start = false;
+    if (next_x < next_y) { cur = next_x; cx += step_x; next_x += delta_x; axis = 0; }
+    else { cur = next_y; cy += step_y; next_y += delta_y; axis = 1; }
+    if (cur > tmax || cx < 0 || cy < 0 || cx >= cols || cy >= rows) return false;
+  }
+  return false;
+}
+
 void physics(float dt) {
   for (auto* o : objects) {
     if (!o->active || o->is_destroyed()) continue;
@@ -1013,6 +1231,7 @@ void physics(float dt) {
       each(b.obj, "on_collision", [&](Behaviour* s) { s->on_collision(Collision{a.obj, -normal}); });
     }
   }
+  collide_tilemaps(bodies);
   std::swap(contacts, next_contacts);
 }
 
@@ -1082,6 +1301,19 @@ bool raycast(Vector3 origin, Vector3 direction, float max_distance, RaycastHit& 
       found = true;
       hit = RaycastHit{o, origin + dir * t, n, t};
     }
+  if (!is_3d)
+    for (auto* list : {&objects, &added})
+      for (auto* o : *list) {
+        if (!o->active || o->is_destroyed()) continue;
+        auto* tm = o->get_component<Tilemap>();
+        if (!tm || !tm->solid || !(mask >> EngineAccess::layer(*tm) & 1)) continue;
+        float t = 0;
+        Vector3 n;
+        if (!ray_tiles(*tm, origin, dir, best, t, n) || t > best) continue;
+        best = t;
+        found = true;
+        hit = RaycastHit{o, origin + dir * t, n, t};
+      }
   return found;
 }
 bool linecast(Vector3 start, Vector3 end, RaycastHit& hit, const std::vector<std::string>& layers) {
@@ -1111,6 +1343,26 @@ void render_3d() {
   }
 }
 
+void draw_tilemap(Tilemap& m, int img, float left, float top) {
+  CellBox cb = cells(m);
+  int tw = int(m.tile_size.x), th = int(m.tile_size.y);
+  if (cb.w <= 0 || cb.h <= 0 || tw <= 0 || th <= 0) return;
+  int per_row = images[img].w / tw, count = per_row * (images[img].h / th);
+  if (count <= 0) return;
+  int cols = m.columns(), rows = m.rows();
+  int x0 = std::max(0, int(std::floor((left - cb.l) / cb.w))), x1 = std::min(cols - 1, int(std::floor((left + Screen::WIDTH - cb.l) / cb.w)));
+  int y0 = std::max(0, int(std::floor((top - cb.t) / cb.h))), y1 = std::min(rows - 1, int(std::floor((top + Screen::HEIGHT - cb.t) / cb.h)));
+  auto& tiles = EngineAccess::tiles(m);
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) {
+      int v = tiles[size_t(y) * cols + x];
+      if (v < 0 || v >= count) continue;
+      // 4: マスの端をピクセルにそろえる（タイルのあいだにすき間が見えないように）
+      put({float(OP_IMAGE), float(img), cb.l + (x + 0.5f) * cb.w - left, cb.t + (y + 0.5f) * cb.h - top, cb.w, cb.h, 0,
+           float(WHITE.rgb), 4, float(v % per_row * tw), float(v / per_row * th), float(tw), float(th)});
+    }
+}
+
 void render() {
   float left = 0, top = 0;  // 2D のカメラが映す範囲の左上（ワールドの座標）
   if (is_3d) render_3d();
@@ -1132,6 +1384,7 @@ void render() {
       if (auto* s = dynamic_cast<Shape*>(c.get())) items.push_back({s->order, seq++, s});
       else if (auto* l = dynamic_cast<Label*>(c.get())) items.push_back({l->order, seq++, l});
       else if (auto* sp = dynamic_cast<Sprite*>(c.get())) items.push_back({sp->order, seq++, sp});
+      else if (auto* tm = dynamic_cast<Tilemap*>(c.get()); tm && !is_3d) items.push_back({tm->order, seq++, tm});
     }
   }
   std::sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
@@ -1154,6 +1407,9 @@ void render() {
       put({float(OP_IMAGE), float(img), t.position.x - dx, t.position.y - dy, sp->size.x * t.scale.x, sp->size.y * t.scale.y,
            t.rotation, float(sp->color.rgb), float((sp->flip_x ? 1 : 0) | (sp->flip_y ? 2 : 0)), sp->region.x, sp->region.y,
            sp->region.width, sp->region.height});
+    } else if (auto* tm = dynamic_cast<Tilemap*>(it.c)) {
+      int img = find_image(tm->image());
+      if (img >= 0) draw_tilemap(*tm, img, left, top);
     }
   }
 }
@@ -1218,6 +1474,10 @@ void write_object(std::string& s, GameObject* o) {
       s += "I\t" + escape(sp->image()) + "\t" + fmt(sp->size.x) + "\t" + fmt(sp->size.y) + "\t" + std::to_string(sp->color.rgb) + "\t" +
            std::to_string(sp->order) + "\t" + (sp->flip_x ? "1" : "0") + "\t" + (sp->flip_y ? "1" : "0") + "\t" + fmt(sp->region.x) +
            "\t" + fmt(sp->region.y) + "\t" + fmt(sp->region.width) + "\t" + fmt(sp->region.height) + "\t" + (sp->screen ? "1" : "0") + "\n";
+    else if (auto* tm = dynamic_cast<Tilemap*>(c.get()))
+      s += "U\t" + escape(tm->image()) + "\t" + fmt(tm->tile_size.x) + "\t" + fmt(tm->tile_size.y) + "\t" + std::to_string(tm->columns()) +
+           "\t" + std::to_string(tm->rows()) + "\t" + std::to_string(tm->order) + "\t" + (tm->solid ? "1" : "0") + "\t" +
+           std::to_string(EngineAccess::layer(*tm)) + "\t" + format_tiles(EngineAccess::tiles(*tm)) + "\n";
     else if (auto* fb = dynamic_cast<Flipbook*>(c.get()))
       s += "J\t" + escape(fb->current()) + "\t" + fmt(fb->speed) + "\t" + (fb->auto_play ? "1" : "0") + "\t" + std::to_string(fb->frame()) +
            "\t" + (fb->is_playing() ? "1" : "0") + "\n";
@@ -1356,6 +1616,15 @@ void set_value(int id, const std::string& path, const std::string& value) {
         }
       } else if (b == "speed") fb->speed = to_f(value);
       else if (b == "auto") fb->auto_play = value == "1";
+    }
+  } else if (a == "tm") {
+    if (auto* m = o->get_component<Tilemap>()) {
+      if (b == "image") EngineAccess::image(*m) = unescape(value);
+      else if (b == "tw") m->tile_size.x = to_f(value);
+      else if (b == "th") m->tile_size.y = to_f(value);
+      else if (b == "order") m->order = to_i(value);
+      else if (b == "solid") m->solid = value == "1";
+      else if (b == "layer") EngineAccess::layer(*m) = std::clamp(to_i(value), 0, int(layer_names.size()) - 1);
     }
   } else if (a == "col") {
     if (auto* k = o->get_component<Collider>()) {
