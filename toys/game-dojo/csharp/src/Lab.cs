@@ -133,8 +133,8 @@ public static class Lab
     // エディタの「Save」から変える。op: s 書く / d 消す / c 全部消す
     public static void SetSave(string op, string key, string value)
     {
-        if (op == "s") Scene.SaveSet(key, value);
-        else if (op == "d") Scene.SaveDelete(key);
+        if (op == "s") Scene.SaveSetRaw(key, value); // キーはスロットを含んだまま（"@2:best" など）
+        else if (op == "d") Scene.SaveDeleteRaw(key);
         else if (op == "c") Scene.SaveClear();
     }
 

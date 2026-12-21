@@ -11,7 +11,7 @@ using System.Text;
 
 namespace GameDojo;
 
-enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D, Image, Line, Line3 }
+enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D, Image, Line, Line3, Stats }
 
 // シーンの文字列から読んだ 1 オブジェクト分の設計図（シーンのオブジェクトとプレハブの両方）
 sealed class ObjectDef
@@ -118,6 +118,13 @@ static class Scene
     // ---- セーブ（Save.SetInt など）。再生を止めても残すため、変わったら JS に渡す ----
     internal static readonly Dictionary<string, string> SaveData = new();
     internal static bool SaveDirty;
+    // セーブのスロット: スロット 0 のキーはそのまま（"@" で始まるものだけ "@0:"）、ほかは "@番号:キー" で SaveData に入れる
+    internal const int MaxSlot = 99;
+    internal static int SaveSlot;
+    // 画面の大きさ（SCREEN 行）と、Stat 表示
+    internal static int ScreenW = 480, ScreenH = 360;
+    internal static bool ShowStats;
+    static double scriptMs, physicsMs;
 
     // ---- 描画命令 ----
     const int MaxCmds = 1 << 17, MaxText = 1 << 16;
@@ -254,7 +261,8 @@ static class Scene
         foreach (var o in objects.Concat(added)) o.IsDestroyed = true;
         objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear(); prefabOf.Clear(); scenes.Clear();
         current = null; pendingScene = null;
-        SaveData.Clear(); SaveDirty = false;
+        SaveData.Clear(); SaveDirty = false; SaveSlot = 0;
+        ScreenW = 480; ScreenH = 360; ShowStats = false; scriptMs = physicsMs = 0;
         contacts.Clear(); nextContacts.Clear(); contactKeys.Clear(); nextKeys.Clear();
         debugDraws.Clear(); shakeLeft = 0;
         GravityScale = 1; KillZOn = false; KillZ = 0;
@@ -288,6 +296,7 @@ static class Scene
             {
                 case "G": background = new Color(I(p[1])); if (scenes.Count > 0) scenes[^1].Background = background; break;
                 case "D": Is3D = I(p[1]) == 3; break;
+                case "SCREEN": ScreenW = Math.Clamp(I(p[1]), 64, 1920); ScreenH = Math.Clamp(p.Length > 2 ? I(p[2]) : 360, 64, 1920); break;
                 case "M": start = Unescape(p[1]); break;
                 case "N":
                     scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0),
@@ -1067,14 +1076,30 @@ static class Scene
         return new Vector2((d.X * t / aspect / d.Z + 1) / 2 * Screen.Width, (1 - d.Y * t / d.Z) / 2 * Screen.Height);
     }
 
+    // いまのスロットのキー
+    static string SlotKey(string key) => SaveSlot == 0 && !key.StartsWith('@') ? key : $"@{SaveSlot}:{key}";
+    // SaveData のキーのスロット
+    internal static int SlotOf(string k)
+    {
+        if (!k.StartsWith('@')) return 0;
+        int c = k.IndexOf(':');
+        return c > 1 && int.TryParse(k.AsSpan(1, c - 1), NumberStyles.None, Inv, out var n) && n >= 0 && n <= MaxSlot ? n : 0;
+    }
     internal static void SaveSet(string key, string value)
     {
-        SaveData[key] = value;
+        SaveData[SlotKey(key)] = value;
         SaveDirty = true;
     }
-    internal static void SaveDelete(string key) { if (SaveData.Remove(key)) SaveDirty = true; }
+    internal static void SaveDelete(string key) { if (SaveData.Remove(SlotKey(key))) SaveDirty = true; }
+    internal static void SaveSetRaw(string key, string value) { SaveData[key] = value; SaveDirty = true; }
+    internal static void SaveDeleteRaw(string key) { if (SaveData.Remove(key)) SaveDirty = true; }
     internal static void SaveClear() { if (SaveData.Count > 0) SaveDirty = true; SaveData.Clear(); }
-    internal static string? SaveGet(string key) => SaveData.TryGetValue(key, out var v) ? v : null;
+    internal static string? SaveGet(string key) => SaveData.TryGetValue(SlotKey(key), out var v) ? v : null;
+    internal static int[] SaveSlots() => SaveData.Keys.Select(SlotOf).Distinct().Order().ToArray();
+    internal static void SaveDeleteSlot(int slot)
+    {
+        foreach (var k in SaveData.Keys.Where(k => SlotOf(k) == slot).ToList()) { SaveData.Remove(k); SaveDirty = true; }
+    }
     internal static int ParseInt(string s, int def) => int.TryParse(s, NumberStyles.Integer, Inv, out var v) ? v : float.TryParse(s, NumberStyles.Float, Inv, out var f) && float.IsFinite(f) ? (int)f : def;
     internal static float ParseFloat(string s, float def) => float.TryParse(s, NumberStyles.Float, Inv, out var v) && float.IsFinite(v) ? v : def;
     internal static string FormatInt(int v) => v.ToString(Inv);
@@ -1130,6 +1155,7 @@ static class Scene
         UpdateActions();
         DeltaTime = dt;
         bool mouseDown = (mflags & 1) != 0;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), tPhys = 0;
         try
         {
             objects.AddRange(added);
@@ -1150,7 +1176,9 @@ static class Scene
                     if (c is Behaviour b && !o.IsDestroyed) Call(b, "Update", () => b.Update());
             }
             RunTimers(dt);
+            long p0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Simulate(dt);
+            tPhys = System.Diagnostics.Stopwatch.GetTimestamp() - p0;
             MoveCameras(dt);
             AdvanceFlipbooks(dt);
             Prune();
@@ -1168,7 +1196,12 @@ static class Scene
         }
         Elapsed += dt;
         Frames++;
+        // かかった時間（Stat 表示）: 物理（当たったときの関数も）と、それ以外（スクリプトなど）
+        double ms(long t) => t * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        physicsMs = ms(tPhys);
+        scriptMs = Math.Max(0, ms(System.Diagnostics.Stopwatch.GetTimestamp() - t0) - physicsMs);
         Render();
+        Put(Op.Stats, ShowStats ? 1 : 0, objects.Count(o => !o.IsDestroyed), (float)scriptMs, (float)physicsMs);
         return Count;
     }
 

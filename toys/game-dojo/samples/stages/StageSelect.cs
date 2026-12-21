@@ -1,4 +1,5 @@
 // ステージセレクト: ←→ でえらんで、スペースかエンターで始める。まだ開いていないステージはえらべない
+// ↑↓ でセーブデータ（スロット 1〜3）を切りかえる
 public class StageSelect : Behaviour
 {
     public int stageCount = 3;
@@ -9,6 +10,11 @@ public class StageSelect : Behaviour
     public override void Start()
     {
         gm = GameManager.Get();
+        ReadCursor();
+    }
+
+    void ReadCursor()
+    {
         cursor = Math.Clamp(Save.GetInt("last", 1), 1, stageCount); // 前に遊んだステージから
         if (!Unlocked(cursor)) cursor = 1;
     }
@@ -26,6 +32,14 @@ public class StageSelect : Behaviour
                 Audio.Play(Sound.Select);
             }
             else Audio.Beep(140, 0.08f);
+        }
+        int dy = (Input.GetKeyDown(Key.Down) || Input.GetKeyDown(Key.S) ? 1 : 0)
+               - (Input.GetKeyDown(Key.Up) || Input.GetKeyDown(Key.W) ? 1 : 0);
+        if (dy != 0 && gm != null)
+        {
+            gm.UseSlot((gm.slot - 1 + dy + 3) % 3 + 1); // 1 → 2 → 3 → 1
+            ReadCursor();
+            Audio.Play(Sound.Select);
         }
         if (Input.GetKeyDown(Key.Space) || Input.GetKeyDown(Key.Enter))
         {
@@ -47,7 +61,7 @@ public class StageSelect : Behaviour
         var b = Find("Button" + cursor);
         if (c != null && b != null) c.Transform.Position = b.Transform.Position + new Vector2(0, 52);
         var progress = Find("Progress")?.GetComponent<Label>();
-        if (progress != null) progress.Text = $"クリア {gm?.cleared ?? 0} / {stageCount}";
+        if (progress != null) progress.Text = gm != null ? $"セーブ {gm.slot}　クリア {gm.cleared} / {stageCount}" : $"クリア 0 / {stageCount}";
     }
 
     bool Unlocked(int stage) => gm == null || gm.IsUnlocked(stage);

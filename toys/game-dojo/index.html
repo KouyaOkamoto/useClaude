@@ -99,6 +99,9 @@
         <div class="view" id="gameView" data-view="game" hidden>
           <div class="vbar">
             <span class="hint" id="gameHint">画面をクリックするとキー操作が効きます（矢印・WASD・スペース・Z/X など）</span>
+            <span class="vspacer"></span>
+            <span class="hint" id="screenSizeText"></span>
+            <button type="button" class="mini" id="statsBtn" aria-pressed="false" title="FPS・オブジェクトの数・スクリプトと物理と描画にかかった時間を、ゲーム画面の右上に出す（スクリプトの Debug.ShowStats でも出せる）">Stat</button>
           </div>
           <div class="screen" id="screenWrap">
             <div class="game-stack">
@@ -154,7 +157,8 @@
             <button type="button" class="mini" id="clearConsole">クリア</button>
           </span>
           <span class="btools" data-for="save">
-            <button type="button" class="mini" id="newSaveBtn" title="値を足す">＋ 値を足す</button>
+            <select class="mini" id="saveSlotSel" title="値を足すスロット（スクリプトの Save.Slot）" aria-label="値を足すスロット"></select>
+            <button type="button" class="mini" id="newSaveBtn" title="選んだスロットに値を足す">＋ 値を足す</button>
             <button type="button" class="mini" id="clearSaveBtn" title="セーブを全部消す">全部消す</button>
           </span>
           <button type="button" class="mini drawer-close" id="drawerClose" title="ドロワーを閉じる（Ctrl + Space / Esc）">▾ 閉じる</button>
@@ -165,7 +169,7 @@
         </div>
         <div class="bview savev" data-bview="save" hidden>
           <ul class="assets save" id="saveList"></ul>
-          <p class="small-note">スクリプトの Save で書いた値。再生を止めても、ページを読み直しても残ります。再生中に書きかえるとゲームにすぐ届きます。（中身を見たり変えたりできるのは、この道場だけの手助けです）</p>
+          <p class="small-note">スクリプトの Save で書いた値（スロットごと。Save.Slot で切りかえる）。再生を止めても、ページを読み直しても残ります。再生中に書きかえるとゲームにすぐ届きます。（中身を見たり変えたりできるのは、この道場だけの手助けです）</p>
         </div>
       </section>
     </main>

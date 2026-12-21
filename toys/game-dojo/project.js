@@ -21,6 +21,7 @@
 //     axis が true なら軸（keys が ＋側、neg が －側、stick は 0 なし / 1 左スティックの X / 2 Y）。キーの名前は runtime.js の KEY_NAMES。エンジンには E 行で渡す
 //   anims: [{ name, folder, image: 画像の名前, fps: 1 秒のコマ数, loop: くり返すか, frames: [{ x, y, w, h }] }]  パラパラアニメ
 //     （コマは画像の中の範囲。Flipbook は name でさす。エンジンには K 行で渡す）
+//   screen?: { w, h }  ゲーム画面の大きさ（なければ 480 × 360。64〜1920。エンジンには SCREEN 行で渡す）
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
 // GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, fb?, tm?, label?, col?, rb?, mesh?, light?, cam?,
@@ -79,6 +80,9 @@ export function camDefaults(dim = 2) {
     limit: false, minx: 0, miny: 0, maxx: 480, maxy: 360 };
 }
 export const dimOf = (project) => (project?.dim === 3 ? 3 : 2);
+// ゲーム画面の大きさ（project.screen = { w, h }。なければ 480 × 360）
+const clampSide = (v, def) => (Number.isFinite(+v) && +v > 0 ? Math.min(1920, Math.max(64, Math.round(+v))) : def);
+export const screenOf = (project) => ({ w: clampSide(project?.screen?.w, 480), h: clampSide(project?.screen?.h, 360) });
 
 // パスごとの型（float / int / bool / string / Color / enum）
 const PATH_TYPES = {
@@ -530,6 +534,8 @@ function writeObject(lines, head, o) {
 // start: 再生を始めるシーンの番号 / save: セーブの中身 { キー: 値 }
 export function toSceneText(project, start = project.scene ?? 0, save = {}) {
   const lines = [`D\t${dimOf(project)}`, `M\t${escape(project.scenes[start]?.name ?? '')}`];
+  const scr = screenOf(project);
+  if (scr.w !== 480 || scr.h !== 360) lines.push(['SCREEN', scr.w, scr.h].join('\t'));
   lines.push(['X', ...(project.layers?.length ? project.layers : ['Default']).map(escape)].join('\t'));
   for (const [k, v] of Object.entries(project.collision ?? {})) lines.push(['Y', ...k.split(','), v].join('\t'));
   for (const a of project.inputs ?? []) lines.push(['E', a.name, a.axis ? 1 : 0, a.keys.join(','), a.neg.join(','), a.stick].join('\t'));
@@ -548,6 +554,13 @@ export function toSceneText(project, start = project.scene ?? 0, save = {}) {
 }
 
 // セーブの中身（エンジンから: キー 値 の行）
+// セーブのキーとスロット（エンジンと同じ: スロット 0 はそのまま、ほかは "@番号:キー"）
+export const MAX_SAVE_SLOT = 99;
+export function saveSlotOf(k) {
+  const m = /^@(\d{1,3}):/.exec(k);
+  return m && +m[1] <= MAX_SAVE_SLOT ? { slot: +m[1], key: k.slice(m[0].length) } : { slot: 0, key: k };
+}
+export const saveFullKey = (slot, key) => (slot === 0 && !key.startsWith('@') ? key : `@${slot}:${key}`);
 export function parseSave(text) {
   const out = {};
   for (const line of text.split('\n')) {

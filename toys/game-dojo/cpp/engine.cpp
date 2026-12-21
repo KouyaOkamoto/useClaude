@@ -9,6 +9,7 @@
 #include "engine.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,7 +20,7 @@
 struct EngineAccess;
 
 namespace {
-enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D, OP_IMAGE, OP_LINE, OP_LINE3 };
+enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D, OP_IMAGE, OP_LINE, OP_LINE3, OP_STATS };
 
 struct ScriptInfo {
   Behaviour* (*make)();
@@ -81,6 +82,13 @@ std::map<int, std::string> prefab_of;  // プレハブの中の id → そのプ
 // セーブ（Save::set_int など）。再生を止めても残すため、変わったら JS に渡す
 std::map<std::string, std::string> save_data;
 bool save_dirty = false;
+// セーブのスロット: スロット 0 のキーはそのまま（"@" で始まるものだけ "@0:"）、ほかは "@番号:キー" で save_data に入れる
+constexpr int MAX_SLOT = 99;
+int save_slot = 0;
+// Stat 表示
+bool show_stats_ = false;
+double script_ms = 0, physics_ms = 0;
+double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::vector<GameObject*> objects, added;
 std::vector<std::unique_ptr<GameObject>> owned;  // 作ったものすべて（止めるまで解放しない）
 std::vector<Behaviour*> pending_start;
@@ -602,7 +610,8 @@ int scene_index(const std::string& name) {
 std::string load(const std::string& text, std::uint32_t seed) {
   objects.clear(); added.clear(); pending_start.clear(); prefabs.clear(); prefab_of.clear(); owned.clear();
   scenes.clear(); current = pending_scene = -1;
-  save_data.clear(); save_dirty = false;
+  save_data.clear(); save_dirty = false; save_slot = 0;
+  Screen::WIDTH = 480; Screen::HEIGHT = 360; show_stats_ = false; script_ms = physics_ms = 0;
   contacts.clear(); next_contacts.clear(); contact_keys.clear(); next_keys.clear();
   debug_draws.clear(); shake_left = 0;
   gravity_scale_ = 1; kill_z_on_ = false; kill_z_ = 0;
@@ -637,6 +646,10 @@ std::string load(const std::string& text, std::uint32_t seed) {
       background = Color(std::uint32_t(to_i(at(p, 1))));
       if (!scenes.empty()) scenes.back().background = background;
     } else if (k == "D") is_3d = to_i(at(p, 1)) == 3;
+    else if (k == "SCREEN") {
+      Screen::WIDTH = std::clamp(to_i(at(p, 1)), 64, 1920);
+      Screen::HEIGHT = std::clamp(p.size() > 2 ? to_i(p[2]) : 360, 64, 1920);
+    }
     else if (k == "M") start = unescape(at(p, 1));
     else if (k == "N") {
       SceneDef sd;
@@ -952,15 +965,48 @@ const std::string& current_scene() {
 
 namespace Save {
 namespace {
+// いまのスロットのキー
+std::string slot_key(const std::string& key) {
+  return save_slot == 0 && (key.empty() || key[0] != '@') ? key : "@" + std::to_string(save_slot) + ":" + key;
+}
 const std::string* get(const std::string& key) {
-  auto it = save_data.find(key);
+  auto it = save_data.find(slot_key(key));
   return it == save_data.end() ? nullptr : &it->second;
 }
 void put_value(const std::string& key, const std::string& value) {
-  save_data[key] = value;
+  save_data[slot_key(key)] = value;
   save_dirty = true;
 }
 }  // namespace
+// save_data のキーのスロット
+int slot_of(const std::string& k) {
+  if (k.empty() || k[0] != '@') return 0;
+  auto c = k.find(':');
+  if (c == std::string::npos || c < 2 || c > 4) return 0;
+  int n = 0;
+  for (std::size_t i = 1; i < c; i++) {
+    if (k[i] < '0' || k[i] > '9') return 0;
+    n = n * 10 + (k[i] - '0');
+  }
+  return n <= MAX_SLOT ? n : 0;
+}
+int slot() { return save_slot; }
+void set_slot(int slot) { save_slot = std::clamp(slot, 0, MAX_SLOT); }
+std::vector<int> slots() {
+  std::set<int> s;
+  for (auto& [k, v] : save_data) s.insert(slot_of(k));
+  return {s.begin(), s.end()};
+}
+bool has_slot(int slot) {
+  for (auto& [k, v] : save_data) if (slot_of(k) == slot) return true;
+  return false;
+}
+void delete_slot(int slot) {
+  for (auto it = save_data.begin(); it != save_data.end();) {
+    if (slot_of(it->first) == slot) { it = save_data.erase(it); save_dirty = true; }
+    else ++it;
+  }
+}
 void set_int(const std::string& key, int value) { put_value(key, std::to_string(value)); }
 int get_int(const std::string& key, int default_value) {
   auto* s = get(key);
@@ -984,7 +1030,7 @@ std::string get_string(const std::string& key, const std::string& default_value)
 }
 bool has_key(const std::string& key) { return get(key) != nullptr; }
 void delete_key(const std::string& key) {
-  if (save_data.erase(key)) save_dirty = true;
+  if (save_data.erase(slot_key(key))) save_dirty = true;
 }
 void delete_all() {
   if (!save_data.empty()) save_dirty = true;
@@ -1355,7 +1401,14 @@ int integer(int lo, int hi) { return hi < lo ? lo : lo + int(next_random() % std
 bool chance(float p) { return random01() < p; }
 }  // namespace Rand
 
+namespace Screen {
+int WIDTH = 480;
+int HEIGHT = 360;
+}  // namespace Screen
+
 namespace Debug {
+bool show_stats() { return show_stats_; }
+void set_show_stats(bool on) { show_stats_ = on; }
 void log(const std::string& s) {
   std::fputs(s.c_str(), stdout);
   std::fputc('\n', stdout);
@@ -2008,6 +2061,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
     a.pressed = !a.was && (a.held || (keys_pressed & (a.keys | a.neg)) != 0);
   }
   delta = dt;
+  double t0 = now_ms(), t_phys = 0;
   objects.insert(objects.end(), added.begin(), added.end());
   added.clear();
   // start は、そのオブジェクトの最初の update の前に 1 回
@@ -2027,7 +2081,9 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
       if (!o->is_destroyed()) call(b, "update", [&] { b->update(); });
   }
   run_timers(dt);
+  double p0 = now_ms();
   physics(dt);
+  t_phys = now_ms() - p0;
   move_cameras(dt);
   advance_flipbooks(dt);
   where_now.clear();
@@ -2040,7 +2096,13 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
   }
   elapsed_time += dt;
   frames++;
+  // かかった時間（Stat 表示）: 物理（当たったときの関数も）と、それ以外（スクリプトなど）
+  physics_ms = t_phys;
+  script_ms = std::max(0.0, now_ms() - t0 - t_phys);
   render();
+  int alive_count = 0;
+  for (auto* o : objects) if (!o->is_destroyed()) alive_count++;
+  put({float(OP_STATS), show_stats_ ? 1.0f : 0.0f, float(alive_count), float(script_ms), float(physics_ms)});
   return ncmds;
 }
 
@@ -2327,8 +2389,9 @@ __attribute__((export_name("gd_take_save"))) int gd_take_save() {
 __attribute__((export_name("gd_set_save"))) void gd_set_save() {
   auto p = split(input_buf, '\t');
   const std::string& op = at(p, 0);
-  if (op == "s") Save::set_string(unescape(at(p, 1)), unescape(at(p, 2)));
-  else if (op == "d") Save::delete_key(unescape(at(p, 1)));
+  // キーはスロットを含んだまま（"@2:best" など）
+  if (op == "s") { save_data[unescape(at(p, 1))] = unescape(at(p, 2)); save_dirty = true; }
+  else if (op == "d") { if (save_data.erase(unescape(at(p, 1)))) save_dirty = true; }
   else if (op == "c") Save::delete_all();
 }
 // トラップ（プログラムの異常終了）のあとで、どのスクリプトの関数の中だったかを読む

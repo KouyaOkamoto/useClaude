@@ -3,7 +3,7 @@
 // final が false の間はドラッグ中や入力中（元に戻す の区切りは final で付ける）。
 // 同じオブジェクトで形が変わらないあいだは、作り直さずに値だけ書きかえる（入力中の欄はさわらない）
 import { COMPONENTS, fmt, getPath, tilesetSize } from './project.js';
-import { hex } from './runtime.js';
+import { hex, WIDTH, HEIGHT } from './runtime.js';
 
 const el = (tag, attrs = {}, ...children) => {
   const e = document.createElement(tag);
@@ -237,8 +237,8 @@ export class Inspector {
         ...this.row('Rotation', this.number('tf.rot'), 1),
         ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),
         el('p', { class: 'note' }, target.dim === 3
-          ? '画面に重ねる 2D（ピクセル）。左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360。「# 2D（画面）」タブで動かせます'
-          : '位置は左上が (0, 0)、右が +X、下が +Y。画面は 480 × 360'),
+          ? `画面に重ねる 2D（ピクセル）。左上が (0, 0)、右が +X、下が +Y。画面は ${WIDTH} × ${HEIGHT}。「# 2D（画面）」タブで動かせます`
+          : `位置は左上が (0, 0)、右が +X、下が +Y。画面は ${WIDTH} × ${HEIGHT}`),
       ], { removable: false }));
     }
 
@@ -366,7 +366,7 @@ export class Inspector {
         ...this.row('範囲を限る', this.check('cam.limit')),
         ...this.pair('Min', num('cam.minx', 8), num('cam.miny', 8), 'X', 'Y', 8),
         ...this.pair('Max', num('cam.maxx', 8), num('cam.maxy', 8), 'X', 'Y', 8),
-        el('p', { class: 'note' }, '2D: このカメラの位置が画面の真ん中になります（480 × 360 を映す。カメラがなければ (240, 180)）。Follow を選ぶと、その相手 + Offset へ Lag 秒くらいかけて追いかけます。「範囲を限る」と、映す範囲が Min〜Max の四角からはみ出しません（ステージの端）。動かしたくない文字や形は Shape・Label の「画面に固定」'),
+        el('p', { class: 'note' }, `2D: このカメラの位置が画面の真ん中になります（${WIDTH} × ${HEIGHT} を映す。カメラがなければ (${WIDTH / 2}, ${HEIGHT / 2})）。Follow を選ぶと、その相手 + Offset へ Lag 秒くらいかけて追いかけます。「範囲を限る」と、映す範囲が Min〜Max の四角からはみ出しません（ステージの端）。動かしたくない文字や形は Shape・Label の「画面に固定」`),
       ]));
     }
     obj.scripts.forEach((s, i) => out.push(this.scriptComp(s, i, meta, target)));
