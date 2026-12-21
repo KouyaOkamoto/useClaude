@@ -1,5 +1,6 @@
 // ゲームの進行: ボールを降らせる・HP をバー（Bar）で見せる・時間のスコア・一時停止とゲームオーバーのパネル
 // パネル（PausePanel・OverPanel）は、はじめは無効にしてある。Active を true にすると、子のボタンごと出てくる
+// Tween: HP のバーはなめらかに減らし、パネルは上からすべりこませる
 public class Game : Behaviour
 {
     public int maxHp = 5;
@@ -24,6 +25,7 @@ public class Game : Behaviour
         overPanel = Find("OverPanel");
         pauseButton = Find("PauseButton")?.GetComponent<Button>();
         SetTimer(interval, Spawn, true);
+        if (hpBar != null) hpBar.Value = 1;
         ShowHp();
     }
 
@@ -54,7 +56,8 @@ public class Game : Behaviour
     void ShowHp()
     {
         if (hpBar == null) return;
-        hpBar.Value = (float)hp / maxHp;                           // 0〜1
+        var bar = hpBar;
+        Tween.Value(bar.Value, (float)hp / maxHp, 0.35f, v => bar.Value = v); // 0〜1 へ、なめらかに
         hpBar.FillColor = hp <= 2 ? Color.Red : new Color(34, 197, 94); // 少なくなったら赤
     }
 
@@ -63,7 +66,7 @@ public class Game : Behaviour
     {
         if (Over) return;
         Paused = paused;
-        if (pausePanel != null) pausePanel.Active = paused;
+        if (pausePanel != null) { pausePanel.Active = paused; if (paused) SlideIn(pausePanel, Ease.OutBack); }
         // ボールを無効にすると、その場で止まる（速さもそのまま残る）
         foreach (var b in FindAllWithTag("Ball")) b.Active = !paused;
     }
@@ -78,7 +81,15 @@ public class Game : Behaviour
         if (time > best) Save.SetFloat("best", time);
         var label = overPanel?.Transform.Find("Result")?.GameObject.GetComponent<Label>(); // パネルの子から探す
         if (label != null) label.Text = time > best ? $"{time:0.0} 秒（ベスト更新！）" : $"{time:0.0} 秒（ベスト {best:0.0} 秒）";
-        if (overPanel != null) overPanel.Active = true;
+        if (overPanel != null) { overPanel.Active = true; SlideIn(overPanel, Ease.OutBounce); }
+    }
+
+    // パネルを画面の上の外に置いて、もとの位置まで Tween で動かす
+    static void SlideIn(GameObject panel, Ease ease)
+    {
+        var to = new Vector3(0, 5, 0); // シーンで置いた位置（アンカーは真ん中）
+        panel.Transform.Position = to + new Vector3(0, -Screen.Height, 0);
+        Tween.Move(panel, to, 0.45f, ease);
     }
 
     public static Game? Get() => FindWithTag("GameController")?.GetComponent<Game>();

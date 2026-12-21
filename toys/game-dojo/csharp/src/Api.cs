@@ -849,3 +849,46 @@ public static class Debug
     public static void DrawText(Vector3 position, string text, Color color, float seconds = 0) => Scene.DebugText(position, text, color, seconds);
     public static void DrawText(Vector3 position, string text) => Scene.DebugText(position, text, Color.Yellow, 0);
 }
+
+/// <summary>Tween の動き方（はじめと終わりの速さ）。Out は最後にゆっくり、In は最初がゆっくり、InOut は両方</summary>
+public enum Ease { Linear, InQuad, OutQuad, InOutQuad, InCubic, OutCubic, InOutCubic, InBack, OutBack, OutBounce, OutElastic }
+
+/// <summary>Tween の番号。.Delay(秒)・.Loop(回数)・.OnComplete(処理) をつなげて書ける</summary>
+public readonly struct TweenHandle
+{
+    public readonly int Id;
+    internal TweenHandle(int id) => Id = id;
+    /// <summary>始める前に seconds 秒待つ</summary>
+    public TweenHandle Delay(float seconds) { Scene.TweenDelay(Id, seconds); return this; }
+    /// <summary>count 回くり返す（-1 でずっと）。yoyo なら行って戻る</summary>
+    public TweenHandle Loop(int count = -1, bool yoyo = false) { Scene.TweenLoop(Id, count, yoyo); return this; }
+    /// <summary>終わったら action を呼ぶ（Cancel したときと、対象が Destroy されたときは呼ばない）</summary>
+    public TweenHandle OnComplete(Action action) { Scene.TweenOnComplete(Id, action); return this; }
+    /// <summary>止める（その場で止まる。終わりの値にはしない）</summary>
+    public void Cancel() => Scene.TweenCancel(Id);
+    /// <summary>まだ動いているか（待っている間も true）</summary>
+    public bool IsActive => Scene.TweenActive(Id);
+}
+
+/// <summary>値を時間をかけてなめらかに変える。対象のオブジェクトが Destroy されたら止まる。同じオブジェクトに同じ種類の Tween を始めると、前のものは止まる</summary>
+public static class Tween
+{
+    /// <summary>Transform.Position を to まで seconds 秒で動かす（親がいれば親から見た位置）</summary>
+    public static TweenHandle Move(GameObject obj, Vector3 to, float seconds, Ease ease = Ease.OutQuad) => Scene.StartTween(obj, Scene.TweenKind.Move, to, default, seconds, ease, null);
+    /// <summary>Transform.Rotation（2D の回転、度）を to まで回す</summary>
+    public static TweenHandle Rotate(GameObject obj, float to, float seconds, Ease ease = Ease.OutQuad) => Scene.StartTween(obj, Scene.TweenKind.Rotate, new Vector3(0, 0, to), default, seconds, ease, null);
+    /// <summary>Transform.Scale を to まで変える</summary>
+    public static TweenHandle Scale(GameObject obj, Vector3 to, float seconds, Ease ease = Ease.OutQuad) => Scene.StartTween(obj, Scene.TweenKind.Scale, to, default, seconds, ease, null);
+    /// <summary>Shape・Sprite・Label の Color を to まで変える</summary>
+    public static TweenHandle Color(GameObject obj, Color to, float seconds, Ease ease = Ease.OutQuad) => Scene.StartTween(obj, Scene.TweenKind.Color, default, to, seconds, ease, null);
+    /// <summary>from から to まで seconds 秒で変わる数を、毎フレーム set に渡す（Bar.Value など）。呼んだスクリプトのオブジェクトが Destroy されたら止まる</summary>
+    public static TweenHandle Value(float from, float to, float seconds, Action<float> set, Ease ease = Ease.OutQuad)
+    {
+        ArgumentNullException.ThrowIfNull(set);
+        return Scene.StartTween(null, Scene.TweenKind.Value, new Vector3(from, to, 0), default, seconds, ease, set);
+    }
+    /// <summary>obj の Tween を全部止める</summary>
+    public static void Cancel(GameObject obj) => Scene.TweenCancelAll(obj);
+    /// <summary>ease の 0〜1 の t のときの値（0 で 0、1 で 1）</summary>
+    public static float Evaluate(Ease ease, float t) => Scene.EaseValue(ease, t);
+}

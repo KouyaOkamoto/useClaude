@@ -643,6 +643,34 @@ void draw_box(Vector3 center, Vector3 size, Color color = YELLOW, float seconds 
 void draw_text(Vector3 position, const std::string& text, Color color = YELLOW, float seconds = 0);  // position が文字の上の真ん中
 }  // namespace Debug
 
+// ---- Tween（値を秒数をかけてなめらかに変える） ----
+
+// 変わり方。Out は終わりがゆっくり、In ははじめがゆっくり、Back は少し行きすぎる、Bounce ははねる、Elastic はばねのようにゆれる
+enum class Ease { Linear, InQuad, OutQuad, InOutQuad, InCubic, OutCubic, InOutCubic, InBack, OutBack, OutBounce, OutElastic };
+
+// Tween::move などが返す。続けて .delay(0.5f).loop() のように書ける
+class TweenHandle {
+ public:
+  int id = 0;
+  TweenHandle delay(float seconds) const;                    // seconds 秒待ってから動き始める
+  TweenHandle loop(int count = -1, bool yoyo = false) const;  // 全部で count 回（-1 でずっと）。yoyo なら行って戻る
+  TweenHandle on_complete(std::function<void()> fn) const;   // 終わったときに呼ぶ
+  void cancel() const;                                       // そこで止める（値はそのまま）
+  bool is_active() const;                                    // まだ動いて（待って）いるか
+};
+
+namespace Tween {
+// 位置（transform().position）を to まで seconds 秒で動かす。同じオブジェクトの move をもう一度呼ぶと前のものは止まる
+TweenHandle move(GameObject* obj, Vector3 to, float seconds, Ease ease = Ease::OutQuad);
+TweenHandle rotate(GameObject* obj, float to, float seconds, Ease ease = Ease::OutQuad);   // transform().rotation（度）
+TweenHandle scale(GameObject* obj, Vector3 to, float seconds, Ease ease = Ease::OutQuad);  // transform().scale
+TweenHandle color(GameObject* obj, Color to, float seconds, Ease ease = Ease::OutQuad);    // Shape・Sprite・Label の色
+// from から to まで変わる数を、毎フレーム set に渡す（呼んだスクリプトのオブジェクトが消えたら止まる）
+TweenHandle value(float from, float to, float seconds, std::function<void(float)> set, Ease ease = Ease::OutQuad);
+void cancel(GameObject* obj);     // obj の Tween を全部止める
+float evaluate(Ease ease, float t);  // t（0〜1）を ease で変えた値
+}  // namespace Tween
+
 // ---- スクリプトの登録（エンジンが使う部分。ふつうは読まなくてよい） ----
 
 namespace gd {

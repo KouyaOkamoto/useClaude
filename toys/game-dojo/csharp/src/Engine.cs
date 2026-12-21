@@ -104,6 +104,27 @@ static class Scene
     static readonly List<TimerEntry> timers = new();
     static int nextTimer = 1;
 
+    // ---- Tween ----
+    internal enum TweenKind { Move, Rotate, Scale, Color, Value }
+    sealed class TweenEntry
+    {
+        public int Id;
+        public GameObject? Target;          // Move など。Destroy されたら止まる
+        public Behaviour? Owner;            // 作ったスクリプト（エラーの説明・Value の止まる条件）
+        public TweenKind Kind;
+        public Vector3 From, To;            // Rotate は Z、Value は X
+        public Color FromColor, ToColor;
+        public float Duration, Elapsed, DelayLeft;
+        public Ease Ease;
+        public int Loops = 1, Played;       // Loops: 全部で何回（-1 でずっと）
+        public bool Yoyo, Started, Fresh = true, Dead;
+        public Action<float>? Set;
+        public Action? Done;
+    }
+    static readonly List<TweenEntry> tweens = new();
+    static int nextTween = 1;
+    static Behaviour? running; // いま呼んでいるスクリプト
+
     // ---- カメラの切りかえ（Camera.SwitchTo） ----
     record struct Pose(Vector3 Pos, Vector3 Rot, float Fov);
     static float shakeStrength, shakeTime, shakeLeft; // Camera.Shake
@@ -272,6 +293,7 @@ static class Scene
         Array.Clear(response);
         images.Clear(); anims.Clear();
         timers.Clear(); nextTimer = 1;
+        tweens.Clear(); nextTween = 1; running = null;
         viewOverride = null; blendFrom = null;
         KeysDown = KeysPressed = 0; MouseFlags = 0; Stick = default;
         MouseOverUI = mouseWasDown = uiCapture = false; pressedButton = null;
@@ -937,6 +959,135 @@ static class Scene
         timers.RemoveAll(t => t.Dead || t.Owner.GameObject.IsDestroyed);
     }
 
+    // ---- Tween ----
+    internal static TweenHandle StartTween(GameObject? target, TweenKind kind, Vector3 to, Color toColor, float seconds, Ease ease, Action<float>? set)
+    {
+        if (target != null && target.IsDestroyed) throw new ArgumentException($"「{target.Name}」は Destroy されているので、Tween できません");
+        if (kind != TweenKind.Value) ArgumentNullException.ThrowIfNull(target);
+        if (!float.IsFinite(seconds)) throw new ArgumentException("Tween の秒数が数ではありません");
+        // 同じオブジェクトの同じ種類の Tween は 1 つだけ（前のものは止める）
+        if (target != null) foreach (var t in tweens) if (t.Target == target && t.Kind == kind) t.Dead = true;
+        var e = new TweenEntry { Id = nextTween++, Target = target, Owner = running, Kind = kind, To = to, ToColor = toColor, Duration = Math.Max(seconds, 0), Ease = ease, Set = set };
+        if (kind == TweenKind.Value) { e.From = new Vector3(to.X, 0, 0); e.To = new Vector3(to.Y, 0, 0); } // Value は X から X へ
+        tweens.Add(e);
+        return new TweenHandle(e.Id);
+    }
+    static TweenEntry? FindTween(int id) => tweens.Find(t => t.Id == id && !t.Dead);
+    internal static void TweenDelay(int id, float s) { if (FindTween(id) is { } t && !t.Started) t.DelayLeft = float.IsFinite(s) ? Math.Max(s, 0) : 0; }
+    internal static void TweenLoop(int id, int count, bool yoyo) { if (FindTween(id) is { } t) { t.Loops = count < 0 ? -1 : Math.Max(count, 1); t.Yoyo = yoyo; } }
+    internal static void TweenOnComplete(int id, Action a) { if (FindTween(id) is { } t) t.Done = a; }
+    internal static void TweenCancel(int id) { if (FindTween(id) is { } t) t.Dead = true; }
+    internal static bool TweenActive(int id) => FindTween(id) is { } t && !TweenGone(t);
+    internal static void TweenCancelAll(GameObject obj) { foreach (var t in tweens) if (t.Target == obj) t.Dead = true; }
+    static bool TweenGone(TweenEntry t) => t.Dead || (t.Target?.IsDestroyed ?? false) || (t.Kind == TweenKind.Value && (t.Owner?.GameObject.IsDestroyed ?? false));
+
+    internal static float EaseValue(Ease ease, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        const float c1 = 1.70158f, c3 = c1 + 1, c4 = 2 * MathF.PI / 3;
+        switch (ease)
+        {
+            case Ease.InQuad: return t * t;
+            case Ease.OutQuad: return 1 - (1 - t) * (1 - t);
+            case Ease.InOutQuad: return t < 0.5f ? 2 * t * t : 1 - (2 - 2 * t) * (2 - 2 * t) / 2;
+            case Ease.InCubic: return t * t * t;
+            case Ease.OutCubic: { float u = 1 - t; return 1 - u * u * u; }
+            case Ease.InOutCubic: { if (t < 0.5f) return 4 * t * t * t; float u = 2 - 2 * t; return 1 - u * u * u / 2; }
+            case Ease.InBack: return c3 * t * t * t - c1 * t * t;
+            case Ease.OutBack: { float u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; }
+            case Ease.OutBounce:
+            {
+                const float n = 7.5625f, d = 2.75f;
+                if (t < 1 / d) return n * t * t;
+                if (t < 2 / d) { t -= 1.5f / d; return n * t * t + 0.75f; }
+                if (t < 2.5f / d) { t -= 2.25f / d; return n * t * t + 0.9375f; }
+                t -= 2.625f / d; return n * t * t + 0.984375f;
+            }
+            case Ease.OutElastic: return t == 0 ? 0 : t == 1 ? 1 : MathF.Pow(2, -10 * t) * MathF.Sin((t * 10 - 0.75f) * c4) + 1;
+            default: return t;
+        }
+    }
+
+    // いまの値を覚える（待ち時間が終わって動き始めるとき）
+    static void TweenCapture(TweenEntry t)
+    {
+        var tf = t.Target?.Transform;
+        switch (t.Kind)
+        {
+            case TweenKind.Move: t.From = tf!.Position; break;
+            case TweenKind.Rotate: t.From = new Vector3(0, 0, tf!.Rotation); break;
+            case TweenKind.Scale: t.From = tf!.Scale; break;
+            case TweenKind.Color:
+                t.FromColor = t.Target!.GetComponent<Shape>()?.Color ?? t.Target.GetComponent<Sprite>()?.Color ?? t.Target.GetComponent<Label>()?.Color ?? GameDojo.Color.White;
+                break;
+        }
+    }
+    static void TweenApply(TweenEntry t, float k)
+    {
+        Vector3 a = t.From, b = t.To;
+        static float L(float x, float y, float k) => x + (y - x) * k;
+        var tf = t.Target?.Transform;
+        switch (t.Kind)
+        {
+            case TweenKind.Move: tf!.Position = new(L(a.X, b.X, k), L(a.Y, b.Y, k), L(a.Z, b.Z, k)); break;
+            case TweenKind.Rotate: tf!.Rotation = L(a.Z, b.Z, k); break;
+            case TweenKind.Scale: tf!.Scale = new(L(a.X, b.X, k), L(a.Y, b.Y, k), L(a.Z, b.Z, k)); break;
+            case TweenKind.Color:
+            {
+                Color c0 = t.FromColor, c1 = t.ToColor;
+                var c = new Color((int)MathF.Round(L(c0.R, c1.R, k)), (int)MathF.Round(L(c0.G, c1.G, k)), (int)MathF.Round(L(c0.B, c1.B, k)));
+                if (t.Target!.GetComponent<Shape>() is { } sh) sh.Color = c;
+                if (t.Target.GetComponent<Sprite>() is { } sp) sp.Color = c;
+                if (t.Target.GetComponent<Label>() is { } lb) lb.Color = c;
+                break;
+            }
+            case TweenKind.Value: t.Set!(L(a.X, b.X, k)); break;
+        }
+    }
+    static void TweenCall(TweenEntry t, string what, Action a)
+    {
+        if (t.Owner != null) Call(t.Owner, what, a);
+        else a();
+    }
+    // 時間を進めて値を変える（このフレームに作られた Tween は次のフレームから）
+    static void RunTweens(float dt)
+    {
+        foreach (var t in tweens.ToList())
+        {
+            if (TweenGone(t)) continue;
+            if (t.Fresh) { t.Fresh = false; continue; }
+            float step = dt;
+            if (!t.Started)
+            {
+                t.DelayLeft -= step;
+                if (t.DelayLeft > 0) continue;
+                step = -t.DelayLeft; // 待ち時間をこえた分は進める
+                t.Started = true;
+                TweenCapture(t);
+            }
+            t.Elapsed += step;
+            bool finished = false;
+            if (t.Elapsed >= t.Duration)
+            {
+                t.Played++;
+                if (t.Loops < 0 || t.Played < t.Loops)
+                {
+                    t.Elapsed = t.Duration > 0 ? Math.Min(t.Elapsed - t.Duration, t.Duration) : 0;
+                    if (t.Yoyo) { (t.From, t.To) = (t.To, t.From); (t.FromColor, t.ToColor) = (t.ToColor, t.FromColor); }
+                }
+                else finished = true;
+            }
+            float k = finished ? 1 : EaseValue(t.Ease, t.Duration > 0 ? t.Elapsed / t.Duration : 1);
+            TweenCall(t, "の Tween", () => TweenApply(t, k));
+            if (finished)
+            {
+                t.Dead = true;
+                if (t.Done is { } done) TweenCall(t, "の Tween の OnComplete", done);
+            }
+        }
+        tweens.RemoveAll(TweenGone);
+    }
+
     // ---- カメラ ----
     internal static Camera? CurrentCamera()
     {
@@ -1179,6 +1330,7 @@ static class Scene
                     if (c is Behaviour b && !o.IsDestroyed) Call(b, "Update", () => b.Update());
             }
             RunTimers(dt);
+            RunTweens(dt);
             long p0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Simulate(dt);
             tPhys = System.Diagnostics.Stopwatch.GetTimestamp() - p0;
@@ -1212,6 +1364,8 @@ static class Scene
 
     static void Call(Behaviour b, string what, Action action)
     {
+        var saved = running;
+        running = b;
         try { action(); }
         catch (ScriptException) { throw; }
         catch (Exception e)
@@ -1219,6 +1373,7 @@ static class Scene
             var name = what.StartsWith("の") ? b.GetType().Name + what : $"{b.GetType().Name}.{what}";
             throw new ScriptException(Describe(e, $"{name}（{b.GameObject.Name}）"));
         }
+        finally { running = saved; }
     }
 
     // 例外の説明。スタックトレースはエンジンの中（GameDojo.）と .NET の中（System.）を除いて、あなたのコードの部分だけ残す
