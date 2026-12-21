@@ -438,7 +438,14 @@ export function setPath(obj, path, value) {
   if (path.startsWith('B.')) {
     const [, i, ...rest] = path.split('.');
     const s = obj.scripts[+i];
-    if (s) s.fields[rest.join('.')] = String(value);
+    if (!s) return;
+    // フィールド名@k: Vector2 / Vector3 の k 番目だけ書きかえる（複数選んだとき、ほかの成分はそれぞれのまま）
+    const [name, part] = rest.join('.').split('@');
+    if (part === undefined) { s.fields[name] = String(value); return; }
+    const v = String(s.fields[name] ?? '').split(',');
+    v[+part] = String(value);
+    const n = Math.max(v.length, +part + 1);
+    s.fields[name] = Array.from({ length: n }, (_, k) => v[k] || '0').join(',');
     return;
   }
   const type = PATH_TYPES[path];
@@ -1001,4 +1008,26 @@ export function findReferences(p, kind, name) {
   const code = kind === 'script' ? classUses(p, className(name)) : stringUses(p, name);
   for (const u of code) out.push({ at: 'script', file: u.file, line: u.line, col: u.col, text: `${u.file} ${u.line} 行: ${u.text}` });
   return out;
+}
+
+// ---- 複数のオブジェクトをまとめて変える（インスペクター）----
+// from のパスを to のパスに。スクリプトのフィールド（B.番号.名前）は、同じ名前のスクリプトの番号にする（なければ null）
+export function pathFor(from, to, path) {
+  if (!path.startsWith('B.') || from === to) return path;
+  const [, i, ...rest] = path.split('.');
+  const name = from.scripts[+i]?.name;
+  const j = to.scripts.findIndex((s) => s.name === name);
+  return j < 0 ? null : `B.${j}.${rest.join('.')}`;
+}
+// 見せる値を、くらべられる文字にする（ないものはその型の初めの値。スクリプトのフィールドは def。@k は k 番目の成分）
+export function pathText(obj, path, def) {
+  const [p, part] = path.split('@');
+  let v = getPath(obj, p);
+  if (v === undefined || v === null) {
+    if (p.startsWith('B.')) v = def ?? '';
+    else { const t = PATH_TYPES[p]; v = t === 'bool' ? false : t === 'string' ? '' : 0; }
+  }
+  if (part !== undefined) v = String(v).split(',')[+part] ?? '0';
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v)) v = +v;
+  return fmt(v);
 }

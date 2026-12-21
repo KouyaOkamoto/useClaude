@@ -2,7 +2,7 @@
 // 値の書きかえは「パス」（project.js）で handlers.onEdit(path, 値の文字列, final) に渡す。
 // final が false の間はドラッグ中や入力中（元に戻す の区切りは final で付ける）。
 // 同じオブジェクトで形が変わらないあいだは、作り直さずに値だけ書きかえる（入力中の欄はさわらない）
-import { COMPONENTS, fmt, getPath, tilesetSize } from './project.js';
+import { COMPONENTS, fmt, getPath, pathFor, pathText, tilesetSize } from './project.js';
 import { hex, WIDTH, HEIGHT } from './runtime.js';
 import { ANCHOR_NAMES } from './tree.js';
 
@@ -46,6 +46,7 @@ export function placeMenu(menu, anchor) {
 
 const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', button: '▣', bar: '▬', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', au: '♪', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
+const MIXED = '—'; // 複数選んで値がちがう所
 const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr || obj.bar) && !obj.mesh && !obj.light && !obj.cam);
 const SCREEN_NOTE = '画面に固定: カメラが動いても画面の同じ所にかく（スコアなど）';
 
@@ -54,7 +55,12 @@ export class Inspector {
     this.root = root;
     this.h = handlers;
     this.sig = '';
-    this.inputs = []; // { input, get: () => 表示する値, kind }
+    this.inputs = []; // { input, get: () => 表示する値, kind, path }
+    this.query = ''; // 検索欄の文字（作り直しても残す）
+    // Ctrl + F（インスペクターの中で）: 項目の検索へ
+    root.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && this.searchInput?.isConnected) { e.preventDefault(); e.stopPropagation(); this.focusSearch(); }
+    });
   }
 
   // target: null | { mode: 'object' | 'prefab' | 'runtime', obj, meta, scriptNames, readOnlyNote }
@@ -68,8 +74,73 @@ export class Inspector {
       this.root.replaceChildren(el('p', { class: 'empty' }, message ?? 'ヒエラルキーかシーンでオブジェクトを選ぶと、ここに中身が出ます。'));
       return;
     }
-    this.root.replaceChildren(...this.build(target));
+    this.root.replaceChildren(this.searchBar(), ...this.build(target));
     this.refresh();
+    this.applySearch();
+  }
+
+  // ---- 検索（項目の名前・コンポーネントの名前でしぼる）----
+  searchBar() {
+    const input = el('input', { type: 'search', class: 'insp-search', placeholder: '項目を検索（例: color, size, 当たり）', spellcheck: 'false', 'aria-label': 'インスペクターの項目を検索', value: this.query });
+    input.addEventListener('input', () => { this.query = input.value; this.applySearch(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && input.value) { e.stopPropagation(); input.value = ''; this.query = ''; this.applySearch(); }
+    });
+    this.searchInput = input;
+    this.noHit = el('p', { class: 'note insp-nohit', hidden: true });
+    return el('div', { class: 'insp-search-box' }, input, this.noHit);
+  }
+  focusSearch() { this.searchInput?.focus(); this.searchInput?.select(); }
+  applySearch() {
+    const q = this.query.trim().toLowerCase();
+    let hits = 0;
+    for (const sec of this.root.querySelectorAll('section.comp')) {
+      const title = sec.querySelector('.ctitle')?.textContent.toLowerCase() ?? '';
+      const all = !q || title.includes(q);
+      let any = all;
+      const kids = [...sec.querySelector('.rows').children];
+      let last = false; // 名前の空の行（Region の W・H など）は、上の行といっしょに出す
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        if (k.classList.contains('field-label')) {
+          const t = k.textContent.trim().toLowerCase();
+          const on = all || (t ? t.includes(q) : last);
+          last = on;
+          k.hidden = !on;
+          if (kids[i + 1] && !kids[i + 1].classList.contains('field-label')) { kids[i + 1].hidden = !on; i++; }
+          if (on) any = true;
+        } else k.hidden = !all;
+      }
+      sec.hidden = !any;
+      if (any && q) hits++;
+    }
+    for (const x of this.root.querySelectorAll('.actions, .keep')) x.hidden = !!q;
+    if (this.noHit) {
+      this.noHit.hidden = !q || hits > 0;
+      this.noHit.textContent = `「${this.query.trim()}」に合う項目はありません（Esc で消す）`;
+    }
+  }
+
+  // ---- 複数選んでいるとき ----
+  objs() { return [this.target.obj, ...(this.target.others ?? [])]; }
+  multi() { return !!this.target?.others?.length; }
+  // 全部が持っているコンポーネントか
+  has(key) { return this.objs().every((o) => o[key]); }
+  // そのパスの値が、選んだものでちがうか
+  isMixed(path) {
+    if (!this.multi() || !path) return false;
+    const o0 = this.target.obj;
+    const def = path.startsWith('B.') ? this.fieldDef(o0, path) : undefined;
+    const first = pathText(o0, path, def);
+    return this.target.others.some((o) => {
+      const p = pathFor(o0, o, path.split('@')[0]);
+      return p !== null && pathText(o, p + (path.includes('@') ? '@' + path.split('@')[1] : ''), def) !== first;
+    });
+  }
+  fieldDef(o, path) {
+    const [, i, ...rest] = path.split('@')[0].split('.');
+    const s = o.scripts[+i];
+    return (this.target.meta?.[s?.name] ?? []).find((f) => f.name === rest.join('.'))?.def;
   }
 
   signature(target) {
@@ -77,6 +148,7 @@ export class Inspector {
     const keep = target.keep ? `k:${!!target.keep.obj}:${target.keep.why ?? ''}:${!!target.keep.done}` : '';
     const parts = [mode, obj.id, keep, transform3d(target) ? '3d' : '2d', ...Object.keys(COMPONENTS).filter((k) => obj[k]), ...obj.scripts.map((s) => s.name), `p:${target.parentName ?? ''}:${target.kids ?? 0}`];
     for (const s of obj.scripts) parts.push(JSON.stringify(meta[s.name] ?? Object.keys(s.fields)));
+    for (const o of target.others ?? []) parts.push(`o${o.id}`, ...Object.keys(COMPONENTS).filter((k) => o[k]), ...o.scripts.map((s) => s.name), o.au?.spatial ? 's' : '');
     // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
     if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
@@ -95,8 +167,19 @@ export class Inspector {
     for (const it of this.inputs) {
       if (it.update) { it.update(); continue; }
       if (document.activeElement === it.input) continue;
+      const mixed = this.isMixed(it.path);
+      it.input.classList.toggle('mixed', mixed);
+      if (it.input.tagName !== 'SELECT' && it.kind !== 'check' && it.input.type !== 'color') it.input.placeholder = mixed ? MIXED : '';
+      it.input.title = mixed ? '選んだものの値がちがいます（変えると全部そろいます）' : it.input.dataset.title ?? '';
       const v = it.get();
-      if (it.kind === 'check') it.input.checked = v === true || v === '1' || v === 'true';
+      if (it.kind === 'check') {
+        it.input.indeterminate = mixed;
+        it.input.checked = !mixed && (v === true || v === '1' || v === 'true');
+      } else if (mixed && it.input.tagName === 'SELECT') {
+        let m = it.input.querySelector('option.mixed');
+        if (!m) { m = el('option', { value: '\u0000', class: 'mixed', hidden: true }, MIXED); it.input.prepend(m); }
+        it.input.value = '\u0000';
+      } else if (mixed && it.input.type !== 'color') it.input.value = '';
       else if (it.input.value !== v) it.input.value = v;
     }
   }
@@ -110,34 +193,34 @@ export class Inspector {
     const input = el('input', { type: 'number', step, inputmode: 'decimal' });
     const read = get ?? (() => fmt(this.value(path)));
     input.addEventListener('input', () => { if (input.value !== '' && !Number.isNaN(+input.value)) this.edit(path, int ? String(Math.trunc(+input.value)) : input.value, false); });
-    input.addEventListener('change', () => this.edit(path, input.value === '' ? '0' : input.value, true));
-    this.inputs.push({ input, get: read });
+    input.addEventListener('change', () => { if (input.value === '' && this.isMixed(path)) return; this.edit(path, input.value === '' ? '0' : input.value, true); });
+    this.inputs.push({ input, get: read, path });
     return input;
   }
   text(path, { multiline = false, get } = {}) {
     const input = multiline ? el('textarea', { rows: 2 }) : el('input', { type: 'text' });
     input.addEventListener('input', () => this.edit(path, input.value, false));
     input.addEventListener('change', () => this.edit(path, input.value, true));
-    this.inputs.push({ input, get: get ?? (() => String(this.value(path) ?? '')) });
+    this.inputs.push({ input, get: get ?? (() => String(this.value(path) ?? '')), path });
     return input;
   }
   check(path, { get } = {}) {
     const input = el('input', { type: 'checkbox' });
     input.addEventListener('change', () => this.edit(path, input.checked ? '1' : '0', true));
-    this.inputs.push({ input, kind: 'check', get: get ?? (() => this.value(path)) });
+    this.inputs.push({ input, kind: 'check', get: get ?? (() => this.value(path)), path });
     return input;
   }
   color(path, { get } = {}) {
     const input = el('input', { type: 'color' });
     input.addEventListener('input', () => this.edit(path, fromColor(input.value), false));
     input.addEventListener('change', () => this.edit(path, fromColor(input.value), true));
-    this.inputs.push({ input, get: () => toColor(get ? get() : this.value(path)) });
+    this.inputs.push({ input, get: () => toColor(get ? get() : this.value(path)), path });
     return input;
   }
   select(path, options, { get } = {}) {
     const input = el('select', {}, options.map(([v, label]) => el('option', { value: v }, label)));
-    input.addEventListener('change', () => this.edit(path, input.value, true));
-    this.inputs.push({ input, get: get ?? (() => String(this.value(path))) });
+    input.addEventListener('change', () => { if (input.value !== '\u0000') this.edit(path, input.value, true); });
+    this.inputs.push({ input, get: get ?? (() => String(this.value(path))), path });
     return input;
   }
 
@@ -232,7 +315,9 @@ export class Inspector {
     const tagInput = Object.assign(this.text('tag'), { placeholder: 'なし（例: Player / Enemy,Boss）',
       title: 'タグ。いくつも付けるときは , でつなぐ（Enemy,Boss）。Enemy.Flying のように . で階層にすると、HasTag("Enemy") にも当たる' });
     tagInput.setAttribute('list', 'tag-suggest');
-    const kindText = mode === 'prefab' ? 'プレハブ（Instantiate で作る元）' : mode === 'runtime' ? `再生中のオブジェクト（id ${obj.id}）` : 'シーンのオブジェクト';
+    const n = this.objs().length;
+    const kindText = n > 1 ? `${n} 個のオブジェクト（全部にあるものだけ出します。値がちがう所は ${MIXED}。変えると全部そろいます）`
+      : mode === 'prefab' ? 'プレハブ（Instantiate で作る元）' : mode === 'runtime' ? `再生中のオブジェクト（id ${obj.id}）` : 'シーンのオブジェクト';
     out.push(el('div', { class: 'top' },
       el('div', { class: 'kind' + (mode === 'runtime' ? ' runtime' : '') }, kindText),
       this.check('active'),
@@ -270,14 +355,14 @@ export class Inspector {
         ...pair('Position', 'tf.x', 'tf.y'),
         ...this.row('Rotation', this.number('tf.rot'), 1),
         ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),
-        ...(target.parentName ? [] : this.anchor()),
+        ...(target.parentName || this.objs().some((o) => o.parent) ? [] : this.anchor()),
         el('p', { class: 'note' }, target.dim === 3
           ? `画面に重ねる 2D（ピクセル）。右が +X、下が +Y（Anchor が左上なら、画面の左上が (0, 0)）。画面は ${WIDTH} × ${HEIGHT}。「# 2D（画面）」タブで動かせます`
           : `右が +X、下が +Y（Anchor が左上なら、画面の左上が (0, 0)）。画面は ${WIDTH} × ${HEIGHT}`),
       ], { removable: false }));
     }
 
-    if (obj.shape) {
+    if (this.has('shape')) {
       out.push(this.comp('shape', 'Shape（形）', [
         ...this.row('Kind', this.select('shape.kind', [['0', '四角'], ['1', '円']])),
         ...pair('Size', 'shape.w', 'shape.h', 1, 'W', 'H'),
@@ -287,10 +372,10 @@ export class Inspector {
         el('p', { class: 'note' }, 'Order が大きいほど手前にかきます' + (target.dim === 3 ? '' : `。${SCREEN_NOTE}`) + (obj.button ? '。Button が付いているので、色は Button の色になります' : '')),
       ]));
     }
-    if (obj.spr) out.push(this.spriteComp(target));
-    if (obj.fb) out.push(this.flipbookComp(target));
-    if (obj.tm) out.push(this.tilemapComp(target));
-    if (obj.label) {
+    if (this.has('spr')) out.push(this.spriteComp(target));
+    if (this.has('fb')) out.push(this.flipbookComp(target));
+    if (this.has('tm')) out.push(this.tilemapComp(target));
+    if (this.has('label')) {
       out.push(this.comp('label', 'Label（文字）', [
         ...this.row('Text', this.text('label.text', { multiline: true })),
         ...this.row('Size', this.number('label.size')),
@@ -300,7 +385,7 @@ export class Inspector {
         ...(target.dim === 3 ? [] : [...this.row('画面に固定', this.check('label.screen')), el('p', { class: 'note' }, SCREEN_NOTE)]),
       ]));
     }
-    if (obj.button) {
+    if (this.has('button')) {
       const cs = target.lang !== 'cpp';
       out.push(this.comp('button', 'Button（押せるボタン）', [
         ...this.row('Interactable', this.check('button.interactable')),
@@ -312,7 +397,7 @@ export class Inspector {
           + `押して、ボタンの上で離すと、このオブジェクトのスクリプトの ${cs ? 'OnClick()' : 'on_click()'} が呼ばれます。色は Shape（Sprite）の色を、ふつう・マウスが乗った・押している・押せない（Interactable を外す）の色に変えて見せます。重なっていれば、いちばん手前のボタンだけが押されます`),
       ]));
     }
-    if (obj.bar) {
+    if (this.has('bar')) {
       const cs = target.lang !== 'cpp';
       out.push(this.comp('bar', 'Bar（HP・ゲージ）', [
         ...this.row('Value', this.number('bar.value', { step: 0.05 }), 0.05),
@@ -325,7 +410,7 @@ export class Inspector {
         el('p', { class: 'note' }, `Value は 0〜1。スクリプトで ${cs ? 'GetComponent<Bar>().Value = hp / maxHp' : 'get_component<Bar>()->value = hp / max_hp'} のように動かします`),
       ]));
     }
-    if (obj.au) {
+    if (this.has('au')) {
       const cs = target.lang !== 'cpp';
       const is3d = target.dim === 3;
       const list = target.sounds ?? [];
@@ -341,7 +426,7 @@ export class Inspector {
         ...this.row('Loop', this.check('au.loop')),
         ...this.row('再生時に鳴らす', this.check('au.start')),
         ...this.row('Spatial', this.check('au.spatial')),
-        ...(obj.au.spatial ? [
+        ...(this.objs().every((o) => o.au.spatial) ? [
           ...this.row('Min Distance', this.number('au.min', { step: is3d ? 0.5 : 10 }), is3d ? 0.5 : 10),
           ...this.row('Max Distance', this.number('au.max', { step: is3d ? 0.5 : 10 }), is3d ? 0.5 : 10),
         ] : []),
@@ -350,7 +435,7 @@ export class Inspector {
           + `Spatial をつけると、カメラから遠いほど小さく（Min Distance まではそのまま、Max Distance で 0）、左右にも分かれて聞こえます`),
       ]));
     }
-    if (obj.col) {
+    if (this.has('col')) {
       const is3d = transform3d(target);
       const fitBtn = (is3d ? obj.mesh : obj.shape || obj.spr) && mode !== 'runtime'
         ? el('button', { type: 'button', class: 'mini', title: is3d ? 'Mesh の形に合わせる' : obj.shape ? 'Shape と同じ大きさ・形にする' : 'Sprite と同じ大きさにする', onclick: () => this.h.onFitCollider() },
@@ -374,7 +459,7 @@ export class Inspector {
         el('p', { class: 'note' }, 'Trigger にすると、ぶつからずに通りぬけて OnTrigger だけ呼ばれます（離れたら OnTriggerExit）。Friction は 0 でつるつる（氷）、1 でよく止まる（ぶつかった 2 つの大きい方が効く）。円の半径は W の半分。レイヤーの組ごとの当たり方は、何も選ばないときのインスペクター（プロジェクトの設定）で決めます'),
       ], { extra: fitBtn }));
     }
-    if (obj.rb) {
+    if (this.has('rb')) {
       const is3d = transform3d(target);
       const drag = this.row('Drag', this.number('rb.drag', { step: 0.1, get: () => fmt(this.value('rb.drag') ?? 0) }), 0.1);
       out.push(this.comp('rb', 'Rigidbody（動き）', is3d ? [
@@ -391,21 +476,21 @@ export class Inspector {
         el('p', { class: 'note' }, 'Gravity は下向きの加速度（ピクセル/秒²。例: 900。シーンの「重力の倍率」がかかる）。Bounciness は 0 で止まり 1 でそのまま跳ね返る。Drag は空気の抵抗（0 で減らない。2 なら 1 秒でだいぶゆっくりに）'),
       ]));
     }
-    if (obj.mesh) {
+    if (this.has('mesh')) {
       out.push(this.comp('mesh', 'Mesh（3D の形）', [
         ...this.row('Kind', this.select('mesh.kind', [['0', '箱'], ['1', '球'], ['2', '板（床）'], ['3', '円柱']])),
         ...this.row('Color', this.color('mesh.color')),
         el('p', { class: 'note' }, target.dim === 3 ? '大きさ 1 の形を Transform の Scale で伸ばします。板は横 1 × 奥 1 の床' : '2D のプロジェクトではかかれません（プロジェクトの設定で 3D にします）'),
       ]));
     }
-    if (obj.light) {
+    if (this.has('light')) {
       out.push(this.comp('light', 'Light（光）', [
         ...this.row('Color', this.color('light.color')),
         ...this.row('Intensity', this.number('light.intensity', { step: 0.1 }), 0.05),
         el('p', { class: 'note' }, '太陽のように、どこでも同じ向き（この Transform の前 = 青い Z の向き）から当たります。4 つまで'),
       ]));
     }
-    if (obj.cam) {
+    if (this.has('cam')) {
       const names = target.objectNames ?? [];
       const cur = String(this.value('cam.follow') ?? '');
       const follow = this.row('Follow', this.select('cam.follow', [['', '（なし）'], ...[...new Set(cur ? [...names, cur] : names)].map((n) => [n, n])], { get: () => String(this.value('cam.follow') ?? '') }));
@@ -429,7 +514,7 @@ export class Inspector {
         el('p', { class: 'note' }, `2D: このカメラの位置が画面の真ん中になります（${WIDTH} × ${HEIGHT} を映す。カメラがなければ (${WIDTH / 2}, ${HEIGHT / 2})）。Follow を選ぶと、その相手 + Offset へ Lag 秒くらいかけて追いかけます。「範囲を限る」と、映す範囲が Min〜Max の四角からはみ出しません（ステージの端）。動かしたくない文字や形は Shape・Label の「画面に固定」`),
       ]));
     }
-    obj.scripts.forEach((s, i) => out.push(this.scriptComp(s, i, meta, target)));
+    obj.scripts.forEach((s, i) => { if (this.objs().every((o) => o.scripts.some((b) => b.name === s.name))) out.push(this.scriptComp(s, i, meta, target)); });
 
     // 追加のボタン
     const actions = el('div', { class: 'actions' });
@@ -437,7 +522,7 @@ export class Inspector {
       const menu = el('div', { class: 'menu', hidden: true });
       const add = el('button', { type: 'button', class: 'tb', onclick: (e) => { e.stopPropagation(); if (!menu.hidden) { menu.hidden = true; return; } this.fillAddMenu(menu, target); placeMenu(menu, add); } }, 'コンポーネントを追加 ▾');
       actions.append(el('div', { class: 'menu-wrap' }, add, menu));
-      if (mode === 'object') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onMakePrefab() }, 'プレハブにする'));
+      if (mode === 'object' && !this.multi()) actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onMakePrefab() }, 'プレハブにする'));
       if (mode === 'prefab') actions.append(el('button', { type: 'button', class: 'tb', onclick: () => this.h.onPlacePrefab() }, 'シーンに置く'));
     } else {
       actions.append(el('p', { class: 'note', style: 'color: var(--muted)' }, '再生中の値は、停止すると元に戻ります（上の「変更をシーンに残す」か K で残せます）。'));
@@ -535,16 +620,16 @@ export class Inspector {
     const sizeInputs = size;
     const used = m.tiles.filter((v) => v >= 0).length;
     const { count } = tilesetSize(im, m.tw | 0, m.th | 0);
-    const clear = mode !== 'runtime' && used
+    const clear = mode !== 'runtime' && used && !this.multi()
       ? el('button', { type: 'button', class: 'mini', title: 'タイルを全部消す（Ctrl + Z で戻せる）', onclick: () => this.h.onClearTilemap?.() }, '全部消す') : null;
     return this.comp('tm', 'Tilemap（タイルマップ）', [
       ...this.row('Tileset', this.select('tm.image', options, { get: () => String(this.value('tm.image') ?? '') })),
       ...pair('Tile Size', 'tm.tw', 'tm.th', 1, 'W', 'H'),
-      this.label('Map Size'), el('div', { class: 'pair' }, el('span', { class: 'field-label' }, '列'), size[0], el('span', { class: 'field-label' }, '行'), size[1]),
+      ...(this.multi() ? [] : [this.label('Map Size'), el('div', { class: 'pair' }, el('span', { class: 'field-label' }, '列'), size[0], el('span', { class: 'field-label' }, '行'), size[1])]),
       ...this.row('Order', this.number('tm.order', { int: true })),
       ...this.row('当たり判定', this.check('tm.solid')),
       ...this.row('Layer', this.select('tm.layer', layers.map((n, i) => [String(i), n]), { get: () => String(this.value('tm.layer') ?? 0) })),
-      mode !== 'runtime' && im && count ? this.palette(m, im, count) : null,
+      mode !== 'runtime' && im && count && !this.multi() ? this.palette(m, im, count) : null,
       m.image && !im ? el('p', { class: 'warn' }, `画像「${m.image}」がありません（消したか、名前が変わった？）。Tileset で選びなおします`) : null,
       !m.image ? el('p', { class: 'warn' }, 'Tileset（タイルの絵を並べた画像）を選ぶと、ここにパレットが出ます。画像はコンテンツブラウザでインポートします') : null,
       im && !count ? el('p', { class: 'warn' }, `画像が Tile Size（${m.tw} × ${m.th}）より小さいので、タイルを切り出せません`) : null,
@@ -603,11 +688,11 @@ export class Inspector {
     const items = [];
     items.push(el('div', { class: 'label' }, 'コンポーネント'));
     for (const [key, c] of Object.entries(COMPONENTS)) {
-      if (obj[key] || !c.dims.includes(dim ?? 2)) continue;
+      if (this.has(key) || !c.dims.includes(dim ?? 2)) continue;
       items.push(el('button', { type: 'button', onclick: () => { menu.hidden = true; this.h.onAddComponent(key); } }, c.title));
     }
     items.push(el('div', { class: 'sep' }), el('div', { class: 'label' }, 'スクリプト'));
-    const used = new Set(obj.scripts.map((s) => s.name));
+    const used = new Set(obj.scripts.map((s) => s.name).filter((n) => this.objs().every((o) => o.scripts.some((b) => b.name === n))));
     const names = scriptNames.filter((n) => !used.has(n));
     for (const n of names) items.push(el('button', { type: 'button', onclick: () => { menu.hidden = true; this.h.onAddScript(n); } }, n));
     if (!names.length) items.push(el('div', { class: 'label' }, '（付けられるスクリプトがありません）'));
@@ -641,13 +726,14 @@ export class Inspector {
               const input = el('input', { type: 'number', step: n === 3 ? 0.1 : 1 });
               const read = () => fmt(+(String(cur()).split(',')[k] ?? 0) || 0);
               const send = (final) => {
+                if (this.multi()) { this.edit(`${path(f.name)}@${k}`, input.value || '0', final); return; }
                 const v = String(cur()).split(',');
                 v[k] = input.value || '0';
                 this.edit(path(f.name), Array.from({ length: n }, (_, i) => v[i] ?? 0).join(','), final);
               };
               input.addEventListener('input', () => send(false));
               input.addEventListener('change', () => send(true));
-              this.inputs.push({ input, get: read });
+              this.inputs.push({ input, get: read, path: `${path(f.name)}@${k}` });
               return input;
             };
             rows.push(...(n === 3 ? this.triple(f.name, [part(0), part(1), part(2)], 0.1) : this.pair(f.name, part(0), part(1))));
