@@ -471,3 +471,12 @@ body.lang-cpp .cpp-only { display: block; }
 .anchor-grid.sy .acell.on i { height: 14px; border-radius: 3px; }
 .anchor-box .stretch { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .anchor-note { grid-column: 1 / -1; }
+
+/* インスペクターの検索と、複数選んだときの「値がちがう」 */
+.insp-search-box { position: sticky; top: 0; z-index: 2; background: var(--panel, #1b1e24); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.insp-search { width: 100%; box-sizing: border-box; background: #111317; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
+.insp-search:focus { outline: none; border-color: var(--accent); }
+.insp-nohit { margin: 6px 0 0; }
+#inspector [hidden] { display: none !important; }
+#inspector .mixed { outline: 1px dashed #fbbf24; outline-offset: -1px; }
+#inspector input.mixed::placeholder { color: #fbbf24; }

@@ -209,6 +209,13 @@ const findAnim = (name) => project.anims.find((a) => a.name === name);
 const selectedIds = () => (play ? (play.selId ? [play.selId] : []) : sel?.kind === 'object' ? multi : []);
 // 選んでいるオブジェクト（ヒエラルキーの順）
 const selectedObjects = () => { const ids = selectedIds(); return play ? [] : project.objects.filter((o) => ids.includes(o.id)); };
+// インスペクターで変えるもの: 選んでいるもの全部（primary が先頭）。1 つならそれだけ
+const editTargets = () => {
+  const o = findSelected();
+  if (!o) return [];
+  if (play || sel?.kind !== 'object' || multi.length < 2) return [o];
+  return [o, ...selectedObjects().filter((x) => x !== o)];
+};
 // 付けられるスクリプト: ファイル名のクラスと、最後のコンパイルで見つかったクラス
 const scriptNames = () => [...new Set([...project.scripts.map((s) => P.className(s.name)), ...Object.keys(project.meta ?? {})])];
 
@@ -298,8 +305,20 @@ function toLocal(o, changes, byId = byIdOf()) {
 }
 // アンカー・伸ばすを変える。見た目の位置と大きさはそのまま（Position と、伸ばす向きの Size をつけかえる）
 function setAnchor(anchor, stretch) {
+  if (!play && multi.length > 1) {
+    // 複数: それぞれの見た目を保って切りかえる（親のあるものは変えない）
+    const objs = editTargets().filter((o) => !o.parent);
+    if (!objs.length) return;
+    record();
+    for (const o of objs) for (const [p, v] of Object.entries(anchorChanges(o, anchor, stretch))) P.setPath(o, p, String(v));
+    changed();
+    return;
+  }
   const o = play ? play.selected : findSelected();
   if (!o || o.parent) return;
+  editPaths(anchorChanges(o, anchor, stretch), true);
+}
+function anchorChanges(o, anchor, stretch) {
   const { w: W, h: H } = P.screenOf(project);
   const before = T.anchorPoint(o) ?? { x: 0, y: 0 };
   const after = T.anchorPoint({ tf: { anchor, stretch } }) ?? { x: 0, y: 0 };
@@ -311,7 +330,7 @@ function setAnchor(anchor, stretch) {
     if ((old ^ stretch) & 1) ch[`${k}.w`] = round4(o[k].w + (stretch & 1 ? -W : W));
     if ((old ^ stretch) & 2) ch[`${k}.h`] = round4(o[k].h + (stretch & 2 ? -H : H));
   }
-  editPaths(ch, true);
+  return ch;
 }
 // ヒエラルキーで兄弟（同じ親の子）の中の位置
 function siblings(o) { return project.objects.filter((x) => (x.parent || 0) === (o.parent || 0)); }
@@ -384,11 +403,26 @@ function editPaths(changes, final) {
     if (final) play.session.requestSnapshot();
     return;
   }
-  const obj = findSelected();
-  if (!obj) return;
+  const objs = editTargets();
+  if (!objs.length) return;
   if (Object.keys(changes).length) {
     if (!pendingUndo) pendingUndo = sceneState();
-    for (const [path, value] of Object.entries(changes)) P.setPath(obj, path, String(value));
+    for (const [path, value] of Object.entries(changes)) {
+      for (const o of objs) {
+        const p = P.pathFor(objs[0], o, path.split('@')[0]);
+        if (p === null) continue;
+        if (path.includes('@')) {
+          // Vector の 1 成分だけ: まだ値がなければ、スクリプトの初めの値から
+          const [, i, ...rest] = p.split('.');
+          const b = o.scripts[+i], name = rest.join('.');
+          if (b && b.fields[name] === undefined) {
+            const d = (project.meta[b.name] ?? []).find((x) => x.name === name)?.def;
+            if (d !== undefined) b.fields[name] = String(d);
+          }
+          P.setPath(o, `${p}@${path.split('@')[1]}`, String(value));
+        } else P.setPath(o, p, String(value));
+      }
+    }
   }
   if (final && pendingUndo) {
     undoStack.push(pendingUndo);
@@ -972,47 +1006,64 @@ const inspector = new Inspector($('inspector'), {
   onEdit: (path, value, final) => editPaths({ [path]: value }, final),
   onAnchor: (anchor, stretch) => setAnchor(anchor, stretch),
   onKeep: () => keepChanges(),
+  // 追加・外すは、選んでいるもの全部に（持っていないものにだけ足す）
   onAddComponent: (key) => {
-    const o = findSelected();
-    if (!o || o[key]) return;
+    const objs = editTargets().filter((o) => !o[key]);
+    if (!objs.length) return;
     record();
-    o[key] = P.COMPONENTS[key].make(o, P.dimOf(project));
-    if (key === 'fb' && !o.spr) o.spr = P.COMPONENTS.spr.make(o, P.dimOf(project)); // Flipbook は Sprite の絵を書きかえるので、なければいっしょに付ける
+    for (const o of objs) {
+      o[key] = P.COMPONENTS[key].make(o, P.dimOf(project));
+      if (key === 'fb' && !o.spr) o.spr = P.COMPONENTS.spr.make(o, P.dimOf(project)); // Flipbook は Sprite の絵を書きかえるので、なければいっしょに付ける
+    }
     changed();
   },
   onRemoveComponent: (key) => {
-    const o = findSelected();
-    if (!o) return;
+    const objs = editTargets();
+    if (!objs.length) return;
     record();
-    delete o[key];
+    for (const o of objs) delete o[key];
     changed();
   },
   onAddScript: (name) => {
-    const o = findSelected();
-    if (!o) return;
+    const objs = editTargets().filter((o) => !o.scripts.some((b) => b.name === name));
+    if (!objs.length) return;
     record();
-    o.scripts.push({ name, fields: {} });
+    for (const o of objs) o.scripts.push({ name, fields: {} });
     changed();
   },
   onRemoveScript: (i) => {
-    const o = findSelected();
-    if (!o) return;
+    const objs = editTargets();
+    const name = objs[0]?.scripts[i]?.name;
+    if (!name) return;
     record();
-    o.scripts.splice(i, 1);
+    for (const o of objs) { const j = o.scripts.findIndex((b) => b.name === name); if (j >= 0) o.scripts.splice(j, 1); }
     changed();
   },
   onPreviewSound: (name) => previewSound(name),
   onFitCollider: () => {
-    const o = findSelected();
-    if (!o?.col || !(o.shape || o.mesh || o.spr)) return;
+    const objs = editTargets().filter((o) => o.col && (o.shape || o.mesh || o.spr));
+    if (!objs.length) return;
     record();
-    if (o.mesh && P.dimOf(project) === 3) Object.assign(o.col, P.meshCollider(o.mesh), { trigger: o.col.trigger });
-    else if (o.shape) Object.assign(o.col, { kind: o.shape.kind, w: o.shape.w, h: o.shape.h });
-    else if (o.spr) Object.assign(o.col, { kind: 0, w: o.spr.w, h: o.spr.h });
+    for (const o of objs) {
+      if (o.mesh && P.dimOf(project) === 3) Object.assign(o.col, P.meshCollider(o.mesh), { trigger: o.col.trigger });
+      else if (o.shape) Object.assign(o.col, { kind: o.shape.kind, w: o.shape.w, h: o.shape.h });
+      else if (o.spr) Object.assign(o.col, { kind: 0, w: o.spr.w, h: o.spr.h });
+    }
     changed();
   },
   // Sprite の大きさを画像（切り出す範囲があればその範囲）にそろえる
   onFitSprite: () => {
+    if (!play && multi.length > 1) {
+      const objs = editTargets().filter((o) => o.spr && project.images.some((x) => x.name === o.spr.image));
+      if (!objs.length) return;
+      record();
+      for (const o of objs) {
+        const im = project.images.find((x) => x.name === o.spr.image), s = o.spr;
+        Object.assign(s, s.rw > 0 && s.rh > 0 ? { w: s.rw, h: s.rh } : { w: im.w, h: im.h });
+      }
+      changed();
+      return;
+    }
     const o = play ? play.selected : findSelected();
     const im = o?.spr && project.images.find((x) => x.name === o.spr.image);
     if (!im) return;
@@ -1102,10 +1153,6 @@ function renderInspector() {
       keep: { ...keepTarget(), done: play.kept.has(play.selId) } });
     return;
   }
-  if (sel?.kind === 'object' && multi.length > 1) {
-    inspector.show(null, `${multi.length} 個のオブジェクトを選んでいます。シーンビューでまとめて動かせます。複製（Ctrl + D）と削除（Delete）もまとめてできます。中身を変えるときは 1 つだけ選んでください。`);
-    return;
-  }
   if (sel?.kind === 'anim') {
     const a = findAnim(sel.name);
     if (a) {
@@ -1122,9 +1169,10 @@ function renderInspector() {
   }
   // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
   const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
-  inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
+  const others = editTargets().slice(1);
+  inspector.show({ mode: sel.kind, obj: o, others: others.length ? others : undefined, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
     layers: project.layers, images: project.images, anims: project.anims, sounds: project.sounds, objectNames: [...new Set(names)], tags: P.allTags(project),
-    parentName: sel.kind === 'object' && o.parent ? findObject(o.parent)?.name : undefined, kids: sel.kind === 'prefab' ? o.kids?.length : undefined });
+    parentName: sel.kind === 'object' && o.parent && !others.length ? findObject(o.parent)?.name : undefined, kids: sel.kind === 'prefab' ? o.kids?.length : undefined });
 }
 
 // 画面の大きさの候補
