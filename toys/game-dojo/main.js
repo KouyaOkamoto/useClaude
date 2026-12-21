@@ -460,6 +460,37 @@ function startRename(kind, id) {
   renderHierarchy();
 }
 
+// ================= 参照（どこで使っているか） =================
+const KIND_NAMES = { scene: 'シーン', script: 'スクリプト', prefab: 'プレハブ', image: '画像', sound: '音', anim: 'アニメ' };
+// 参照 1 つへ飛ぶ（シーンのオブジェクトを選ぶ・プレハブやアニメをインスペクターで開く・スクリプトのその行を開く）
+function gotoReference(r) {
+  if (r.at === 'script') return openScript(r.file, r.line, r.col);
+  if (play) { status('再生中は飛べません（■ で止めてから）'); return; }
+  if (r.at === 'object') {
+    if (!project.scenes[r.scene]) return;
+    if (r.scene !== project.scene) openScene(r.scene);
+    showTab('scene');
+    if (findObject(r.id)) selectObjects([r.id], r.id);
+  } else if (r.at === 'prefab' && findPrefab(r.id)) select({ kind: 'prefab', id: r.id });
+  else if (r.at === 'anim' && findAnim(r.name)) select({ kind: 'anim', name: r.name });
+}
+// コンソールに「どこで使っているか」を出す（1 行ずつクリックでそこへ）
+function showReferences(kind, item) {
+  const refs = P.findReferences(project, kind, item.name);
+  showBottom('console');
+  if (!refs.length) { log('info', `${KIND_NAMES[kind]}「${item.name}」はどこからも使われていません${kind === 'script' ? '' : '（スクリプトの中の "名前" も探しました）'}`); return refs; }
+  log('info', `${KIND_NAMES[kind]}「${item.name}」を使っている所: ${refs.length} 個`);
+  for (const r of refs) log('info', `  ${r.text}`, r.at === 'start' ? null : { run: () => gotoReference(r) });
+  return refs;
+}
+// 名前を変える・消すときの「スクリプトの中は自動では直りません」の知らせ（使っている行をクリックで開ける）
+function warnCodeUses(kind, name, doing) {
+  const code = P.findReferences(project, kind, name).filter((r) => r.at === 'script');
+  if (!code.length) return;
+  log('warn', `${KIND_NAMES[kind]}「${name}」${doing}が、スクリプトの ${code.length} か所で使っています（自動では直りません。クリックで開きます）`);
+  for (const r of code) log('warn', `  ${r.text}`, { run: () => gotoReference(r) });
+}
+
 // コンテンツブラウザでの名前の書きかえ。直せないときは理由を返す
 function renameItem(kind, o, name) {
   if (kind === 'script') return renameScript(o.name, name);
@@ -472,7 +503,8 @@ function renameItem(kind, o, name) {
     record();
     P.renameImage(project, old, name);
     changed();
-    log('info', `画像「${old}」を「${name}」にしました${uses ? `（Sprite ${uses} 個も書きかえました）` : ''}。スクリプトで "${old}" と書いている所は自分で書きかえます`);
+    log('info', `画像「${old}」を「${name}」にしました${uses ? `（Sprite ${uses} 個も書きかえました）` : ''}`);
+    warnCodeUses('image', old, 'の名前を変えました');
     return null;
   }
   if (kind === 'sound') {
@@ -484,7 +516,8 @@ function renameItem(kind, o, name) {
     record();
     P.renameSound(project, old, name);
     changed();
-    log('info', `音「${old}」を「${name}」にしました${uses ? `（AudioSource ${uses} 個も書きかえました）` : ''}。スクリプトで "${old}" と書いている所は自分で書きかえます`);
+    log('info', `音「${old}」を「${name}」にしました${uses ? `（AudioSource ${uses} 個も書きかえました）` : ''}`);
+    warnCodeUses('sound', old, 'の名前を変えました');
     return null;
   }
   if (kind === 'anim') {
@@ -497,7 +530,8 @@ function renameItem(kind, o, name) {
     P.renameAnim(project, old, name);
     if (sel?.kind === 'anim' && sel.name === old) sel = { kind: 'anim', name };
     changed();
-    log('info', `アニメ「${old}」を「${name}」にしました${uses ? `（Flipbook ${uses} 個も書きかえました）` : ''}。スクリプトで Play("${old}") と書いている所は自分で書きかえます`);
+    log('info', `アニメ「${old}」を「${name}」にしました${uses ? `（Flipbook ${uses} 個も書きかえました）` : ''}`);
+    warnCodeUses('anim', old, 'の名前を変えました');
     return null;
   }
   if (kind === 'prefab' && project.prefabs.some((p) => p !== o && p.name === name)) return `プレハブ「${name}」はもうあります（Instantiate は名前で探すので、フォルダがちがっても同じ名前にはできません）`;
@@ -507,7 +541,8 @@ function renameItem(kind, o, name) {
   record();
   o.name = name;
   changed();
-  if (kind === 'scene') log('info', `シーン「${old}」を「${name}」にしました。スクリプトの LoadScene("${old}") は自動では変わらないので、書きかえてください`);
+  log('info', `${KIND_NAMES[kind]}「${old}」を「${name}」にしました`);
+  warnCodeUses(kind, old, 'の名前を変えました');
   return null;
 }
 function renameInput(kind, o) {
@@ -1403,6 +1438,7 @@ const browser = new ContentBrowser($('contentBrowser'), {
   editingAnim: () => (!play && sel?.kind === 'anim' ? sel.name : null),
   setImageFilter: (im, filter) => { if (play || im.filter === filter) return; record(); im.filter = filter; changed(); },
   setFirstScene,
+  showReferences,
 });
 const cbMenu = el('div', { class: 'menu', role: 'menu', hidden: true });
 document.body.append(cbMenu);
@@ -1475,6 +1511,9 @@ function removeAssets({ folders, scenes, scripts, prefabs, images = [], sounds: 
   project.scenes = project.scenes.filter((x) => !scenes.includes(x));
   project.scene = Math.max(0, project.scenes.indexOf(cur));
   project.prefabs = project.prefabs.filter((x) => !prefabs.includes(x));
+  // 消す前に、スクリプトの中で名前を使っている所を調べておく（消したあとに知らせる）
+  const codeWarn = [...scenes.map((x) => ['scene', x.name]), ...prefabs.map((x) => ['prefab', x.name]), ...scripts.map((x) => ['script', x.name]),
+    ...images.map((x) => ['image', x.name]), ...soundList.map((x) => ['sound', x.name]), ...anims.map((x) => ['anim', x.name])];
   const uses = images.reduce((s, im) => s + P.imageUses(project, im.name), 0);
   project.images = project.images.filter((x) => !images.includes(x));
   const soundUses = soundList.reduce((s, a) => s + P.soundUses(project, a.name), 0);
@@ -1492,6 +1531,9 @@ function removeAssets({ folders, scenes, scripts, prefabs, images = [], sounds: 
   if (uses) log('warn', `消した画像を使っている Sprite が ${uses} 個あります（何もかかれなくなります。インスペクターで画像を選びなおします）`);
   if (soundUses) log('warn', `消した音を使っている AudioSource が ${soundUses} 個あります（鳴らなくなります。インスペクターで音を選びなおします）`);
   if (animUses) log('warn', `消したアニメを使っている Flipbook が ${animUses} 個あります（動かなくなります。インスペクターでアニメを選びなおします）`);
+  const scriptUses = scripts.reduce((s, x) => s + P.allObjects(project).filter((o) => o.scripts?.some((b) => b.name === P.className(x.name))).length, 0);
+  if (scriptUses) log('warn', `消したスクリプトが付いているオブジェクトが ${scriptUses} 個あります（「クラスが見つかりません」になります。インスペクターで外します）`);
+  for (const [kind, name] of codeWarn) warnCodeUses(kind, name, 'を消しました');
 }
 
 // ================= 画像（コンテンツブラウザでインポートする。UE の Paper2D のスプライトにあたる） =================
@@ -1726,7 +1768,7 @@ function renameScript(file, newName) {
   if (codeFile === file) { states.delete(file); codeFile = null; }
   s.code = s.code.replace(new RegExp(`\\b${old}\\b`, 'g'), name);
   s.name = `${name}.${LANGS[lang].ext}`;
-  for (const o of [...project.objects, ...project.prefabs]) for (const b of o.scripts) if (b.name === old) b.name = name;
+  for (const o of P.allObjects(project)) for (const b of o.scripts ?? []) if (b.name === old) b.name = name;
   if (project.meta[old]) { project.meta[name] = project.meta[old]; delete project.meta[old]; }
   states.delete(file);
   openTabs = openTabs.map((t) => (t === file ? s.name : t));
@@ -1734,6 +1776,7 @@ function renameScript(file, newName) {
   changed();
   if (activeTab === `code:${s.name}`) showTab(activeTab);
   log('info', `${file} を ${s.name} にしました（クラス名と、付いているオブジェクトも変えました）`);
+  warnCodeUses('script', file, 'の名前を変えました');
   return null;
 }
 
@@ -1874,7 +1917,8 @@ function log(kind, text, loc) {
     const li = el('li', { class: kind });
     li.dataset.kind = kind;
     li.dataset.text = text;
-    if (loc && project?.scripts.some((s) => s.name === loc.file)) {
+    if (loc?.run) li.append(el('a', { title: loc.title ?? 'クリックでそこへ', onclick: loc.run }, text));
+    else if (loc && project?.scripts.some((s) => s.name === loc.file)) {
       li.append(el('a', { title: 'クリックでその行へ', onclick: () => openScript(loc.file, loc.line, loc.col) }, text));
     } else li.textContent = text;
     ol.append(li);

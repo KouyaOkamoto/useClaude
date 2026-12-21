@@ -624,6 +624,7 @@ export class ContentBrowser {
       items.push({ label: target ? `「${target.name}」に付ける` : 'オブジェクトに付ける', key: '', disabled: !target || has,
         note: !target ? 'ヒエラルキーで 1 つ選ぶか、オブジェクトへドラッグ' : has ? 'もう付いています' : null, run: () => this.h.attach(target, cls) });
     }
+    if (one && one.kind !== 'folder') items.push({ label: 'どこで使っているか', key: '', note: 'シーン・プレハブ・アニメ・スクリプトの "名前" を探してコンソールに出す', run: () => this.h.showReferences(one.kind, one.item) });
     items.push('-',
       { label: '名前を変える', key: 'F2', disabled: !one || (playing && one.kind !== 'script'), run: () => this.startRename(this.key(one)) },
       { label: '複製', key: 'Ctrl+D', disabled: playing || list.some((a) => a.kind === 'folder'), note: list.some((a) => a.kind === 'folder') ? 'フォルダは複製できません' : null, run: () => this.h.duplicate(list) },
