@@ -4,6 +4,7 @@
 // 同じオブジェクトで形が変わらないあいだは、作り直さずに値だけ書きかえる（入力中の欄はさわらない）
 import { COMPONENTS, fmt, getPath, tilesetSize } from './project.js';
 import { hex, WIDTH, HEIGHT } from './runtime.js';
+import { ANCHOR_NAMES } from './tree.js';
 
 const el = (tag, attrs = {}, ...children) => {
   const e = document.createElement(tag);
@@ -91,6 +92,7 @@ export class Inspector {
   // 値だけ書きかえる
   refresh() {
     for (const it of this.inputs) {
+      if (it.update) { it.update(); continue; }
       if (document.activeElement === it.input) continue;
       const v = it.get();
       if (it.kind === 'check') it.input.checked = v === true || v === '1' || v === 'true';
@@ -168,6 +170,37 @@ export class Inspector {
     return l;
   }
   row(text, input, step) { return [this.label(text, input, step), input]; }
+  // アンカー（3 × 3 の点）と、画面に合わせて伸ばす（横・縦）
+  anchor() {
+    const get = () => ({ a: +(this.value('tf.anchor') ?? 0) || 0, s: +(this.value('tf.stretch') ?? 0) || 0 });
+    const set = (a, s) => this.h.onAnchor?.(a, s);
+    const cells = ANCHOR_NAMES.map((name, i) => el('button', { type: 'button', class: 'acell', title: `画面の${name}から測る`, 'aria-label': `アンカー: ${name}`,
+      onclick: () => set(i, get().s) }, el('i')));
+    const grid = el('div', { class: 'anchor-grid', role: 'group', 'aria-label': 'アンカー' }, cells);
+    const sx = el('input', { type: 'checkbox', class: 'stretch-x' }), sy = el('input', { type: 'checkbox', class: 'stretch-y' });
+    sx.addEventListener('change', () => { const v = get(); set(v.a, (v.s & ~1) | (sx.checked ? 1 : 0)); });
+    sy.addEventListener('change', () => { const v = get(); set(v.a, (v.s & ~2) | (sy.checked ? 2 : 0)); });
+    const note = el('p', { class: 'note anchor-note' });
+    const update = () => {
+      const { a, s } = get();
+      cells.forEach((c, i) => {
+        const col = i % 3, row = Math.floor(i / 3);
+        // 伸ばす向きは真ん中で測るので、その列（行）は全部光らせる
+        const on = (s & 1 ? col === 1 : col === a % 3) && (s & 2 ? row === 1 : row === Math.floor(a / 3));
+        c.classList.toggle('on', on);
+        c.setAttribute('aria-pressed', String(i === a));
+      });
+      grid.classList.toggle('sx', !!(s & 1)); grid.classList.toggle('sy', !!(s & 2));
+      sx.checked = !!(s & 1); sy.checked = !!(s & 2);
+      const where = s & 1 && s & 2 ? '真ん中' : s & 1 ? ['上', '真ん中', '下'][Math.floor(a / 3)] + 'の真ん中' : s & 2 ? ['左', '真ん中', '右'][a % 3] + 'の真ん中' : ANCHOR_NAMES[a];
+      note.textContent = (a || s ? `Position は画面の${where}からの位置です。画面の大きさを変えてもついて動きます。` : 'Position は画面の左上からの位置です（今までどおり）。') +
+        (s ? `伸ばす向きの Size（Shape・Sprite・Bar）は「画面の${s & 1 && s & 2 ? '幅・高さ' : s & 1 ? '幅' : '高さ'} + Size」（-20 なら左右・上下に 10 ずつあける）。` : '') +
+        '切りかえても、いまの見た目の位置と大きさはそのまま';
+    };
+    this.inputs.push({ input: grid, update });
+    return [this.label('Anchor', null), el('div', { class: 'anchor-box' }, grid,
+      el('div', { class: 'stretch' }, el('label', {}, sx, ' 横に伸ばす'), el('label', {}, sy, ' 縦に伸ばす'))), note];
+  }
   pair(text, a, b, la = 'X', lb = 'Y', step = 1) {
     return [this.label(text, a, step), el('div', { class: 'pair' }, this.label(la, a, step), a, this.label(lb, b, step), b)];
   }
@@ -236,9 +269,10 @@ export class Inspector {
         ...pair('Position', 'tf.x', 'tf.y'),
         ...this.row('Rotation', this.number('tf.rot'), 1),
         ...pair('Scale', 'tf.sx', 'tf.sy', 0.1),
+        ...(target.parentName ? [] : this.anchor()),
         el('p', { class: 'note' }, target.dim === 3
-          ? `画面に重ねる 2D（ピクセル）。左上が (0, 0)、右が +X、下が +Y。画面は ${WIDTH} × ${HEIGHT}。「# 2D（画面）」タブで動かせます`
-          : `位置は左上が (0, 0)、右が +X、下が +Y。画面は ${WIDTH} × ${HEIGHT}`),
+          ? `画面に重ねる 2D（ピクセル）。右が +X、下が +Y（Anchor が左上なら、画面の左上が (0, 0)）。画面は ${WIDTH} × ${HEIGHT}。「# 2D（画面）」タブで動かせます`
+          : `右が +X、下が +Y（Anchor が左上なら、画面の左上が (0, 0)）。画面は ${WIDTH} × ${HEIGHT}`),
       ], { removable: false }));
     }
 

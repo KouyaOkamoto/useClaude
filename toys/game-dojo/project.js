@@ -24,7 +24,7 @@
 //   screen?: { w, h }  ゲーム画面の大きさ（なければ 480 × 360。64〜1920。エンジンには SCREEN 行で渡す）
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
-// GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz }, shape?, spr?, fb?, tm?, label?, col?, rb?, mesh?, light?, cam?,
+// GameObject = { id, name, tag, active, tf: { x, y, z, rot, rx, ry, sx, sy, sz, anchor?: 0〜8, stretch?: 0〜3 }, shape?, spr?, fb?, tm?, label?, col?, rb?, mesh?, light?, cam?,
 //               scripts: [{ name, fields: { 名前: 値の文字列 } }], parent?: 親の id, hide?: true, lock?: true }
 //   hide / lock はエディタだけ（シーンビューで隠す・選べなくする）。シーンの形には書かない
 //   parent があれば tf は親からの値（親の回転・大きさの中で）。objects は親のすぐあとに子孫が続く並び（tree.js の normalizeTree）
@@ -88,7 +88,7 @@ export const screenOf = (project) => ({ w: clampSide(project?.screen?.w, 480), h
 const PATH_TYPES = {
   name: 'string', tag: 'string', active: 'bool',
   'tf.x': 'float', 'tf.y': 'float', 'tf.rot': 'float', 'tf.sx': 'float', 'tf.sy': 'float',
-  'tf.z': 'float', 'tf.rx': 'float', 'tf.ry': 'float', 'tf.sz': 'float',
+  'tf.z': 'float', 'tf.rx': 'float', 'tf.ry': 'float', 'tf.sz': 'float', 'tf.anchor': 'int', 'tf.stretch': 'int',
   'mesh.kind': 'int', 'mesh.color': 'Color', 'light.color': 'Color', 'light.intensity': 'float',
   'cam.fov': 'float', 'cam.near': 'float', 'cam.far': 'float', 'cam.follow': 'string', 'cam.ox': 'float', 'cam.oy': 'float', 'cam.oz': 'float',
   'cam.lag': 'float', 'cam.look': 'bool', 'cam.limit': 'bool', 'cam.minx': 'float', 'cam.miny': 'float', 'cam.maxx': 'float', 'cam.maxy': 'float',
@@ -502,6 +502,7 @@ function writeObject(lines, head, o) {
   const t = o.tf;
   lines.push([head, o.id, escape(o.name), escape(o.tag), o.active ? 1 : 0, fmt(t.x), fmt(t.y), fmt(t.rot), fmt(t.sx), fmt(t.sy),
     fmt(t.z ?? 0), fmt(t.rx ?? 0), fmt(t.ry ?? 0), fmt(t.sz ?? 1), o.parent || 0].join('\t'));
+  if (t.anchor || t.stretch) lines.push(['AN', t.anchor || 0, t.stretch || 0].join('\t'));
   if (o.shape) lines.push(['S', o.shape.kind, fmt(o.shape.w), fmt(o.shape.h), o.shape.color, o.shape.order, o.shape.screen ? 1 : 0].join('\t'));
   if (o.spr) {
     const s = o.spr;
@@ -573,6 +574,7 @@ export function parseSave(text) {
 }
 
 // シーンの形 → オブジェクト（再生中の様子 snapshot の読み取りにも使う）
+const clampInt = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.trunc(+v) || 0));
 export function parseObjects(text) {
   const out = [];
   let cur = null;
@@ -587,6 +589,7 @@ export function parseObjects(text) {
         if (+p[14]) cur.parent = +p[14];
         out.push(cur);
         break;
+      case 'AN': if (cur) { cur.tf.anchor = clampInt(p[1], 0, 8); cur.tf.stretch = clampInt(p[2], 0, 3); } break;
       case 'S': if (cur) cur.shape = { kind: +p[1], w: num(p[2]), h: num(p[3]), color: +p[4], order: +p[5], screen: p[6] === '1' }; break;
       case 'I': if (cur) cur.spr = { image: unescape(p[1] ?? ''), w: num(p[2]), h: num(p[3]), color: +p[4], order: +p[5], flipx: p[6] === '1', flipy: p[7] === '1',
         rx: num(p[8]), ry: num(p[9]), rw: num(p[10]), rh: num(p[11]), screen: p[12] === '1' }; break;
@@ -624,6 +627,7 @@ export function keepRuntime(obj, live, touched = new Set()) {
   obj.tag = live.tag;
   obj.active = live.active;
   obj.tf = { ...obj.tf, ...live.tf };
+  for (const k of ['anchor', 'stretch']) if (!live.tf[k]) delete obj.tf[k]; // AN 行がなければ 0（左上・伸ばさない）
   const rb = obj.rb;
   for (const k of KEEP_COMPONENTS) {
     if (live[k]) obj[k] = structuredClone(live[k]);

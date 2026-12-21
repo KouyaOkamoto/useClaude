@@ -170,6 +170,10 @@ enum class ColliderKind { Box, Circle, Sphere = Circle };
 enum class TextAlign { Left, Center };
 enum class MeshKind { Box, Sphere, Plane, Cylinder };
 enum class BarDirection { LeftToRight, RightToLeft, BottomToTop, TopToBottom };
+// アンカー: 親のないオブジェクトの position を、画面のどこから測るか（TopLeft なら今までどおり画面の左上から）
+enum class Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight };
+// 画面に合わせて伸ばす向き。伸ばすと Shape・Sprite・Bar の幅（高さ）は「画面の幅（高さ）+ size」になる
+enum class Stretch { None, Horizontal, Vertical, Both };
 
 // ---- ゲームオブジェクトとコンポーネント ----
 
@@ -194,6 +198,10 @@ class Transform : public Component {
   Vector3 position;        // 位置。親がいれば親からの位置（親の回転・大きさの中で）、いなければワールドの位置。2D では x・y だけ使う
   float rotation = 0;      // 2D の回転（度。時計回り）。3D では z 軸のまわりの回転（euler_angles().z と同じ）。親がいれば親からの回転
   Vector3 scale{1, 1, 1};  // 大きさの倍率。親がいれば親の大きさにさらにかける。2D では x・y だけ使う
+  // アンカー（親がないときだけ効く。3D のプロジェクトでは画面に重ねる 2D に使う）。Center なら position は画面の真ん中からの位置。画面の大きさが変わってもついて動く。変えても position はそのまま
+  Anchor anchor = Anchor::TopLeft;
+  // 画面に合わせて伸ばす（親がないときだけ）。Horizontal なら横の位置は画面の真ん中から測り、Shape・Sprite・Bar の幅は 画面の幅 + size.x
+  Stretch stretch = Stretch::None;
 
   // 3D の回転（度）。z 軸 → x 軸 → y 軸の順にまわす
   Vector3 euler_angles() const { return {rx_, ry_, rotation}; }

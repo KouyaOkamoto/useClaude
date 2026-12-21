@@ -12,7 +12,7 @@ export const SAMPLES = [
   { id: 'flipbook', title: 'パラパラアニメ（フリップブック）', note: 'アニメのアセット（1 枚のシートをマス目で切る）・Flipbook.Play で立ち・歩き・ジャンプを切りかえ・回るコイン・くり返さないアニメが終わったら消す' },
   { id: 'tilemap', title: 'タイルマップ', note: 'タイルセットの画像をマス目に並べた横スクロール・当たる地面と飾りとアイテムでタイルマップを分ける・下から叩くと SetTile でブロックが壊れる・GetTileAt でコインを拾う' },
   { id: 'parent', title: '親子（アタッチ）', note: '子は親といっしょに動く・回る: 太陽と惑星と月・砲台が回る戦車・Transform.Find("a/b") で孫を探す・SetParent で荷物を頭の上に乗せて運ぶ・砲口の WorldPosition から撃つ・子付きのプレハブ' },
-  { id: 'ui', title: 'UI（ボタンとバー）', note: 'Button を押すとスクリプトの OnClick・HP の Bar・タイトル画面のスタートボタン・一時停止とゲームオーバーのパネル（Active で出し入れ）・押せないボタン（Interactable）' },
+  { id: 'ui', title: 'UI（ボタンとバー）', note: 'Button を押すとスクリプトの OnClick・HP の Bar・タイトル画面のスタートボタン・一時停止とゲームオーバーのパネル（Active で出し入れ）・押せないボタン（Interactable）・アンカー（画面の大きさを変えても右上・真ん中・下につく）' },
   { id: 'physics', title: '物理いろいろ（氷・低重力・Kill Z）', note: '床の Friction（氷はすべる）・Drag でふわふわ落ちる葉っぱ・低重力ゾーン（OnTriggerExit で重力をもどす）・Kill Z で落ちたら消える・Camera.Shake・階層タグ（Ground.Ice）・Debug.DrawLine などのデバッグ表示（C キー）' },
   { id: 'stages', title: 'ステージセレクト', note: 'シーンの切りかえ（LoadScene）・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く・セーブデータ 3 つ（Save.Slot）' },
 ];

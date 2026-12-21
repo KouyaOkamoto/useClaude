@@ -170,6 +170,10 @@ public enum ColliderKind { Box, Circle, Sphere = Circle }
 public enum TextAlign { Left, Center }
 public enum MeshKind { Box, Sphere, Plane, Cylinder }
 public enum BarDirection { LeftToRight, RightToLeft, BottomToTop, TopToBottom }
+/// <summary>アンカー: 親のないオブジェクトの Position を、画面のどこから測るか（TopLeft なら今までどおり画面の左上から）</summary>
+public enum Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+/// <summary>画面に合わせて伸ばす向き。伸ばすと Shape・Sprite・Bar の幅（高さ）は「画面の幅（高さ）+ Size」になる</summary>
+public enum Stretch { None, Horizontal, Vertical, Both }
 
 // ---- ゲームオブジェクトとコンポーネント ----
 
@@ -237,6 +241,21 @@ public sealed class Transform : Component
     public Vector3 Scale = Vector3.One;
     internal Transform? parent;
     internal readonly List<Transform> children = new();
+    /// <summary>アンカー（親がないときだけ効く。3D のプロジェクトでは画面に重ねる 2D に使う）。Center なら Position は画面の真ん中からの位置。画面の大きさが変わってもついて動く。変えても Position はそのまま</summary>
+    public Anchor Anchor;
+    /// <summary>画面に合わせて伸ばす（親がないときだけ）。Horizontal なら横の位置は画面の真ん中から測り、Shape・Sprite・Bar の幅は 画面の幅 + Size.X</summary>
+    public Stretch Stretch;
+    // アンカーの点（効かないときは (0, 0)）
+    internal Vector3 AnchorPoint()
+    {
+        if (parent != null || (Anchor == Anchor.TopLeft && Stretch == Stretch.None)) return Vector3.Zero;
+        int a = (int)Anchor;
+        float ax = (Stretch & Stretch.Horizontal) != 0 ? 0.5f : a % 3 * 0.5f, ay = (Stretch & Stretch.Vertical) != 0 ? 0.5f : a / 3 * 0.5f;
+        return new(ax * Scene.ScreenW, ay * Scene.ScreenH, 0);
+    }
+    // 伸ばしたときの幅・高さ（伸ばさなければそのまま）
+    internal float StretchW(float w) => parent == null && (Stretch & Stretch.Horizontal) != 0 ? Scene.ScreenW + w : w;
+    internal float StretchH(float h) => parent == null && (Stretch & Stretch.Vertical) != 0 ? Scene.ScreenH + h : h;
 
     /// <summary>3D の回転（度）。z 軸 → x 軸 → y 軸の順にまわす。Transform.EulerAngles = new Vector3(0, 90, 0) のように書く</summary>
     public Vector3 EulerAngles
@@ -293,7 +312,7 @@ public sealed class Transform : Component
         get { World(out var p, out _, out _); return p; }
         set
         {
-            if (parent == null) { Position = value; return; }
+            if (parent == null) { Position = value - AnchorPoint(); return; }
             parent.World(out var pp, out var pe, out var ps);
             var d = Rot3.Inverse(pe, value - pp);
             Position = new(Div(d.X, ps.X), Div(d.Y, ps.Y), Div(d.Z, ps.Z));
@@ -337,7 +356,7 @@ public sealed class Transform : Component
     // ワールドの位置・回転・大きさ。親がいなければ自分の値のまま
     internal void World(out Vector3 pos, out Vector3 euler, out Vector3 scale)
     {
-        if (parent == null) { pos = Position; euler = EulerAngles; scale = Scale; return; }
+        if (parent == null) { pos = Position + AnchorPoint(); euler = EulerAngles; scale = Scale; return; }
         parent.World(out var pp, out var pe, out var ps);
         scale = new(ps.X * Scale.X, ps.Y * Scale.Y, ps.Z * Scale.Z);
         pos = pp + Rot3.Apply(pe, new Vector3(Position.X * ps.X, Position.Y * ps.Y, Position.Z * ps.Z));
