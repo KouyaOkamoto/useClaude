@@ -103,22 +103,38 @@ const div = (a, b) => (Math.abs(b) < 1e-12 ? 0 : a / b);
 
 const eul = (t) => ({ x: t.rx ?? 0, y: t.ry ?? 0, z: t.rot ?? 0 });
 
+// ---- アンカー（親のないものだけ。3D では画面に重ねる 2D に使う。tf.anchor 0〜8: 左上・上・右上・左・真ん中・右・左下・下・右下、tf.stretch 1 横 / 2 縦 / 3 両方） ----
+let space = { w: 480, h: 360, dim: 2 };
+// 画面の大きさと 2D / 3D（エディタが変えるたびに入れる）
+export function setAnchorSpace(w, h, dim) { space = { w, h, dim }; }
+export const ANCHOR_NAMES = ['左上', '上', '右上', '左', '真ん中', '右', '左下', '下', '右下'];
+const anchorOn = (o) => !o.parent && !!(o.tf.anchor || o.tf.stretch);
+// アンカーの点（効かないときは null）。tf の位置はこの点からの位置
+export function anchorPoint(o, tf = o.tf) {
+  if (o.parent || !(tf.anchor || tf.stretch)) return null;
+  const a = tf.anchor || 0, st = tf.stretch || 0;
+  return { x: (st & 1 ? 0.5 : (a % 3) * 0.5) * space.w, y: (st & 2 ? 0.5 : Math.floor(a / 3) * 0.5) * space.h };
+}
+// 伸ばしたときの幅・高さ（伸ばさなければそのまま）
+export const stretchW = (o, w) => (anchorOn(o) && o.tf.stretch & 1 ? space.w + w : w);
+export const stretchH = (o, h) => (anchorOn(o) && o.tf.stretch & 2 ? space.h + h : h);
+
 // ワールドの tf（{ x, y, z, rot, rx, ry, sx, sy, sz }）。byId は id → オブジェクト
 export function worldTf(byId, o) {
   const t = o.tf;
   const own = { x: t.x, y: t.y, z: t.z ?? 0, rot: t.rot ?? 0, rx: t.rx ?? 0, ry: t.ry ?? 0, sx: t.sx, sy: t.sy, sz: t.sz ?? 1 };
   const p = o.parent ? byId.get(o.parent) : null;
-  if (!p) return own;
+  if (!p) { const a = anchorPoint(o); if (a) { own.x += a.x; own.y += a.y; } return own; }
   const w = worldTf(byId, p);
   const [x, y, z] = apply(eul(w), [own.x * w.sx, own.y * w.sy, own.z * w.sz]);
   const e = combine(eul(w), eul(own));
   return { x: w.x + x, y: w.y + y, z: w.z + z, rot: e.z, rx: e.x, ry: e.y, sx: w.sx * own.sx, sy: w.sy * own.sy, sz: w.sz * own.sz };
 }
 
-// 親 parentId（0 なら親なし）の中で、ワールドの値 w になる tf
-export function localTf(byId, parentId, w) {
+// 親 parentId（0 なら親なし）の中で、ワールドの値 w になる tf。o を渡すと、親がないときにアンカーの点を引く
+export function localTf(byId, parentId, w, o = null) {
   const p = parentId ? byId.get(parentId) : null;
-  if (!p) return { ...w };
+  if (!p) { const a = o && anchorPoint({ tf: o.tf }); return a ? { ...w, x: w.x - a.x, y: w.y - a.y } : { ...w }; }
   const pw = worldTf(byId, p);
   const [x, y, z] = inverse(eul(pw), [w.x - pw.x, w.y - pw.y, (w.z ?? 0) - pw.z]);
   const e = local(eul(pw), eul(w));

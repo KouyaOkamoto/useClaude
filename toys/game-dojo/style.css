@@ -459,3 +459,15 @@ body.lang-cpp .cpp-only { display: block; }
 /* プロジェクトの設定: 画面の大きさ */
 .project-settings .screen-size { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .project-settings .screen-size input { width: 64px; }
+
+/* アンカー（3 × 3 の点）と伸ばす */
+.anchor-box { display: flex; align-items: center; gap: 10px; }
+.anchor-grid { display: grid; grid-template-columns: repeat(3, 18px); grid-template-rows: repeat(3, 18px); gap: 2px; padding: 3px; border: 1px solid var(--line, #3a3f4b); border-radius: 4px; }
+.anchor-grid .acell { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 3px; background: transparent; cursor: pointer; display: grid; place-items: center; }
+.anchor-grid .acell i { width: 6px; height: 6px; border-radius: 50%; background: #5b6272; }
+.anchor-grid .acell:hover { background: rgba(255, 255, 255, 0.08); }
+.anchor-grid .acell.on i { background: #4f9dff; width: 8px; height: 8px; }
+.anchor-grid.sx .acell.on i { width: 14px; border-radius: 3px; }
+.anchor-grid.sy .acell.on i { height: 14px; border-radius: 3px; }
+.anchor-box .stretch { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.anchor-note { grid-column: 1 / -1; }

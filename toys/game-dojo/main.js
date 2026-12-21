@@ -238,7 +238,7 @@ const activeIn = (byId, o) => { for (let x = o; x; x = x.parent ? byId.get(x.par
 function setParentKeep(o, parentId, byId) {
   const w = T.worldTf(byId, o);
   if (parentId) o.parent = parentId; else delete o.parent;
-  const l = T.localTf(byId, parentId, w);
+  const l = T.localTf(byId, parentId, w, parentId ? null : o);
   for (const k of TF_KEYS) o.tf[k] = round4(l[k]);
 }
 // 複製したオブジェクト（親のあとに子孫が並ぶ）に新しい id を付けて、その中の親の id もつけかえる
@@ -256,15 +256,28 @@ function clonePrefab(p) {
   reid([c, ...(c.kids ?? [])]);
   return c;
 }
-// シーンビュー用: 子は tf をワールドの値にした写し（active も親を見る）
+// シーンビュー用: 子とアンカーのあるものは tf をワールドの値にした写し（active も親を見る。伸ばすものは幅・高さも画面に合わせる）
 function worldView(list) {
-  if (!list.some((o) => o.parent)) return list;
   const byId = byIdOf();
-  return list.map((o) => (o.parent ? { ...o, tf: T.worldTf(byId, o), active: activeIn(byId, o) } : o));
+  return list.map((o) => {
+    if (o.parent) return { ...o, tf: T.worldTf(byId, o), active: activeIn(byId, o) };
+    if (!T.anchorPoint(o)) return o;
+    const v = { ...o, tf: T.worldTf(byId, o) };
+    for (const k of ['shape', 'spr', 'bar']) if (o[k]) v[k] = { ...o[k], w: T.stretchW(o, o[k].w), h: T.stretchH(o, o[k].h) };
+    return v;
+  });
 }
 // シーンビューからのワールドの値の変更を、親から見た値にする（親がなければそのまま）
 function toLocal(o, changes, byId = byIdOf()) {
-  if (!o.parent) return changes;
+  if (!o.parent) {
+    // アンカーがあれば、アンカーの点からの位置にする
+    const a = T.anchorPoint(o);
+    if (!a) return changes;
+    const out = { ...changes };
+    if (out['tf.x'] !== undefined) out['tf.x'] = round4(+out['tf.x'] - a.x);
+    if (out['tf.y'] !== undefined) out['tf.y'] = round4(+out['tf.y'] - a.y);
+    return out;
+  }
   const w = T.worldTf(byId, o);
   const out = {};
   let pos = false, rot = false, scl = false;
@@ -280,6 +293,23 @@ function toLocal(o, changes, byId = byIdOf()) {
   if (rot) put(['rot', 'rx', 'ry']);
   if (scl) put(['sx', 'sy', 'sz']);
   return out;
+}
+// アンカー・伸ばすを変える。見た目の位置と大きさはそのまま（Position と、伸ばす向きの Size をつけかえる）
+function setAnchor(anchor, stretch) {
+  const o = play ? play.selected : findSelected();
+  if (!o || o.parent) return;
+  const { w: W, h: H } = P.screenOf(project);
+  const before = T.anchorPoint(o) ?? { x: 0, y: 0 };
+  const after = T.anchorPoint({ tf: { anchor, stretch } }) ?? { x: 0, y: 0 };
+  const old = +o.tf.stretch || 0;
+  const ch = { 'tf.anchor': anchor, 'tf.stretch': stretch,
+    'tf.x': round4(o.tf.x + before.x - after.x), 'tf.y': round4(o.tf.y + before.y - after.y) };
+  for (const k of ['shape', 'spr', 'bar']) {
+    if (!o[k]) continue;
+    if ((old ^ stretch) & 1) ch[`${k}.w`] = round4(o[k].w + (stretch & 1 ? -W : W));
+    if ((old ^ stretch) & 2) ch[`${k}.h`] = round4(o[k].h + (stretch & 2 ? -H : H));
+  }
+  editPaths(ch, true);
 }
 // ヒエラルキーで兄弟（同じ親の子）の中の位置
 function siblings(o) { return project.objects.filter((x) => (x.parent || 0) === (o.parent || 0)); }
@@ -881,6 +911,7 @@ function addObject(kind, parent = 0) {
 // ================= インスペクター =================
 const inspector = new Inspector($('inspector'), {
   onEdit: (path, value, final) => editPaths({ [path]: value }, final),
+  onAnchor: (anchor, stretch) => setAnchor(anchor, stretch),
   onKeep: () => keepChanges(),
   onAddComponent: (key) => {
     const o = findSelected();
@@ -972,7 +1003,7 @@ function makePrefab(folder = browser.cur) {
   if (!o || sel.kind !== 'object') return;
   record();
   // 子孫もプレハブに入れる（kids）。いちばん上は、いまの見た目（ワールド）の値にして親を外す
-  const w = T.worldTf(byIdOf(), o);
+  const w = T.localTf(byIdOf(), 0, T.worldTf(byIdOf(), o), { tf: o.tf }); // アンカーがあれば、その点からの位置
   const [p, ...kids] = cloneSubtree(o);
   delete p.parent;
   for (const x of [p, ...kids]) { delete x.hide; delete x.lock; } // 隠す・ロックはシーンの中だけ
@@ -1559,6 +1590,8 @@ function placePrefab(name, x, y, z) {
   o.tf.x = at.x;
   o.tf.y = at.y;
   if (at.z !== undefined && is3dProject() && !isHud(p)) o.tf.z = at.z;
+  const ap = T.anchorPoint(o); // アンカーのあるプレハブは、置いた所がアンカーの点からの位置になるように
+  if (ap) { o.tf.x = round4(at.x - ap.x); o.tf.y = round4(at.y - ap.y); }
   delete o.prefab;
   project.objects.push(o, ...kids);
   sel = { kind: 'object', id: o.id };
@@ -2067,6 +2100,7 @@ new ResizeObserver(fitGame).observe($('screenWrap'));
 // プロジェクトの画面の大きさをゲーム画面・シーンビュー・エンジンにそろえる
 function applyScreen() {
   const { w, h } = P.screenOf(project);
+  T.setAnchorSpace(w, h, project.dim); // アンカーの点は画面の大きさで決まる
   $('screenSizeText').textContent = `${w} × ${h}`;
   if (!setScreen(w, h)) return;
   lastFrame = null; // 前の大きさでかいた画面は捨てる

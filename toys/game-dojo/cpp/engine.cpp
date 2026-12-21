@@ -37,6 +37,7 @@ struct ObjectDef {
   std::string name, tag;
   bool active = true;
   float x = 0, y = 0, rot = 0, sx = 1, sy = 1, z = 0, rx = 0, ry = 0, sz = 1;
+  int anchor = 0, stretch = 0;  // AN 行
   int parent = 0;               // 親の id（0 なら親なし）
   std::vector<ObjectDef> kids;  // プレハブの子孫（プレハブのいちばん上だけが持つ）
   std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap, button, bar;  // それぞれの行の値（先頭の記号を除く）
@@ -395,6 +396,8 @@ GameObject* create(const ObjectDef& d, int id) {
   go->transform().position = {d.x, d.y, d.z};
   go->transform().set_euler_angles({d.rx, d.ry, d.rot});
   go->transform().scale = {d.sx, d.sy, d.sz};
+  go->transform().anchor = Anchor(d.anchor);
+  go->transform().stretch = Stretch(d.stretch);
   if (!d.shape.empty()) {
     auto* s = new Shape();
     s->kind = ShapeKind(to_i(at(d.shape, 0)));
@@ -710,6 +713,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
         cur = &prefabs[d.name];
       }
     } else if (!cur) continue;
+    else if (k == "AN") { cur->anchor = std::clamp(to_i(at(p, 1)), 0, 8); cur->stretch = std::clamp(to_i(at(p, 2)), 0, 3); }
     else if (k == "S") cur->shape = rest;
     else if (k == "L") cur->label = rest;
     else if (k == "BN") cur->button = rest;
@@ -857,8 +861,18 @@ bool GameObject::active_in_hierarchy() const {
   return active && (!transform_->parent() || transform_->parent()->game_object().active_in_hierarchy());
 }
 
+// アンカーの点（効かないときは (0, 0)）と、伸ばしたときの幅・高さ
+static Vector3 anchor_point(const Transform& t) {
+  if (t.parent() || (t.anchor == Anchor::TopLeft && t.stretch == Stretch::None)) return {};
+  int a = int(t.anchor), st = int(t.stretch);
+  float ax = (st & 1) ? 0.5f : float(a % 3) * 0.5f, ay = (st & 2) ? 0.5f : float(a / 3) * 0.5f;
+  return {ax * Screen::WIDTH, ay * Screen::HEIGHT, 0};
+}
+static float stretch_w(const Transform& t, float w) { return !t.parent() && (int(t.stretch) & 1) ? Screen::WIDTH + w : w; }
+static float stretch_h(const Transform& t, float h) { return !t.parent() && (int(t.stretch) & 2) ? Screen::HEIGHT + h : h; }
+
 void Transform::world(Vector3& pos, Vector3& e, Vector3& k) const {
-  if (!parent_) { pos = position; e = euler_angles(); k = scale; return; }
+  if (!parent_) { pos = position + anchor_point(*this); e = euler_angles(); k = scale; return; }
   Vector3 pp, pe, ps;
   parent_->world(pp, pe, ps);
   k = {ps.x * scale.x, ps.y * scale.y, ps.z * scale.z};
@@ -867,7 +881,7 @@ void Transform::world(Vector3& pos, Vector3& e, Vector3& k) const {
 }
 Vector3 Transform::world_position() const { Vector3 p, e, k; world(p, e, k); return p; }
 void Transform::set_world_position(Vector3 v) {
-  if (!parent_) { position = v; return; }
+  if (!parent_) { position = v - anchor_point(*this); return; }
   Vector3 pp, pe, ps;
   parent_->world(pp, pe, ps);
   Vector3 d = rot3::inverse(pe, v - pp);
@@ -1943,8 +1957,8 @@ void render() {
     // 2D のカメラが動いていれば、画面に固定するもの（screen）以外はずらしてかく
     if (auto* s = dynamic_cast<Shape*>(it.c)) {
       float dx = s->screen ? 0 : left, dy = s->screen ? 0 : top;
-      put({float(s->kind == ShapeKind::Circle ? OP_ELLIPSE : OP_RECT), wp.x - dx, wp.y - dy, s->size.x * ws.x,
-           s->size.y * ws.y, we.z, float(s->color.rgb)});
+      put({float(s->kind == ShapeKind::Circle ? OP_ELLIPSE : OP_RECT), wp.x - dx, wp.y - dy, stretch_w(s->transform(), s->size.x) * ws.x,
+           stretch_h(s->transform(), s->size.y) * ws.y, we.z, float(s->color.rgb)});
     } else if (auto* l = dynamic_cast<Label*>(it.c)) {
       float dx = l->screen ? 0 : left, dy = l->screen ? 0 : top;
       put_text(l->text, wp.x - dx, wp.y - dy, l->size, l->color, int(l->align));
@@ -1952,7 +1966,7 @@ void render() {
       int img = find_image(sp->image());
       if (img < 0) continue;
       float dx = sp->screen ? 0 : left, dy = sp->screen ? 0 : top;
-      put({float(OP_IMAGE), float(img), wp.x - dx, wp.y - dy, sp->size.x * ws.x, sp->size.y * ws.y,
+      put({float(OP_IMAGE), float(img), wp.x - dx, wp.y - dy, stretch_w(sp->transform(), sp->size.x) * ws.x, stretch_h(sp->transform(), sp->size.y) * ws.y,
            we.z, float(sp->color.rgb), float((sp->flip_x ? 1 : 0) | (sp->flip_y ? 2 : 0)), sp->region.x, sp->region.y,
            sp->region.width, sp->region.height});
     } else if (auto* tm = dynamic_cast<Tilemap*>(it.c)) {
@@ -1960,7 +1974,7 @@ void render() {
       if (img >= 0) draw_tilemap(*tm, img, left, top);
     } else if (auto* br = dynamic_cast<Bar*>(it.c)) {
       float dx = br->screen ? 0 : left, dy = br->screen ? 0 : top;
-      float w = br->size.x * ws.x, h = br->size.y * ws.y;
+      float w = stretch_w(br->transform(), br->size.x) * ws.x, h = stretch_h(br->transform(), br->size.y) * ws.y;
       float v = std::isfinite(br->value) ? std::clamp(br->value, 0.0f, 1.0f) : 0;
       put({float(OP_RECT), wp.x - dx, wp.y - dy, w, h, we.z, float(br->back_color.rgb)});
       if (v > 0) {
@@ -1987,6 +2001,7 @@ bool button_hit(GameObject* o, float left, float top, int& order) {
   if (auto* s = o->get_component<Shape>()) { w = s->size.x; h = s->size.y; order = s->order; screen = s->screen; circle = s->kind == ShapeKind::Circle; }
   else if (auto* sp = o->get_component<Sprite>()) { w = sp->size.x; h = sp->size.y; order = sp->order; screen = sp->screen; }
   else return false;
+  w = stretch_w(o->transform(), w); h = stretch_h(o->transform(), h);
   Vector3 wp, we, ws;
   EngineAccess::world(o->transform(), wp, we, ws);
   float px = mouse.x + (screen || is_3d ? 0 : left), py = mouse.y + (screen || is_3d ? 0 : top);
@@ -2114,6 +2129,8 @@ void write_object(std::string& s, GameObject* o) {
        "\t" + fmt(t.position.x) + "\t" + fmt(t.position.y) + "\t" + fmt(t.rotation) + "\t" + fmt(t.scale.x) + "\t" +
        fmt(t.scale.y) + "\t" + fmt(t.position.z) + "\t" + fmt(EngineAccess::rx(t)) + "\t" + fmt(EngineAccess::ry(t)) + "\t" +
        fmt(t.scale.z) + "\t" + std::to_string(t.parent() ? t.parent()->game_object().id() : 0) + "\n";
+  if (t.anchor != Anchor::TopLeft || t.stretch != Stretch::None)
+    s += "AN\t" + std::to_string(int(t.anchor)) + "\t" + std::to_string(int(t.stretch)) + "\n";
   for (auto& c : EngineAccess::components(*o)) {
     if (auto* sh = dynamic_cast<Shape*>(c.get()))
       s += "S\t" + std::to_string(int(sh->kind)) + "\t" + fmt(sh->size.x) + "\t" + fmt(sh->size.y) + "\t" +
@@ -2197,6 +2214,8 @@ void set_value(int id, const std::string& path, const std::string& value) {
     if (b == "x") t.position.x = to_f(value);
     else if (b == "y") t.position.y = to_f(value);
     else if (b == "rot") t.rotation = to_f(value);
+    else if (b == "anchor") t.anchor = Anchor(std::clamp(to_i(value), 0, 8));
+    else if (b == "stretch") t.stretch = Stretch(std::clamp(to_i(value), 0, 3));
     else if (b == "sx") t.scale.x = to_f(value);
     else if (b == "sy") t.scale.y = to_f(value);
     else if (b == "z") t.position.z = to_f(value);

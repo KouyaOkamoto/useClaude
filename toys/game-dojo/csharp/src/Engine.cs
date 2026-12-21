@@ -20,6 +20,7 @@ sealed class ObjectDef
     public string Name = "", Tag = "";
     public bool Active = true;
     public float X, Y, Rot, SX = 1, SY = 1, Z, RX, RY, SZ = 1;
+    public int Anchor, Stretch;                          // AN 行
     public int Parent;                                   // 親の id（0 なら親なし）
     public readonly List<ObjectDef> Kids = new();        // プレハブの子孫（プレハブのいちばん上だけが持つ）
     public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap, Button, Bar; // それぞれの行の値（先頭の記号を除く）
@@ -340,6 +341,7 @@ static class Scene
                     else if (cur.Parent != 0 && prefabOf.TryGetValue(cur.Parent, out var root)) { root.Kids.Add(cur); prefabOf[cur.Id] = root; } // プレハブの子
                     else { cur.Parent = 0; prefabs[cur.Name] = cur; prefabOf[cur.Id] = cur; }
                     break;
+                case "AN": if (cur != null) { cur.Anchor = Math.Clamp(I(p[1]), 0, 8); cur.Stretch = p.Length > 2 ? Math.Clamp(I(p[2]), 0, 3) : 0; } break;
                 case "S": if (cur != null) cur.Shape = p[1..]; break;
                 case "L": if (cur != null) cur.Label = p[1..]; break;
                 case "BN": if (cur != null) cur.Button = p[1..]; break;
@@ -453,6 +455,7 @@ static class Scene
         go.Transform.Position = new(d.X, d.Y, d.Z);
         go.Transform.EulerAngles = new(d.RX, d.RY, d.Rot);
         go.Transform.Scale = new(d.SX, d.SY, d.SZ);
+        go.Transform.Anchor = (Anchor)d.Anchor; go.Transform.Stretch = (Stretch)d.Stretch;
         if (d.Shape is { } s)
             go.Add(new Shape { Kind = (ShapeKind)I(s[0]), Size = new(F(s[1]), F(s[2])), Color = new Color(I(s[3])), Order = I(s[4]), Screen = s.Length > 5 && s[5] == "1" });
         if (d.Label is { } l)
@@ -1382,6 +1385,7 @@ static class Scene
         if (o.GetComponent<Shape>() is { } s) { w = s.Size.X; h = s.Size.Y; order = s.Order; screen = s.Screen; circle = s.Kind == ShapeKind.Circle; }
         else if (o.GetComponent<Sprite>() is { } sp) { w = sp.Size.X; h = sp.Size.Y; order = sp.Order; screen = sp.Screen; }
         else return null;
+        w = o.Transform.StretchW(w); h = o.Transform.StretchH(h);
         o.Transform.World(out var wp, out var we, out var ws);
         float px = Mouse.X + (screen || Is3D ? 0 : left), py = Mouse.Y + (screen || Is3D ? 0 : top);
         // 2D の回転（z）だけを戻して、形から見た位置にする
@@ -1627,17 +1631,17 @@ static class Scene
             float dx = fixedOnScreen ? 0 : left, dy = fixedOnScreen ? 0 : top;
             if (c is Shape s)
                 Put(s.Kind == ShapeKind.Circle ? Op.Ellipse : Op.Rect, wp.X - dx, wp.Y - dy,
-                    s.Size.X * ws.X, s.Size.Y * ws.Y, we.Z, s.Color.Rgb);
+                    s.Transform.StretchW(s.Size.X) * ws.X, s.Transform.StretchH(s.Size.Y) * ws.Y, we.Z, s.Color.Rgb);
             else if (c is Label l)
                 PutText(l.Text ?? "", wp.X - dx, wp.Y - dy, l.Size, l.Color.Rgb, (int)l.Align);
             else if (c is Sprite sp && FindImage(sp.Image) is var img and >= 0)
-                Put(Op.Image, img, wp.X - dx, wp.Y - dy, sp.Size.X * ws.X, sp.Size.Y * ws.Y, we.Z, sp.Color.Rgb,
+                Put(Op.Image, img, wp.X - dx, wp.Y - dy, sp.Transform.StretchW(sp.Size.X) * ws.X, sp.Transform.StretchH(sp.Size.Y) * ws.Y, we.Z, sp.Color.Rgb,
                     (sp.FlipX ? 1 : 0) | (sp.FlipY ? 2 : 0), sp.Region.X, sp.Region.Y, sp.Region.Width, sp.Region.Height);
             else if (c is Tilemap tm && FindImage(tm.Image) is var ti and >= 0)
                 DrawTilemap(tm, ti, left, top);
             else if (c is Bar bar)
             {
-                float w = bar.Size.X * ws.X, h = bar.Size.Y * ws.Y, v = bar.Value;
+                float w = bar.Transform.StretchW(bar.Size.X) * ws.X, h = bar.Transform.StretchH(bar.Size.Y) * ws.Y, v = bar.Value;
                 Put(Op.Rect, wp.X - dx, wp.Y - dy, w, h, we.Z, bar.BackColor.Rgb);
                 if (v > 0)
                 {
@@ -1703,6 +1707,7 @@ static class Scene
           .Append(Fmt(t.Rotation)).Append('\t').Append(Fmt(t.Scale.X)).Append('\t').Append(Fmt(t.Scale.Y)).Append('\t')
           .Append(Fmt(t.Position.Z)).Append('\t').Append(Fmt(t.RotX)).Append('\t').Append(Fmt(t.RotY)).Append('\t').Append(Fmt(t.Scale.Z))
           .Append('\t').Append(t.parent?.GameObject.Id ?? 0).Append('\n');
+        if (t.Anchor != Anchor.TopLeft || t.Stretch != Stretch.None) sb.Append($"AN\t{(int)t.Anchor}\t{(int)t.Stretch}\n");
         foreach (var c in o.Components)
         {
             switch (c)
@@ -1772,6 +1777,8 @@ static class Scene
                     case "x": t.Position.X = F(value); break;
                     case "y": t.Position.Y = F(value); break;
                     case "rot": t.Rotation = F(value); break;
+                    case "anchor": t.Anchor = (Anchor)Math.Clamp(I(value), 0, 8); break;
+                    case "stretch": t.Stretch = (Stretch)Math.Clamp(I(value), 0, 3); break;
                     case "sx": t.Scale.X = F(value); break;
                     case "sy": t.Scale.Y = F(value); break;
                     case "z": t.Position.Z = F(value); break;

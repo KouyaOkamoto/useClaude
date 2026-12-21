@@ -15,8 +15,9 @@
      "id": 1,
      "name": "TitleText",
      "tf": {
-      "x": 240,
-      "y": 60
+      "x": 0,
+      "y": 60,
+      "anchor": 1
      },
      "label": {
       "text": "ボールよけ",
@@ -31,8 +32,9 @@
      "id": 2,
      "name": "Help",
      "tf": {
-      "x": 240,
-      "y": 125
+      "x": 0,
+      "y": 125,
+      "anchor": 1
      },
      "label": {
       "text": "← → でよける。HP が 0 になったら終わり",
@@ -47,8 +49,9 @@
      "id": 3,
      "name": "Best",
      "tf": {
-      "x": 240,
-      "y": 155
+      "x": 0,
+      "y": 155,
+      "anchor": 1
      },
      "label": {
       "text": "ベスト --",
@@ -68,8 +71,9 @@
      "id": 4,
      "name": "StartButton",
      "tf": {
-      "x": 240,
-      "y": 230
+      "x": 0,
+      "y": 50,
+      "anchor": 4
      },
      "shape": {
       "kind": 0,
@@ -142,7 +146,8 @@
      "name": "Player",
      "tf": {
       "x": 240,
-      "y": 330
+      "y": -30,
+      "anchor": 6
      },
      "shape": {
       "kind": 0,
@@ -203,8 +208,9 @@
      "id": 10,
      "name": "Score",
      "tf": {
-      "x": 300,
-      "y": 10
+      "x": 60,
+      "y": 10,
+      "anchor": 1
      },
      "label": {
       "text": "0.0 秒",
@@ -219,8 +225,9 @@
      "id": 11,
      "name": "PauseButton",
      "tf": {
-      "x": 450,
-      "y": 22
+      "x": -30,
+      "y": 22,
+      "anchor": 2
      },
      "shape": {
       "kind": 0,
@@ -269,8 +276,9 @@
      "name": "PausePanel",
      "active": false,
      "tf": {
-      "x": 240,
-      "y": 185
+      "x": 0,
+      "y": 5,
+      "anchor": 4
      },
      "shape": {
       "kind": 0,
@@ -451,8 +459,9 @@
      "name": "OverPanel",
      "active": false,
      "tf": {
-      "x": 240,
-      "y": 185
+      "x": 0,
+      "y": 5,
+      "anchor": 4
      },
      "shape": {
       "kind": 0,
