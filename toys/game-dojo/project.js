@@ -943,3 +943,62 @@ export function toBase64(bytes) {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
+
+// ---- 参照（どこで使っているか）----
+// スクリプトの中の "name" という文字列（Instantiate("Coin") / LoadScene("Stage2") / Audio.Play("jump") / Play("Run") など）
+// → [{ file, line, col, text }]。// のコメントの中も数える（名前を変えたら直したい所なので）
+export function stringUses(p, name) {
+  const out = [];
+  for (const s of p.scripts ?? []) {
+    s.code.split('\n').forEach((t, i) => {
+      for (const m of t.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) {
+        if (m[1].replace(/\\(.)/g, '$1') === name) out.push({ file: s.name, line: i + 1, col: m.index + 1, text: t.trim() });
+      }
+    });
+  }
+  return out;
+}
+// ほかのスクリプトで、クラスの名前 cls を書いている所（GetComponent<Player>() / Player* p など）。自分のファイルはのぞく
+export function classUses(p, cls) {
+  const out = [];
+  const re = new RegExp(`\\b${cls}\\b`);
+  for (const s of p.scripts ?? []) {
+    if (className(s.name) === cls) continue;
+    s.code.split('\n').forEach((t, i) => {
+      const m = re.exec(t);
+      if (m) out.push({ file: s.name, line: i + 1, col: m.index + 1, text: t.trim() });
+    });
+  }
+  return out;
+}
+// アセット（kind: scene / script / prefab / image / sound / anim）を使っている所の一覧
+// → [{ at: 'object', scene, id, text } | { at: 'prefab', id, text } | { at: 'anim', name, text } | { at: 'script', file, line, col, text } | { at: 'start', text }]
+export function findReferences(p, kind, name) {
+  const out = [];
+  const comps = (o) => {
+    const c = [];
+    if (kind === 'image' && o.spr?.image === name) c.push('Sprite');
+    if (kind === 'image' && o.tm?.image === name) c.push('Tilemap');
+    if (kind === 'sound' && o.au?.clip === name) c.push('AudioSource');
+    if (kind === 'anim' && o.fb?.anim === name) c.push('Flipbook');
+    if (kind === 'script' && o.scripts?.some((b) => b.name === className(name))) c.push('スクリプト');
+    return c;
+  };
+  p.scenes.forEach((sc, i) => {
+    for (const o of sc.objects ?? []) {
+      const c = comps(o);
+      if (c.length) out.push({ at: 'object', scene: i, id: o.id, text: `シーン「${sc.name}」の「${o.name}」（${c.join('・')}）` });
+    }
+  });
+  for (const pf of p.prefabs ?? []) {
+    for (const o of [pf, ...(pf.kids ?? [])]) {
+      const c = comps(o);
+      if (c.length) out.push({ at: 'prefab', id: pf.id, text: `プレハブ「${pf.name}」${o === pf ? '' : `の「${o.name}」`}（${c.join('・')}）` });
+    }
+  }
+  if (kind === 'image') for (const a of p.anims ?? []) if (a.image === name) out.push({ at: 'anim', name: a.name, text: `アニメ「${a.name}」のコマの画像` });
+  if (kind === 'scene' && p.scenes[0]?.name === name) out.push({ at: 'start', text: 'ゲームはこのシーンから始まります（最初のシーン）' });
+  const code = kind === 'script' ? classUses(p, className(name)) : stringUses(p, name);
+  for (const u of code) out.push({ at: 'script', file: u.file, line: u.line, col: u.col, text: `${u.file} ${u.line} 行: ${u.text}` });
+  return out;
+}
