@@ -126,6 +126,26 @@ struct TimerEntry {
 std::vector<TimerEntry> timers;
 int next_timer = 1;
 
+// ---- Tween ----
+enum class TweenKind { Move, Rotate, Scale, Color, Value };
+struct TweenEntry {
+  int id = 0;
+  GameObject* target = nullptr;  // move など。destroy されたら止まる
+  Behaviour* owner = nullptr;    // 作ったスクリプト（エラーの説明・value の止まる条件）
+  TweenKind kind = TweenKind::Move;
+  Vector3 from, to;  // rotate は z、value は x
+  Color from_color, to_color;
+  float duration = 0, elapsed = 0, delay_left = 0;
+  Ease ease = Ease::OutQuad;
+  int loops = 1, played = 0;  // loops: 全部で何回（-1 でずっと）
+  bool yoyo = false, started = false, fresh = true, dead = false;
+  std::function<void(float)> set;
+  std::function<void()> done;
+};
+std::vector<TweenEntry> tweens;
+int next_tween = 1;
+Behaviour* running = nullptr;  // いま呼んでいるスクリプト
+
 // ---- カメラの切りかえ（Camera::switch_to） ----
 struct Pose {
   Vector3 pos, rot;
@@ -624,6 +644,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
   images.clear();
   anims.clear();
   timers.clear(); next_timer = 1;
+  tweens.clear(); next_tween = 1; running = nullptr;
   view_override = nullptr; blending = false;
   keys_down = keys_pressed = 0; mouse_flags = 0; stick = {};
   mouse_over_ui_ = mouse_was_down = ui_capture = false; pressed_button = nullptr;
@@ -756,7 +777,10 @@ void fail(const std::string& message) {
 
 template <class F> void call(Behaviour* b, const char* what, F&& f) {
   where_now = b->script_name() + (what[0] == '\xe3' ? "" : ".") + what + "（" + b->game_object().name + "）";
+  Behaviour* saved = running;
+  running = b;
   f();
+  running = saved;
 }
 }  // namespace
 
@@ -1278,6 +1302,189 @@ void run_timers(float dt) {
                timers.end());
 }
 }  // namespace
+
+// ---- Tween ----
+namespace {
+TweenEntry* find_tween(int id) {
+  for (auto& t : tweens)
+    if (t.id == id && !t.dead) return &t;
+  return nullptr;
+}
+bool tween_gone(const TweenEntry& t) {
+  return t.dead || (t.target && t.target->is_destroyed()) ||
+         (t.kind == TweenKind::Value && t.owner && t.owner->game_object().is_destroyed());
+}
+TweenHandle start_tween(GameObject* target, TweenKind kind, Vector3 to, Color to_color, float seconds, Ease ease,
+                        std::function<void(float)> set) {
+  if (target && target->is_destroyed()) fail("「" + target->name + "」は destroy されているので、Tween できません");
+  if (kind != TweenKind::Value && !target) fail("Tween するオブジェクトが nullptr です");
+  if (kind == TweenKind::Value && !set) fail("Tween::value に呼ぶ関数がありません");
+  if (!std::isfinite(seconds)) fail("Tween の秒数が数ではありません");
+  // 同じオブジェクトの同じ種類の Tween は 1 つだけ（前のものは止める）
+  if (target)
+    for (auto& t : tweens)
+      if (t.target == target && t.kind == kind) t.dead = true;
+  TweenEntry e;
+  e.id = next_tween++;
+  e.target = target;
+  e.owner = running;
+  e.kind = kind;
+  e.to = to;
+  e.to_color = to_color;
+  e.duration = std::max(seconds, 0.0f);
+  e.ease = ease;
+  e.set = std::move(set);
+  if (kind == TweenKind::Value) { e.from = {to.x, 0, 0}; e.to = {to.y, 0, 0}; }  // value は x から x へ
+  tweens.push_back(std::move(e));
+  return TweenHandle{tweens.back().id};
+}
+// いまの値を覚える（待ち時間が終わって動き始めるとき）
+void tween_capture(TweenEntry& t) {
+  switch (t.kind) {
+    case TweenKind::Move: t.from = t.target->transform().position; break;
+    case TweenKind::Rotate: t.from = {0, 0, t.target->transform().rotation}; break;
+    case TweenKind::Scale: t.from = t.target->transform().scale; break;
+    case TweenKind::Color:
+      if (auto sh = t.target->get_component<Shape>()) t.from_color = sh->color;
+      else if (auto sp = t.target->get_component<Sprite>()) t.from_color = sp->color;
+      else if (auto lb = t.target->get_component<Label>()) t.from_color = lb->color;
+      else t.from_color = WHITE;
+      break;
+    case TweenKind::Value: break;
+  }
+}
+float lerp_f(float x, float y, float k) { return x + (y - x) * k; }
+void tween_apply(TweenEntry& t, float k) {
+  Vector3 a = t.from, b = t.to;
+  switch (t.kind) {
+    case TweenKind::Move: t.target->transform().position = {lerp_f(a.x, b.x, k), lerp_f(a.y, b.y, k), lerp_f(a.z, b.z, k)}; break;
+    case TweenKind::Rotate: t.target->transform().rotation = lerp_f(a.z, b.z, k); break;
+    case TweenKind::Scale: t.target->transform().scale = {lerp_f(a.x, b.x, k), lerp_f(a.y, b.y, k), lerp_f(a.z, b.z, k)}; break;
+    case TweenKind::Color: {
+      Color c0 = t.from_color, c1 = t.to_color;
+      // C# の MathF.Round と同じ（ちょうど半分は偶数へ）
+      Color c(int(std::nearbyint(lerp_f(c0.r(), c1.r(), k))), int(std::nearbyint(lerp_f(c0.g(), c1.g(), k))),
+              int(std::nearbyint(lerp_f(c0.b(), c1.b(), k))));
+      if (auto sh = t.target->get_component<Shape>()) sh->color = c;
+      if (auto sp = t.target->get_component<Sprite>()) sp->color = c;
+      if (auto lb = t.target->get_component<Label>()) lb->color = c;
+      break;
+    }
+    case TweenKind::Value: {
+      auto set = t.set;  // 呼んでいるあいだに tweens が動いても大丈夫なように写す
+      set(lerp_f(a.x, b.x, k));
+      break;
+    }
+  }
+}
+template <class F> void tween_call(Behaviour* owner, const char* what, F&& f) {
+  if (owner) call(owner, what, f);
+  else f();
+}
+// 時間を進めて値を変える（このフレームに作られた Tween は次のフレームから）
+void run_tweens(float dt) {
+  size_t n = tweens.size();
+  for (size_t i = 0; i < n; i++) {
+    // 呼んだ先で Tween を作ると tweens が動くので、毎回番号で取りなおす
+    if (tween_gone(tweens[i])) continue;
+    if (tweens[i].fresh) { tweens[i].fresh = false; continue; }
+    TweenEntry* t = &tweens[i];
+    float step = dt;
+    if (!t->started) {
+      t->delay_left -= step;
+      if (t->delay_left > 0) continue;
+      step = -t->delay_left;  // 待ち時間をこえた分は進める
+      t->started = true;
+      tween_capture(*t);
+    }
+    t->elapsed += step;
+    bool finished = false;
+    if (t->elapsed >= t->duration) {
+      t->played++;
+      if (t->loops < 0 || t->played < t->loops) {
+        t->elapsed = t->duration > 0 ? std::min(t->elapsed - t->duration, t->duration) : 0;
+        if (t->yoyo) { std::swap(t->from, t->to); std::swap(t->from_color, t->to_color); }
+      } else {
+        finished = true;
+      }
+    }
+    float k = finished ? 1 : Tween::evaluate(t->ease, t->duration > 0 ? t->elapsed / t->duration : 1);
+    Behaviour* owner = t->owner;
+    tween_call(owner, "の Tween", [&] { tween_apply(tweens[i], k); });
+    if (finished) {
+      tweens[i].dead = true;
+      if (auto done = tweens[i].done) tween_call(owner, "の Tween の on_complete", [&] { done(); });
+    }
+  }
+  tweens.erase(std::remove_if(tweens.begin(), tweens.end(), tween_gone), tweens.end());
+}
+}  // namespace
+
+TweenHandle TweenHandle::delay(float seconds) const {
+  if (auto t = find_tween(id); t && !t->started) t->delay_left = std::isfinite(seconds) ? std::max(seconds, 0.0f) : 0;
+  return *this;
+}
+TweenHandle TweenHandle::loop(int count, bool yoyo) const {
+  if (auto t = find_tween(id)) { t->loops = count < 0 ? -1 : std::max(count, 1); t->yoyo = yoyo; }
+  return *this;
+}
+TweenHandle TweenHandle::on_complete(std::function<void()> fn) const {
+  if (auto t = find_tween(id)) t->done = std::move(fn);
+  return *this;
+}
+void TweenHandle::cancel() const {
+  if (auto t = find_tween(id)) t->dead = true;
+}
+bool TweenHandle::is_active() const {
+  auto t = find_tween(id);
+  return t && !tween_gone(*t);
+}
+
+namespace Tween {
+TweenHandle move(GameObject* obj, Vector3 to, float seconds, Ease ease) {
+  return start_tween(obj, TweenKind::Move, to, {}, seconds, ease, nullptr);
+}
+TweenHandle rotate(GameObject* obj, float to, float seconds, Ease ease) {
+  return start_tween(obj, TweenKind::Rotate, {0, 0, to}, {}, seconds, ease, nullptr);
+}
+TweenHandle scale(GameObject* obj, Vector3 to, float seconds, Ease ease) {
+  return start_tween(obj, TweenKind::Scale, to, {}, seconds, ease, nullptr);
+}
+TweenHandle color(GameObject* obj, Color to, float seconds, Ease ease) {
+  return start_tween(obj, TweenKind::Color, {}, to, seconds, ease, nullptr);
+}
+TweenHandle value(float from, float to, float seconds, std::function<void(float)> set, Ease ease) {
+  return start_tween(nullptr, TweenKind::Value, {from, to, 0}, {}, seconds, ease, std::move(set));
+}
+void cancel(GameObject* obj) {
+  for (auto& t : tweens)
+    if (t.target == obj) t.dead = true;
+}
+float evaluate(Ease ease, float t) {
+  t = std::clamp(t, 0.0f, 1.0f);
+  const float c1 = 1.70158f, c3 = c1 + 1, c4 = 2 * 3.14159265358979f / 3;
+  switch (ease) {
+    case Ease::InQuad: return t * t;
+    case Ease::OutQuad: return 1 - (1 - t) * (1 - t);
+    case Ease::InOutQuad: return t < 0.5f ? 2 * t * t : 1 - (2 - 2 * t) * (2 - 2 * t) / 2;
+    case Ease::InCubic: return t * t * t;
+    case Ease::OutCubic: { float u = 1 - t; return 1 - u * u * u; }
+    case Ease::InOutCubic: { if (t < 0.5f) return 4 * t * t * t; float u = 2 - 2 * t; return 1 - u * u * u / 2; }
+    case Ease::InBack: return c3 * t * t * t - c1 * t * t;
+    case Ease::OutBack: { float u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; }
+    case Ease::OutBounce: {
+      const float n = 7.5625f, d = 2.75f;
+      if (t < 1 / d) return n * t * t;
+      if (t < 2 / d) { t -= 1.5f / d; return n * t * t + 0.75f; }
+      if (t < 2.5f / d) { t -= 2.25f / d; return n * t * t + 0.9375f; }
+      t -= 2.625f / d;
+      return n * t * t + 0.984375f;
+    }
+    case Ease::OutElastic: return t == 0 ? 0 : t == 1 ? 1 : std::pow(2.0f, -10 * t) * std::sin((t * 10 - 0.75f) * c4) + 1;
+    default: return t;
+  }
+}
+}  // namespace Tween
 
 // ---- カメラ ----
 GameObject* Camera::target() const {
@@ -2096,6 +2303,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
       if (!o->is_destroyed()) call(b, "update", [&] { b->update(); });
   }
   run_timers(dt);
+  run_tweens(dt);
   double p0 = now_ms();
   physics(dt);
   t_phys = now_ms() - p0;

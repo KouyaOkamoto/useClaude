@@ -1,5 +1,6 @@
 // ゲームの進行: ボールを降らせる・HP をバー（Bar）で見せる・時間のスコア・一時停止とゲームオーバーのパネル
 // パネル（PausePanel・OverPanel）は、はじめは無効にしてある。active を true にすると、子のボタンごと出てくる
+// Tween: HP のバーはなめらかに減らし、パネルは上からすべりこませる
 #include "engine.h"
 #include <cstdio>
 
@@ -26,6 +27,7 @@ class Game : public Behaviour {
     overPanel = find("OverPanel");
     if (GameObject* o = find("PauseButton")) pauseButton = o->get_component<Button>();
     set_timer(interval, [this] { spawn(); }, true);
+    if (hpBar) hpBar->value = 1;
     show_hp();
   }
 
@@ -49,7 +51,10 @@ class Game : public Behaviour {
   void set_paused(bool p) {
     if (over_) return;
     paused_ = p;
-    if (pausePanel) pausePanel->set_active(p);
+    if (pausePanel) {
+      pausePanel->set_active(p);
+      if (p) slide_in(pausePanel, Ease::OutBack);
+    }
     // ボールを無効にすると、その場で止まる（速さもそのまま残る）
     for (GameObject* b : find_all_with_tag("Ball")) b->set_active(!p);
   }
@@ -76,7 +81,8 @@ class Game : public Behaviour {
 
   void show_hp() {
     if (!hpBar) return;
-    hpBar->value = float(hp) / maxHp;                       // 0〜1
+    Bar* bar = hpBar;
+    Tween::value(bar->value, float(hp) / maxHp, 0.35f, [bar](float v) { bar->value = v; });  // 0〜1 へ、なめらかに
     hpBar->fill_color = hp <= 2 ? RED : Color(34, 197, 94);  // 少なくなったら赤
   }
 
@@ -91,7 +97,17 @@ class Game : public Behaviour {
       if (Transform* t = overPanel->transform().find("Result"))  // パネルの子から探す
         if (Label* label = t->game_object().get_component<Label>())
           label->text = time > best ? seconds(time) + " 秒（ベスト更新！）" : seconds(time) + " 秒（ベスト " + seconds(best) + " 秒）";
-    if (overPanel) overPanel->set_active(true);
+    if (overPanel) {
+      overPanel->set_active(true);
+      slide_in(overPanel, Ease::OutBounce);
+    }
+  }
+
+  // パネルを画面の上の外に置いて、もとの位置まで Tween で動かす
+  static void slide_in(GameObject* panel, Ease ease) {
+    Vector3 to{0, 5, 0};  // シーンで置いた位置（アンカーは真ん中）
+    panel->transform().position = to + Vector3(0, float(-Screen::HEIGHT), 0);
+    Tween::move(panel, to, 0.45f, ease);
   }
 };
 REGISTER_SCRIPT(Game, maxHp, interval);
