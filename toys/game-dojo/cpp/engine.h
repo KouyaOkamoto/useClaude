@@ -186,6 +186,7 @@ class Component {
   GameObject& game_object() const { return *owner_; }
   Transform& transform() const;
   template <class T> T* get_component() const;
+  template <class T> std::vector<T*> get_components() const;
 
  private:
   friend class GameObject;
@@ -556,6 +557,13 @@ class GameObject {
       if (auto p = dynamic_cast<T*>(c.get())) return p;
     return nullptr;
   }
+  // 付いているコンポーネントのうち、T のもの（共通の親クラス・インターフェースでもよい）を全部。付いている順
+  template <class T> std::vector<T*> get_components() const {
+    std::vector<T*> v;
+    for (auto& c : components_)
+      if (auto p = dynamic_cast<T*>(c.get())) v.push_back(p);
+    return v;
+  }
 
  private:
   friend struct EngineAccess;
@@ -569,6 +577,7 @@ class GameObject {
 
 inline Transform& Component::transform() const { return owner_->transform(); }
 template <class T> T* Component::get_component() const { return owner_->get_component<T>(); }
+template <class T> std::vector<T*> Component::get_components() const { return owner_->get_components<T>(); }
 
 // ---- シーンの操作 ----
 
@@ -577,6 +586,14 @@ void destroy(GameObject* obj);                                          // フ�
 GameObject* find(const std::string& name);                              // なければ nullptr
 GameObject* find_with_tag(const std::string& tag);  // has_tag と同じく下の階層も当たる
 std::vector<GameObject*> find_all_with_tag(const std::string& tag);
+namespace gd { std::vector<GameObject*> live_objects(); }  // エンジンが使う（destroy されていないもの全部）
+// シーンにある T のコンポーネント（共通の親クラス・インターフェースでもよい）を全部。destroy されたものは入らない（無効なものは入る）
+template <class T> std::vector<T*> find_all_of_type() {
+  std::vector<T*> v;
+  for (GameObject* o : gd::live_objects())
+    for (T* p : o->get_components<T>()) v.push_back(p);
+  return v;
+}
 void dont_destroy_on_load(GameObject* obj);  // シーンを切りかえても消さない（スコアやクリアの記録を持つオブジェクトなど）
 
 // ---- シーンとセーブ ----
@@ -707,6 +724,69 @@ TweenHandle value(float from, float to, float seconds, std::function<void(float)
 void cancel(GameObject* obj);     // obj の Tween を全部止める
 float evaluate(Ease ease, float t);  // t（0〜1）を ease で変えた値
 }  // namespace Tween
+
+// 起きたことを、登録した相手に知らせる（UE のイベント ディスパッチャー）。Event<int> damaged; のようにメンバーにして、
+// 知りたい側が player->damaged.add(this, &Hud::on_damaged)（ラムダなら add(this, [this](int hp) { … })）、
+// 起きた側が damaged.invoke(5) で全員を呼ぶ。add の最初の owner（ふつうは this）のオブジェクトが destroy されたら、自動で外れる
+template <class... Args>
+class Event {
+ public:
+  using Handler = std::function<void(Args...)>;
+  // 呼ばれる関数を足す。戻り値は番号（remove で外す）
+  int add(Component* owner, Handler fn) {
+    if (!fn) return 0;
+    entries_.push_back(Entry{++next_, owner, std::move(fn), false});
+    return next_;
+  }
+  int add(Handler fn) { return add(nullptr, std::move(fn)); }  // 持ち主なし（自分で remove するまで残る）
+  template <class T> int add(T* owner, void (T::*method)(Args...)) {
+    return add(owner, Handler([owner, method](Args... a) { (owner->*method)(a...); }));
+  }
+  void remove(int id) {  // add の番号で外す（なければ何もしない）
+    for (auto& e : entries_) if (e.id == id) e.removed = true;
+    tidy();
+  }
+  void remove_all(Component* owner) {  // owner が足したものを全部外す
+    for (auto& e : entries_) if (e.owner == owner) e.removed = true;
+    tidy();
+  }
+  void clear() {
+    for (auto& e : entries_) e.removed = true;
+    tidy();
+  }
+  int count() const {  // いま呼ばれる関数の数（destroy されたものの分は数えない）
+    int n = 0;
+    for (auto& e : entries_) if (!dead(e)) n++;
+    return n;
+  }
+  // 足した順に呼ぶ。呼んでいる途中で足したものは次の invoke から、外したものはもう呼ばない
+  void invoke(Args... args) {
+    depth_++;
+    size_t n = entries_.size();
+    for (size_t i = 0; i < n; i++) {
+      if (dead(entries_[i])) continue;
+      Handler fn = entries_[i].fn;  // 呼んでいる間に add されても大丈夫なように写す
+      fn(args...);
+    }
+    depth_--;
+    tidy();
+  }
+
+ private:
+  struct Entry {
+    int id;
+    Component* owner;
+    Handler fn;
+    bool removed;
+  };
+  static bool dead(const Entry& e) { return e.removed || (e.owner && e.owner->game_object().is_destroyed()); }
+  void tidy() {
+    if (depth_ == 0) entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [](const Entry& e) { return dead(e); }), entries_.end());
+  }
+  std::vector<Entry> entries_;
+  int next_ = 0;
+  int depth_ = 0;
+};
 
 // ---- スクリプトの登録（エンジンが使う部分。ふつうは読まなくてよい） ----
 

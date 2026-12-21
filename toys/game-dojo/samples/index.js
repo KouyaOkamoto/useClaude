@@ -16,4 +16,5 @@ export const SAMPLES = [
   { id: 'physics', title: '物理いろいろ（氷・低重力・Kill Z）', note: '床の Friction（氷はすべる）・Drag でふわふわ落ちる葉っぱ・低重力ゾーン（OnTriggerExit で重力をもどす）・Kill Z で落ちたら消える・Camera.Shake・階層タグ（Ground.Ice）・Debug.DrawLine などのデバッグ表示（C キー）' },
   { id: 'stages', title: 'ステージセレクト', note: 'シーンの切りかえ（LoadScene）・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く・セーブデータ 3 つ（Save.Slot）' },
   { id: 'sound', title: '音（効果音・BGM・距離）', note: 'インポートした音を Audio.Play("名前", 音量, ピッチ) で鳴らす・PlayAt でその場所から・PlayMusic で BGM をくり返す（Z で止める・X で音量）・AudioSource の Spatial で噴水に近づくほど大きく聞こえる・ベルの AudioSource を Play' },
+  { id: 'events', title: 'イベントとインターフェース', note: 'Event でプレイヤーの HP・やられた・敵を倒したを Hud に知らせる（Destroy された登録は自動で外れる）・IDamageable インターフェースをプレイヤー・敵・箱が実装・トゲとボムは FindAllOfType / GetComponent<IDamageable> で相手のクラスを知らずにダメージ' },
 ];

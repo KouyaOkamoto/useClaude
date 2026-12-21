@@ -1118,6 +1118,10 @@ GameObject* find_with_tag(const std::string& tag) {
   for (auto* o : alive()) if (o->has_tag(tag)) return o;
   return nullptr;
 }
+namespace gd {
+std::vector<GameObject*> live_objects() { return alive(); }
+}  // namespace gd
+
 std::vector<GameObject*> find_all_with_tag(const std::string& tag) {
   std::vector<GameObject*> v;
   for (auto* o : alive()) if (o->has_tag(tag)) v.push_back(o);
