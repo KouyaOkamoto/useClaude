@@ -6,8 +6,18 @@
 import { OP, LEN } from './workers/protocol.js';
 import { camera } from './render3d.js';
 
-export const WIDTH = 480;
-export const HEIGHT = 360;
+// ゲーム画面の大きさ（プロジェクトの設定。setScreen で変える。import した側にも新しい値が見える）
+export let WIDTH = 480;
+export let HEIGHT = 360;
+export const DEFAULT_SCREEN = { w: 480, h: 360 };
+export const clampScreen = (v, def) => (Number.isFinite(+v) && +v > 0 ? Math.min(1920, Math.max(64, Math.round(+v))) : def);
+export function setScreen(w, h) {
+  const nw = clampScreen(w, 480), nh = clampScreen(h, 360);
+  const changed = nw !== WIDTH || nh !== HEIGHT;
+  WIDTH = nw;
+  HEIGHT = nh;
+  return changed;
+}
 const WATCHDOG_MS = 3000;
 const SNAPSHOT_EVERY = 6; // 何フレームごとにヒエラルキーとインスペクターを更新するか
 
@@ -294,7 +304,8 @@ export function render(ctx, cmds, strings, sounds, gl = null) {
         ctx.restore();
         break;
       case OP.CAM2D:
-        break; // 2D のカメラの位置（命令はもう画面の座標。シーンビューが使う）
+      case OP.STATS:
+        break; // 2D のカメラの位置（命令はもう画面の座標。シーンビューが使う） ／ Stat 表示（drawStats でかく）
       case OP.RECT:
       case OP.ELLIPSE: {
         const [x, y, w, h, rot, c] = [cmds[i + 1], cmds[i + 2], Math.abs(cmds[i + 3]), Math.abs(cmds[i + 4]), cmds[i + 5], cmds[i + 6]];
@@ -639,4 +650,41 @@ export class GameSession {
   stop() {
     if (this.alive) this.close(false);
   }
+}
+
+// ---- Stat 表示（ゲーム画面の右上） ----
+// 命令の最後の STATS を読む。なければ null
+export function readStats(cmds) {
+  for (let i = 0; i < cmds.length && LEN[cmds[i]];) {
+    if (cmds[i] === OP.STATS) return { show: cmds[i + 1] === 1, objects: cmds[i + 2], script: cmds[i + 3], physics: cmds[i + 4] };
+    i += LEN[cmds[i]];
+  }
+  return null;
+}
+// extra: { fps, draw（かくのにかかった ms） }
+export function drawStats(ctx, stats, extra = {}) {
+  const ms = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1));
+  const rows = [
+    ['FPS', extra.fps ? String(extra.fps) : '…'],
+    ['オブジェクト', String(stats.objects)],
+    ['スクリプト', `${ms(stats.script)} ms`],
+    ['物理', `${ms(stats.physics)} ms`],
+  ];
+  if (extra.draw != null) rows.push(['描画', `${ms(extra.draw)} ms`]);
+  ctx.save();
+  ctx.font = `12px ${FONT}`;
+  ctx.textBaseline = 'top';
+  const lw = Math.max(...rows.map((r) => ctx.measureText(r[0]).width)), vw = Math.max(...rows.map((r) => ctx.measureText(r[1]).width));
+  const w = lw + vw + 22, h = rows.length * 15 + 8, x = WIDTH - w - 6, y = 6;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.fillRect(x, y, w, h);
+  rows.forEach(([k, v], n) => {
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'left';
+    ctx.fillText(k, x + 7, y + 5 + n * 15);
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'right';
+    ctx.fillText(v, x + w - 7, y + 5 + n * 15);
+  });
+  ctx.restore();
 }

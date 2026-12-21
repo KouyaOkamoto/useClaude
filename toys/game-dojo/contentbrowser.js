@@ -14,7 +14,7 @@
 //   importImages(files, folder) / placeImage(name) / setImageFilter(image, 'pixel' | 'smooth')
 //   newAnim(folder, image) / editAnim(anim) / placeAnim(name) / editingAnim()（インスペクターに出ているアニメの名前）
 import * as P from './project.js';
-import { drawImageCmd } from './runtime.js';
+import { drawImageCmd, WIDTH } from './runtime.js';
 
 export const KINDS = {
   scene: { label: 'シーン', color: '#f59e0b' },
@@ -723,7 +723,7 @@ export function drawScene(canvas, sc, dim, images = []) {
     ctx.fillText('3D', 8, 22);
     return;
   }
-  const k = w / 480;
+  const k = w / WIDTH; // ゲーム画面の幅を、サムネイルの幅にする
   const items = sc.objects.filter((o) => o.active && (o.shape || o.label || o.spr))
     .sort((a, b) => (a.shape?.order ?? a.spr?.order ?? a.label?.order ?? 0) - (b.shape?.order ?? b.spr?.order ?? b.label?.order ?? 0));
   for (const o of items) {

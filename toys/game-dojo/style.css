@@ -448,3 +448,14 @@ body.lang-cpp .cpp-only { display: block; }
 .tree li .ed button:hover { color: var(--text, #e5e7eb); }
 .tree li.hid > .nm { opacity: .5; font-style: italic; }
 @media (hover: none) { .tree li .ed button { opacity: .6; } } /* 指で操作するときは、いつも出しておく */
+
+/* ゲームタブのバー: 画面の大きさと Stat */
+.vbar .vspacer { flex: 1; }
+#statsBtn.on { border-color: var(--accent); background: #1d3a5c; color: #fff; }
+/* セーブ: スロットの見出し */
+.assets.save li.slot { color: var(--muted); font-size: 11px; padding-top: 6px; }
+.assets.save li.slot .key { flex: 1; font: inherit; }
+.assets.save li.slot button { font-size: 11px; }
+/* プロジェクトの設定: 画面の大きさ */
+.project-settings .screen-size { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.project-settings .screen-size input { width: 64px; }

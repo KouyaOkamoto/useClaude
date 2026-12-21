@@ -1,4 +1,5 @@
 // ステージセレクト: ←→ でえらんで、スペースかエンターで始める。まだ開いていないステージはえらべない
+// ↑↓ でセーブデータ（スロット 1〜3）を切りかえる
 #include "engine.h"
 
 class StageSelect : public Behaviour {
@@ -7,6 +8,10 @@ class StageSelect : public Behaviour {
 
   void start() override {
     gm = GameManager::get();
+    read_cursor();
+  }
+
+  void read_cursor() {
     cursor = std::clamp(Save::get_int("last", 1), 1, stageCount);  // 前に遊んだステージから
     if (!unlocked(cursor)) cursor = 1;
   }
@@ -22,6 +27,13 @@ class StageSelect : public Behaviour {
       } else {
         Audio::beep(140, 0.08f);
       }
+    }
+    int dy = int(Input::get_key_down(Key::Down) || Input::get_key_down(Key::S)) -
+             int(Input::get_key_down(Key::Up) || Input::get_key_down(Key::W));
+    if (dy != 0 && gm) {
+      gm->use_slot((gm->slot - 1 + dy + 3) % 3 + 1);  // 1 → 2 → 3 → 1
+      read_cursor();
+      Audio::play(Sound::Select);
     }
     if (Input::get_key_down(Key::Space) || Input::get_key_down(Key::Enter)) {
       Save::set_int("last", cursor);
@@ -44,7 +56,8 @@ class StageSelect : public Behaviour {
     if (c && b) c->transform().position = b->transform().position + Vector2(0, 52);
     if (GameObject* o = find("Progress"))
       if (Label* progress = o->get_component<Label>())
-        progress->text = "クリア " + std::to_string(gm ? gm->cleared : 0) + " / " + std::to_string(stageCount);
+        progress->text = gm ? "セーブ " + std::to_string(gm->slot) + "　クリア " + std::to_string(gm->cleared) + " / " + std::to_string(stageCount)
+                            : "クリア 0 / " + std::to_string(stageCount);
   }
 
  private:

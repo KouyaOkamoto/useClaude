@@ -729,9 +729,18 @@ public static class SceneManager
     public static string CurrentScene => Scene.CurrentScene;
 }
 
-/// <summary>再生を止めても、ページを読み直しても残る値（ブラウザに保存する）。エディタの「Save」で見たり変えたりできる</summary>
+/// <summary>再生を止めても、ページを読み直しても残る値（ブラウザに保存する）。エディタの「Save」で見たり変えたりできる。
+/// Slot を変えると、そのあとの Set〜・Get〜・HasKey・DeleteKey はそのスロットの値を使う（セーブデータを 3 つ持つ、など）</summary>
 public static class Save
 {
+    /// <summary>いま使うスロット（0〜99。はじめは 0）。再生を始めるたびに 0 にもどる</summary>
+    public static int Slot { get => Scene.SaveSlot; set => Scene.SaveSlot = Math.Clamp(value, 0, Scene.MaxSlot); }
+    /// <summary>値が 1 つでも入っているスロットの番号（小さい順）</summary>
+    public static int[] Slots() => Scene.SaveSlots();
+    /// <summary>そのスロットに値が 1 つでも入っているか</summary>
+    public static bool HasSlot(int slot) => Scene.SaveSlots().Contains(slot);
+    /// <summary>そのスロットの値を全部消す</summary>
+    public static void DeleteSlot(int slot) => Scene.SaveDeleteSlot(slot);
     public static void SetInt(string key, int value) => Scene.SaveSet(key, Scene.FormatInt(value));
     public static int GetInt(string key, int defaultValue = 0) => Scene.SaveGet(key) is { } s ? Scene.ParseInt(s, defaultValue) : defaultValue;
     public static void SetFloat(string key, float value) => Scene.SaveSet(key, Scene.FormatFloat(value));
@@ -740,6 +749,7 @@ public static class Save
     public static string GetString(string key, string defaultValue = "") => Scene.SaveGet(key) ?? defaultValue;
     public static bool HasKey(string key) => Scene.SaveGet(key) != null;
     public static void DeleteKey(string key) => Scene.SaveDelete(key);
+    /// <summary>全部のスロットの値を消す</summary>
     public static void DeleteAll() => Scene.SaveClear();
 }
 
@@ -797,16 +807,19 @@ public static class Rand
     public static bool Chance(float p) => Scene.Rng.NextDouble() < p;
 }
 
+/// <summary>ゲーム画面の大きさ（ピクセル）。プロジェクトの設定で変えられる（はじめは 480 × 360）</summary>
 public static class Screen
 {
-    public const int Width = 480;
-    public const int Height = 360;
+    public static int Width => Scene.ScreenW;
+    public static int Height => Scene.ScreenH;
 }
 
 public static class Debug
 {
     /// <summary>コンソールに出す（Console.WriteLine と同じ）</summary>
     public static void Log(object? value) => Console.WriteLine(value);
+    /// <summary>true にすると、ゲーム画面の右上に FPS・オブジェクトの数・スクリプトと物理にかかった時間を出す（ゲームタブの「Stat」と同じ）</summary>
+    public static bool ShowStats { get => Scene.ShowStats; set => Scene.ShowStats = value; }
     /// <summary>線をかく（ワールドの位置。2D では Z を使わない）。seconds 秒のあいだ残る（0 ならこのフレームだけ）。いちばん手前にかく</summary>
     public static void DrawLine(Vector3 from, Vector3 to, Color color, float seconds = 0) => Scene.DebugLine(from, to, color, seconds);
     public static void DrawLine(Vector3 from, Vector3 to) => Scene.DebugLine(from, to, Color.Yellow, 0);

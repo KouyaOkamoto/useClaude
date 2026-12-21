@@ -7,7 +7,7 @@ import {
   searchKeymap, highlightSelectionMatches, cpp, csharp, oneDark,
 } from './vendor/codemirror.js';
 import { AnimEditor } from './animeditor.js';
-import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setImages, onImagesLoaded, readPad, keyIndexOf } from './runtime.js';
+import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setScreen, readStats, drawStats, setImages, onImagesLoaded, readPad, keyIndexOf } from './runtime.js';
 import * as P from './project.js';
 import * as T from './tree.js';
 import { SceneView } from './sceneview.js';
@@ -99,22 +99,53 @@ function clearSave(quiet = false) {
   play?.session.setSave('c');
   if (quiet) log('info', '前のゲームのセーブを消しました');
 }
+// スロットの番号、スロットの中のキーの順
+const saveOrder = (a, b) => { const x = P.saveSlotOf(a), y = P.saveSlotOf(b); return x.slot - y.slot || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0); };
+function deleteSaveSlot(slot) {
+  const keys = Object.keys(saveData).filter((k) => P.saveSlotOf(k).slot === slot);
+  if (!keys.length) return;
+  for (const k of keys) { delete saveData[k]; play?.session.setSave('d', k); }
+  storeSave();
+}
+function renderSaveSlots() {
+  const sel = $('saveSlotSel');
+  const used = new Set(Object.keys(saveData).map((k) => P.saveSlotOf(k).slot));
+  const list = [...new Set([...Array(10).keys(), ...used])].sort((a, b) => a - b);
+  const cur = sel.value === '' ? '0' : sel.value;
+  if (sel.dataset.list !== list.join(',')) {
+    sel.dataset.list = list.join(',');
+    sel.replaceChildren(...list.map((n) => el('option', { value: String(n) }, `スロット ${n}${used.has(n) ? '' : '（空）'}`)));
+  } else for (const o of sel.options) o.textContent = `スロット ${o.value}${used.has(+o.value) ? '' : '（空）'}`;
+  sel.value = list.includes(+cur) ? cur : '0';
+}
 function renderSave() {
+  renderSaveSlots();
   const ul = $('saveList');
-  const keys = Object.keys(saveData).sort();
+  const keys = Object.keys(saveData).sort(saveOrder);
   // 書いている途中の欄は、こわさない
   if (ul.contains(document.activeElement) && ul.dataset.keys === keys.join('\n')) {
     for (const input of ul.querySelectorAll('input[data-key]')) if (input !== document.activeElement) input.value = saveData[input.dataset.key];
     return;
   }
   ul.dataset.keys = keys.join('\n');
-  const items = keys.map((k) => {
-    const input = el('input', { value: saveData[k], 'data-key': k, spellcheck: 'false', 'aria-label': `${k} の値` });
+  const items = [];
+  const slots = [...new Set(keys.map((k) => P.saveSlotOf(k).slot))];
+  const many = slots.length > 1 || slots[0] > 0; // スロット 0 だけなら見出しは出さない（今までと同じ見た目）
+  let lastSlot = -1;
+  for (const k of keys) {
+    const { slot, key } = P.saveSlotOf(k);
+    if (many && slot !== lastSlot) {
+      lastSlot = slot;
+      const n = keys.filter((x) => P.saveSlotOf(x).slot === slot).length;
+      items.push(el('li', { class: 'slot', 'data-slot': slot }, el('span', { class: 'key' }, `スロット ${slot}（${n} 個）`),
+        el('button', { type: 'button', title: `スロット ${slot} の値を全部消す`, onclick: () => { if (confirm(`スロット ${slot} の値を全部消しますか？（元に戻せません）`)) deleteSaveSlot(slot); } }, 'スロットを消す')));
+    }
+    const input = el('input', { value: saveData[k], 'data-key': k, spellcheck: 'false', 'aria-label': `${key} の値（スロット ${slot}）` });
     input.addEventListener('change', () => setSaveValue(k, input.value));
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
-    return el('li', { title: k }, el('span', { class: 'key' }, k), input,
-      el('button', { type: 'button', title: `${k} を消す`, onclick: () => deleteSaveValue(k) }, '×'));
-  });
+    items.push(el('li', { title: many ? `スロット ${slot}: ${key}` : key }, el('span', { class: 'key' }, key), input,
+      el('button', { type: 'button', title: `${key} を消す`, onclick: () => deleteSaveValue(k) }, '×')));
+  }
   if (!items.length) items.push(el('li', { class: 'empty' }, 'まだありません（Save.SetInt などで書くとここに出ます）'));
   ul.replaceChildren(...items);
   $('clearSaveBtn').disabled = !keys.length;
@@ -137,7 +168,7 @@ function saveNow() {
 addEventListener('beforeunload', saveNow);
 
 // 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
-const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, prefabs: project.prefabs, nextId: project.nextId, inputs: project.inputs,
+const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, screen: project.screen ?? null, prefabs: project.prefabs, nextId: project.nextId, inputs: project.inputs,
   folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']),
   anims: project.anims, images: project.images.map(({ data, ...m }) => m) }); // 画像の中身（data）は imageData に取っておく（記録が大きくならないように）
 function record() {
@@ -148,6 +179,7 @@ function record() {
 function restore(state) {
   const { scriptFolders, images, ...rest } = JSON.parse(state);
   Object.assign(project, rest);
+  if (!project.screen) delete project.screen; // 480 × 360 にもどしたとき
   if (images) project.images = images.filter((m) => imageData.has(m.uid)).map((m) => ({ ...m, data: imageData.get(m.uid) }));
   for (const [name, folder] of scriptFolders ?? []) { const x = project.scripts.find((q) => q.name === name); if (x) x.folder = folder; }
   if (sel && (sel.kind === 'anim' ? !findAnim(sel.name) : !findSelected())) sel = null;
@@ -296,6 +328,7 @@ function unparentSelected() {
 function changed() {
   P.syncFlipbooks(project);
   setImages(project.images);
+  applyScreen();
   saveSoon();
   renderHierarchy();
   renderProject();
@@ -1003,6 +1036,8 @@ function renderInspector() {
     parentName: sel.kind === 'object' && o.parent ? findObject(o.parent)?.name : undefined, kids: sel.kind === 'prefab' ? o.kids?.length : undefined });
 }
 
+// 画面の大きさの候補
+const SCREEN_PRESETS = [[480, 360, '4:3'], [640, 480, '4:3'], [640, 360, '16:9'], [960, 540, '16:9'], [360, 640, '縦長'], [400, 400, '正方形']];
 // 何も選んでいないとき: シーンの設定
 function sceneSettings() {
   const root = $('inspector');
@@ -1046,15 +1081,36 @@ function sceneSettings() {
         el('span', { class: 'field-label' }, '重力の倍率'), grav,
         el('span', { class: 'field-label' }, 'Kill Z'), el('span', { class: 'killz' }, killOn, killZ),
         el('p', { class: 'note killz-note' }),
-        el('p', { class: 'note' }, 'ゲーム画面は 480 × 360。オブジェクトを選ぶと、ここにその中身が出ます。')));
+        el('p', { class: 'note' }, 'オブジェクトを選ぶと、ここにその中身が出ます。')));
     root.replaceChildren(box);
     const dim = el('select', { class: 'dim-select', title: '2D か 3D か（プロジェクト全体）' }, el('option', { value: '2' }, '2D'), el('option', { value: '3' }, '3D'));
     dim.addEventListener('change', () => setDim(+dim.value));
+    // 画面の大きさ（よく使う大きさか、数を書く）
+    const preset = el('select', { class: 'screen-preset', title: 'ゲーム画面の大きさ（ピクセル）' },
+      SCREEN_PRESETS.map(([w, h, note]) => el('option', { value: `${w}x${h}` }, `${w} × ${h}${note ? `（${note}）` : ''}`)), el('option', { value: '' }, '数を書く'));
+    const sw = el('input', { type: 'number', min: 64, max: 1920, step: 1, class: 'screen-w', 'aria-label': '画面の幅' });
+    const sh = el('input', { type: 'number', min: 64, max: 1920, step: 1, class: 'screen-h', 'aria-label': '画面の高さ' });
+    const setScreenSize = (w, h) => {
+      const cur = P.screenOf(project);
+      const next = { w: P.screenOf({ screen: { w, h: cur.h } }).w, h: P.screenOf({ screen: { w: cur.w, h } }).h };
+      if (next.w === cur.w && next.h === cur.h) { changed(); return; }
+      record();
+      if (next.w === 480 && next.h === 360) delete project.screen; else project.screen = next;
+      changed();
+    };
+    preset.addEventListener('change', () => { if (preset.value) { const [w, h] = preset.value.split('x').map(Number); setScreenSize(w, h); } else sw.focus(); });
+    sw.addEventListener('change', () => setScreenSize(+sw.value, +sh.value));
+    sh.addEventListener('change', () => setScreenSize(+sw.value, +sh.value));
+    const first = el('select', { class: 'first-scene', title: 'ゲームを始めるシーン（コンテンツブラウザでシーンを右クリック →「最初のシーンにする」と同じ）' });
+    first.addEventListener('change', () => setFirstScene(+first.value));
     box.after(el('section', { class: 'comp project-settings' },
       el('header', {}, el('span', { class: 'cicon' }, '⚙'), el('span', { class: 'ctitle' }, 'プロジェクト')),
       el('div', { class: 'rows' },
         el('span', { class: 'field-label' }, '種類'), dim,
         el('p', { class: 'note dim-note' }),
+        el('span', { class: 'field-label' }, '画面の大きさ'), el('span', { class: 'screen-size' }, preset, sw, '×', sh),
+        el('p', { class: 'note screen-note' }),
+        el('span', { class: 'field-label' }, '最初のシーン'), first,
         el('span', { class: 'field-label cpp-order' }, 'スクリプトの順番'),
         el('ol', { class: 'order-list cpp-order' }),
         el('p', { class: 'note cpp-order' }, 'C++ はこの順に #include します。ほかのスクリプトのクラスを使うときは、使われる方を上にします（コンテンツブラウザのフォルダとは関係ありません）'))));
@@ -1079,6 +1135,17 @@ function sceneSettings() {
   }
   const d3 = is3dProject();
   root.querySelector('.dim-select').value = String(P.dimOf(project));
+  const scr = P.screenOf(project);
+  const pre = root.querySelector('.screen-preset');
+  pre.value = SCREEN_PRESETS.some(([w, h]) => w === scr.w && h === scr.h) ? `${scr.w}x${scr.h}` : '';
+  for (const [cls, v] of [['.screen-w', scr.w], ['.screen-h', scr.h]]) { const i = root.querySelector(cls); if (document.activeElement !== i) i.value = String(v); }
+  root.querySelector('.screen-note').textContent = `ゲーム画面の大きさ（ピクセル）。スクリプトでは ${lang === 'cpp' ? 'Screen::WIDTH・Screen::HEIGHT' : 'Screen.Width・Screen.Height'}。` +
+    (d3 ? '3D は横と縦の比で見える範囲が変わります。' : '2D は左上が (0, 0)。カメラがあれば、その位置が画面の真ん中になります。') + '「画面に固定」した文字や UI の置き場所は、大きさを変えたら見直してください';
+  const fs = root.querySelector('.first-scene');
+  const names = project.scenes.map((x) => x.name).join('\n');
+  if (fs.dataset.names !== names) { fs.dataset.names = names; fs.replaceChildren(...project.scenes.map((x, i) => el('option', { value: String(i) }, x.name))); }
+  fs.value = '0';
+  fs.disabled = !!play;
   root.querySelector('.dim-note').textContent = d3
     ? '3D: シーンビューで箱・球・板・円柱・カメラ・光を置きます。Shape・Label は画面に重ねてかきます（「# 2D（画面）」タブで編集）。Collider・Rigidbody は 3D でも使えます（箱と球。回転は効きません）'
     : '2D: 座標は画面のピクセル。Collider・Rigidbody で当たり判定と重力が使えます';
@@ -1837,7 +1904,7 @@ async function startPlay(start = project.scene, simulate = false) {
       onOutput: output,
       onSnapshot: onSnapshot,
       onSave: (text) => { saveData = P.parseSave(text); storeSave(); },
-      onFps: (fps) => { if (!play?.paused && performance.now() > play.noteUntil) status(`${playWord()}（${fps} fps）`, 'run'); },
+      onFps: (fps) => { fpsNow = fps; if (!play?.paused && performance.now() > play.noteUntil) status(`${playWord()}（${fps} fps）`, 'run'); },
       onStop: ({ error }) => {
         flushOutput();
         endPlay(false);
@@ -1997,17 +2064,48 @@ function fitGame() {
   redrawGame();
 }
 new ResizeObserver(fitGame).observe($('screenWrap'));
+// プロジェクトの画面の大きさをゲーム画面・シーンビュー・エンジンにそろえる
+function applyScreen() {
+  const { w, h } = P.screenOf(project);
+  $('screenSizeText').textContent = `${w} × ${h}`;
+  if (!setScreen(w, h)) return;
+  lastFrame = null; // 前の大きさでかいた画面は捨てる
+  fitGame();
+  scene.invalidate();
+}
+
+// Stat 表示（ゲームタブの「Stat」。エディタの設定なので、このブラウザに覚える）
+let statsOn = localStorage.getItem(STORE + 'stats') === '1';
+let fpsNow = 0, drawMs = null;
+function overlayStats(cmds) {
+  const st = readStats(cmds);
+  if (st && (statsOn || st.show)) drawStats(gctx, st, { fps: fpsNow, draw: drawMs });
+}
+function renderStatsBtn() {
+  $('statsBtn').classList.toggle('on', statsOn);
+  $('statsBtn').setAttribute('aria-pressed', String(statsOn));
+}
+$('statsBtn').addEventListener('click', () => {
+  statsOn = !statsOn;
+  try { localStorage.setItem(STORE + 'stats', statsOn ? '1' : '0'); } catch { /* 覚えられなくても使える */ }
+  renderStatsBtn();
+  redrawGame();
+});
+renderStatsBtn();
 
 function drawGame(cmds, strings) {
   lastFrame = { cmds, strings };
   const k = gameCanvas.width / WIDTH;
   gctx.setTransform(k, 0, 0, k, 0, 0);
+  const t0 = performance.now();
   render(gctx, cmds, strings, sounds, gameGL);
+  drawMs = performance.now() - t0;
+  overlayStats(cmds);
 }
 function redrawGame() {
   const k = gameCanvas.width / WIDTH;
   gctx.setTransform(k, 0, 0, k, 0, 0);
-  if (lastFrame) { render(gctx, lastFrame.cmds, lastFrame.strings, null, gameGL); return; }
+  if (lastFrame) { render(gctx, lastFrame.cmds, lastFrame.strings, null, gameGL); overlayStats(lastFrame.cmds); return; }
   gctx.fillStyle = '#111827';
   gctx.fillRect(0, 0, WIDTH, HEIGHT);
   gctx.fillStyle = '#9ca3af';
@@ -2163,7 +2261,7 @@ function applyDim() {
   $('gizmoLabel').hidden = d3 && !three; // 画面に重ねる 2D には当たり判定を付けない
   $('sceneHint').textContent = three
     ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく ／ X: 矢印をワールド・ローカルの向きに ／ End: 真下の面まで落とす ／ H: 隠す'
-    : d3 ? '画面に重ねる 2D の Shape・Label（スコアなど）。左上が (0, 0)、画面は 480 × 360。3D のものは「# シーン」タブで編集します'
+    : d3 ? `画面に重ねる 2D の Shape・Label（スコアなど）。左上が (0, 0)、画面は ${WIDTH} × ${HEIGHT}。3D のものは「# シーン」タブで編集します`
       : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム ／ H: 隠す';
   scene.invalidate();
 }
@@ -2542,10 +2640,12 @@ $('dupBtn').addEventListener('click', duplicateSelected);
 $('delBtn').addEventListener('click', deleteSelected);
 $('clearConsole').addEventListener('click', clearConsole);
 $('newSaveBtn').addEventListener('click', () => {
-  const key = prompt('セーブのキー（スクリプトの Save.GetInt("キー") などで読む名前）', '');
+  const slot = Number($('saveSlotSel').value) || 0;
+  const key = prompt(`スロット ${slot} に足すキー（スクリプトの Save.GetInt("キー") などで読む名前）`, '');
   if (!key?.trim()) return;
-  setSaveValue(key.trim(), saveData[key.trim()] ?? '0');
-  $('saveList').querySelector(`input[data-key="${CSS.escape(key.trim())}"]`)?.focus();
+  const full = P.saveFullKey(slot, key.trim());
+  setSaveValue(full, saveData[full] ?? '0');
+  $('saveList').querySelector(`input[data-key="${CSS.escape(full)}"]`)?.focus();
 });
 $('clearSaveBtn').addEventListener('click', () => { if (confirm('セーブを全部消しますか？（元に戻せません）')) clearSave(); });
 

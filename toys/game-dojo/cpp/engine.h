@@ -565,7 +565,13 @@ void set_string(const std::string& key, const std::string& value);
 std::string get_string(const std::string& key, const std::string& default_value = "");
 bool has_key(const std::string& key);
 void delete_key(const std::string& key);
-void delete_all();
+void delete_all();  // 全部のスロットの値を消す
+// スロット: set_slot(2) のあとの set_〜・get_〜・has_key・delete_key は、スロット 2 の値を使う（セーブデータを 3 つ持つ、など）
+int slot();                 // いま使うスロット（0〜99。はじめは 0。再生を始めるたびに 0 にもどる）
+void set_slot(int slot);
+std::vector<int> slots();   // 値が 1 つでも入っているスロットの番号（小さい順）
+bool has_slot(int slot);    // そのスロットに値が 1 つでも入っているか
+void delete_slot(int slot); // そのスロットの値を全部消す
 }  // namespace Save
 
 // ---- 入力・時間・音など ----
@@ -604,15 +610,19 @@ int integer(int lo, int hi);      // lo 以上 hi 以下の整数
 bool chance(float p);             // 確率 p（0〜1）で true
 }  // namespace Rand
 
+// ゲーム画面の大きさ（ピクセル）。プロジェクトの設定で変えられる（はじめは 480 × 360）。書きかえないこと
 namespace Screen {
-constexpr int WIDTH = 480;
-constexpr int HEIGHT = 360;
+extern int WIDTH;
+extern int HEIGHT;
 }  // namespace Screen
 
 namespace Debug {
 // コンソールに出す。数は Debug::log(score) のようにそのまま渡せる
 void log(const std::string& s);
 inline void log(const char* s) { log(std::string(s)); }
+// true にすると、ゲーム画面の右上に FPS・オブジェクトの数・スクリプトと物理にかかった時間を出す（ゲームタブの「Stat」と同じ）
+bool show_stats();
+void set_show_stats(bool on);
 inline void log(int v) { log(std::to_string(v)); }
 inline void log(float v) { log(std::to_string(v)); }
 inline void log(double v) { log(std::to_string(v)); }
