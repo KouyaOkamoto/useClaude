@@ -1435,6 +1435,7 @@ static class Scene
     internal static GameObject? Find(string name) => Alive().FirstOrDefault(o => o.Name == name);
     internal static GameObject? FindWithTag(string tag) => Alive().FirstOrDefault(o => HasTag(o.Tag, tag));
     internal static List<GameObject> FindAllWithTag(string tag) => Alive().Where(o => HasTag(o.Tag, tag)).ToList();
+    internal static List<T> FindAllOfType<T>() where T : class => Alive().SelectMany(o => o.GetComponents<T>()).ToList();
 
     // ---- タグ（"Enemy,Enemy.Flying" のように , でつなぐ。. は階層）----
     internal static string[] SplitTags(string tags) => (tags ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

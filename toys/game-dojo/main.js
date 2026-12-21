@@ -1964,10 +1964,11 @@ async function compile() {
   for (const s of scripts) compiledCode.set(s.name, s.code);
   if (!r.cached) {
     log('ok', `コンパイルしました（${Math.round(r.ms)} ms）`);
-    // ファイル名とクラス名がそろっているか（そろっていないと、インスペクターで付けられない）
+    // ファイル名とクラス名がそろっているか（そろっていないと、インスペクターで付けられない）。
+    // Behaviour を継承したクラスがないファイル（インターフェースや道具だけのファイル）は調べない
     for (const s of scripts) {
       const name = P.className(s.name);
-      if (!project.meta[name]) log('warn', `${s.name} の中にスクリプトのクラス ${name} が見つかりません（ファイル名とクラス名をそろえます。${lang === 'cpp' ? 'REGISTER_SCRIPT も書きます' : 'Behaviour を継承します'}）`, { file: s.name, line: 1, col: 1 });
+      if (!project.meta[name] && /:\s*(public\s+)?Behaviour\b/.test(s.code)) log('warn', `${s.name} の中にスクリプトのクラス ${name} が見つかりません（ファイル名とクラス名をそろえます。${lang === 'cpp' ? 'REGISTER_SCRIPT も書きます' : 'Behaviour を継承します'}）`, { file: s.name, line: 1, col: 1 });
     }
   }
   // 付いているのに見つからないスクリプト

@@ -1,0 +1,477 @@
+{
+ "background": "#111827",
+ "scripts": [
+  "IDamageable",
+  "Player",
+  "Enemy",
+  "Crate",
+  "Spikes",
+  "Hud"
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Player",
+   "tag": "Player",
+   "tf": {
+    "x": 80,
+    "y": 300
+   },
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#4fc3f7",
+    "order": 10
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Player",
+     "fields": {
+      "speed": 160
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Wall Top",
+   "tf": {
+    "x": 240,
+    "y": 32
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 3,
+   "name": "Wall Bottom",
+   "tf": {
+    "x": 240,
+    "y": 356
+   },
+   "shape": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 480,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 4,
+   "name": "Wall Left",
+   "tf": {
+    "x": 4,
+    "y": 194
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 332,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 332,
+    "trigger": false
+   }
+  },
+  {
+   "id": 5,
+   "name": "Wall Right",
+   "tf": {
+    "x": 476,
+    "y": 194
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 332,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 332,
+    "trigger": false
+   }
+  },
+  {
+   "id": 10,
+   "name": "Enemy",
+   "tag": "Enemy",
+   "tf": {
+    "x": 200,
+    "y": 90
+   },
+   "shape": {
+    "kind": 1,
+    "w": 24,
+    "h": 24,
+    "color": "#ef4444",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Enemy",
+     "fields": {
+      "speed": 70,
+      "hp": 3,
+      "points": 100
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Enemy",
+   "tag": "Enemy",
+   "tf": {
+    "x": 300,
+    "y": 170
+   },
+   "shape": {
+    "kind": 1,
+    "w": 24,
+    "h": 24,
+    "color": "#ef4444",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Enemy",
+     "fields": {
+      "speed": 90,
+      "hp": 3,
+      "points": 100
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Enemy",
+   "tag": "Enemy",
+   "tf": {
+    "x": 160,
+    "y": 250
+   },
+   "shape": {
+    "kind": 1,
+    "w": 24,
+    "h": 24,
+    "color": "#ef4444",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Enemy",
+     "fields": {
+      "speed": 60,
+      "hp": 3,
+      "points": 100
+     }
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "name": "Crate",
+   "tf": {
+    "x": 90,
+    "y": 110
+   },
+   "shape": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "color": "#a16207",
+    "order": 4
+   },
+   "col": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "Crate",
+     "fields": {
+      "points": 10
+     }
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "name": "Crate",
+   "tf": {
+    "x": 430,
+    "y": 300
+   },
+   "shape": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "color": "#a16207",
+    "order": 4
+   },
+   "col": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "Crate",
+     "fields": {
+      "points": 10
+     }
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "name": "Crate",
+   "tf": {
+    "x": 330,
+    "y": 300
+   },
+   "shape": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "color": "#a16207",
+    "order": 4
+   },
+   "col": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "trigger": false
+   },
+   "scripts": [
+    {
+     "name": "Crate",
+     "fields": {
+      "points": 10
+     }
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "name": "Spikes",
+   "tf": {
+    "x": 410,
+    "y": 170
+   },
+   "shape": {
+    "kind": 0,
+    "w": 16,
+    "h": 60,
+    "color": "#94a3b8",
+    "order": 2
+   },
+   "col": {
+    "kind": 0,
+    "w": 16,
+    "h": 60,
+    "trigger": true
+   },
+   "scripts": [
+    {
+     "name": "Spikes",
+     "fields": {
+      "damage": 1
+     }
+    }
+   ],
+   "children": [
+    {
+     "id": 31,
+     "name": "Spikes Label",
+     "tf": {
+      "x": 0,
+      "y": -42
+     },
+     "label": {
+      "text": "トゲ",
+      "size": 12,
+      "color": "#cbd5e1",
+      "order": 6,
+      "align": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 40,
+   "name": "HPBar",
+   "tf": {
+    "x": 70,
+    "y": 14
+   },
+   "bar": {
+    "value": 1,
+    "w": 120,
+    "h": 12,
+    "fill": "#22c55e",
+    "back": "#374151",
+    "dir": 0,
+    "order": 100,
+    "screen": true
+   }
+  },
+  {
+   "id": 41,
+   "name": "Score",
+   "tf": {
+    "x": 140,
+    "y": 6
+   },
+   "label": {
+    "text": "スコア 0",
+    "size": 14,
+    "color": "#ffffff",
+    "order": 100,
+    "align": 0,
+    "screen": true
+   }
+  },
+  {
+   "id": 42,
+   "name": "Listeners",
+   "tf": {
+    "x": 250,
+    "y": 6
+   },
+   "label": {
+    "text": "",
+    "size": 12,
+    "color": "#94a3b8",
+    "order": 100,
+    "align": 0,
+    "screen": true
+   }
+  },
+  {
+   "id": 43,
+   "name": "Message",
+   "tf": {
+    "x": 240,
+    "y": 150
+   },
+   "label": {
+    "text": "",
+    "size": 22,
+    "color": "#fde047",
+    "order": 200,
+    "align": 1,
+    "screen": true
+   }
+  },
+  {
+   "id": 44,
+   "name": "Help",
+   "tf": {
+    "x": 240,
+    "y": 338
+   },
+   "label": {
+    "text": "矢印 移動 / スペース まわりにボム（IDamageable を全部探して当てる）",
+    "size": 12,
+    "color": "#cbd5e1",
+    "order": 100,
+    "align": 1,
+    "screen": true
+   }
+  },
+  {
+   "id": 45,
+   "name": "HUD",
+   "tf": {
+    "x": 20,
+    "y": 330
+   },
+   "scripts": [
+    {
+     "name": "Hud",
+     "fields": {}
+    }
+   ]
+  }
+ ],
+ "prefabs": []
+}

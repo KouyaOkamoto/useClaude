@@ -219,6 +219,13 @@ public sealed class GameObject
         foreach (var c in Components) if (c is T t) return t;
         return null;
     }
+    /// <summary>付いているコンポーネントのうち、T のもの（インターフェースでもよい）を全部。付いている順</summary>
+    public List<T> GetComponents<T>() where T : class
+    {
+        var list = new List<T>();
+        foreach (var c in Components) if (c is T t) list.Add(t);
+        return list;
+    }
     public void SetActive(bool active) => Active = active;
     public override string ToString() => Name;
 }
@@ -228,6 +235,7 @@ public abstract class Component
     public GameObject GameObject { get; internal set; } = null!;
     public Transform Transform => GameObject.Transform;
     public T? GetComponent<T>() where T : class => GameObject.GetComponent<T>();
+    public List<T> GetComponents<T>() where T : class => GameObject.GetComponents<T>();
 }
 
 public sealed class Transform : Component
@@ -734,6 +742,8 @@ public abstract class Behaviour : Component
     /// <summary>タグを持つオブジェクトを探す（HasTag と同じく下の階層も当たる）。なければ null</summary>
     public static GameObject? FindWithTag(string tag) => Scene.FindWithTag(tag);
     public static List<GameObject> FindAllWithTag(string tag) => Scene.FindAllWithTag(tag);
+    /// <summary>シーンにある T のコンポーネント（インターフェースでもよい）を全部。Destroy されたものは入らない（無効なものは入る。FindAllWithTag と同じ）</summary>
+    public static List<T> FindAllOfType<T>() where T : class => Scene.FindAllOfType<T>();
     /// <summary>シーンを切りかえても消さないようにする（スコアやクリアの記録を持つオブジェクトなど）</summary>
     public static void DontDestroyOnLoad(GameObject obj) => Scene.DontDestroyOnLoad(obj);
 }
@@ -937,4 +947,101 @@ public static class Tween
     public static void Cancel(GameObject obj) => Scene.TweenCancelAll(obj);
     /// <summary>ease の 0〜1 の t のときの値（0 で 0、1 で 1）</summary>
     public static float Evaluate(Ease ease, float t) => Scene.EaseValue(ease, t);
+}
+
+/// <summary>
+/// 起きたことを、登録した相手に知らせる（UE のイベント ディスパッチャー）。public Event&lt;int&gt; Damaged = new(); のようにフィールドにして、
+/// 知りたい側が Damaged += OnDamaged（または Damaged.Add(this, OnDamaged)）、起きた側が Damaged.Invoke(5) で全員を呼ぶ。
+/// 登録したスクリプトのオブジェクトが Destroy されたら、自動で外れる（呼ばれない）
+/// </summary>
+public abstract class EventBase<TDelegate> where TDelegate : Delegate
+{
+    sealed class Entry
+    {
+        public TDelegate Handler = null!;
+        public Component? Owner;
+        public bool Removed;
+    }
+    readonly List<Entry> entries = new();
+    int depth;
+
+    static bool Dead(Entry e) => e.Removed || (e.Owner != null && e.Owner.GameObject?.IsDestroyed == true);
+    void Tidy()
+    {
+        if (depth == 0) entries.RemoveAll(Dead);
+    }
+    /// <summary>呼ばれる関数を足す。スクリプトのメソッドか this を使うラムダなら、そのオブジェクトが Destroy されたとき自動で外れる</summary>
+    public void Add(TDelegate handler) => Add(handler?.Target as Component, handler!);
+    /// <summary>owner（ふつうは this）のオブジェクトが Destroy されたら自動で外れるように足す</summary>
+    public void Add(Component? owner, TDelegate handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        entries.Add(new Entry { Handler = handler, Owner = owner });
+    }
+    /// <summary>Add した関数を外す（同じものをいくつも足していれば、最後に足した 1 つ）。なければ何もしない</summary>
+    public void Remove(TDelegate handler)
+    {
+        for (int i = entries.Count - 1; i >= 0; i--)
+            if (!entries[i].Removed && entries[i].Handler.Equals(handler)) { entries[i].Removed = true; break; }
+        Tidy();
+    }
+    /// <summary>owner が足したものを全部外す</summary>
+    public void RemoveAll(Component owner)
+    {
+        foreach (var e in entries) if (ReferenceEquals(e.Owner, owner)) e.Removed = true;
+        Tidy();
+    }
+    /// <summary>全部外す</summary>
+    public void Clear()
+    {
+        foreach (var e in entries) e.Removed = true;
+        Tidy();
+    }
+    /// <summary>いま呼ばれる関数の数（Destroy されたものの分は数えない）</summary>
+    public int Count => entries.Count(e => !Dead(e));
+
+    // 足した順に呼ぶ。呼んでいる途中で足したものは次の Invoke から、外したものはもう呼ばない
+    protected void Fire(Action<TDelegate> call)
+    {
+        depth++;
+        try
+        {
+            int n = entries.Count;
+            for (int i = 0; i < n; i++)
+            {
+                var e = entries[i];
+                if (!Dead(e)) call(e.Handler);
+            }
+        }
+        finally
+        {
+            depth--;
+            Tidy();
+        }
+    }
+}
+
+public sealed class Event : EventBase<Action>
+{
+    public void Invoke() => Fire(h => h());
+    public static Event operator +(Event e, Action handler) { e.Add(handler); return e; }
+    public static Event operator -(Event e, Action handler) { e.Remove(handler); return e; }
+}
+public sealed class Event<T> : EventBase<Action<T>>
+{
+    public void Invoke(T a) => Fire(h => h(a));
+    public static Event<T> operator +(Event<T> e, Action<T> handler) { e.Add(handler); return e; }
+    public static Event<T> operator -(Event<T> e, Action<T> handler) { e.Remove(handler); return e; }
+}
+public sealed class Event<T1, T2> : EventBase<Action<T1, T2>>
+{
+    public void Invoke(T1 a, T2 b) => Fire(h => h(a, b));
+    public static Event<T1, T2> operator +(Event<T1, T2> e, Action<T1, T2> handler) { e.Add(handler); return e; }
+    public static Event<T1, T2> operator -(Event<T1, T2> e, Action<T1, T2> handler) { e.Remove(handler); return e; }
+}
+public sealed class Event<T1, T2, T3> : EventBase<Action<T1, T2, T3>>
+{
+    public void Invoke(T1 a, T2 b, T3 c) => Fire(h => h(a, b, c));
+    public static Event<T1, T2, T3> operator +(Event<T1, T2, T3> e, Action<T1, T2, T3> handler) { e.Add(handler); return e; }
+    public static Event<T1, T2, T3> operator -(Event<T1, T2, T3> e, Action<T1, T2, T3> handler) { e.Remove(handler); return e; }
 }
