@@ -1,0 +1,448 @@
+{
+ "background": "#0f172a",
+ "scripts": [
+  "Player",
+  "Fountain",
+  "GameManager"
+ ],
+ "sounds": [
+  {
+   "name": "bgm",
+   "file": "bgm.wav"
+  },
+  {
+   "name": "jump",
+   "file": "jump.wav"
+  },
+  {
+   "name": "coin",
+   "file": "coin.wav"
+  },
+  {
+   "name": "bell",
+   "file": "bell.wav"
+  },
+  {
+   "name": "fountain",
+   "file": "fountain.wav"
+  }
+ ],
+ "objects": [
+  {
+   "id": 1,
+   "name": "Main Camera",
+   "tf": {
+    "x": 240,
+    "y": 180
+   },
+   "cam": {
+    "follow": "Player",
+    "lag": 0.1,
+    "limit": true,
+    "minx": 0,
+    "miny": 0,
+    "maxx": 1440,
+    "maxy": 360
+   }
+  },
+  {
+   "id": 2,
+   "name": "Player",
+   "tag": "Player",
+   "tf": {
+    "x": 120,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#4fc3f7",
+    "order": 10
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 0,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Player",
+     "fields": {
+      "speed": 170
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Wall Top",
+   "tf": {
+    "x": 720,
+    "y": 4
+   },
+   "shape": {
+    "kind": 0,
+    "w": 1440,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 1440,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 4,
+   "name": "Wall Bottom",
+   "tf": {
+    "x": 720,
+    "y": 356
+   },
+   "shape": {
+    "kind": 0,
+    "w": 1440,
+    "h": 8,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 1440,
+    "h": 8,
+    "trigger": false
+   }
+  },
+  {
+   "id": 5,
+   "name": "Wall Left",
+   "tf": {
+    "x": 4,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 6,
+   "name": "Wall Right",
+   "tf": {
+    "x": 1436,
+    "y": 180
+   },
+   "shape": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "color": "#475569",
+    "order": 0
+   },
+   "col": {
+    "kind": 0,
+    "w": 8,
+    "h": 360,
+    "trigger": false
+   }
+  },
+  {
+   "id": 10,
+   "name": "Coin",
+   "tag": "Coin",
+   "tf": {
+    "x": 260,
+    "y": 90
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#facc15",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 11,
+   "name": "Coin",
+   "tag": "Coin",
+   "tf": {
+    "x": 260,
+    "y": 270
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#facc15",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 12,
+   "name": "Coin",
+   "tag": "Coin",
+   "tf": {
+    "x": 480,
+    "y": 180
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#facc15",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 13,
+   "name": "Coin",
+   "tag": "Coin",
+   "tf": {
+    "x": 820,
+    "y": 80
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#facc15",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 14,
+   "name": "Coin",
+   "tag": "Coin",
+   "tf": {
+    "x": 820,
+    "y": 280
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#facc15",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 15,
+   "name": "Coin",
+   "tag": "Coin",
+   "tf": {
+    "x": 1000,
+    "y": 180
+   },
+   "shape": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "color": "#facc15",
+    "order": 5
+   },
+   "col": {
+    "kind": 1,
+    "w": 16,
+    "h": 16,
+    "trigger": true
+   }
+  },
+  {
+   "id": 20,
+   "name": "Bell",
+   "tag": "Bell",
+   "tf": {
+    "x": 640,
+    "y": 60
+   },
+   "shape": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "color": "#f472b6",
+    "order": 5
+   },
+   "col": {
+    "kind": 0,
+    "w": 28,
+    "h": 28,
+    "trigger": true
+   },
+   "au": {
+    "clip": "bell",
+    "volume": 0.9,
+    "start": false,
+    "spatial": true,
+    "min": 100,
+    "max": 700
+   },
+   "children": [
+    {
+     "id": 21,
+     "name": "Bell Label",
+     "tf": {
+      "x": 0,
+      "y": -26
+     },
+     "label": {
+      "text": "ベル",
+      "size": 12,
+      "color": "#fbcfe8",
+      "order": 6,
+      "align": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "name": "Fountain",
+   "tf": {
+    "x": 1260,
+    "y": 180
+   },
+   "shape": {
+    "kind": 1,
+    "w": 70,
+    "h": 70,
+    "color": "#38bdf8",
+    "order": 2
+   },
+   "col": {
+    "kind": 1,
+    "w": 70,
+    "h": 70,
+    "trigger": false
+   },
+   "au": {
+    "clip": "fountain",
+    "volume": 1,
+    "loop": true,
+    "start": true,
+    "spatial": true,
+    "min": 60,
+    "max": 560
+   },
+   "scripts": [
+    {
+     "name": "Fountain",
+     "fields": {}
+    }
+   ],
+   "children": [
+    {
+     "id": 23,
+     "name": "Fountain Label",
+     "tf": {
+      "x": 0,
+      "y": -50
+     },
+     "label": {
+      "text": "噴水（近づくと水の音が大きくなる）",
+      "size": 12,
+      "color": "#bae6fd",
+      "order": 6,
+      "align": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "name": "Help",
+   "tf": {
+    "x": 8,
+    "y": 8
+   },
+   "label": {
+    "text": "矢印 移動 / スペース ジャンプの音 / Z BGM を止める・鳴らす / X BGM の音量",
+    "size": 13,
+    "color": "#e2e8f0",
+    "order": 200,
+    "align": 0,
+    "screen": true
+   }
+  },
+  {
+   "id": 31,
+   "name": "Status",
+   "tf": {
+    "x": 8,
+    "y": 336
+   },
+   "label": {
+    "text": "",
+    "size": 14,
+    "color": "#fde047",
+    "order": 200,
+    "align": 0,
+    "screen": true
+   }
+  },
+  {
+   "id": 32,
+   "name": "Game Manager",
+   "tf": {
+    "x": 40,
+    "y": 330
+   },
+   "scripts": [
+    {
+     "name": "GameManager",
+     "fields": {}
+    }
+   ]
+  }
+ ],
+ "prefabs": []
+}

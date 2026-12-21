@@ -20,7 +20,7 @@
 struct EngineAccess;
 
 namespace {
-enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D, OP_IMAGE, OP_LINE, OP_LINE3, OP_STATS };
+enum Op { OP_CLEAR = 1, OP_RECT, OP_ELLIPSE, OP_TEXT, OP_SOUND, OP_BEEP, OP_VIEW, OP_LIGHT, OP_MESH, OP_CAM2D, OP_IMAGE, OP_LINE, OP_LINE3, OP_STATS, OP_PLAY, OP_VOICE, OP_STOP };
 
 struct ScriptInfo {
   Behaviour* (*make)();
@@ -40,7 +40,7 @@ struct ObjectDef {
   int anchor = 0, stretch = 0;  // AN 行
   int parent = 0;               // 親の id（0 なら親なし）
   std::vector<ObjectDef> kids;  // プレハブの子孫（プレハブのいちばん上だけが持つ）
-  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap, button, bar;  // それぞれの行の値（先頭の記号を除く）
+  std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap, button, bar, audio;  // それぞれの行の値（先頭の記号を除く）
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
@@ -146,6 +146,26 @@ std::vector<TweenEntry> tweens;
 int next_tween = 1;
 Behaviour* running = nullptr;  // いま呼んでいるスクリプト
 
+// ---- 音（SND 行の音・鳴っている音） ----
+struct ClipInfo { std::string name; float dur; };
+std::vector<ClipInfo> clips;
+struct VoiceEntry {
+  int id = 0, clip = 0;
+  float scale = 1, pitch = 1;  // scale: play で渡した音量（AudioSource のものは、さらに source->volume をかける）
+  bool loop = false, music = false;
+  double end = 0;               // 鳴り終わる時刻（elapsed_time。くり返しはずっと）
+  AudioSource* source = nullptr;  // AudioSource が鳴らしたもの（消えたら止める・距離で小さくする）
+  bool main = false;            // source->play() のもの（source->pitch についていく）
+  bool has_at = false;          // Audio::play_at の位置
+  Vector3 at;
+  float sent_volume = -1, sent_pan = 0, sent_pitch = 1;
+};
+std::vector<VoiceEntry> voices;
+int next_voice = 1;
+const int MAX_VOICES = 32;
+int music_voice = 0;  // BGM の voice の番号（0 ならなし）
+float music_volume_ = 1;
+
 // ---- カメラの切りかえ（Camera::switch_to） ----
 struct Pose {
   Vector3 pos, rot;
@@ -250,6 +270,9 @@ const std::string& at(const std::vector<std::string>& v, size_t i) {
 struct EngineAccess {
   static void button_state(Button& b, bool hovered, bool pressed, bool clicked) { b.hovered_ = hovered; b.pressed_ = pressed; b.clicked_ = clicked; }
   static std::string& image(Sprite& s) { return s.image_; }
+  static std::string& clip(AudioSource& a) { return a.clip_; }
+  static int& voice(AudioSource& a) { return a.voice_; }
+  static bool& was_active(AudioSource& a) { return a.was_active_; }
   static void set_id(GameObject& o, int id) { o.id_ = id; }
   static void add(GameObject& o, Component* c) {
     c->owner_ = &o;
@@ -450,6 +473,15 @@ GameObject* create(const ObjectDef& d, int id) {
     if (!num(4).empty()) b->disabled_color = Color(std::uint32_t(to_i(num(4))));
     EngineAccess::add(*go, b);
   }
+  if (!d.audio.empty()) {
+    auto* a = new AudioSource();
+    auto num = [&](size_t i, float def) { return i < d.audio.size() && !d.audio[i].empty() ? to_f(d.audio[i]) : def; };
+    a->volume = num(1, 1); a->pitch = num(2, 1);
+    a->loop = at(d.audio, 3) == "1"; a->play_on_start = at(d.audio, 4) == "1"; a->spatial = at(d.audio, 5) == "1";
+    a->min_distance = num(6, is_3d ? 2 : 100); a->max_distance = num(7, is_3d ? 30 : 600);
+    EngineAccess::clip(*a) = unescape(at(d.audio, 0));
+    EngineAccess::add(*go, a);
+  }
   if (!d.bar.empty()) {
     auto* b = new Bar();
     auto num = [&](size_t i, const char* def) { return i < d.bar.size() && !d.bar[i].empty() ? d.bar[i] : std::string(def); };
@@ -645,6 +677,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
   anims.clear();
   timers.clear(); next_timer = 1;
   tweens.clear(); next_tween = 1; running = nullptr;
+  clips.clear(); voices.clear(); next_voice = 1; music_voice = 0; music_volume_ = 1;
   view_override = nullptr; blending = false;
   keys_down = keys_pressed = 0; mouse_flags = 0; stick = {};
   mouse_over_ui_ = mouse_was_down = ui_capture = false; pressed_button = nullptr;
@@ -685,6 +718,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
       scenes.push_back(std::move(sd));
       cur = nullptr;
     }
+    else if (k == "SND") clips.push_back({unescape(at(p, 1)), p.size() > 2 ? std::max(to_f(at(p, 2)), 0.0f) : 0.0f});
     else if (k == "Q") images.push_back({unescape(at(p, 1)), to_i(at(p, 2)), to_i(at(p, 3))});
     else if (k == "K") {
       AnimDef a;
@@ -739,6 +773,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "L") cur->label = rest;
     else if (k == "BN") cur->button = rest;
     else if (k == "BR") cur->bar = rest;
+    else if (k == "AU") cur->audio = rest;
     else if (k == "I") cur->sprite = rest;
     else if (k == "J") cur->flipbook = rest;
     else if (k == "U") cur->tilemap = rest;
@@ -1611,10 +1646,183 @@ float elapsed() { return elapsed_time; }
 int frame_count() { return frames; }
 }  // namespace Time
 
+// ---- 音 ----
+namespace {
+int find_clip(const std::string& name) {
+  for (size_t i = 0; i < clips.size(); i++)
+    if (clips[i].name == name) return int(i);
+  return -1;
+}
+// ない音の名前ならエラー（"" は -1）
+int clip_index_of(const std::string& name) {
+  if (name.empty()) return -1;
+  int i = find_clip(name);
+  if (i >= 0) return i;
+  if (clips.empty()) fail("音「" + name + "」がありません（コンテンツブラウザの ＋ 追加 で音をインポートします）");
+  std::string names;
+  for (auto& c : clips) names += (names.empty() ? "" : "・") + c.name;
+  fail("音「" + name + "」がありません（コンテンツブラウザにある名前を書きます。いまあるのは " + names + "）");
+  return -1;
+}
+float clamp01(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0; }
+float safe_pitch(float p) { return std::isfinite(p) ? std::clamp(p, 0.1f, 4.0f) : 1; }
+VoiceEntry* find_voice(int id) {
+  if (id == 0) return nullptr;
+  for (auto& v : voices)
+    if (v.id == id) return &v;
+  return nullptr;
+}
+
+// 音量と左右（-1 左〜1 右）。AudioSource の spatial と play_at は、聞く位置（カメラ）からの距離で小さくする
+void voice_level(const VoiceEntry& v, float& vol, float& pan) {
+  pan = 0;
+  if (v.music) { vol = music_volume_; return; }
+  vol = v.scale;
+  bool has = v.has_at;
+  Vector3 pos = v.at;
+  float mn = is_3d ? 2 : 100, mx = is_3d ? 30 : 600;
+  if (auto* s = v.source) {
+    vol *= clamp01(s->volume);
+    if (s->spatial) { has = true; pos = s->transform().world_position(); mn = s->min_distance; mx = s->max_distance; }
+  }
+  if (!has) return;
+  Pose pose = view_pose();
+  Vector3 d = pos - pose.pos;
+  if (!is_3d) d.z = 0;
+  float dist = d.length();
+  if (!std::isfinite(mn) || mn < 0) mn = 0;
+  if (!std::isfinite(mx) || mx <= mn) mx = mn + 0.001f;
+  float k = dist <= mn ? 1 : dist >= mx ? 0 : 1 - (dist - mn) / (mx - mn);
+  if (is_3d) {
+    Vector3 right = rot3::turn(pose.rot, Vector3::right());
+    pan = dist > 0.0001f ? Vector3::dot(d, right) / dist : 0;
+  } else {
+    pan = d.x / mx;
+  }
+  pan = std::clamp(pan, -1.0f, 1.0f) * 0.8f;
+  vol = vol * k;
+}
+void stop_voice(int id, float fade) {
+  auto it = std::find_if(voices.begin(), voices.end(), [id](const VoiceEntry& v) { return v.id == id; });
+  if (it == voices.end()) return;
+  if (it->source && EngineAccess::voice(*it->source) == id) EngineAccess::voice(*it->source) = 0;
+  voices.erase(it);
+  if (music_voice == id) music_voice = 0;
+  put({OP_STOP, float(id), std::isfinite(fade) ? std::max(fade, 0.0f) : 0.0f});
+}
+int start_voice(int clip, float scale, float pitch, bool loop, AudioSource* src, const Vector3* at_pos, float fade, bool is_music = false) {
+  // 多すぎるときは、いちばん古いもの（BGM でないもの）を止める
+  if (int(voices.size()) >= MAX_VOICES)
+    for (auto& v : voices)
+      if (!v.music) { stop_voice(v.id, 0); break; }
+  VoiceEntry v;
+  v.id = next_voice++;
+  v.clip = clip;
+  v.scale = clamp01(scale);
+  v.pitch = safe_pitch(pitch);
+  v.loop = loop;
+  v.music = is_music;
+  v.source = src;
+  if (at_pos) { v.has_at = true; v.at = *at_pos; }
+  v.end = loop ? INFINITY : double(elapsed_time + clips[clip].dur / v.pitch);
+  float vol, pan;
+  voice_level(v, vol, pan);
+  v.sent_volume = vol; v.sent_pan = pan; v.sent_pitch = v.pitch;
+  voices.push_back(v);
+  put({OP_PLAY, float(v.id), float(clip), vol, v.pitch, loop ? 1.0f : 0.0f, pan, fade});
+  return v.id;
+}
+void play_clip(const std::string& name, float volume, float pitch, AudioSource* src, const Vector3* at_pos) {
+  int i = clip_index_of(name);
+  if (i >= 0) start_voice(i, volume, pitch, false, src, at_pos, 0);
+}
+
+// 1 フレームの終わり: 終わった音を外し、AudioSource の再生（play_on_start）・停止と、音量・左右の変化を送る
+void update_audio() {
+  for (auto* o : objects)
+    for (auto& c : EngineAccess::components(*o))
+      if (auto* a = dynamic_cast<AudioSource*>(c.get())) {
+        bool active = !o->is_destroyed() && o->active_in_hierarchy();
+        bool& was = EngineAccess::was_active(*a);
+        if (active && !was && a->play_on_start && !a->clip().empty()) a->play();
+        else if (!active && was && EngineAccess::voice(*a) != 0) a->stop();
+        was = active;
+      }
+  for (size_t i = 0; i < voices.size();) {
+    VoiceEntry& v = voices[i];
+    if (v.source && (v.source->game_object().is_destroyed() || !v.source->game_object().active_in_hierarchy())) { stop_voice(v.id, 0.05f); continue; }
+    if (!v.loop && elapsed_time >= v.end) {
+      if (v.source && EngineAccess::voice(*v.source) == v.id) EngineAccess::voice(*v.source) = 0;
+      voices.erase(voices.begin() + i);
+      continue;
+    }
+    if (v.main && v.source && safe_pitch(v.source->pitch) != v.pitch) {
+      float np = safe_pitch(v.source->pitch);
+      if (!v.loop) v.end = elapsed_time + (v.end - elapsed_time) * v.pitch / np;
+      v.pitch = np;
+    }
+    float vol, pan;
+    voice_level(v, vol, pan);
+    if (std::fabs(vol - v.sent_volume) > 0.004f || std::fabs(pan - v.sent_pan) > 0.01f || v.pitch != v.sent_pitch) {
+      v.sent_volume = vol; v.sent_pan = pan; v.sent_pitch = v.pitch;
+      put({OP_VOICE, float(v.id), vol, pan, v.pitch});
+    }
+    i++;
+  }
+}
+}  // namespace
+
 namespace Audio {
 void play(Sound s) { put({OP_SOUND, float(int(s))}); }
 void beep(float freq, float seconds) { put({OP_BEEP, freq, seconds}); }
+void play(const std::string& name, float volume, float pitch) { play_clip(name, volume, pitch, nullptr, nullptr); }
+void play_at(const std::string& name, Vector3 position, float volume, float pitch) { play_clip(name, volume, pitch, nullptr, &position); }
+void play_music(const std::string& name, float volume, float fade) {
+  int i = clip_index_of(name);
+  music_volume_ = clamp01(volume);
+  VoiceEntry* m = find_voice(music_voice);
+  if (m && m->clip == i) return;  // 同じ BGM: 音量だけ（update_audio が送る）
+  if (m) stop_voice(m->id, fade);
+  if (i < 0) return;
+  music_voice = start_voice(i, 1, 1, true, nullptr, nullptr, std::isfinite(fade) ? std::max(fade, 0.0f) : 0.0f, true);
+}
+void stop_music(float fade) {
+  if (music_voice) stop_voice(music_voice, fade);
+}
+std::string music() {
+  VoiceEntry* m = find_voice(music_voice);
+  return m ? clips[m->clip].name : "";
+}
+float music_volume() { return music_volume_; }
+void set_music_volume(float volume) { music_volume_ = clamp01(volume); }
+float length(const std::string& name) {
+  int i = find_clip(name);
+  return i < 0 ? 0 : clips[i].dur;
+}
+void stop_all() {
+  while (!voices.empty()) stop_voice(voices.front().id, 0);
+}
 }  // namespace Audio
+
+void AudioSource::set_clip(const std::string& name) {
+  clip_index_of(name);
+  clip_ = name;
+}
+void AudioSource::play() {
+  if (game_object().is_destroyed()) return;
+  stop();
+  int i = clip_index_of(clip_);
+  if (i < 0) return;
+  int id = start_voice(i, 1, pitch, loop, this, nullptr, 0);
+  find_voice(id)->main = true;
+  voice_ = id;
+}
+void AudioSource::stop() {
+  if (voice_) stop_voice(voice_, 0);
+  voice_ = 0;
+}
+bool AudioSource::is_playing() const { return find_voice(voice_) != nullptr; }
+void AudioSource::play_one_shot(const std::string& name, float vol) { play_clip(name, vol, pitch, this, nullptr); }
 
 namespace Rand {
 float range(float lo, float hi) { return lo + (hi - lo) * random01(); }
@@ -2319,6 +2527,7 @@ int step(float dt, std::uint32_t down, std::uint32_t pressed, float mx, float my
   }
   elapsed_time += dt;
   frames++;
+  update_audio();
   // かかった時間（Stat 表示）: 物理（当たったときの関数も）と、それ以外（スクリプトなど）
   physics_ms = t_phys;
   script_ms = std::max(0.0, now_ms() - t0 - t_phys);
@@ -2350,6 +2559,10 @@ void write_object(std::string& s, GameObject* o) {
       s += "BR\t" + fmt(std::isfinite(br->value) ? std::clamp(br->value, 0.0f, 1.0f) : 0) + "\t" + fmt(br->size.x) + "\t" + fmt(br->size.y) + "\t" +
            std::to_string(br->fill_color.rgb) + "\t" + std::to_string(br->back_color.rgb) + "\t" + std::to_string(int(br->direction)) + "\t" +
            std::to_string(br->order) + "\t" + (br->screen ? "1" : "0") + "\n";
+    else if (auto* au = dynamic_cast<AudioSource*>(c.get()))
+      s += "AU\t" + escape(au->clip()) + "\t" + fmt(au->volume) + "\t" + fmt(au->pitch) + "\t" + (au->loop ? "1" : "0") + "\t" +
+           (au->play_on_start ? "1" : "0") + "\t" + (au->spatial ? "1" : "0") + "\t" + fmt(au->min_distance) + "\t" + fmt(au->max_distance) +
+           "\t" + (au->is_playing() ? "1" : "0") + "\n";
     else if (auto* l = dynamic_cast<Label*>(c.get()))
       s += "L\t" + fmt(l->size) + "\t" + std::to_string(l->color.rgb) + "\t" + std::to_string(l->order) + "\t" +
            std::to_string(int(l->align)) + "\t" + escape(l->text) + "\t" + (l->screen ? "1" : "0") + "\n";
@@ -2488,6 +2701,17 @@ void set_value(int id, const std::string& path, const std::string& value) {
       else if (b == "hover") bn->hover_color = Color(std::uint32_t(to_i(value)));
       else if (b == "pressed") bn->pressed_color = Color(std::uint32_t(to_i(value)));
       else if (b == "disabled") bn->disabled_color = Color(std::uint32_t(to_i(value)));
+    }
+  } else if (a == "au") {
+    if (auto* au = o->get_component<AudioSource>()) {
+      if (b == "clip") { std::string n = unescape(value); EngineAccess::clip(*au) = find_clip(n) >= 0 ? n : ""; }
+      else if (b == "volume") au->volume = to_f(value);
+      else if (b == "pitch") au->pitch = to_f(value);
+      else if (b == "loop") au->loop = value == "1";
+      else if (b == "start") au->play_on_start = value == "1";
+      else if (b == "spatial") au->spatial = value == "1";
+      else if (b == "min") au->min_distance = to_f(value);
+      else if (b == "max") au->max_distance = to_f(value);
     }
   } else if (a == "bar") {
     if (auto* br = o->get_component<Bar>()) {

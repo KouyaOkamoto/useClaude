@@ -11,7 +11,8 @@
 //   newScene(folder) / newScript(folder) / newPrefab(folder) / prefabFromSelection(folder) / canMakePrefab()
 //   renameItem(kind, item, name) → 直せなかったときはその理由（文字）/ duplicate(assets) / remove({ folders, scenes, scripts, prefabs })
 //   setFirstScene(i) / attachTarget()（スクリプトを付ける先）/ attach(obj, クラス名)
-//   importImages(files, folder) / placeImage(name) / setImageFilter(image, 'pixel' | 'smooth')
+//   importImages(files, folder)（画像と音） / placeImage(name) / setImageFilter(image, 'pixel' | 'smooth')
+//   placeSound(name) / previewSound(name)
 //   newAnim(folder, image) / editAnim(anim) / placeAnim(name) / editingAnim()（インスペクターに出ているアニメの名前）
 import * as P from './project.js';
 import { drawImageCmd, WIDTH } from './runtime.js';
@@ -21,9 +22,10 @@ export const KINDS = {
   script: { label: 'スクリプト', color: '#a78bfa' },
   prefab: { label: 'プレハブ', color: '#2dd4bf' },
   image: { label: '画像', color: '#f472b6' },
+  sound: { label: '音', color: '#38bdf8' },
   anim: { label: 'アニメ', color: '#fb923c' },
 };
-const ORDER = ['folder', 'scene', 'script', 'prefab', 'image', 'anim'];
+const ORDER = ['folder', 'scene', 'script', 'prefab', 'image', 'sound', 'anim'];
 const css = (c) => '#' + ((c >>> 0) & 0xffffff).toString(16).padStart(6, '0');
 const byName = (a, b) => a.localeCompare(b, 'ja', { numeric: true, sensitivity: 'base' });
 
@@ -58,6 +60,7 @@ export class ContentBrowser {
       ...p.scripts.map((item) => ({ kind: 'script', item })),
       ...p.prefabs.map((item) => ({ kind: 'prefab', item })),
       ...(p.images ?? []).map((item) => ({ kind: 'image', item })),
+      ...(p.sounds ?? []).map((item) => ({ kind: 'sound', item })),
       ...(p.anims ?? []).map((item) => ({ kind: 'anim', item })),
     ];
   }
@@ -222,6 +225,9 @@ export class ContentBrowser {
       } else if (a.kind === 'image') {
         drawImageThumb(c, a.item);
         type = `画像 ${a.item.w} × ${a.item.h}`;
+      } else if (a.kind === 'sound') {
+        drawSoundThumb(c, a.item);
+        type = `音 ${a.item.dur.toFixed(1)} 秒`;
       } else if (a.kind === 'anim') {
         drawAnimThumb(c, a.item, p.images);
         type = `アニメ ${a.item.frames.length} コマ`;
@@ -260,6 +266,7 @@ export class ContentBrowser {
       case 'script': return 'ダブルクリックでコードを開く。ヒエラルキーのオブジェクトへドラッグで付ける';
       case 'prefab': return `ダブルクリックでインスペクターに出す。シーンビューへドラッグで置く。スクリプトからは Instantiate("${a.item.name}", 位置)`;
       case 'image': return `シーンビューへドラッグ（ダブルクリック）で Sprite を置く。スクリプトからは Sprite.Image = "${a.item.name}"`;
+      case 'sound': return `ダブルクリックで聞いてみる（もう一度で止める）。シーンビューへドラッグで AudioSource を置く。スクリプトからは Audio.Play("${a.item.name}")`;
       case 'anim': return `ダブルクリックでインスペクターに出して、コマを編集する。シーンビューへドラッグで Sprite + Flipbook を置く。スクリプトからは Flipbook.Play("${a.item.name}")`;
     }
     return '';
@@ -368,6 +375,7 @@ export class ContentBrowser {
       case 'script': this.h.openScript(a.item.name); break;
       case 'prefab': this.h.editPrefab(a.item); break;
       case 'image': if (!this.h.playing()) this.h.placeImage(a.item.name); break;
+      case 'sound': this.h.previewSound(a.item.name); break;
       case 'anim': this.h.editAnim(a.item); break;
     }
   }
@@ -384,11 +392,12 @@ export class ContentBrowser {
     if (keys.length === 1 && a.kind === 'script') e.dataTransfer.setData('text/x-script', P.className(a.item.name));
     if (keys.length === 1 && a.kind === 'image') e.dataTransfer.setData('text/x-image', a.item.name);
     if (keys.length === 1 && a.kind === 'anim') e.dataTransfer.setData('text/x-anim', a.item.name);
+    if (keys.length === 1 && a.kind === 'sound') e.dataTransfer.setData('text/x-sound', a.item.name);
     e.dataTransfer.effectAllowed = 'copyMove';
   }
   // ここへ落とすと、そのフォルダへ動かす
   dropTarget(node, pathOf, quiet = false) {
-    // パソコンの画像ファイルを落とすと、そのフォルダにインポートする
+    // パソコンの画像・音のファイルを落とすと、そのフォルダにインポートする
     const files = (e) => pathOf() !== null && !this.h.playing() && e.dataTransfer.types.includes('Files');
     node.addEventListener('dragover', (e) => {
       if (!files(e)) return;
@@ -457,7 +466,7 @@ export class ContentBrowser {
     const p = this.p;
     const swap = (path) => (P.inFolder(path, from) && path ? to + path.slice(from.length) : path);
     p.folders = [...new Set(p.folders.map(swap))].sort();
-    for (const it of [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? []), ...(p.anims ?? [])]) it.folder = swap(it.folder || '');
+    for (const it of [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? []), ...(p.sounds ?? []), ...(p.anims ?? [])]) it.folder = swap(it.folder || '');
     if (P.inFolder(this.cur, from) && this.cur) this.cur = swap(this.cur);
     this.back = this.back.map(swap);
     this.fwd = this.fwd.map(swap);
@@ -534,7 +543,7 @@ export class ContentBrowser {
     for (const a of list) if (a.kind === 'folder') for (const f of p.folders) if (P.inFolder(f, a.path)) folders.add(f);
     const inside = (it) => folders.has(it.folder || '');
     const pick = (kind, arr) => arr.filter((it) => inside(it) || list.some((a) => a.kind === kind && a.item === it));
-    this.h.remove({ folders: [...folders], scenes: pick('scene', p.scenes), scripts: pick('script', p.scripts), prefabs: pick('prefab', p.prefabs), images: pick('image', p.images ?? []), anims: pick('anim', p.anims ?? []) });
+    this.h.remove({ folders: [...folders], scenes: pick('scene', p.scenes), scripts: pick('script', p.scripts), prefabs: pick('prefab', p.prefabs), images: pick('image', p.images ?? []), sounds: pick('sound', p.sounds ?? []), anims: pick('anim', p.anims ?? []) });
   }
 
   // ---------- メニュー ----------
@@ -551,14 +560,15 @@ export class ContentBrowser {
       { label: '新しいスクリプト', key: '', run: () => this.h.newScript(folder) },
       { label: '新しいプレハブ（空）', key: '', disabled: playing, run: () => this.h.newPrefab(folder) },
       { label: '画像をインポート…', key: '', disabled: playing, note: 'PNG・JPG など。パソコンのファイルをここへドロップしてもよい', run: () => this.pickImages(folder) },
+      { label: '音をインポート…', key: '', disabled: playing, note: 'WAV・OGG・MP3（2 MB まで）。ドロップしてもよい', run: () => this.pickImages(folder, 'audio/*,.wav,.ogg,.mp3') },
       { label: '新しいアニメ', key: '', disabled: playing, note: 'パラパラアニメ。画像をマス目で切ってコマを作る', run: () => this.h.newAnim(folder, '') },
       { label: '選んでいるオブジェクトからプレハブ', key: '', disabled: playing || !can, note: can ? null : 'ヒエラルキーで 1 つ選ぶと使えます', run: () => this.h.prefabFromSelection(folder) },
       withNav && this.cur ? '-' : null,
       withNav && this.cur ? { label: '上のフォルダへ', key: 'Backspace', run: () => this.go(P.parentFolder(this.cur)) } : null,
     ];
   }
-  pickImages(folder) {
-    const input = this.h.el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: 'multiple', hidden: 'hidden' });
+  pickImages(folder, accept = 'image/png,image/jpeg,image/gif,image/webp') {
+    const input = this.h.el('input', { type: 'file', accept, multiple: 'multiple', hidden: 'hidden' });
     input.addEventListener('change', () => { if (input.files.length) this.h.importImages(input.files, folder); input.remove(); });
     document.body.append(input);
     input.click();
@@ -601,6 +611,10 @@ export class ContentBrowser {
         { label: `${px ? '☑' : '☐'} ドット絵（ぼかさない）`, key: '', disabled: playing, note: px ? '拡大しても点がくっきり' : '拡大するとなめらかにぼかす（写真など）',
           run: () => this.h.setImageFilter(one.item, px ? 'smooth' : 'pixel') },
         { label: 'この画像でアニメを作る', key: '', disabled: playing, note: '絵を並べたシートから、パラパラアニメを作る', run: () => this.h.newAnim(one.item.folder || '', one.item.name) });
+    }
+    if (one?.kind === 'sound') {
+      items.push({ label: '聞いてみる', key: '', note: 'もう一度で止める', run: () => this.h.previewSound(one.item.name) },
+        { label: 'シーンに置く（AudioSource）', key: '', disabled: playing, run: () => this.h.placeSound(one.item.name) });
     }
     if (one?.kind === 'anim') items.push({ label: 'シーンに置く（Sprite + Flipbook）', key: '', disabled: playing, run: () => this.h.placeAnim(one.item.name) });
     if (one?.kind === 'script') {
@@ -676,6 +690,53 @@ export function drawImageThumb(canvas, im) {
   img.src = im.data;
 }
 // アニメの最初のコマをかく。コマ数の分だけ、うしろに少しずつずらした枠を重ねる（パラパラ漫画のように）
+// 音の波の形（data URL の WAV を読めるときだけ。読めなければ音符）
+const waveCache = new Map();
+function drawSoundThumb(canvas, a) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.fillStyle = '#0c1a26';
+  ctx.fillRect(0, 0, w, h);
+  let peaks = waveCache.get(a.data);
+  if (peaks === undefined) { peaks = wavePeaks(a.data, 64); waveCache.set(a.data, peaks); }
+  ctx.fillStyle = '#38bdf8';
+  if (peaks) {
+    const bw = (w - 16) / peaks.length;
+    peaks.forEach((p, i) => { const bh = Math.max(2, p * (h - 30)); ctx.fillRect(8 + i * bw, (h - bh) / 2, Math.max(1, bw - 1), bh); });
+  } else {
+    ctx.font = '48px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('♪', w / 2, h / 2);
+  }
+}
+// 16 ビットか 8 ビットの PCM の WAV から、n 本の山の高さ（0〜1）
+function wavePeaks(data, n) {
+  try {
+    const k = data.indexOf(';base64,');
+    if (k < 0 || !/^data:audio\/(wav|x-wav|wave)/.test(data)) return null;
+    const bin = atob(data.slice(k + 8, k + 8 + 4 * Math.ceil(Math.min(data.length - k - 8, 4e6) / 4)));
+    const b = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const v = new DataView(b.buffer);
+    let bits = 16, ch = 1, i = 12;
+    while (i + 8 <= b.length) {
+      const id = v.getUint32(i), size = v.getUint32(i + 4, true);
+      if (id === 0x666d7420) { ch = v.getUint16(i + 10, true); bits = v.getUint16(i + 22, true); }
+      if (id === 0x64617461) break;
+      i += 8 + size + (size & 1);
+    }
+    const start = i + 8, step = (bits / 8) * ch, count = Math.floor((b.length - start) / step);
+    if (count <= 0 || (bits !== 8 && bits !== 16)) return null;
+    const out = new Array(n).fill(0);
+    for (let j = 0; j < count; j++) {
+      const off = start + j * step;
+      const s = bits === 8 ? (b[off] - 128) / 128 : v.getInt16(off, true) / 32768;
+      const q = Math.floor((j / count) * n);
+      if (Math.abs(s) > out[q]) out[q] = Math.abs(s);
+    }
+    return out;
+  } catch { return null; }
+}
 function drawAnimThumb(canvas, a, images = []) {
   const [ctx, w, h] = prep(canvas, '#2a2f37');
   ctx.fillStyle = '#353b45';
