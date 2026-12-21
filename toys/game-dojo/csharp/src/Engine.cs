@@ -11,7 +11,7 @@ using System.Text;
 
 namespace GameDojo;
 
-enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D, Image, Line, Line3, Stats }
+enum Op { Clear = 1, Rect, Ellipse, Text, Sound, Beep, View, Light, Mesh, Cam2D, Image, Line, Line3, Stats, Play, Voice, Stop }
 
 // シーンの文字列から読んだ 1 オブジェクト分の設計図（シーンのオブジェクトとプレハブの両方）
 sealed class ObjectDef
@@ -23,7 +23,7 @@ sealed class ObjectDef
     public int Anchor, Stretch;                          // AN 行
     public int Parent;                                   // 親の id（0 なら親なし）
     public readonly List<ObjectDef> Kids = new();        // プレハブの子孫（プレハブのいちばん上だけが持つ）
-    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap, Button, Bar; // それぞれの行の値（先頭の記号を除く）
+    public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap, Button, Bar, Audio; // それぞれの行の値（先頭の記号を除く）
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
@@ -124,6 +124,25 @@ static class Scene
     static readonly List<TweenEntry> tweens = new();
     static int nextTween = 1;
     static Behaviour? running; // いま呼んでいるスクリプト
+
+    // ---- 音（SND 行の音・鳴っている音） ----
+    static readonly List<(string Name, float Dur)> clips = new();
+    sealed class VoiceEntry
+    {
+        public int Id, Clip;
+        public float Scale = 1, Pitch = 1;  // Scale: Play で渡した音量（AudioSource のものは、さらに Source.Volume をかける）
+        public bool Loop, Music;
+        public double End;                   // 鳴り終わる時刻（Elapsed。くり返しはずっと）
+        public AudioSource? Source;          // AudioSource が鳴らしたもの（消えたら止める・距離で小さくする）
+        public bool Main;                    // Source.Play() のもの（Source.Pitch についていく）
+        public Vector3? At;                  // Audio.PlayAt の位置
+        public float SentVolume = -1, SentPan, SentPitch = 1;
+    }
+    static readonly List<VoiceEntry> voices = new();
+    static int nextVoice = 1;
+    const int MaxVoices = 32;
+    static VoiceEntry? music;
+    internal static float MusicVolume = 1;
 
     // ---- カメラの切りかえ（Camera.SwitchTo） ----
     record struct Pose(Vector3 Pos, Vector3 Rot, float Fov);
@@ -294,6 +313,7 @@ static class Scene
         images.Clear(); anims.Clear();
         timers.Clear(); nextTimer = 1;
         tweens.Clear(); nextTween = 1; running = null;
+        clips.Clear(); voices.Clear(); nextVoice = 1; music = null; MusicVolume = 1;
         viewOverride = null; blendFrom = null;
         KeysDown = KeysPressed = 0; MouseFlags = 0; Stick = default;
         MouseOverUI = mouseWasDown = uiCapture = false; pressedButton = null;
@@ -325,6 +345,7 @@ static class Scene
                     scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0),
                         GravityScale = p.Length > 3 && p[3] != "" ? F(p[3]) : 1, KillZOn = p.Length > 4 && p[4] == "1", KillZ = p.Length > 5 ? F(p[5]) : 0 });
                     break;
+                case "SND": clips.Add((Unescape(p[1]), p.Length > 2 ? Math.Max(F(p[2]), 0) : 0)); break;
                 case "Q": images.Add((Unescape(p[1]), p.Length > 2 ? I(p[2]) : 0, p.Length > 3 ? I(p[3]) : 0)); break;
                 case "K":
                 {
@@ -368,6 +389,7 @@ static class Scene
                 case "L": if (cur != null) cur.Label = p[1..]; break;
                 case "BN": if (cur != null) cur.Button = p[1..]; break;
                 case "BR": if (cur != null) cur.Bar = p[1..]; break;
+                case "AU": if (cur != null) cur.Audio = p[1..]; break;
                 case "I": if (cur != null) cur.Sprite = p[1..]; break;
                 case "J": if (cur != null) cur.Flipbook = p[1..]; break;
                 case "U": if (cur != null) cur.Tilemap = p[1..]; break;
@@ -501,6 +523,15 @@ static class Scene
             if (At(3) != "") b.FillColor = new Color(I(At(3)));
             if (At(4) != "") b.BackColor = new Color(I(At(4)));
             go.Add(b);
+        }
+        if (d.Audio is { } au)
+        {
+            string At(int i) => i < au.Length ? au[i] : "";
+            float Or(int i, float def) => At(i) == "" ? def : F(At(i));
+            var a = new AudioSource { Volume = Or(1, 1), Pitch = Or(2, 1), Loop = At(3) == "1", PlayOnStart = At(4) == "1", Spatial = At(5) == "1",
+                MinDistance = Or(6, Is3D ? 2 : 100), MaxDistance = Or(7, Is3D ? 30 : 600) };
+            a.SetClipUnchecked(Unescape(At(0)));
+            go.Add(a);
         }
         if (d.Sprite is { } sp)
         {
@@ -1088,6 +1119,137 @@ static class Scene
         tweens.RemoveAll(TweenGone);
     }
 
+    // ---- 音 ----
+    static int FindClip(string name) => clips.FindIndex(x => x.Name == name);
+    internal static int ClipIndexOf(string name)
+    {
+        if (name == "") return -1;
+        int i = FindClip(name);
+        if (i < 0) throw new ArgumentException(clips.Count == 0
+            ? $"音「{name}」がありません（コンテンツブラウザの ＋ 追加 で音をインポートします）"
+            : $"音「{name}」がありません（コンテンツブラウザにある名前を書きます。いまあるのは {string.Join("・", clips.Select(x => x.Name))}）");
+        return i;
+    }
+    internal static float ClipLength(string name) { int i = FindClip(name); return i < 0 ? 0 : clips[i].Dur; }
+    static float Clamp01(float v) => float.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0;
+    static float SafePitch(float p) => float.IsFinite(p) ? Math.Clamp(p, 0.1f, 4) : 1;
+    internal static bool VoiceAlive(int id) => id != 0 && voices.Exists(v => v.Id == id);
+    internal static string MusicName => music != null ? clips[music.Clip].Name : "";
+
+    static VoiceEntry StartVoice(int clip, float scale, float pitch, bool loop, AudioSource? src, Vector3? at, float fade, bool isMusic = false)
+    {
+        // 多すぎるときは、いちばん古いもの（BGM でないもの）を止める
+        if (voices.Count >= MaxVoices && voices.Find(x => !x.Music) is { } old) StopVoice(old, 0);
+        var v = new VoiceEntry { Id = nextVoice++, Clip = clip, Scale = Clamp01(scale), Pitch = SafePitch(pitch), Loop = loop, Source = src, At = at, Music = isMusic };
+        v.End = loop ? double.PositiveInfinity : Elapsed + clips[clip].Dur / v.Pitch;
+        var (vol, pan) = VoiceLevel(v);
+        v.SentVolume = vol; v.SentPan = pan; v.SentPitch = v.Pitch;
+        voices.Add(v);
+        Put(Op.Play, v.Id, clip, vol, v.Pitch, loop ? 1 : 0, pan, fade);
+        return v;
+    }
+    static void StopVoice(VoiceEntry v, float fade)
+    {
+        voices.Remove(v);
+        if (music == v) music = null;
+        if (v.Source != null && v.Source.voice == v.Id) v.Source.voice = 0;
+        Put(Op.Stop, v.Id, float.IsFinite(fade) ? Math.Max(fade, 0) : 0);
+    }
+    internal static void PlayClip(string name, float volume, float pitch, AudioSource? src, Vector3? at)
+    {
+        int i = ClipIndexOf(name ?? "");
+        if (i < 0) return;
+        StartVoice(i, volume, pitch, false, src, at, 0);
+    }
+    internal static void PlayMusic(string name, float volume, float fade)
+    {
+        int i = ClipIndexOf(name ?? "");
+        MusicVolume = Clamp01(volume);
+        if (music != null && music.Clip == i) return; // 同じ BGM: 音量だけ（UpdateAudio が送る）
+        if (music != null) StopVoice(music, fade);
+        if (i < 0) return;
+        music = StartVoice(i, 1, 1, true, null, null, float.IsFinite(fade) ? Math.Max(fade, 0) : 0, true);
+    }
+    internal static void StopMusic(float fade) { if (music != null) StopVoice(music, fade); }
+    internal static void SetMusicVolume(float v) => MusicVolume = Clamp01(v);
+    internal static void StopAllVoices() { foreach (var v in voices.ToList()) StopVoice(v, 0); }
+    internal static void SourcePlay(AudioSource a)
+    {
+        if (a.GameObject.IsDestroyed) return;
+        SourceStop(a);
+        int i = ClipIndexOf(a.Clip);
+        if (i < 0) return;
+        var v = StartVoice(i, 1, a.Pitch, a.Loop, a, null, 0);
+        v.Main = true;
+        a.voice = v.Id;
+    }
+    internal static void SourceStop(AudioSource a)
+    {
+        if (voices.Find(v => v.Id == a.voice) is { } v) StopVoice(v, 0);
+        a.voice = 0;
+    }
+
+    // 音量と左右（-1 左〜1 右）。AudioSource の Spatial と PlayAt は、聞く位置（カメラ）からの距離で小さくする
+    static (float Vol, float Pan) VoiceLevel(VoiceEntry v)
+    {
+        if (v.Music) return (MusicVolume, 0);
+        float vol = v.Scale;
+        Vector3? pos = v.At;
+        float min = Is3D ? 2 : 100, max = Is3D ? 30 : 600;
+        if (v.Source is { } s)
+        {
+            vol *= Clamp01(s.Volume);
+            if (s.Spatial) { pos = s.Transform.WorldPosition; min = s.MinDistance; max = s.MaxDistance; }
+        }
+        if (pos is not { } p) return (vol, 0);
+        var pose = ViewPose();
+        var d = p - pose.Pos;
+        if (!Is3D) d.Z = 0;
+        float dist = d.Length, pan;
+        if (!float.IsFinite(min) || min < 0) min = 0;
+        if (!float.IsFinite(max) || max <= min) max = min + 0.001f;
+        float k = dist <= min ? 1 : dist >= max ? 0 : 1 - (dist - min) / (max - min);
+        if (Is3D)
+        {
+            var right = Rot3.Turn(pose.Rot, Vector3.Right);
+            pan = dist > 0.0001f ? Vector3.Dot(d, right) / dist : 0;
+        }
+        else pan = d.X / max;
+        pan = Math.Clamp(pan, -1, 1) * 0.8f;
+        return (vol * k, pan);
+    }
+
+    // 1 フレームの終わり: 終わった音を外し、AudioSource の再生（PlayOnStart）・停止と、音量・左右の変化を送る
+    static void UpdateAudio()
+    {
+        foreach (var o in objects)
+            foreach (var c in o.Components)
+                if (c is AudioSource a)
+                {
+                    bool active = !o.IsDestroyed && o.ActiveInHierarchy;
+                    if (active && !a.wasActive && a.PlayOnStart && a.Clip != "") SourcePlay(a);
+                    else if (!active && a.wasActive && a.voice != 0) SourceStop(a);
+                    a.wasActive = active;
+                }
+        foreach (var v in voices.ToList())
+        {
+            if (v.Source is { } s && (s.GameObject.IsDestroyed || !s.GameObject.ActiveInHierarchy)) { StopVoice(v, 0.05f); continue; }
+            if (!v.Loop && Elapsed >= v.End) { voices.Remove(v); if (v.Source?.voice == v.Id) v.Source.voice = 0; continue; }
+            if (v.Main && v.Source is { } src && SafePitch(src.Pitch) != v.Pitch)
+            {
+                float np = SafePitch(src.Pitch);
+                if (!v.Loop) v.End = Elapsed + (v.End - Elapsed) * v.Pitch / np;
+                v.Pitch = np;
+            }
+            var (vol, pan) = VoiceLevel(v);
+            if (Math.Abs(vol - v.SentVolume) > 0.004f || Math.Abs(pan - v.SentPan) > 0.01f || v.Pitch != v.SentPitch)
+            {
+                v.SentVolume = vol; v.SentPan = pan; v.SentPitch = v.Pitch;
+                Put(Op.Voice, v.Id, vol, pan, v.Pitch);
+            }
+        }
+    }
+
     // ---- カメラ ----
     internal static Camera? CurrentCamera()
     {
@@ -1351,6 +1513,7 @@ static class Scene
         }
         Elapsed += dt;
         Frames++;
+        UpdateAudio();
         // かかった時間（Stat 表示）: 物理（当たったときの関数も）と、それ以外（スクリプトなど）
         double ms(long t) => t * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         physicsMs = ms(tPhys);
@@ -1879,6 +2042,9 @@ static class Scene
                 case Bar br:
                     sb.Append($"BR\t{Fmt(br.Value)}\t{Fmt(br.Size.X)}\t{Fmt(br.Size.Y)}\t{br.FillColor.Rgb}\t{br.BackColor.Rgb}\t{(int)br.Direction}\t{br.Order}\t{(br.Screen ? 1 : 0)}\n");
                     break;
+                case AudioSource au:
+                    sb.Append($"AU\t{Escape(au.Clip)}\t{Fmt(au.Volume)}\t{Fmt(au.Pitch)}\t{(au.Loop ? 1 : 0)}\t{(au.PlayOnStart ? 1 : 0)}\t{(au.Spatial ? 1 : 0)}\t{Fmt(au.MinDistance)}\t{Fmt(au.MaxDistance)}\t{(VoiceAlive(au.voice) ? 1 : 0)}\n");
+                    break;
                 case Sprite sp:
                     sb.Append($"I\t{Escape(sp.Image)}\t{Fmt(sp.Size.X)}\t{Fmt(sp.Size.Y)}\t{sp.Color.Rgb}\t{sp.Order}\t{(sp.FlipX ? 1 : 0)}\t{(sp.FlipY ? 1 : 0)}")
                       .Append($"\t{Fmt(sp.Region.X)}\t{Fmt(sp.Region.Y)}\t{Fmt(sp.Region.Width)}\t{Fmt(sp.Region.Height)}\t{(sp.Screen ? 1 : 0)}\n");
@@ -1988,6 +2154,19 @@ static class Scene
                     case "hover": bn.HoverColor = new Color(I(value)); break;
                     case "pressed": bn.PressedColor = new Color(I(value)); break;
                     case "disabled": bn.DisabledColor = new Color(I(value)); break;
+                }
+                return;
+            case "au" when o.GetComponent<AudioSource>() is { } au:
+                switch (p[1])
+                {
+                    case "clip": { var n = Unescape(value); au.SetClipUnchecked(FindClip(n) >= 0 ? n : ""); break; }
+                    case "volume": au.Volume = F(value); break;
+                    case "pitch": au.Pitch = F(value); break;
+                    case "loop": au.Loop = value == "1"; break;
+                    case "start": au.PlayOnStart = value == "1"; break;
+                    case "spatial": au.Spatial = value == "1"; break;
+                    case "min": au.MinDistance = F(value); break;
+                    case "max": au.MaxDistance = F(value); break;
                 }
                 return;
             case "bar" when o.GetComponent<Bar>() is { } br:

@@ -107,15 +107,132 @@ export class Input {
   }
 }
 
-// ---- 音（WebAudio で合成する。音のファイルは使わない） ----
+// ---- 音（はじめからある効果音は WebAudio で合成する。インポートした音は setClips で渡し、PLAY・VOICE・STOP 命令で鳴らす） ----
 export class Sounds {
   constructor() {
     this.ctx = null;
-    this.muted = false;
+    this.master = null;
+    this._muted = false;
+    this.paused = false;
+    this.clips = [];         // [{ name, data, buffer, loading }]（SND 行の並び）
+    this.cache = new Map();  // data URL → Promise<AudioBuffer>
+    this.voices = new Map(); // voice → { src, gain, pan, pending }
   }
+  get muted() { return this._muted; }
+  set muted(v) {
+    this._muted = !!v;
+    if (this.master) this.master.gain.setTargetAtTime(this._muted ? 0 : 1, this.ctx.currentTime, 0.02);
+  }
+  // 音を出す準備（ユーザーが押したときに呼ぶ。ブラウザは、押す前は音を出させない）
   ensure() {
-    if (!this.ctx) this.ctx = new AudioContext();
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    this.context();
+    if (this.ctx.state === 'suspended' && !this.paused) this.ctx.resume();
+  }
+  context() {
+    if (!this.ctx) {
+      this.ctx = new AudioContext();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this._muted ? 0 : 1;
+      this.master.connect(this.ctx.destination);
+    }
+    return this.ctx;
+  }
+  // 一時停止のあいだは止める（鳴っている音もそこで止まり、再開すると続きから）
+  setPaused(on) {
+    this.paused = !!on;
+    if (!this.ctx) return;
+    if (on) this.ctx.suspend();
+    else this.ctx.resume();
+  }
+  // インポートした音の一覧（project.sounds の並び）。読みこみ（デコード）は前もって始めておく
+  setClips(list) {
+    this.clips = (list ?? []).map((a) => ({ name: a.name, data: a.data, buffer: null }));
+    if (!this.clips.length) return;
+    let ctx;
+    try { ctx = this.context(); } catch { return; }
+    for (const c of this.clips) {
+      if (!this.cache.has(c.data)) {
+        const bytes = dataToBytes(c.data);
+        this.cache.set(c.data, bytes ? ctx.decodeAudioData(bytes.buffer).catch(() => null) : Promise.resolve(null));
+      }
+      this.cache.get(c.data).then((b) => { c.buffer = b; });
+    }
+  }
+  // voice の番号で鳴らす。まだ読みこみ中なら、終わったときに鳴らす（くり返す音か、遅れが少しのときだけ）
+  playClip(voice, clip, volume, pitch, loop, pan, fade) {
+    const c = this.clips[clip];
+    if (!c || !this.ctx) return;
+    this.stopVoice(voice, 0);
+    const v = { src: null, gain: null, pan: null, pending: true, volume, pitch, loop, panValue: pan };
+    this.voices.set(voice, v);
+    const t0 = performance.now();
+    const start = (buffer) => {
+      if (!buffer || this.voices.get(voice) !== v) { if (this.voices.get(voice) === v) this.voices.delete(voice); return; }
+      if (!loop && performance.now() - t0 > 300) { this.voices.delete(voice); return; } // 遅れすぎた効果音は鳴らさない
+      const ctx = this.ctx, t = ctx.currentTime;
+      v.src = ctx.createBufferSource();
+      v.src.buffer = buffer;
+      v.src.loop = !!loop;
+      v.src.playbackRate.value = v.pitch;
+      v.gain = ctx.createGain();
+      v.pan = ctx.createStereoPanner();
+      v.pan.pan.value = v.panValue;
+      if (fade > 0) { v.gain.gain.setValueAtTime(0, t); v.gain.gain.linearRampToValueAtTime(v.volume, t + fade); }
+      else v.gain.gain.value = v.volume;
+      v.src.connect(v.gain).connect(v.pan).connect(this.master);
+      v.src.onended = () => { if (this.voices.get(voice) === v) this.voices.delete(voice); };
+      v.pending = false;
+      v.src.start(t);
+    };
+    if (c.buffer) start(c.buffer);
+    else this.cache.get(c.data)?.then(start);
+  }
+  setVoice(voice, volume, pan, pitch) {
+    const v = this.voices.get(voice);
+    if (!v) return;
+    v.volume = volume; v.panValue = pan; v.pitch = pitch;
+    if (v.pending) return;
+    const t = this.ctx.currentTime;
+    v.gain.gain.cancelScheduledValues(t);
+    v.gain.gain.setTargetAtTime(volume, t, 0.03);
+    v.pan.pan.setTargetAtTime(pan, t, 0.03);
+    v.src.playbackRate.setTargetAtTime(pitch, t, 0.02);
+  }
+  stopVoice(voice, fade) {
+    const v = this.voices.get(voice);
+    if (!v) return;
+    this.voices.delete(voice);
+    if (v.pending) return;
+    const t = this.ctx.currentTime;
+    if (fade > 0) {
+      v.gain.gain.cancelScheduledValues(t);
+      v.gain.gain.setValueAtTime(v.gain.gain.value, t);
+      v.gain.gain.linearRampToValueAtTime(0, t + fade);
+      v.src.stop(t + fade + 0.02);
+    } else {
+      try { v.src.stop(); } catch { /* もう止まっている */ }
+    }
+  }
+  stopAll() {
+    for (const k of [...this.voices.keys()]) this.stopVoice(k, 0);
+  }
+  // 1 つの音をためしに鳴らす（コンテンツブラウザ）。もう一度呼ぶと止める
+  preview(data) {
+    this.ensure();
+    if (this.previewSrc) { try { this.previewSrc.stop(); } catch { /* 止まっている */ } const same = this.previewData === data; this.previewSrc = null; if (same) return; }
+    const bytes = dataToBytes(data);
+    if (!bytes) return;
+    if (!this.cache.has(data)) this.cache.set(data, this.ctx.decodeAudioData(bytes.buffer).catch(() => null));
+    this.previewData = data;
+    this.cache.get(data).then((b) => {
+      if (!b || this.previewData !== data) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = b;
+      src.connect(this.master);
+      src.onended = () => { if (this.previewSrc === src) this.previewSrc = null; };
+      this.previewSrc = src;
+      src.start();
+    });
   }
   tone(type, f0, f1, dur, vol = 0.15, delay = 0) {
     const c = this.ctx, t = c.currentTime + delay;
@@ -125,7 +242,7 @@ export class Sounds {
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(c.destination);
+    o.connect(g).connect(this.master);
     o.start(t);
     o.stop(t + dur + 0.02);
   }
@@ -141,7 +258,7 @@ export class Sounds {
     f.frequency.exponentialRampToValueAtTime(100, t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(f).connect(g).connect(c.destination);
+    src.connect(f).connect(g).connect(this.master);
     src.start(t);
   }
   // 番号は engine.h / Api.cs の Sound と同じ並び（Coin, Jump, Hit, Explode, Shoot, Select）
@@ -160,6 +277,18 @@ export class Sounds {
     if (this.muted || !this.ctx || !(freq > 0) || !(sec > 0)) return;
     this.tone('square', freq, freq, Math.min(sec, 3), 0.08);
   }
+}
+
+// data URL の中身（base64）をバイトにする
+export function dataToBytes(data) {
+  const k = typeof data === 'string' ? data.indexOf(';base64,') : -1;
+  if (k < 0) return null;
+  try {
+    const bin = atob(data.slice(k + 8));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  } catch { return null; }
 }
 
 // ---- かく ----
@@ -334,6 +463,15 @@ export function render(ctx, cmds, strings, sounds, gl = null) {
         break;
       case OP.BEEP:
         if (sounds && played++ < 8) sounds.beep(cmds[i + 1], cmds[i + 2]);
+        break;
+      case OP.PLAY:
+        sounds?.playClip(cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4], cmds[i + 5] === 1, cmds[i + 6], cmds[i + 7]);
+        break;
+      case OP.VOICE:
+        sounds?.setVoice(cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4]);
+        break;
+      case OP.STOP:
+        sounds?.stopVoice(cmds[i + 1], cmds[i + 2]);
         break;
       default:
         return; // 知らない命令（壊れている）。ここでやめる

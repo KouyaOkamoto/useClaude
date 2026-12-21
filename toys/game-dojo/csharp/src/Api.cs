@@ -812,8 +812,54 @@ public static class Time
 
 public static class Audio
 {
+    /// <summary>はじめから入っている効果音を鳴らす</summary>
     public static void Play(Sound sound) => Scene.Put(Op.Sound, (int)sound);
     public static void Beep(float freq, float seconds) => Scene.Put(Op.Beep, freq, seconds);
+    /// <summary>インポートした音（コンテンツブラウザの名前）を 1 回鳴らす。volume は 0〜1、pitch は速さ（2 で 1 オクターブ高く・倍の速さ）</summary>
+    public static void Play(string name, float volume = 1, float pitch = 1) => Scene.PlayClip(name, volume, pitch, null, null);
+    /// <summary>position（ワールドの位置）で鳴らす。カメラから遠いほど小さく、右にあれば右から聞こえる</summary>
+    public static void PlayAt(string name, Vector3 position, float volume = 1, float pitch = 1) => Scene.PlayClip(name, volume, pitch, null, position);
+    /// <summary>BGM をくり返し鳴らす（前の BGM は fade 秒で小さくして止める）。同じ BGM が鳴っていれば音量だけ変える。シーンを切りかえても続く</summary>
+    public static void PlayMusic(string name, float volume = 1, float fade = 0.5f) => Scene.PlayMusic(name, volume, fade);
+    /// <summary>BGM を fade 秒で小さくして止める</summary>
+    public static void StopMusic(float fade = 0.5f) => Scene.StopMusic(fade);
+    /// <summary>いま鳴っている BGM の名前（なければ ""）</summary>
+    public static string Music => Scene.MusicName;
+    /// <summary>BGM の音量（0〜1）</summary>
+    public static float MusicVolume { get => Scene.MusicVolume; set => Scene.SetMusicVolume(value); }
+    /// <summary>インポートした音の長さ（秒）</summary>
+    public static float Length(string name) => Scene.ClipLength(name);
+    /// <summary>鳴っている音を全部止める（BGM も）</summary>
+    public static void StopAll() => Scene.StopAllVoices();
+}
+
+/// <summary>音を鳴らす部品。Clip（インポートした音の名前）を Play() で鳴らす。
+/// Spatial なら、カメラ（2D は映している真ん中）から MinDistance までは同じ大きさで、MaxDistance で聞こえなくなる。左右にも振る</summary>
+public sealed class AudioSource : Component
+{
+    string clip = "";
+    public string Clip { get => clip; set { Scene.ClipIndexOf(value ?? ""); clip = value ?? ""; } }
+    public float Volume = 1;
+    /// <summary>速さ（2 で 1 オクターブ高く）</summary>
+    public float Pitch = 1;
+    public bool Loop;
+    /// <summary>true なら、有効になったとき（シーンに出たとき）に鳴らす</summary>
+    public bool PlayOnStart;
+    /// <summary>true なら距離で小さくする</summary>
+    public bool Spatial;
+    public float MinDistance = 100, MaxDistance = 600;
+    internal int voice;
+    internal bool wasActive;
+    internal void SetClipUnchecked(string name) => clip = name;
+
+    /// <summary>Clip を鳴らす（鳴っていれば、はじめから）</summary>
+    public void Play() { Scene.SourcePlay(this); }
+    /// <summary>止める</summary>
+    public void Stop() { Scene.SourceStop(this); }
+    /// <summary>Play() で鳴らした音がまだ鳴っているか</summary>
+    public bool IsPlaying => Scene.VoiceAlive(voice);
+    /// <summary>この場所で、別の音を 1 回鳴らす（Clip の音は止めない）</summary>
+    public void PlayOneShot(string name, float volume = 1) => Scene.PlayClip(name, volume, Pitch, this, null);
 }
 
 public static class Rand

@@ -71,17 +71,19 @@ export class SceneView3D {
     window.addEventListener('keydown', shift);
     window.addEventListener('keyup', shift);
     window.addEventListener('blur', () => { this.shift = false; this.dirty = true; });
-    c.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image') || e.dataTransfer.types.includes('text/x-anim')) e.preventDefault(); });
+    c.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image') || e.dataTransfer.types.includes('text/x-anim') || e.dataTransfer.types.includes('text/x-sound')) e.preventDefault(); });
     c.addEventListener('drop', (e) => {
       const name = e.dataTransfer.getData('text/x-prefab');
       const image = e.dataTransfer.getData('text/x-image');
       if (image) { e.preventDefault(); opts.onDropImage?.(image); return; } // 画像は画面に重ねるもの（「2D（画面）」タブに置く）
       const anim = e.dataTransfer.getData('text/x-anim');
       if (anim) { e.preventDefault(); opts.onDropAnim?.(anim); return; }
-      if (!name) return;
+      const sound = e.dataTransfer.getData('text/x-sound');
+      if (!name && !sound) return;
       e.preventDefault();
       const p = this.groundAt(this.local(e));
-      opts.onDropPrefab(name, p[0], p[1], p[2]);
+      if (sound) opts.onDropSound?.(sound, p[0], p[1], p[2]);
+      else opts.onDropPrefab(name, p[0], p[1], p[2]);
     });
     const loop = () => {
       if (this.dirty && this.canvas.offsetParent) this.draw();

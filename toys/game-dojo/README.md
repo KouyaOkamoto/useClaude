@@ -84,7 +84,7 @@ REGISTER_SCRIPT(Player, speed);  // 登録と、インスペクターに出す�
 C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同じ並びで、名前の付け方だけ各言語に合わせてある（`GetComponent<T>()` ↔ `get_component<T>()`、`Time.DeltaTime` ↔ `Time::delta_time()` など）。
 一覧はエディタの「? API」タブ（`api.js`）。
 
-1 フレームの順番: 入力 → `Start`（まだのもの）→ `Update` → タイマー → Tween → 物理（Collider どうしのあとに、タイルマップのタイル。そのあと離れた組の Exit、Kill Z）→ カメラの追従（揺れも減らす）→ アニメのコマを進める（Flipbook が Sprite の画像と Region を書きかえる）→ Destroy したものを消す →（LoadScene されていれば）シーンを切りかえる → かく（Debug.Draw… はいちばん最後）。
+1 フレームの順番: 入力 → `Start`（まだのもの）→ `Update` → タイマー → Tween → 物理（Collider どうしのあとに、タイルマップのタイル。そのあと離れた組の Exit、Kill Z）→ カメラの追従（揺れも減らす）→ アニメのコマを進める（Flipbook が Sprite の画像と Region を書きかえる）→ Destroy したものを消す →（LoadScene されていれば）シーンを切りかえる → 音（AudioSource の出入り・距離で音量と左右）→ かく（Debug.Draw… はいちばん最後）。
 
 - シーン: `SceneManager.LoadScene("名前")`（C++ は `SceneManager::load_scene`）で切りかえる。フレームの終わりに、`DontDestroyOnLoad` したもの以外を全部消して、そのシーンのオブジェクトを作る（Start は次のフレーム）。同じシーンを読み直すとやりなおしになる。ないシーンの名前を書くと、その場でエラーになる。プレハブはどのシーンからでも使える。
 - シーンをまたいで値を持つには、`DontDestroyOnLoad` したオブジェクトのフィールドか、`Save`（再生を止めても残る）。DontDestroyOnLoad したオブジェクトがいるシーンに戻ると、そのシーンのものがもう 1 つ作られるので、サンプル（stages の GameManager）のように「前からいるなら自分を消す」を書く。
@@ -103,6 +103,7 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 - 3D（`D 3` の行があるとき）: 右が +X、上が +Y、奥が +Z（左手系。2D と上下が反対）。回転は度で、z → x → y の順にまわす（`Transform.EulerAngles`）。`Transform.Rotation` は 2D の回転のままで、3D では z 軸のまわり。Position / Scale は `Vector3` で、`Vector2` とは暗黙に変換できる（2D のスクリプトもそのままコンパイルできる）。いちばん上の有効な Camera から見てかき、Light（最大 4 つ）はどこでも同じ向きから当たる光。Shape・Label は画面に重ねてかく（座標は 2D のまま）。物理と当たり判定は 2D と同じ計算を 3 次元にしたもの（軸にそろった箱と球。回転は効かない）で、重力は -Y の向き、`Grounded` は下（+Y の向き）から押し返されたとき。大きさの単位はだいたいメートル（2D の 900 px/s² のかわりに Gravity 20 くらい）。
 - タイマー: `SetTimer(秒, 関数, くり返すか)`（C++ は `set_timer(秒, [this] { … }, true)`）で、あとで・くり返し関数を呼ぶ。返す番号で `ClearTimer` / `IsTimerActive` / `GetTimerRemaining`（止まっていれば -1）。そのオブジェクトが無効でも進み、Destroy されたとき・シーンが変わったときに消える。くり返しは 1 フレームに 1 回まで。
 - Tween: `Tween.Move(obj, 先, 秒, Ease.OutBack)` / `Rotate` / `Scale` / `Color`（Shape・Sprite・Label の色）/ `Value(from, to, 秒, v => …)`（C++ は `Tween::move(obj, {x, y, z}, 秒, Ease::OutBack)`、`Tween::value(from, to, 秒, [this](float v) { … })`）で、値を秒数をかけてなめらかに変える。返す `TweenHandle` に `.Delay(秒).Loop(回数, yoyo).OnComplete(…)` と続けて書け、`Cancel()` / `IsActive` で止める・調べる。`Tween.Cancel(obj)` でそのオブジェクトの分を全部止める。変わり方（Ease）は Linear・In/Out/InOut の Quad と Cubic・InBack・OutBack・OutBounce・OutElastic。決まりごと: 動き始めるのは次のフレームから（待ち時間が終わったときの値から）。同じオブジェクトの同じ種類を作りなおすと前のものは止まる。対象が Destroy されたら止まる（Value は作ったスクリプトのオブジェクトが消えたら。シーンを切りかえても DontDestroyOnLoad したものは続く）。オブジェクトが無効でも進む。`Tween.Evaluate(ease, t)` で変わり方の値だけ使える。
+- 音: コンテンツブラウザに WAV / MP3 / OGG（1 つ 2 MB まで）をインポートして、名前で鳴らす。`Audio.Play("名前", 音量, ピッチ)`（ピッチは速さ。2 で 1 オクターブ高い）・`Audio.PlayAt("名前", 位置)`（カメラから遠いほど小さく、左右にも分かれる）・`Audio.PlayMusic("名前", 音量, fade)`（BGM。くり返し鳴らし、前の BGM は fade 秒で小さくして止める。同じ BGM なら音量だけ変える。シーンを切りかえても続く）・`Audio.StopMusic(fade)`・`Audio.Music` / `MusicVolume`・`Audio.Length`・`Audio.StopAll`（C++ は `Audio::play` `play_at` `play_music` `stop_music` `music()` `music_volume()` / `set_music_volume` `length` `stop_all`）。ない名前はエラー（入っている名前を出す）。AudioSource コンポーネント: Clip・Volume・Pitch・Loop・PlayOnStart（有効になったときに鳴らす）・Spatial・MinDistance / MaxDistance と `Play()` / `Stop()` / `IsPlaying` / `PlayOneShot(名前, 音量)`。オブジェクトが無効になる・Destroy されると止まる。Spatial の音量はカメラ（3D はカメラの位置、2D は見ている所の真ん中）からの距離で、MinDistance まではそのまま、MaxDistance で 0 に向かってまっすぐ下がる。左右は 2D では横のずれ ÷ MaxDistance、3D ではカメラの右の向きとの内積で、±0.8 まで。同時に鳴るのは 32 まで（あふれたら BGM 以外の古いものを止める）。音の中身はエンジンに送らない（`SND` 行で名前と長さだけ）。
 - レイキャスト: `Physics.Raycast(始点, 向き, 長さ, out hit, "レイヤー"…)`（C++ は `Physics::raycast(始点, 向き, 長さ, hit, {"Ground"})`）で、線に最初に当たった Collider を調べる。`hit` に `GameObject`・`Point`・`Normal`（当たった面の向き）・`Distance`。`Linecast(始点, 終点, …)` は 2 つの点で書く形。Trigger と、始点を中に含む Collider（自分）には当たらない。レイヤーを書かなければ全部のレイヤー。2D では Z を使わない。
 - コリジョンのレイヤー: プロジェクトの設定で最大 16 個のレイヤーを作り、組ごとに「ぶつかる（押し返して OnCollision）」「重なるだけ（押し返さずに OnTrigger。Is Trigger と同じ）」「無視（何も起きない）」を決める。表に書いていない組はぶつかる。Collider のインスペクターでレイヤーを選ぶ。スクリプトからは `Collider.Layer = "Enemy"`（ないレイヤーはエラー）。
 - カメラ: `Camera.Target`（追いかけるもの。インスペクターの Follow は名前で書く）・`Offset`・`Lag`（秒。0 ならぴったり、大きいほどゆっくり追いつく）。3D は `LookAtTarget` で相手を向く。2D のカメラは画面の真ん中に来る点で、`LimitBounds` と `BoundsMin` / `BoundsMax` で見える所をその四角の中にとどめる。`Camera.SwitchTo(カメラ, 秒)` で、そのカメラに切りかえる（秒をかけるとなめらかに移る。`Camera.Current` がいまのカメラ）。切りかえていなければ、いちばん上の有効なカメラ。2D はカメラがなければ前と同じ（画面がそのままワールド）。
@@ -146,6 +147,7 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | `E 名前 軸 キー －のキー スティック` | 入力アクション（軸は 0 ボタン / 1 軸。キーは `Space,Z,PadA` のようにキーの名前をカンマでつなぐ。－のキーは軸の -1 側。スティックは 0 なし / 1 左スティックの左右 / 2 上下） |
 | `Y a b 応答` | レイヤー a と b の組の応答（1 重なるだけ / 2 無視。書いていない組はぶつかる） |
 | `Q 名前 w h` | 画像（並びの順番が IMAGE 命令の番号。画像の中身はエンジンに送らない。エディタと画面の側だけが持つ） |
+| `SND 名前 秒` | 音（並びの順番が PLAY 命令の番号。音の中身はエンジンに送らない。秒は長さ） |
 | `K 名前 画像 fps くり返す x y w h x y w h …` | アニメ（Q 行のあと。4 つずつがコマの範囲） |
 | `S 形 w h 色 Order 画面` | Shape（形は 0 四角 / 1 円。画面は 1 で画面に固定） |
 | `L 大きさ 色 Order そろえ 文字 画面` | Label（そろえは 0 左 / 1 中央） |
@@ -154,6 +156,7 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | `I 画像 w h 色 Order 左右反転 上下反転 rx ry rw rh 画面` | Sprite（画像は名前。色は絵にかける色。rx〜rh は画像の中の使う範囲で、rw・rh が 0 なら全部） |
 | `J アニメ Speed AutoPlay` | Flipbook（I 行のあと。snapshot では後ろに `いまのコマ 流れているか` が付く） |
 | `U 画像 tw th 列 行 Order 当たり判定 レイヤー タイル` | Tilemap（画像は名前、tw th は 1 マスの大きさ。タイルは左上から行ごとに並べた番号を、続けて同じものを `番号*数` にまとめてカンマでつなぐ。`.` は空（-1）。例 `.*40,1*10,2`。snapshot ではいまのタイル） |
+| `AU 音 音量 ピッチ くり返す 再生時に鳴らす Spatial min max` | AudioSource（音は名前。snapshot では後ろに `鳴っているか` が付く） |
 | `C 形 w h Trigger d レイヤー 摩擦` | Collider（d は 3D の奥行き。なければ 32。レイヤーは番号。摩擦はなければ 0） |
 | `R vx vy 重力 跳ね返り vz 空気の抵抗` | Rigidbody（vz は 3D 用。空気の抵抗（Drag）はなければ 0） |
 | `W 形 色` | Mesh（形は 0 箱 / 1 球 / 2 板 / 3 円柱。大きさ 1 が Scale 1） |
@@ -175,7 +178,7 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 `label.text` `label.size` `label.color` `label.order` `label.align` / `col.kind` `col.w` `col.h` `col.d` `col.trigger` `col.friction` /
 `rb.vx` `rb.vy` `rb.vz` `rb.gravity` `rb.bounciness` `rb.drag` / `tf.z` `tf.rx` `tf.ry` `tf.sz` / `mesh.kind` `mesh.color` / `light.color` `light.intensity` / `cam.fov` `cam.near` `cam.far` /
 `cam.follow` `cam.ox` `cam.oy` `cam.oz` `cam.lag` `cam.look` `cam.limit` `cam.minx` `cam.miny` `cam.maxx` `cam.maxy` / `shape.screen` `label.screen` `col.layer` /
-`spr.image` `spr.w` `spr.h` `spr.color` `spr.order` `spr.flipx` `spr.flipy` `spr.rx` `spr.ry` `spr.rw` `spr.rh` `spr.screen` / `fb.anim` `fb.speed` `fb.auto`（`fb.anim` を変えると最初から流す）/ `tm.image` `tm.tw` `tm.th` `tm.order` `tm.solid` `tm.layer`（タイルそのものはスクリプトの SetTile。エディタではシーンビューで塗る）/ `B.<スクリプトの番号>.<フィールド>`
+`spr.image` `spr.w` `spr.h` `spr.color` `spr.order` `spr.flipx` `spr.flipy` `spr.rx` `spr.ry` `spr.rw` `spr.rh` `spr.screen` / `fb.anim` `fb.speed` `fb.auto`（`fb.anim` を変えると最初から流す）/ `tm.image` `tm.tw` `tm.th` `tm.order` `tm.solid` `tm.layer`（タイルそのものはスクリプトの SetTile。エディタではシーンビューで塗る）/ `au.clip` `au.volume` `au.pitch` `au.loop` `au.start` `au.spatial` `au.min` `au.max` / `B.<スクリプトの番号>.<フィールド>`
 
 ### 描く命令の形（エンジン → 画面）
 
@@ -194,9 +197,14 @@ Float32 の列（`workers/protocol.js`）。文字は (位置, 長さ) を Worke
 | 11 IMAGE | 画像の番号、中心 x y、幅、高さ、回転、色、フラグ（1 左右反転 / 2 上下反転 / 4 ふちを画面のピクセルにそろえる。タイルマップのマス）、使う範囲 rx ry rw rh |
 | 12 LINE | x1 y1 x2 y2、色（Debug.DrawLine・DrawBox の線。画面の座標） |
 | 13 LINE3 | x1 y1 z1 x2 y2 z2、色（3D の Debug の線。ワールドの座標。VIEW のところでまとめて、ほかの形の手前にかく） |
+| 15 PLAY | 声の番号、音の番号、音量、ピッチ、くり返す、左右（-1〜1）、fade（秒。0 より大きければ 0 から上げる。BGM） |
+| 16 VOICE | 声の番号、音量、左右、ピッチ（鳴っている声を変える。距離で変わる音量など） |
+| 17 STOP | 声の番号、fade（秒で小さくして止める） |
 | 14 STATS | 出すか（Debug.ShowStats）、オブジェクトの数、スクリプトの ms、物理の ms（毎フレームいちばん最後。かくものではなく、Stat の表示に使う） |
 
 2D でカメラがないときも、画面が揺れている（Camera.Shake）あいだは CAM2D が付く。
+
+音は `runtime.js` の `Sounds` が鳴らす。`setClips`（`project.sounds` の順番）でデコードしておき、PLAY の音の番号で引く。デコードが終わる前の PLAY は終わってから鳴らす（くり返さない音は 0.3 秒より遅れたら鳴らさない）。一時停止で全部止まり（AudioContext の suspend）、ミュートは全体の音量を 0 にする。
 
 画像は `runtime.js` の `setImages`（`project.images` の順番）で登録しておき、IMAGE 命令の番号で引く。色をかけた絵は（乗算してから元の形で切り抜いて）色ごとに作りおきする。ドット絵の画像は `imageSmoothingEnabled = false` でかく。
 シーンビューも、シーンのデータから同じ命令を作って同じ関数（`runtime.js` の `render`）でかく。
@@ -224,6 +232,7 @@ cpp/engine-key.js                  engine.o のオプションと鍵
 csharp/src/                        C# 環境のソース（API の Api.cs、エンジンの Engine.cs、Roslyn の呼び出しの Lab.cs）
 csharp/_framework/                 C# 環境のビルド結果（GitHub Actions がコミットする。手で触らない）
 samples/<id>/                      サンプル（scene.json は両方の言語で共通。スクリプトは <クラス名>.cs / .cpp）
+tools/samples/sounds.mjs           サンプル「sound」の WAV を合成して書き出す（node で動かす）
 vendor/codemirror.js               CodeMirror 6 を1ファイルにしたもの（tools/editor/build.sh で作ってコミットする）
 ```
 
@@ -246,6 +255,7 @@ C++ 版と C# 版は同じ動き。
 | parent | 親子（太陽のまわりを回る地球と、そのまわりを回る月は、空の「軌道」オブジェクトを回すだけ。戦車は本体の子の砲台を Z / X で回し、`Transform.Find("Turret/Barrel/Muzzle")` の砲口の WorldPosition から撃つ。荷物に触れると SetParent(Transform, false) で頭の上に乗せて運び、C で SetParent(null) して下ろす（見た目の位置はそのまま）。弾は子（Glow）付きのプレハブ） |
 | ui | UI（タイトルのスタートボタン・HP の Bar・時間のスコア・右上の一時停止ボタン。一時停止とゲームオーバーは、子にボタンを乗せたパネルを Active で出し入れする。ボタンはどれも MenuButton スクリプトの `command` で動きを変える。ゲームオーバーのあとは一時停止ボタンを Interactable = false にする。アンカーで、画面の大きさを変えてもタイトル・ボタン・パネルは真ん中、一時停止ボタンは右上、プレイヤーは下につく。Tween で、題名は上から落ちてはね（OutBounce）、スタートボタンは大きく小さくをくり返し（Loop の yoyo）、HP のバーは Tween.Value でなめらかに減り、パネルは上からすべりこむ） |
 | physics | 物理いろいろ（ふつうの床は Friction 0.8、氷は 0 で、←→ で加速するプレイヤーが氷の上ではすべる。触れている床を OnCollision / OnCollisionExit で覚えて「氷の上」などと出す（タグ `Ground` と `Ground.Ice` を HasTag("Ground") でまとめて調べる）。Drag でふわふわ落ちる葉っぱ（タグ `Item.Leaf`）を拾う。低重力ゾーンは OnTrigger で `Physics.GravityScale` を下げ、OnTriggerExit でもどす。穴に落ちるとシーンの Kill Z で消え、出しなおして Camera.Shake。C キーで当たり判定の箱・速さの線・数を Debug.Draw… で出す） |
+| sound | 音（音はこのページのオリジナル。`tools/samples/sounds.mjs` で合成した WAV。BGM を `PlayMusic` でくり返し、Z で止める・鳴らす、X で音量を変える。スペースでジャンプの音を `Rand.Range` でピッチを変えて鳴らす。コインは `PlayAt` で拾った場所から（右のコインは右から聞こえる）。ベルに触れるとベルの AudioSource を `Play`。噴水の AudioSource は Loop・再生時に鳴らす・Spatial で、近づくほど大きく聞こえる。scene.json の `sounds` に音のファイルを書く） |
 | stages | ステージセレクト（シーンが 4 つ。LoadScene・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く。↑↓ でセーブデータを 3 つ切りかえる（Save.Slot）。GameManager の unlockAll で全部開けるデバッグ） |
 
 ## ビルド（GitHub Actions）

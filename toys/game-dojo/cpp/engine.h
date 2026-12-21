@@ -344,6 +344,30 @@ class Bar : public Component {
   bool screen = true;  // true なら画面に固定する（3D ではいつも画面に固定）
 };
 
+// 音を鳴らす部品。clip（インポートした音の名前）を play() で鳴らす。
+// spatial なら、カメラ（2D は映している真ん中）から min_distance までは同じ大きさで、max_distance で聞こえなくなる。左右にも振る
+class AudioSource : public Component {
+ public:
+  const std::string& clip() const { return clip_; }
+  void set_clip(const std::string& name);  // コンテンツブラウザにある名前（ないとエラー。"" なら鳴らない）
+  float volume = 1;
+  float pitch = 1;            // 速さ（2 で 1 オクターブ高く）
+  bool loop = false;
+  bool play_on_start = false;  // true なら、有効になったとき（シーンに出たとき）に鳴らす
+  bool spatial = false;        // true なら距離で小さくする
+  float min_distance = 100, max_distance = 600;
+  void play();                // clip を鳴らす（鳴っていれば、はじめから）
+  void stop();
+  bool is_playing() const;    // play() で鳴らした音がまだ鳴っているか
+  void play_one_shot(const std::string& name, float volume = 1);  // この場所で、別の音を 1 回鳴らす（clip の音は止めない）
+
+ private:
+  friend struct EngineAccess;
+  std::string clip_;
+  int voice_ = 0;
+  bool was_active_ = false;
+};
+
 // タイルマップ（2D）。タイルセットの画像を tile_size のマスに切って、列 × 行のマス目に並べてかく。
 // 位置（transform）はマップ全体の中心。マスの大きさは tile_size × transform().scale。回転は効かない。
 // マス (x, y) は左上が (0, 0)、右が +x、下が +y。タイルの番号は画像の左上のマスが 0 で、右へ、下の段へと数える。-1 は空き
@@ -608,8 +632,21 @@ int frame_count();
 }  // namespace Time
 
 namespace Audio {
-void play(Sound sound);
+void play(Sound sound);  // はじめから入っている効果音
 void beep(float freq, float seconds);
+// インポートした音（コンテンツブラウザの名前）を 1 回鳴らす。volume は 0〜1、pitch は速さ（2 で 1 オクターブ高く・倍の速さ）
+void play(const std::string& name, float volume = 1, float pitch = 1);
+inline void play(const char* name, float volume = 1, float pitch = 1) { play(std::string(name), volume, pitch); }
+// position（ワールドの位置）で鳴らす。カメラから遠いほど小さく、右にあれば右から聞こえる
+void play_at(const std::string& name, Vector3 position, float volume = 1, float pitch = 1);
+// BGM をくり返し鳴らす（前の BGM は fade 秒で小さくして止める）。同じ BGM が鳴っていれば音量だけ変える。シーンを切りかえても続く
+void play_music(const std::string& name, float volume = 1, float fade = 0.5f);
+void stop_music(float fade = 0.5f);  // BGM を fade 秒で小さくして止める
+std::string music();                 // いま鳴っている BGM の名前（なければ ""）
+float music_volume();                // BGM の音量（0〜1）
+void set_music_volume(float volume);
+float length(const std::string& name);  // インポートした音の長さ（秒）
+void stop_all();                        // 鳴っている音を全部止める（BGM も）
 }  // namespace Audio
 
 namespace Rand {

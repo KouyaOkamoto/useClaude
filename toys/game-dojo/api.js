@@ -170,9 +170,20 @@ const CS = {
       ['Input.MousePosition', 'マウス・タッチの位置'],
       ['Input.GetMouseButton() / GetMouseButtonDown()', '押している間 / 押した瞬間'],
     ]],
+    ['音（インポートした音・BGM・AudioSource）', [
+      ['Audio.Play("jump", 0.8f, 1.2f)', 'インポートした音（コンテンツブラウザの名前）を 1 回鳴らす。音量 0〜1、ピッチは速さ（2 で 1 オクターブ高い）。ない名前ならエラー'],
+      ['Audio.PlayAt("coin", other.Transform.Position)', 'その場所で鳴らす。カメラから遠いほど小さく、右にあれば右から聞こえる'],
+      ['Audio.PlayMusic("bgm", 0.6f) / Audio.StopMusic(1)', 'BGM をくり返し鳴らす（前の BGM は 0.5 秒で小さくして止める。同じ BGM なら音量だけ変える。シーンを切りかえても続く）/ 1 秒で小さくして止める'],
+      ['Audio.Music / Audio.MusicVolume', 'いま鳴っている BGM の名前（なければ ""）/ BGM の音量（書きかえられる）'],
+      ['Audio.Length("jump") / Audio.StopAll()', '音の長さ（秒）/ 鳴っている音を全部止める'],
+      ['GetComponent<AudioSource>().Play() / Stop() / IsPlaying', 'オブジェクトに付けた音を鳴らす / 止める / 鳴っているか。オブジェクトが無効になる・Destroy されると止まる'],
+      ['AudioSource.Clip / Volume / Pitch / Loop / PlayOnStart', '音の名前 / 音量 / ピッチ（鳴っている間も変えられる）/ くり返す / 出てきたときに鳴らす'],
+      ['AudioSource.Spatial / MinDistance / MaxDistance', 'true ならカメラから遠いほど小さく、左右にも分かれる（MinDistance まではそのまま、MaxDistance で 0）'],
+      ['AudioSource.PlayOneShot("hit", 0.5f)', 'このオブジェクトの場所で別の音を 1 回（Clip の音は止めない）'],
+    ]],
     ['時間・音・乱数・そのほか', [
       ['Time.DeltaTime / Time.Elapsed / Time.FrameCount', '前のフレームからの秒数 / 始まってからの秒数 / フレーム数'],
-      ['Audio.Play(Sound.Coin)', '効果音（Coin Jump Hit Explode Shoot Select）'],
+      ['Audio.Play(Sound.Coin)', 'はじめから入っている効果音（Coin Jump Hit Explode Shoot Select）'],
       ['Audio.Beep(freq, seconds)', 'freq Hz の音'],
       ['Rand.Range(lo, hi) / Rand.Int(lo, hi) / Rand.Chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
       ['Screen.Width / Screen.Height', 'ゲーム画面の大きさ（はじめは 480 / 360。プロジェクトの設定の「画面の大きさ」で変える）'],
@@ -363,9 +374,20 @@ REGISTER_SCRIPT(Player, speed);`,
       ['Input::mouse_position()', 'マウス・タッチの位置'],
       ['Input::get_mouse_button() / get_mouse_button_down()', '押している間 / 押した瞬間'],
     ]],
+    ['音（インポートした音・BGM・AudioSource）', [
+      ['Audio::play("jump", 0.8f, 1.2f)', 'インポートした音（コンテンツブラウザの名前）を 1 回鳴らす。音量 0〜1、ピッチは速さ（2 で 1 オクターブ高い）。ない名前ならエラー'],
+      ['Audio::play_at("coin", other->transform().position)', 'その場所で鳴らす。カメラから遠いほど小さく、右にあれば右から聞こえる'],
+      ['Audio::play_music("bgm", 0.6f) / Audio::stop_music(1)', 'BGM をくり返し鳴らす（前の BGM は 0.5 秒で小さくして止める。同じ BGM なら音量だけ変える。シーンを切りかえても続く）/ 1 秒で小さくして止める'],
+      ['Audio::music() / music_volume() / set_music_volume(v)', 'いま鳴っている BGM の名前（なければ ""）/ BGM の音量 / 変える'],
+      ['Audio::length("jump") / Audio::stop_all()', '音の長さ（秒）/ 鳴っている音を全部止める'],
+      ['get_component<AudioSource>()->play() / stop() / is_playing()', 'オブジェクトに付けた音を鳴らす / 止める / 鳴っているか。オブジェクトが無効になる・destroy されると止まる'],
+      ['AudioSource: clip() / set_clip(n) / volume / pitch / loop / play_on_start', '音の名前 / 変える / 音量 / ピッチ（鳴っている間も変えられる）/ くり返す / 出てきたときに鳴らす'],
+      ['AudioSource: spatial / min_distance / max_distance', 'true ならカメラから遠いほど小さく、左右にも分かれる（min_distance まではそのまま、max_distance で 0）'],
+      ['AudioSource::play_one_shot("hit", 0.5f)', 'このオブジェクトの場所で別の音を 1 回（clip の音は止めない）'],
+    ]],
     ['時間・音・乱数・そのほか', [
       ['Time::delta_time() / elapsed() / frame_count()', '前のフレームからの秒数 / 始まってからの秒数 / フレーム数'],
-      ['Audio::play(Sound::Coin)', '効果音（Coin Jump Hit Explode Shoot Select）'],
+      ['Audio::play(Sound::Coin)', 'はじめから入っている効果音（Coin Jump Hit Explode Shoot Select）'],
       ['Audio::beep(freq, seconds)', 'freq Hz の音'],
       ['Rand::range(lo, hi) / Rand::integer(lo, hi) / Rand::chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
       ['Screen::WIDTH / Screen::HEIGHT', 'ゲーム画面の大きさ（はじめは 480 / 360。プロジェクトの設定の「画面の大きさ」で変える）'],
@@ -395,8 +417,8 @@ export function renderApi(root, lang) {
   root.innerHTML = `
     <p>${esc(a.intro)}</p>
     <h3>しくみ</h3>
-    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Tilemap・Label・Button・Bar・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
-    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ほかの Collider やタイルマップのタイルにぶつかったら OnCollision / OnTrigger、離れたら OnCollisionExit / OnTriggerExit）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → かく」。
+    <p>シーンは <b>GameObject</b>（オブジェクト）の集まりです。GameObject に <b>コンポーネント</b>（Shape・Sprite・Flipbook・Tilemap・Label・Button・Bar・AudioSource・Collider・Rigidbody とスクリプト）を付けて、ふるまいを決めます。
+    1 フレームの順番は「入力 → Start（初めてのもの）→ Update → タイマー → 物理（Rigidbody が動いて、ほかの Collider やタイルマップのタイルにぶつかったら OnCollision / OnTrigger、離れたら OnCollisionExit / OnTriggerExit）→ カメラが追いかける → アニメのコマを進める → Destroy したものを消す → 音（AudioSource の音量・左右）→ かく」。
     座標は左上が (0, 0)、右が +X、<b>下が +Y</b>、画面は 480 × 360 です（3D のプロジェクトは下の「3D」）。</p>
     <h3>例</h3>
     <pre><code>${esc(a.example)}</code></pre>

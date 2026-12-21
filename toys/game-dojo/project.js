@@ -21,6 +21,8 @@
 //     axis が true なら軸（keys が ＋側、neg が －側、stick は 0 なし / 1 左スティックの X / 2 Y）。キーの名前は runtime.js の KEY_NAMES。エンジンには E 行で渡す
 //   anims: [{ name, folder, image: 画像の名前, fps: 1 秒のコマ数, loop: くり返すか, frames: [{ x, y, w, h }] }]  パラパラアニメ
 //     （コマは画像の中の範囲。Flipbook は name でさす。エンジンには K 行で渡す）
+//   sounds: [{ uid, name, folder, dur: 秒, data: 'data:audio/wav;base64,…' }]  インポートした音（Audio.Play("名前")・AudioSource の clip でさす。
+//     エンジンには SND 行で名前と長さだけ渡し、PLAY 命令はこの並びの番号でさす）
 //   screen?: { w, h }  ゲーム画面の大きさ（なければ 480 × 360。64〜1920。エンジンには SCREEN 行で渡す）
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
@@ -37,6 +39,7 @@
 //     （Tilemap。2D だけ。位置はマップ全体の中心。エンジンには U 行で、タイルは .*40,1*10,2 のようにまとめて渡す）
 //   col = { kind: 0 四角（箱）| 1 円（球）, w, h, d, trigger, layer, friction? }   rb = { vx, vy, vz, gravity, bounciness, drag? }（d・vz は 3D 用）
 //   mesh = { kind: 0 箱 | 1 球 | 2 板 | 3 円柱, color }  light = { color, intensity }（この 2 つは 3D だけ）
+//   au = { clip: 音の名前, volume, pitch, loop, start: 有効になったら鳴らす, spatial: 距離で小さくする, min, max: その距離 }（AudioSource）
 //   cam = { fov, near, far, follow: 追いかけるオブジェクトの名前, ox, oy, oz: 相手からのずれ, lag: 遅れ（秒）, look: 3D で相手を向く,
 //           limit: 2D で映す範囲を限る, minx, miny, maxx, maxy: その範囲 }（fov・near・far・look は 3D、limit〜maxy は 2D だけ使う）
 // 値の書きかえはインスペクターと同じ「パス」で行う（再生中は同じパスをエンジンに送る）。README の「パス」を参照
@@ -56,7 +59,11 @@ export const COMPONENTS = {
   mesh: { title: 'Mesh', dims: [3], make: () => ({ kind: 0, color: 0xd1d5db }) },
   light: { title: 'Light', dims: [3], make: () => ({ color: 0xffffff, intensity: 1 }) },
   cam: { title: 'Camera', dims: [2, 3], make: (o, dim = 2) => camDefaults(dim) },
+  au: { title: 'AudioSource', dims: [2, 3], make: (o, dim = 2) => audioDefaults(dim) },
 };
+export function audioDefaults(dim = 2, clip = '') {
+  return { clip, volume: 1, pitch: 1, loop: false, start: false, spatial: false, min: dim === 3 ? 2 : 100, max: dim === 3 ? 30 : 600 };
+}
 // normal を決めると、乗った色は少し明るく、押した色は少し暗くする
 export function buttonDefaults(normal) {
   if (normal === undefined) return { interactable: true, normal: 0x3b82f6, hover: 0x60a5fa, pressed: 0x1d4ed8, disabled: 0x4b5563 };
@@ -101,6 +108,7 @@ const PATH_TYPES = {
   'bar.value': 'float', 'bar.w': 'float', 'bar.h': 'float', 'bar.fill': 'Color', 'bar.back': 'Color', 'bar.dir': 'int', 'bar.order': 'int', 'bar.screen': 'bool',
   'label.text': 'string', 'label.size': 'float', 'label.color': 'Color', 'label.order': 'int', 'label.align': 'int', 'label.screen': 'bool',
   'col.kind': 'int', 'col.w': 'float', 'col.h': 'float', 'col.d': 'float', 'col.trigger': 'bool', 'col.layer': 'int', 'col.friction': 'float',
+  'au.clip': 'string', 'au.volume': 'float', 'au.pitch': 'float', 'au.loop': 'bool', 'au.start': 'bool', 'au.spatial': 'bool', 'au.min': 'float', 'au.max': 'float',
   'rb.vx': 'float', 'rb.vy': 'float', 'rb.vz': 'float', 'rb.gravity': 'float', 'rb.bounciness': 'float', 'rb.drag': 'float',
 };
 
@@ -139,6 +147,7 @@ export function migrate(p) {
   p.scripts ??= [];
   p.meta ??= {};
   fillImages(p);
+  fillSounds(p);
   fillAnims(p);
   fillFolders(p);
   fillLayers(p);
@@ -196,6 +205,43 @@ export const imageUses = (p, name) => allObjects(p).filter((o) => o.spr?.image =
 export const imageAnimUses = (p, name) => (p.anims ?? []).filter((a) => a.image === name).length;
 // 画像だけでどれくらいの大きさか（文字数 ≒ バイト）
 export const imagesSize = (p) => (p.images ?? []).reduce((n, im) => n + im.data.length, 0);
+
+// ---- 音 ----
+// 音の一覧を直す（形のおかしいものは捨てる。名前がかさなれば (1) を付ける）
+export function fillSounds(p) {
+  const names = new Set();
+  p.sounds = (Array.isArray(p.sounds) ? p.sounds : []).filter((a) => a && typeof a.data === 'string' && a.data.startsWith('data:audio/'))
+    .map((a) => {
+      let name = validImageName(a.name) ? a.name : 'Sound';
+      for (let i = 1; names.has(name); i++) name = `${a.name} (${i})`;
+      names.add(name);
+      return { uid: typeof a.uid === 'string' && a.uid ? a.uid : newImageUid(), name, folder: typeof a.folder === 'string' ? a.folder : '',
+        dur: Number.isFinite(+a.dur) && +a.dur > 0 ? +a.dur : 0, data: a.data };
+    });
+  return p;
+}
+// 音の名前を変える（シーンとプレハブの AudioSource も書きかえる）
+export function renameSound(p, oldName, newName) {
+  const a = p.sounds.find((x) => x.name === oldName);
+  if (!a) return;
+  a.name = newName;
+  for (const o of allObjects(p)) if (o.au?.clip === oldName) o.au.clip = newName;
+}
+export const soundUses = (p, name) => allObjects(p).filter((o) => o.au?.clip === name).length;
+export const soundsSize = (p) => (p.sounds ?? []).reduce((n, a) => n + a.data.length, 0);
+// WAV の長さ（秒。読めなければ 0）
+export function wavSeconds(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 12 || v.getUint32(0) !== 0x52494646 || v.getUint32(8) !== 0x57415645) return 0;
+  let rate = 0;
+  for (let i = 12; i + 8 <= bytes.length;) {
+    const id = v.getUint32(i), size = v.getUint32(i + 4, true);
+    if (id === 0x666d7420) rate = v.getUint32(i + 16, true); // fmt: 1 秒のバイト数
+    else if (id === 0x64617461) return rate ? size / rate : 0;
+    i += 8 + size + (size & 1);
+  }
+  return 0;
+}
 
 // ---- アニメ（Flipbook）----
 export const validAnimName = (s) => !!s && !/[\t\n\\]/.test(s) && s.trim() === s;
@@ -322,7 +368,7 @@ export const inFolder = (path, folder) => !folder || path === folder || path.sta
 // フォルダがない（古い）プロジェクトは、全部「コンテンツ」の直下に置く。親のフォルダが抜けていれば足す
 export function fillFolders(p) {
   const set = new Set((Array.isArray(p.folders) ? p.folders : []).filter((f) => typeof f === 'string' && f && f.split('/').every(validFolderName)));
-  const items = [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? []), ...(p.anims ?? [])];
+  const items = [...p.scenes, ...p.scripts, ...p.prefabs, ...(p.images ?? []), ...(p.sounds ?? []), ...(p.anims ?? [])];
   for (const it of items) {
     if (typeof it.folder !== 'string' || (it.folder && !it.folder.split('/').every(validFolderName))) it.folder = '';
     if (it.folder) set.add(it.folder);
@@ -526,6 +572,10 @@ function writeObject(lines, head, o) {
     lines.push(['A', fmt(c.fov), fmt(c.near), fmt(c.far), escape(c.follow ?? ''), fmt(c.ox), fmt(c.oy), fmt(c.oz), fmt(c.lag), c.look ? 1 : 0,
       c.limit ? 1 : 0, fmt(c.minx), fmt(c.miny), fmt(c.maxx), fmt(c.maxy)].join('\t'));
   }
+  if (o.au) {
+    const a = o.au;
+    lines.push(['AU', escape(a.clip ?? ''), fmt(a.volume ?? 1), fmt(a.pitch ?? 1), a.loop ? 1 : 0, a.start ? 1 : 0, a.spatial ? 1 : 0, fmt(a.min ?? 100), fmt(a.max ?? 600)].join('\t'));
+  }
   for (const s of o.scripts) {
     lines.push(`B\t${s.name}`);
     for (const [k, v] of Object.entries(s.fields)) lines.push(`F\t${k}\t${v}`);
@@ -540,6 +590,7 @@ export function toSceneText(project, start = project.scene ?? 0, save = {}) {
   lines.push(['X', ...(project.layers?.length ? project.layers : ['Default']).map(escape)].join('\t'));
   for (const [k, v] of Object.entries(project.collision ?? {})) lines.push(['Y', ...k.split(','), v].join('\t'));
   for (const a of project.inputs ?? []) lines.push(['E', a.name, a.axis ? 1 : 0, a.keys.join(','), a.neg.join(','), a.stick].join('\t'));
+  for (const a of project.sounds ?? []) lines.push(['SND', escape(a.name), fmt(a.dur ?? 0)].join('\t'));
   for (const im of project.images ?? []) lines.push(['Q', escape(im.name), im.w, im.h].join('\t'));
   for (const a of project.anims ?? []) {
     lines.push(['K', escape(a.name), escape(a.image ?? ''), fmt(a.fps), a.loop === false ? 0 : 1, ...a.frames.flatMap((f) => [fmt(f.x), fmt(f.y), fmt(f.w), fmt(f.h)])].join('\t'));
@@ -603,6 +654,10 @@ export function parseObjects(text) {
           tiles: decodeTiles(p[9] ?? '', cols * rows) };
       } break;
       case 'BN': if (cur) cur.button = { interactable: p[1] !== '0', normal: +p[2], hover: +p[3], pressed: +p[4], disabled: +p[5] }; break;
+      case 'AU': if (cur) {
+        cur.au = { clip: unescape(p[1] ?? ''), volume: num(p[2]), pitch: num(p[3]), loop: p[4] === '1', start: p[5] === '1', spatial: p[6] === '1', min: num(p[7]), max: num(p[8]) };
+        if (p.length > 9) cur.au.playing = p[9] === '1'; // 再生中の様子だけ
+      } break;
       case 'BR': if (cur) cur.bar = { value: num(p[1]), w: num(p[2]), h: num(p[3]), fill: +p[4], back: +p[5], dir: +p[6] || 0, order: +p[7] || 0, screen: p[8] !== '0' }; break;
       case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p[5] ?? ''), screen: p[6] === '1' }; break;
       case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1', layer: +(p[6] ?? 0) || 0, friction: p.length > 7 ? num(p[7]) : 0 }; break;
@@ -621,7 +676,7 @@ export function parseObjects(text) {
 
 // 再生中の値をシーンのオブジェクトに書き戻す（「変更をシーンに残す」）
 // live: parseSnapshot の selected。touched: 再生中にインスペクターなどで変えた値の path（Rigidbody の速さは、変えたときだけ残す）
-export const KEEP_COMPONENTS = ['shape', 'spr', 'fb', 'tm', 'label', 'button', 'bar', 'col', 'rb', 'mesh', 'light', 'cam'];
+export const KEEP_COMPONENTS = ['shape', 'spr', 'fb', 'tm', 'label', 'button', 'bar', 'col', 'rb', 'mesh', 'light', 'cam', 'au'];
 export function keepRuntime(obj, live, touched = new Set()) {
   obj.name = live.name;
   obj.tag = live.tag;
@@ -634,6 +689,7 @@ export function keepRuntime(obj, live, touched = new Set()) {
     else delete obj[k];
   }
   if (obj.fb) { delete obj.fb.frame; delete obj.fb.playing; }
+  if (obj.au) delete obj.au.playing;
   // ボタンの形の色は、乗った・押した色になっていることがあるので、ふつうの色に戻す
   if (obj.button) { const c = buttonColor(obj); if (obj.shape) obj.shape.color = c; else if (obj.spr) obj.spr.color = c; }
   if (obj.tm) fillTilemap(obj.tm);
@@ -761,7 +817,7 @@ REGISTER_SCRIPT(${name}, speed, turn);
 
 // 新しい空のプロジェクト。3D なら、カメラ・光・床・箱の入ったシーンから始める
 export function emptyProject(lang, dim = 2) {
-  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {}, folders: [], layers: ['Default'], collision: {}, images: [], anims: [], inputs: defaultInputs() };
+  const base = { version: 3, lang, sample: '', dim, scene: 0, prefabs: [], scripts: [], meta: {}, folders: [], layers: ['Default'], collision: {}, images: [], sounds: [], anims: [], inputs: defaultInputs() };
   if (dim === 3) {
     const cam = newObject(1, 'Main Camera', 0, 3, -8);
     cam.tf.rx = 15;
@@ -790,6 +846,7 @@ export function emptyProject(lang, dim = 2) {
 // レイヤー: layers: ['Default', 'Player', ...]、collision: [['Player', 'Coin', 'overlap' | 'ignore'], ...]、Collider の layer は名前で書く
 // 画像: images: [{ name, file: 'player.png', filter? }]（samples/<id>/ の PNG。Textures フォルダに入れる）
 // 入力: inputs: [{ name, axis, keys, neg, stick }]（書かなければいつもの Horizontal・Vertical・Jump・Fire）
+// 音: sounds: [{ name, file: 'jump.wav' }]（samples/<id>/ の WAV。Audio フォルダに入れる）
 // アニメ: anims: [{ name, image, fps, loop, frames: [[x, y, w, h], ...] }] か、frames のかわりに grid: [マスの幅, 高さ, 何マス目から, いくつ]（Animations フォルダに入れる）
 export async function loadSample(entry, lang) {
   const ext = lang === 'cpp' ? 'cpp' : 'cs';
@@ -809,6 +866,12 @@ export async function loadSample(entry, lang) {
     const size = pngSize(bytes);
     return { uid: newImageUid(), name: im.name, folder: 'Textures', w: size.w, h: size.h, filter: im.filter === 'smooth' ? 'smooth' : 'pixel',
       data: `data:image/png;base64,${toBase64(bytes)}` };
+  }));
+  const sounds = await Promise.all((scene.sounds ?? []).map(async (a) => {
+    const r = await fetch(new URL(a.file, base));
+    if (!r.ok) throw new Error(`サンプルの音 ${a.file} を読み込めませんでした`);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return { uid: newImageUid(), name: a.name, folder: 'Audio', dur: Math.round(wavSeconds(bytes) * 1000) / 1000, data: `data:audio/wav;base64,${toBase64(bytes)}` };
   }));
   // オブジェクトの children: [...] は、parent を付けて親のうしろに並べる
   const flat = (list, parent) => list.flatMap((o) => {
@@ -833,6 +896,7 @@ export async function loadSample(entry, lang) {
     for (const k of ['shape', 'spr', 'label', 'mesh', 'light']) if (v[k]) v[k].color = color(v[k].color);
     if (v.col && typeof v.col.layer === 'string') v.col.layer = layerOf(v.col.layer);
     if (v.cam) v.cam = { ...camDefaults(scene.dim === 3 ? 3 : 2), ...v.cam };
+    if (v.au) v.au = { ...audioDefaults(scene.dim === 3 ? 3 : 2), ...v.au };
     for (const s of v.scripts) s.fields = Object.fromEntries(Object.entries(s.fields ?? {}).map(([k, x]) => [k, String(x)]));
     return fillTransform(v);
   };
@@ -841,7 +905,7 @@ export async function loadSample(entry, lang) {
     scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), ...(sc.gravity !== undefined ? { gravity: sc.gravity } : {}),
       ...(sc.killZ !== undefined ? { killZ: sc.killZ } : {}), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
     prefabs: prefabList.map((o) => ({ ...fill(o), ...(o.kids ? { kids: o.kids.map(fill) } : {}), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
-    nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images, inputs: scene.inputs,
+    nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images, sounds, inputs: scene.inputs,
     anims: (scene.anims ?? []).map((a) => {
       const im = images.find((x) => x.name === a.image);
       const frames = a.grid ? gridFrames(im?.w ?? 0, im?.h ?? 0, ...a.grid) : (a.frames ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
@@ -850,9 +914,9 @@ export async function loadSample(entry, lang) {
   };
   for (const [a, b, r] of scene.collision ?? []) setResponse(p, layerOf(a), layerOf(b), r === 'ignore' ? 2 : r === 'overlap' ? 1 : 0);
   for (const [folder, names] of Object.entries(scene.layout ?? {})) {
-    for (const it of [...p.scenes, ...p.prefabs, ...p.scripts, ...p.images, ...p.anims]) if (names.includes(it.name) || names.includes(className(it.name))) it.folder = folder;
+    for (const it of [...p.scenes, ...p.prefabs, ...p.scripts, ...p.images, ...p.sounds, ...p.anims]) if (names.includes(it.name) || names.includes(className(it.name))) it.folder = folder;
   }
-  return attachScenes(fillInputs(fillLayers(fillFolders(fillAnims(fillImages(p))))));
+  return attachScenes(fillInputs(fillLayers(fillFolders(fillAnims(fillSounds(fillImages(p)))))));
 }
 
 // サンプルの tm は、map（1 行 1 文字列）と legend（文字 → タイルの番号。書いていない文字は空き）でも書ける

@@ -21,8 +21,12 @@
 //   rx ry rw rh は画像の中の使う範囲（ピクセル。大きさ 0 なら全部））
 //   12 LINE x1 y1 x2 y2 c（Debug.DrawLine などの線。画面の座標） / 13 LINE3 x1 y1 z1 x2 y2 z2 c（3D の線。ワールドの座標。いちばん手前にかく）
 //   14 STATS show objects scriptMs physicsMs（毎フレームのいちばん最後。Stat 表示用。show はスクリプトの Debug.ShowStats）
-export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6, VIEW: 7, LIGHT: 8, MESH: 9, CAM2D: 10, IMAGE: 11, LINE: 12, LINE3: 13, STATS: 14 };
-export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3, 7: 11, 8: 6, 9: 12, 10: 3, 11: 13, 12: 6, 13: 8, 14: 5 }; // 命令ごとの数の個数（命令の番号を含む）
+//   音（インポートした音。voice はエンジンが付けた番号で、鳴っているあいだ同じ）:
+//   15 PLAY voice clip volume pitch loop pan fade（clip は SND 行の番号。pan は -1 左〜1 右。fade 秒で大きくする）
+//   16 VOICE voice volume pan pitch（鳴っている音の音量・左右・速さを変える）
+//   17 STOP voice fade（fade 秒で小さくして止める）。くり返さない音は、鳴り終わったら STOP なしで消える
+export const OP = { CLEAR: 1, RECT: 2, ELLIPSE: 3, TEXT: 4, SOUND: 5, BEEP: 6, VIEW: 7, LIGHT: 8, MESH: 9, CAM2D: 10, IMAGE: 11, LINE: 12, LINE3: 13, STATS: 14, PLAY: 15, VOICE: 16, STOP: 17 };
+export const LEN = { 1: 2, 2: 7, 3: 7, 4: 8, 5: 2, 6: 3, 7: 11, 8: 6, 9: 12, 10: 3, 11: 13, 12: 6, 13: 8, 14: 5, 15: 8, 16: 5, 17: 3 }; // 命令ごとの数の個数（命令の番号を含む）
 export const MAX_OUT = 20000; // 1 回に送る出力の上限（出しすぎで固まらないように）
 
 // cmds の TEXT の (位置, 長さ) を strings の番号に置きかえる。text(off, len) が文字列を返す

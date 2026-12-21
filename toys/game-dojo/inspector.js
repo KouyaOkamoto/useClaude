@@ -44,7 +44,7 @@ export function placeMenu(menu, anchor) {
   addEventListener('resize', close);
 }
 
-const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', button: '▣', bar: '▬', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', script: '{}' };
+const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', button: '▣', bar: '▬', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', au: '♪', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
 const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr || obj.bar) && !obj.mesh && !obj.light && !obj.cam);
 const SCREEN_NOTE = '画面に固定: カメラが動いても画面の同じ所にかく（スコアなど）';
@@ -81,6 +81,7 @@ export class Inspector {
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
     if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
     if (obj.spr) parts.push(obj.spr.image, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])), obj.fb ? 'fb' : '');
+    if (obj.au) parts.push(obj.au.clip, obj.au.spatial ? 's' : '', JSON.stringify((target.sounds ?? []).map((a) => [a.name, a.dur])));
     if (obj.fb) parts.push(obj.fb.anim, JSON.stringify((target.anims ?? []).map((a) => [a.name, a.frames.length])));
     if (obj.tm) {
       const tp = this.h.getTilePaint?.() ?? {};
@@ -322,6 +323,31 @@ export class Inspector {
         ...this.row('Order', this.number('bar.order', { int: true })),
         ...(target.dim === 3 ? [] : this.row('画面に固定', this.check('bar.screen'))),
         el('p', { class: 'note' }, `Value は 0〜1。スクリプトで ${cs ? 'GetComponent<Bar>().Value = hp / maxHp' : 'get_component<Bar>()->value = hp / max_hp'} のように動かします`),
+      ]));
+    }
+    if (obj.au) {
+      const cs = target.lang !== 'cpp';
+      const is3d = target.dim === 3;
+      const list = target.sounds ?? [];
+      const cur = obj.au.clip ?? '';
+      const options = [['', '（なし）'], ...list.map((a) => [a.name, `${a.name}（${fmt(a.dur ?? 0)} 秒）`])];
+      if (cur && !list.some((a) => a.name === cur)) options.push([cur, `${cur}（ない音）`]);
+      const listen = el('button', { type: 'button', class: 'mini', title: 'この音を聞いてみる（もう一度押すと止まる）', onclick: () => { const c = this.value('au.clip'); if (c) this.h.onPreviewSound?.(c); } }, '▶ 聞く');
+      out.push(this.comp('au', 'AudioSource（音を鳴らす）', [
+        ...this.row('Clip', this.select('au.clip', options, { get: () => String(this.value('au.clip') ?? '') })),
+        el('span'), listen,
+        ...this.row('Volume', this.number('au.volume', { step: 0.05 }), 0.05),
+        ...this.row('Pitch', this.number('au.pitch', { step: 0.05 }), 0.05),
+        ...this.row('Loop', this.check('au.loop')),
+        ...this.row('再生時に鳴らす', this.check('au.start')),
+        ...this.row('Spatial', this.check('au.spatial')),
+        ...(obj.au.spatial ? [
+          ...this.row('Min Distance', this.number('au.min', { step: is3d ? 0.5 : 10 }), is3d ? 0.5 : 10),
+          ...this.row('Max Distance', this.number('au.max', { step: is3d ? 0.5 : 10 }), is3d ? 0.5 : 10),
+        ] : []),
+        el('p', { class: 'note' }, (list.length ? '' : '⚠ 音のアセットがありません。アセットの「＋」→「音をインポート…」で WAV / MP3 / OGG を入れます。')
+          + `「再生時に鳴らす」をつけると、オブジェクトが出てきたときに鳴ります。スクリプトからは ${cs ? 'GetComponent<AudioSource>().Play()' : 'get_component<AudioSource>()->play()'} で鳴らせます。`
+          + `Spatial をつけると、カメラから遠いほど小さく（Min Distance まではそのまま、Max Distance で 0）、左右にも分かれて聞こえます`),
       ]));
     }
     if (obj.col) {

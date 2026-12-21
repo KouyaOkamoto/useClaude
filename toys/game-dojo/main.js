@@ -7,7 +7,7 @@ import {
   searchKeymap, highlightSelectionMatches, cpp, csharp, oneDark,
 } from './vendor/codemirror.js';
 import { AnimEditor } from './animeditor.js';
-import { runtimes, GameSession, Input, Sounds, render, KEY_NAMES, WIDTH, HEIGHT, setScreen, readStats, drawStats, setImages, onImagesLoaded, readPad, keyIndexOf } from './runtime.js';
+import { runtimes, GameSession, Input, Sounds, dataToBytes, render, KEY_NAMES, WIDTH, HEIGHT, setScreen, readStats, drawStats, setImages, onImagesLoaded, readPad, keyIndexOf } from './runtime.js';
 import * as P from './project.js';
 import * as T from './tree.js';
 import { SceneView } from './sceneview.js';
@@ -162,7 +162,7 @@ function saveNow() {
     localStorage.setItem(STORE + lang, JSON.stringify(project));
     localStorage.setItem(STORE + 'lang', lang);
   } catch (e) {
-    log('warn', `このブラウザに保存できませんでした: ${e.message}${project.images?.length ? '（画像が大きすぎるかもしれません。小さい画像にするか、JSON に書き出しておきます）' : ''}`);
+    log('warn', `このブラウザに保存できませんでした: ${e.message}${project.images?.length || project.sounds?.length ? '（画像や音が大きすぎるかもしれません。小さいものにするか、JSON に書き出しておきます）' : ''}`);
   }
 }
 addEventListener('beforeunload', saveNow);
@@ -170,17 +170,19 @@ addEventListener('beforeunload', saveNow);
 // 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
 const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, screen: project.screen ?? null, prefabs: project.prefabs, nextId: project.nextId, inputs: project.inputs,
   folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']),
-  anims: project.anims, images: project.images.map(({ data, ...m }) => m) }); // 画像の中身（data）は imageData に取っておく（記録が大きくならないように）
+  anims: project.anims, images: project.images.map(({ data, ...m }) => m), sounds: (project.sounds ?? []).map(({ data, ...m }) => m) });
+// 画像と音の中身（data）は imageData に取っておく（記録が大きくならないように。uid でさす）
 function record() {
   undoStack.push(sceneState());
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
 }
 function restore(state) {
-  const { scriptFolders, images, ...rest } = JSON.parse(state);
+  const { scriptFolders, images, sounds: soundList, ...rest } = JSON.parse(state);
   Object.assign(project, rest);
   if (!project.screen) delete project.screen; // 480 × 360 にもどしたとき
   if (images) project.images = images.filter((m) => imageData.has(m.uid)).map((m) => ({ ...m, data: imageData.get(m.uid) }));
+  if (soundList) project.sounds = soundList.filter((m) => imageData.has(m.uid)).map((m) => ({ ...m, data: imageData.get(m.uid) }));
   for (const [name, folder] of scriptFolders ?? []) { const x = project.scripts.find((q) => q.name === name); if (x) x.folder = folder; }
   if (sel && (sel.kind === 'anim' ? !findAnim(sel.name) : !findSelected())) sel = null;
   multi = multi.filter((id) => findObject(id));
@@ -358,6 +360,7 @@ function unparentSelected() {
 function changed() {
   P.syncFlipbooks(project);
   setImages(project.images);
+  sounds.setClips(project.sounds);
   applyScreen();
   saveSoon();
   renderHierarchy();
@@ -394,7 +397,9 @@ function editPaths(changes, final) {
   }
   saveSoon();
   scene.invalidate();
-  inspector.refresh();
+  // 決まったときは作り直しが要るか見る（Spatial を付けたら Min / Max の欄を出すなど。形が同じなら値を書きかえるだけ）
+  if (final) renderInspector();
+  else inspector.refresh();
   if (final || 'name' in changes || 'active' in changes) {
     renderHierarchy();
     renderProject();
@@ -468,6 +473,18 @@ function renameItem(kind, o, name) {
     P.renameImage(project, old, name);
     changed();
     log('info', `画像「${old}」を「${name}」にしました${uses ? `（Sprite ${uses} 個も書きかえました）` : ''}。スクリプトで "${old}" と書いている所は自分で書きかえます`);
+    return null;
+  }
+  if (kind === 'sound') {
+    if (play) return '再生中は音の名前を変えられません';
+    if (!P.validImageName(name)) return '音の名前に使えない文字があります（タブ・改行・\\）';
+    if (project.sounds.some((x) => x !== o && x.name === name)) return `音「${name}」はもうあります（Audio.Play は名前で音をさすので、フォルダがちがっても同じ名前にはできません）`;
+    const old = o.name;
+    const uses = P.soundUses(project, old);
+    record();
+    P.renameSound(project, old, name);
+    changed();
+    log('info', `音「${old}」を「${name}」にしました${uses ? `（AudioSource ${uses} 個も書きかえました）` : ''}。スクリプトで "${old}" と書いている所は自分で書きかえます`);
     return null;
   }
   if (kind === 'anim') {
@@ -818,7 +835,7 @@ function deleteSelected() {
   changed();
 }
 
-const KINDS_3D = { empty3: 'GameObject', cube: 'Cube', sphere: 'Sphere', plane: 'Plane', cylinder: 'Cylinder', camera: 'Camera', light: 'Light' };
+const KINDS_3D = { empty3: 'GameObject', cube: 'Cube', sphere: 'Sphere', plane: 'Plane', cylinder: 'Cylinder', camera: 'Camera', light: 'Light', audio3: 'Audio Source' };
 // parent を渡すと、その子にする（親と同じ所に置く）
 function addObject(kind, parent = 0) {
   if (play) return;
@@ -827,7 +844,7 @@ function addObject(kind, parent = 0) {
   // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
   if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
   const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', flipbook: 'Flipbook', tilemap: 'Tilemap', camera2d: 'Main Camera',
-    button: 'Button', bar: 'Bar', panel: 'Panel', uiimage: 'Image', ...KINDS_3D };
+    button: 'Button', bar: 'Bar', panel: 'Panel', uiimage: 'Image', audio: 'Audio Source', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
   if (three) {
@@ -849,6 +866,13 @@ function addObject(kind, parent = 0) {
     o.shape.color = kind === 'circle' ? 0xfbbf24 : 0x60a5fa;
   }
   if (kind === 'text') o.label = P.COMPONENTS.label.make();
+  if (kind === 'audio' || kind === 'audio3') {
+    // コンテンツブラウザで音を 1 つ選んでいれば、それを鳴らす
+    const picked = browser.selected().filter((a) => a.kind === 'sound');
+    const a = picked.length === 1 ? picked[0].item : null;
+    o.au = P.audioDefaults(P.dimOf(project), a?.name ?? '');
+    if (a) o.name = uniqueName(a.name, project.objects);
+  }
   // UI: 画面に固定して、ゲームのものより手前（Order 200〜）にかく
   let kid = null;
   if (kind === 'button') {
@@ -942,6 +966,7 @@ const inspector = new Inspector($('inspector'), {
     o.scripts.splice(i, 1);
     changed();
   },
+  onPreviewSound: (name) => previewSound(name),
   onFitCollider: () => {
     const o = findSelected();
     if (!o?.col || !(o.shape || o.mesh || o.spr)) return;
@@ -1037,7 +1062,7 @@ function renderInspector() {
     if (!play.selId) inspector.show(null, `${playWord()}です。ヒエラルキーでオブジェクトを選ぶと、いまの値を見たり変えたりできます。気に入った値は「変更をシーンに残す」（K）で残せます。`);
     else if (!play.selected) inspector.show(null, play.list.some((o) => o.id === play.selId) || !play.list.length ? '読み込み中…' : 'このオブジェクトはもうありません（Destroy された？）');
     else inspector.show({ mode: 'runtime', obj: play.selected, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-      layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))],
+      layers: project.layers, images: project.images, anims: project.anims, sounds: project.sounds, objectNames: [...new Set(play.list.filter((x) => x.id !== play.selId).map((x) => x.name))],
       parentName: play.list.find((x) => x.id === play.list.find((y) => y.id === play.selId)?.parent)?.name,
       keep: { ...keepTarget(), done: play.kept.has(play.selId) } });
     return;
@@ -1063,7 +1088,7 @@ function renderInspector() {
   // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
   const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
   inspector.show({ mode: sel.kind, obj: o, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
-    layers: project.layers, images: project.images, anims: project.anims, objectNames: [...new Set(names)], tags: P.allTags(project),
+    layers: project.layers, images: project.images, anims: project.anims, sounds: project.sounds, objectNames: [...new Set(names)], tags: P.allTags(project),
     parentName: sel.kind === 'object' && o.parent ? findObject(o.parent)?.name : undefined, kids: sel.kind === 'prefab' ? o.kids?.length : undefined });
 }
 
@@ -1370,6 +1395,8 @@ const browser = new ContentBrowser($('contentBrowser'), {
   remove: removeAssets,
   importImages: (files, folder) => importImages(files, folder),
   placeImage: (name) => placeImage(name),
+  placeSound: (name) => placeSound(name),
+  previewSound,
   newAnim: (folder, image) => newAnim(folder, image),
   editAnim: (a) => { if (!play) select({ kind: 'anim', name: a.name }); },
   placeAnim: (name) => placeAnim(name),
@@ -1384,7 +1411,7 @@ document.body.append(cbMenu);
 function duplicateAssets(list) {
   if (play || !list.length) return;
   const scripts = list.filter((a) => a.kind === 'script');
-  const rest = list.filter((a) => a.kind === 'scene' || a.kind === 'prefab' || a.kind === 'image' || a.kind === 'anim');
+  const rest = list.filter((a) => a.kind === 'scene' || a.kind === 'prefab' || a.kind === 'image' || a.kind === 'sound' || a.kind === 'anim');
   const keys = [];
   if (rest.length) {
     record();
@@ -1402,6 +1429,12 @@ function duplicateAssets(list) {
         imageData.set(c.uid, c.data);
         project.images.splice(project.images.indexOf(a.item) + 1, 0, c);
         keys.push(`image:${c.name}`);
+      } else if (a.kind === 'sound') {
+        c.uid = P.newImageUid();
+        c.name = uniqueName(a.item.name, project.sounds);
+        imageData.set(c.uid, c.data);
+        project.sounds.splice(project.sounds.indexOf(a.item) + 1, 0, c);
+        keys.push(`sound:${c.name}`);
       } else if (a.kind === 'anim') {
         c.name = uniqueName(a.item.name, project.anims);
         project.anims.splice(project.anims.indexOf(a.item) + 1, 0, c);
@@ -1427,14 +1460,14 @@ function duplicateAssets(list) {
 }
 
 // コンテンツブラウザの「削除」（フォルダは中身ごと）
-function removeAssets({ folders, scenes, scripts, prefabs, images = [], anims = [] }) {
+function removeAssets({ folders, scenes, scripts, prefabs, images = [], sounds: soundList = [], anims = [] }) {
   if (play) return;
   if (scenes.length && scenes.length >= project.scenes.length) { alert('シーンは 1 つは要ります。全部のシーンは消せません'); return; }
-  const n = folders.length + scenes.length + scripts.length + prefabs.length + images.length + anims.length;
+  const n = folders.length + scenes.length + scripts.length + prefabs.length + images.length + soundList.length + anims.length;
   if (!n) return;
   // スクリプト（コード）は元に戻せないので、たずねる。フォルダの中身もたずねる
-  const parts = [folders.length && `フォルダ ${folders.length}`, scenes.length && `シーン ${scenes.length}`, scripts.length && `スクリプト ${scripts.length}`, prefabs.length && `プレハブ ${prefabs.length}`, images.length && `画像 ${images.length}`, anims.length && `アニメ ${anims.length}`].filter(Boolean).join('・');
-  const inside = scenes.length + scripts.length + prefabs.length + images.length + anims.length;
+  const parts = [folders.length && `フォルダ ${folders.length}`, scenes.length && `シーン ${scenes.length}`, scripts.length && `スクリプト ${scripts.length}`, prefabs.length && `プレハブ ${prefabs.length}`, images.length && `画像 ${images.length}`, soundList.length && `音 ${soundList.length}`, anims.length && `アニメ ${anims.length}`].filter(Boolean).join('・');
+  const inside = scenes.length + scripts.length + prefabs.length + images.length + soundList.length + anims.length;
   if (scripts.length && !confirm(`${parts} 個を削除しますか？\nスクリプト（${scripts.map((x) => x.name).join(', ')}）は元に戻せません`)) return;
   if (!scripts.length && folders.length && inside && !confirm(`${parts} 個を削除しますか？（フォルダの中身もいっしょに消えます。Ctrl + Z で元に戻せます）`)) return;
   record();
@@ -1444,6 +1477,8 @@ function removeAssets({ folders, scenes, scripts, prefabs, images = [], anims = 
   project.prefabs = project.prefabs.filter((x) => !prefabs.includes(x));
   const uses = images.reduce((s, im) => s + P.imageUses(project, im.name), 0);
   project.images = project.images.filter((x) => !images.includes(x));
+  const soundUses = soundList.reduce((s, a) => s + P.soundUses(project, a.name), 0);
+  project.sounds = project.sounds.filter((x) => !soundList.includes(x));
   const animUses = anims.reduce((s, a) => s + P.animUses(project, a.name), 0);
   project.anims = project.anims.filter((x) => !anims.includes(x));
   if (sel?.kind === 'anim' && !findAnim(sel.name)) sel = null;
@@ -1455,12 +1490,13 @@ function removeAssets({ folders, scenes, scripts, prefabs, images = [], anims = 
   changed();
   log('info', `${parts} 個を削除しました${scripts.length ? '' : '（Ctrl + Z で元に戻せます）'}`);
   if (uses) log('warn', `消した画像を使っている Sprite が ${uses} 個あります（何もかかれなくなります。インスペクターで画像を選びなおします）`);
+  if (soundUses) log('warn', `消した音を使っている AudioSource が ${soundUses} 個あります（鳴らなくなります。インスペクターで音を選びなおします）`);
   if (animUses) log('warn', `消したアニメを使っている Flipbook が ${animUses} 個あります（動かなくなります。インスペクターでアニメを選びなおします）`);
 }
 
 // ================= 画像（コンテンツブラウザでインポートする。UE の Paper2D のスプライトにあたる） =================
 const imageData = new Map(); // uid → data URL。元に戻す記録には入れないので、消した画像も Ctrl + Z で戻せるようにここに取っておく
-const rememberImages = () => { for (const im of project.images) imageData.set(im.uid, im.data); };
+const rememberImages = () => { for (const im of [...project.images, ...(project.sounds ?? [])]) imageData.set(im.uid, im.data); };
 const readAsDataURL = (file) => new Promise((ok, ng) => {
   const r = new FileReader();
   r.onload = () => ok(r.result);
@@ -1487,11 +1523,14 @@ async function decodeImageFile(file) {
   bmp.close?.();
   return { w, h, data, shrunk: k < 1, ow, oh };
 }
+// 画像と音のファイルを読みこむ（コンテンツブラウザへのドロップ・＋ 追加）
 async function importImages(files, folder = '') {
   if (play) { status('再生中はインポートできません（■ で止めてから）'); return; }
+  const audio = [...files].filter(isAudioFile);
   const list = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
-  const skipped = [...files].length - list.length;
-  if (skipped) log('warn', `画像でないファイル ${skipped} 個は読みませんでした（PNG・JPG・GIF・WebP が使えます）`);
+  const skipped = [...files].length - list.length - audio.length;
+  if (skipped) log('warn', `画像・音でないファイル ${skipped} 個は読みませんでした（画像は PNG・JPG・GIF・WebP、音は WAV・OGG・MP3 が使えます）`);
+  if (audio.length) await importSounds(audio, folder);
   if (!list.length) return;
   const made = [];
   for (const f of list) {
@@ -1514,6 +1553,55 @@ async function importImages(files, folder = '') {
   const size = P.imagesSize(project);
   if (size > 3e6) log('warn', `画像が合わせて約 ${(size / 1e6).toFixed(1)} MB あります。ブラウザに保存できるのは 5 MB くらいまでなので、小さい画像にするか、JSON に書き出しておきます`);
 }
+
+// ================= 音（コンテンツブラウザでインポートする。Audio.Play("名前") と AudioSource で鳴らす） =================
+const isAudioFile = (f) => /^audio\//.test(f.type) || /\.(wav|ogg|mp3|m4a)$/i.test(f.name);
+const MAX_SOUND_BYTES = 2e6;
+async function importSounds(files, folder = '') {
+  if (play) { status('再生中はインポートできません（■ で止めてから）'); return; }
+  const made = [];
+  for (const f of files) {
+    if (f.size > MAX_SOUND_BYTES) {
+      log('error', `${f.name} は ${(f.size / 1e6).toFixed(1)} MB と大きすぎます（${MAX_SOUND_BYTES / 1e6} MB まで。ブラウザに保存できるのは 5 MB くらいなので、短くするか OGG・MP3 にします）`);
+      continue;
+    }
+    try {
+      const data = await readAsDataURL(f);
+      const bytes = dataToBytes(data);
+      let buffer;
+      try { buffer = await sounds.context().decodeAudioData(bytes.buffer.slice(0)); } catch { throw new Error('音のファイルとして読めません（WAV・OGG・MP3 が使えます）'); }
+      const base = f.name.replace(/\.[^.]*$/, '').replace(/[\t\n\\]/g, '_').trim() || 'Sound';
+      const type = /^data:audio\//.test(data) ? data : data.replace(/^data:[^;]*;/, `data:audio/${/\.ogg$/i.test(f.name) ? 'ogg' : /\.mp3$/i.test(f.name) ? 'mpeg' : 'wav'};`);
+      made.push({ uid: P.newImageUid(), name: uniqueName(base, [...project.sounds, ...made]), folder, dur: Math.round(buffer.duration * 1000) / 1000, data: type });
+    } catch (e) {
+      log('error', `${f.name} を読み込めませんでした: ${e.message}`);
+    }
+  }
+  if (!made.length) return;
+  record();
+  for (const a of made) { imageData.set(a.uid, a.data); project.sounds.push(a); }
+  browser.sel = new Set(made.map((a) => `sound:${a.name}`));
+  changed();
+  log('info', `音 ${made.map((a) => `「${a.name}」(${a.dur.toFixed(1)} 秒)`).join('・')} をインポートしました。スクリプトから ${lang === 'cpp' ? 'Audio::play' : 'Audio.Play'}("${made[0].name}") で鳴らせます（シーンビューへドラッグすると AudioSource を置けます）`);
+  const size = P.soundsSize(project) + P.imagesSize(project);
+  if (size > 3e6) log('warn', `画像と音が合わせて約 ${(size / 1e6).toFixed(1)} MB あります。ブラウザに保存できるのは 5 MB くらいまでなので、小さいものにするか、JSON に書き出しておきます`);
+}
+// 音から AudioSource 付きのオブジェクトを作る（x, y を省くと、いま見ている所の真ん中）
+function placeSound(name, x, y, z) {
+  if (play) return;
+  const a = project.sounds.find((q) => q.name === name);
+  if (!a) return;
+  record();
+  const at = x === undefined ? scene.spawn() : { x, y, z: z ?? 0 };
+  const o = P.newObject(project.nextId++, uniqueName(a.name, project.objects), at.x, at.y, at.z);
+  o.au = P.audioDefaults(P.dimOf(project), a.name);
+  project.objects.push(o);
+  sel = { kind: 'object', id: o.id };
+  multi = [o.id];
+  changed();
+}
+function previewSound(name) { const a = project.sounds.find((q) => q.name === name); if (a) sounds.preview(a.data); }
+
 // 画像から Sprite 付きのオブジェクトを作る（x, y を省くと、いま見ている所の真ん中）
 function placeImage(name, x, y) {
   if (play) return;
@@ -1913,7 +2001,7 @@ async function startPlay(start = project.scene, simulate = false) {
   if (play || busy) return;
   busy = true;
   updatePlayButtons();
-  try { sounds.ensure(); } catch { /* 音が使えない環境 */ }
+  try { sounds.stopAll(); sounds.setPaused(false); sounds.ensure(); } catch { /* 音が使えない環境 */ }
   if ($('clearOnPlay').checked) clearConsole();
   saveNow();
   try {
@@ -1996,6 +2084,7 @@ function endPlay(stopSession = true) {
   if (stopSession) play.session.stop();
   flushOutput();
   play = null;
+  try { sounds.stopAll(); sounds.setPaused(false); } catch { /* 音が使えない環境 */ }
   document.body.classList.remove('playing', 'simulating');
   $('playBanner').hidden = true;
   input.down = 0;
@@ -2055,6 +2144,7 @@ function togglePause() {
   if (!play) return;
   play.paused = !play.paused;
   play.session.setPaused(play.paused);
+  try { sounds.setPaused(play.paused); } catch { /* 音が使えない環境 */ }
   status(play.paused ? '一時停止中（⏭ で 1 フレームずつ進めます）' : '再生中', play.paused ? '' : 'run');
   if (play.paused) play.session.requestSnapshot();
   updatePlayButtons();
@@ -2249,6 +2339,7 @@ const viewOpts = {
   },
   onDropPrefab: (name, x, y) => placePrefab(name, x, y),
   onDropImage: (name, x, y) => placeImage(name, x, y),
+  onDropSound: (name, x, y, z) => placeSound(name, x, y, z),
   onDropAnim: (name, x, y) => placeAnim(name, x, y),
   paintTool: () => (tilePaint.tool === 'move' ? null : tilePaint),
   onPaint: (id, tool, cells, phase) => paintTiles(id, tool, cells, phase),
@@ -2445,6 +2536,7 @@ const ADD_ITEMS = (parent = 0) => (is3dProject() ? [
   { label: '円柱', run: () => addObject('cylinder', parent) },
   { label: 'カメラ', note: 'いちばん上のカメラから見た様子がゲーム画面になる', run: () => addObject('camera', parent) },
   { label: '光', run: () => addObject('light', parent) },
+  { label: '音（AudioSource）', note: '音を鳴らす。Spatial ならカメラから遠いほど小さく聞こえる', run: () => addObject('audio3', parent) },
   '画面に重ねる 2D（スコアなど）',
   { label: '四角', run: () => addObject('rect', parent) },
   { label: '円', run: () => addObject('circle', parent) },
@@ -2465,6 +2557,7 @@ const ADD_ITEMS = (parent = 0) => (is3dProject() ? [
   { label: 'フリップブック（アニメ）', note: 'Sprite と Flipbook。アニメはコンテンツブラウザの ＋ 追加 で作る', run: () => addObject('flipbook', parent) },
   { label: 'タイルマップ', note: 'タイルセットの画像をマス目に並べる。インスペクターでタイルを選んで、シーンビューで塗る', run: () => addObject('tilemap', parent) },
   { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d', parent) },
+  { label: '音（AudioSource）', note: '音を鳴らす。Spatial ならカメラから遠いほど小さく聞こえる', run: () => addObject('audio', parent) },
   'UI（画面に固定。ボタンは OnClick）',
   { label: 'ボタン', note: '四角 + Button + 子のテキスト。押すとスクリプトの OnClick', run: () => addObject('button', parent) },
   { label: 'バー（HP・ゲージ）', note: 'Bar。Value（0〜1）の分だけ色をぬる', run: () => addObject('bar', parent) },
@@ -2622,9 +2715,11 @@ function setProject(p) {
   project = p;
   project.meta ??= {};
   project.images ??= [];
+  project.sounds ??= [];
   project.anims ??= [];
   rememberImages();
   setImages(project.images);
+  sounds.setClips(project.sounds);
   sel = null;
   multi = [];
   renaming = null;

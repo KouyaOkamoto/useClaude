@@ -90,16 +90,18 @@ export class SceneView {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // 右ボタンは視点移動に使う
     canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     // コンテンツブラウザから: プレハブは置く、画像は Sprite 付き・アニメは Sprite と Flipbook 付きのオブジェクトを作る
-    canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image') || e.dataTransfer.types.includes('text/x-anim')) e.preventDefault(); });
+    canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image') || e.dataTransfer.types.includes('text/x-anim') || e.dataTransfer.types.includes('text/x-sound')) e.preventDefault(); });
     canvas.addEventListener('drop', (e) => {
       const name = e.dataTransfer.getData('text/x-prefab');
       const image = e.dataTransfer.getData('text/x-image');
       const anim = e.dataTransfer.getData('text/x-anim');
-      if (!name && !image && !anim) return;
+      const sound = e.dataTransfer.getData('text/x-sound');
+      if (!name && !image && !anim && !sound) return;
       e.preventDefault();
       const p = this.toWorld(e);
       if (name) opts.onDropPrefab(name, this.snapValue(p.x), this.snapValue(p.y));
       else if (image) opts.onDropImage?.(image, this.snapValue(p.x), this.snapValue(p.y));
+      else if (sound) opts.onDropSound?.(sound, this.snapValue(p.x), this.snapValue(p.y));
       else opts.onDropAnim?.(anim, this.snapValue(p.x), this.snapValue(p.y));
     });
     const loop = () => {
@@ -511,7 +513,7 @@ export class SceneView {
     if (!playing) {
       // 形のないオブジェクトの印 / 無効なオブジェクトの薄い影
       for (const o of this.opts.getObjects()) {
-        if (!hasBody(o)) this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563');
+        if (!hasBody(o)) { if (o.au) this.speaker(o.tf.x, o.tf.y, o.active ? '#38bdf8' : '#4b5563'); else this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563'); }
         else if (o.tm && !(this.opts.getImages?.() ?? []).some((im) => im.name === o.tm.image)) this.missing(o, o.tm.image ? `「${o.tm.image}」がない` : 'タイルセットなし');
         else if (o.spr && !(this.opts.getImages?.() ?? []).some((im) => im.name === o.spr.image)) {
           // 画像を選んでいない（ない画像の）Sprite: 点線の四角と「画像なし」
@@ -533,6 +535,7 @@ export class SceneView {
     const others = playing || ids.length < 2 ? [] : this.opts.getObjects().filter((o) => ids.includes(o.id) && o !== sel);
     if (this.opts.gizmos()) for (const o of [...others, sel]) if (o?.col) this.collider(o);
     if (!playing && sel?.tm && ids.length < 2) this.tileGrid(sel, !!this.painting());
+    if (!playing && sel?.au?.spatial && ids.length < 2) this.audioRange(sel);
     c.restore();
     for (const o of others) this.selection(o, false);
     if (sel) this.selection(sel, ids.length < 2);
@@ -593,6 +596,37 @@ export class SceneView {
       c.lineWidth = 2 / z;
       c.strokeStyle = t?.tool === 'erase' ? '#f87171' : '#fbbf24';
       c.strokeRect(x, y, cb.w, cb.h);
+    }
+    c.restore();
+  }
+
+  // AudioSource だけのオブジェクトの印（スピーカー）
+  speaker(x, y, color) {
+    const c = this.ctx, s = 6 / this.cam.zoom;
+    c.save();
+    c.fillStyle = color;
+    c.strokeStyle = color;
+    c.lineWidth = 1.5 / this.cam.zoom;
+    c.beginPath();
+    c.moveTo(x - s, y - s * 0.45); c.lineTo(x - s * 0.4, y - s * 0.45); c.lineTo(x + s * 0.3, y - s); c.lineTo(x + s * 0.3, y + s); c.lineTo(x - s * 0.4, y + s * 0.45); c.lineTo(x - s, y + s * 0.45);
+    c.closePath();
+    c.fill();
+    c.beginPath(); c.arc(x + s * 0.5, y, s * 0.8, -0.8, 0.8); c.stroke();
+    c.restore();
+  }
+  // Spatial の AudioSource: Min Distance（そのままの大きさ）と Max Distance（聞こえなくなる）の円
+  audioRange(o) {
+    const c = this.ctx, z = this.cam.zoom, b = this.bounds(o), a = o.au;
+    c.save();
+    c.lineWidth = 1 / z;
+    c.setLineDash([5 / z, 4 / z]);
+    c.font = `${11 / z}px system-ui, sans-serif`;
+    for (const [r, color, text] of [[+a.min || 0, '#38bdf8cc', 'Min'], [+a.max || 0, '#38bdf866', 'Max']]) {
+      if (!(r > 0)) continue;
+      c.strokeStyle = color;
+      c.fillStyle = color;
+      c.beginPath(); c.arc(b.cx, b.cy, r, 0, Math.PI * 2); c.stroke();
+      c.fillText(`${text} ${Math.round(r)}`, b.cx + 3 / z, b.cy - r - 3 / z);
     }
     c.restore();
   }
