@@ -11,7 +11,7 @@ import { runtimes, GameSession, Input, Sounds, dataToBytes, render, KEY_NAMES, W
 import * as P from './project.js';
 import * as T from './tree.js';
 import { SceneView } from './sceneview.js';
-import { SceneView3D } from './sceneview3d.js';
+import { SceneView3D, VIEW_MODES } from './sceneview3d.js';
 import { Renderer3D } from './render3d.js';
 import { Inspector, placeMenu } from './inspector.js';
 import { SAMPLES } from './samples/index.js';
@@ -2446,6 +2446,9 @@ const viewOpts = {
     return !!o && flagIn(byId, o, 'lock');
   },
   local: () => snapCfg.local,
+  shading: () => viewCfg.shading,
+  flags: () => viewCfg,
+  onViewMode: () => renderViewBar(),
 };
 // シーンビューに出すもの（隠したものと、その子は出さない）
 const shown = (list) => { const byId = byIdOf(); return worldView(list.filter((o) => !flagIn(byId, o, 'hide'))); };
@@ -2476,9 +2479,10 @@ function applyDim() {
   $('sceneCanvas').hidden = three;
   $('scene3d').hidden = !three;
   renderSnapBar();
-  $('gizmoLabel').hidden = d3 && !three; // 画面に重ねる 2D には当たり判定を付けない
+  $('gizmoLabel').hidden = d3; // 画面に重ねる 2D には当たり判定を付けない。3D のビューでは「表示」メニューに入れる
+  renderViewBar();
   $('sceneHint').textContent = three
-    ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく ／ X: 矢印をワールド・ローカルの向きに ／ End: 真下の面まで落とす ／ H: 隠す'
+    ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく ／ X: 矢印をワールド・ローカルの向きに ／ End: 真下の面まで落とす ／ H: 隠す ／ 右上の X・Y・Z: 横・上・前から見る'
     : d3 ? `画面に重ねる 2D の Shape・Label（スコアなど）。左上が (0, 0)、画面は ${WIDTH} × ${HEIGHT}。3D のものは「# シーン」タブで編集します`
       : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム ／ H: 隠す';
   scene.invalidate();
@@ -2558,6 +2562,58 @@ function toggleSpace() {
   scene.invalidate();
 }
 $('spaceBtn').addEventListener('click', toggleSpace);
+
+// ---- 3D のシーンビューの見る向き・見え方・表示するもの（見え方と表示はこのブラウザに覚える。見る向きは開くたびに透視） ----
+const SHADINGS = { lit: '光あり', unlit: '光なし', wire: 'ワイヤーフレーム' };
+const VIEW_DEFAULT = { shading: 'lit', grid: true, icons: true, axes: true };
+const viewCfg = (() => {
+  const c = { ...VIEW_DEFAULT };
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE + 'view3d') || 'null');
+    if (saved && SHADINGS[saved.shading]) c.shading = saved.shading;
+    for (const k of ['grid', 'icons', 'axes']) if (typeof saved?.[k] === 'boolean') c[k] = saved[k];
+  } catch { /* こわれていれば最初の値 */ }
+  return c;
+})();
+const saveView = () => { try { localStorage.setItem(STORE + 'view3d', JSON.stringify(viewCfg)); } catch { /* 保存できなくても使える */ } };
+function renderViewBar() {
+  const three = use3d();
+  $('viewBar').hidden = !three;
+  if (!three) return;
+  const vm = $('viewMode'), sm = $('shadeMode');
+  if (vm.options.length !== Object.keys(VIEW_MODES).length) vm.replaceChildren(...Object.entries(VIEW_MODES).map(([k, m]) => el('option', { value: k }, k === 'persp' ? '透視' : `${m.name}（正投影）`)));
+  if (!sm.options.length) sm.replaceChildren(...Object.entries(SHADINGS).map(([k, name]) => el('option', { value: k }, name)));
+  vm.value = scene3d.view.mode;
+  sm.value = viewCfg.shading;
+}
+function setViewMode(mode) {
+  scene3d.setViewMode(mode, false);
+  renderViewBar();
+}
+function setShading(v) {
+  if (!SHADINGS[v]) return;
+  viewCfg.shading = v;
+  saveView();
+  renderViewBar();
+  scene.invalidate();
+}
+function toggleShowFlag(k) {
+  if (k === 'col') $('gizmoChk').checked = !$('gizmoChk').checked;
+  else { viewCfg[k] = !viewCfg[k]; saveView(); }
+  scene.invalidate();
+}
+$('viewMode').addEventListener('change', (e) => setViewMode(e.target.value));
+$('shadeMode').addEventListener('change', (e) => setShading(e.target.value));
+menu($('showBtn'), $('showMenu'), () => {
+  const item = (k, label, on) => ({ label: `${on ? '✓' : '\u2003'} ${label}`, run: () => toggleShowFlag(k) });
+  return [
+    'シーンビューに出すもの',
+    item('grid', 'グリッド（方眼）', viewCfg.grid),
+    item('col', '当たり判定', $('gizmoChk').checked),
+    item('icons', 'カメラ・光などの印', viewCfg.icons),
+    item('axes', '右上の軸の印', viewCfg.axes),
+  ];
+});
 
 $('zoomIn').addEventListener('click', () => scene.zoomBy(1.25));
 $('zoomOut').addEventListener('click', () => scene.zoomBy(0.8));

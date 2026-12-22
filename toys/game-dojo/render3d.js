@@ -96,23 +96,44 @@ export function project(m, p) {
 }
 
 // カメラ: { pos: [x, y, z], rot: [rx, ry, rz], fov, near, far }。w × h の画面に映すときの行列など
+// 正投影（遠くても同じ大きさ）。halfH: 画面の上半分に入る長さ
+export function orthographic(halfH, aspect, near, far) {
+  const n = near, f = Math.max(n + 1e-3, far), h = Math.max(1e-6, halfH);
+  return new Float32Array([
+    1 / (h * aspect), 0, 0, 0,
+    0, 1 / h, 0, 0,
+    0, 0, 2 / (f - n), 0,
+    0, 0, -(f + n) / (f - n), 1,
+  ]);
+}
+// cam = { pos, rot, fov, near, far, ortho? }。ortho（画面の上半分に入る長さ）があれば正投影
 export function camera(cam, w, h) {
   const R = rotation(...cam.rot);
-  const proj = perspective(cam.fov, w / Math.max(1, h), cam.near, cam.far);
+  const aspect = w / Math.max(1, h);
+  const proj = cam.ortho ? orthographic(cam.ortho, aspect, cam.near, cam.far) : perspective(cam.fov, aspect, cam.near, cam.far);
   const v = view(cam.pos, R);
-  return { R, vp: mul(proj, v), w, h, pos: cam.pos, fov: cam.fov };
+  return { R, vp: mul(proj, v), w, h, pos: cam.pos, fov: cam.fov, ortho: cam.ortho || 0, fwd: turn(R, [0, 0, 1]) };
 }
-// ワールドの点 → 画面の点（ピクセル）。カメラの後ろなら null
+// ワールドの点 → 画面の点（ピクセル）。カメラの後ろなら null。depth はカメラの前向きの距離
 export function toScreen(c, p) {
   const q = project(c.vp, p);
+  if (c.ortho) {
+    const depth = dot(sub(p, c.pos), c.fwd);
+    return depth > 1e-4 ? { x: (q[0] + 1) / 2 * c.w, y: (1 - q[1]) / 2 * c.h, depth } : null;
+  }
   if (q[3] <= 1e-4) return null;
   return { x: (q[0] + 1) / 2 * c.w, y: (1 - q[1]) / 2 * c.h, depth: q[3] };
 }
-// 画面の点（ピクセル）を通る、カメラからの光線 { o, d }（d は長さ 1）
+// 画面の点（ピクセル）を通る、カメラからの光線 { o, d }（d は長さ 1）。正投影なら、どこでもカメラの前向き
 export function ray(c, sx, sy) {
+  const ax = (sx / c.w) * 2 - 1, ay = 1 - (sy / c.h) * 2, aspect = c.w / Math.max(1, c.h);
+  if (c.ortho) return { o: add(c.pos, turn(c.R, [ax * c.ortho * aspect, ay * c.ortho, 0])), d: c.fwd };
   const t = Math.tan(c.fov * DEG / 2);
-  const x = ((sx / c.w) * 2 - 1) * t * (c.w / Math.max(1, c.h)), y = (1 - (sy / c.h) * 2) * t;
-  return { o: c.pos, d: normalize(turn(c.R, [x, y, 1])) };
+  return { o: c.pos, d: normalize(turn(c.R, [ax * t * aspect, ay * t, 1])) };
+}
+// 前向きの距離 depth の所で、画面の 1 ピクセルがワールドのどれだけの長さか
+export function pixelSize(c, depth) {
+  return (c.ortho ? 2 * c.ortho : 2 * depth * Math.tan(c.fov * DEG / 2)) / Math.max(1, c.h);
 }
 
 // 光線と形（大きさ 1 の形を pos・R・s で置いたもの）が当たる距離。当たらなければ Infinity
@@ -229,6 +250,27 @@ function cylinderData(seg = 28) {
   return v;
 }
 
+// ワイヤーフレーム（線の両端を 3 つずつ）。箱は 12 本の辺、球は緯線と経線、板は 4 辺、円柱は上下の輪と縦の線
+function wireData(kind, seg = 24) {
+  const v = [];
+  const ring = (f) => { for (let i = 0; i < seg; i++) v.push(...f((i / seg) * Math.PI * 2), ...f(((i + 1) / seg) * Math.PI * 2)); };
+  if (kind === 1) {
+    for (const y of [-0.35, 0, 0.35]) { const r = Math.sqrt(0.25 - y * y); ring((a) => [Math.cos(a) * r, y, Math.sin(a) * r]); }
+    for (let k = 0; k < 4; k++) { const ph = (k / 4) * Math.PI; ring((a) => [Math.cos(ph) * Math.sin(a) * 0.5, Math.cos(a) * 0.5, Math.sin(ph) * Math.sin(a) * 0.5]); }
+  } else if (kind === 2) {
+    const c = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+    for (let i = 0; i < 4; i++) v.push(c[i][0], 0, c[i][1], c[(i + 1) % 4][0], 0, c[(i + 1) % 4][1]);
+  } else if (kind === 3) {
+    for (const y of [-0.5, 0.5]) ring((a) => [Math.cos(a) * 0.5, y, Math.sin(a) * 0.5]);
+    for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2; v.push(Math.cos(a) * 0.5, -0.5, Math.sin(a) * 0.5, Math.cos(a) * 0.5, 0.5, Math.sin(a) * 0.5); }
+  } else {
+    const p = [];
+    for (const x of [-0.5, 0.5]) for (const y of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) p.push([x, y, z]);
+    for (const [a, b] of BOX_EDGES) v.push(...p[a], ...p[b]);
+  }
+  return v;
+}
+
 // ================= WebGL =================
 const MESH_VS = `
 attribute vec3 aPos; attribute vec3 aNormal;
@@ -254,6 +296,8 @@ const LINE_VS = `
 attribute vec3 aPos; attribute vec4 aColor; uniform mat4 uVP; varying vec4 vColor;
 void main() { vColor = aColor; gl_Position = uVP * vec4(aPos, 1.0); }`;
 const LINE_FS = `precision mediump float; varying vec4 vColor; void main() { gl_FragColor = vColor; }`;
+const WIRE_VS = `attribute vec3 aPos; uniform mat4 uMVP; void main() { gl_Position = uMVP * vec4(aPos, 1.0); }`;
+const WIRE_FS = `precision mediump float; uniform vec4 uColor; void main() { gl_FragColor = uColor; }`;
 
 const rgb = (c) => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
 
@@ -273,6 +317,14 @@ export class Renderer3D {
       return { buf, count: d.length / 6 };
     });
     this.lineBuf = gl.createBuffer();
+    this.wire = this.program(WIRE_VS, WIRE_FS);
+    this.wires = [0, 1, 2, 3].map((k) => {
+      const d = wireData(k);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW);
+      return { buf, count: d.length / 3 };
+    });
   }
 
   program(vs, fs) {
@@ -299,7 +351,8 @@ export class Renderer3D {
   }
 
   // frame = { bg, cam: camera() の結果, lights: [{ rot, color, intensity }], meshes: [{ kind, pos, rot, scale, color, alpha? }],
-  //           lines?: Float32Array（x y z r g b a をくりかえす）, linesOnTop?: Float32Array }
+  //           lines?: Float32Array（x y z r g b a をくりかえす）, linesOnTop?: Float32Array,
+  //           shading?: 'lit'（光あり。ふつう）| 'unlit'（光なし。色そのまま）| 'wire'（ワイヤーフレーム。エディタのシーンビュー用） }
   draw(frame) {
     if (!this.ok) return;
     const gl = this.gl;
@@ -310,10 +363,17 @@ export class Renderer3D {
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     const vp = frame.cam.vp;
+    if (frame.shading === 'wire') this.drawWires(frame.meshes, vp, bg);
+    else this.drawMeshes(frame, vp);
+    if (frame.lines?.length) this.drawLines(frame.lines, vp, true);
+    if (frame.linesOnTop?.length) this.drawLines(frame.linesOnTop, vp, false);
+  }
 
+  drawMeshes(frame, vp) {
+    const gl = this.gl;
     const m = this.mesh;
     gl.useProgram(m.p);
-    const lights = frame.lights.slice(0, 4);
+    const lights = frame.shading === 'unlit' ? [] : frame.lights.slice(0, 4);
     const dirs = [], cols = [];
     for (const l of lights) {
       dirs.push(...turn(rotation(...l.rot), [0, 0, 1]));
@@ -349,8 +409,28 @@ export class Renderer3D {
       if (alpha < 1) { gl.disable(gl.BLEND); gl.depthMask(true); }
     }
     gl.disableVertexAttribArray(aNormal);
-    if (frame.lines?.length) this.drawLines(frame.lines, vp, true);
-    if (frame.linesOnTop?.length) this.drawLines(frame.linesOnTop, vp, false);
+  }
+
+  // 形を線だけでかく。色は形の色を、明るい背景なら暗く、暗い背景なら明るくする（背景にまぎれないように）
+  drawWires(meshes, vp, bg) {
+    const light = bg[0] * 0.3 + bg[1] * 0.59 + bg[2] * 0.11 > 0.5;
+    const gl = this.gl, w = this.wire;
+    gl.useProgram(w.p);
+    const aPos = w.a('aPos');
+    gl.enableVertexAttribArray(aPos);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    for (const it of meshes) {
+      const shape = this.wires[it.kind] ?? this.wires[0];
+      const s = it.scale.map((v) => (Math.abs(v) < 1e-6 ? 1e-6 : v));
+      gl.uniformMatrix4fv(w.u.uMVP, false, mul(vp, model(it.pos, rotation(...it.rot), s)));
+      const c = rgb(it.color).map((v) => (light ? v * 0.4 : 0.35 + v * 0.65));
+      gl.uniform4f(w.u.uColor, c[0], c[1], c[2], it.alpha ?? 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, shape.buf);
+      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 12, 0);
+      gl.drawArrays(gl.LINES, 0, shape.count);
+    }
+    gl.disable(gl.BLEND);
   }
 
   drawLines(data, vp, depth) {

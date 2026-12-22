@@ -87,6 +87,11 @@
               <select class="mini" id="snapScale" title="大きさの刻み" aria-label="大きさの刻み"></select>
             </span>
             <button type="button" class="mini" id="spaceBtn" title="矢印と回すアーチの向き: ワールドの軸か、そのもの自身の軸（ローカル）か（X キー）" aria-pressed="false">ワールド</button>
+            <span class="viewbar" id="viewBar">
+              <select class="mini" id="viewMode" title="見る向き: 透視か、上・前・横から見た正投影（右上の X・Y・Z をクリックでも。正投影で右ドラッグすると透視にもどる）" aria-label="見る向き"></select>
+              <select class="mini" id="shadeMode" title="見え方: 光あり・光なし（色そのまま）・ワイヤーフレーム（線だけ）。エディタだけでゲームには関係しない" aria-label="見え方"></select>
+              <span class="menu-wrap"><button type="button" class="mini" id="showBtn" title="シーンビューに出すもの（グリッド・当たり判定・カメラや光の印・軸の印）" aria-haspopup="menu">表示 ▾</button><span class="menu" id="showMenu" role="menu" hidden></span></span>
+            </span>
             <label class="mini-label" id="gizmoLabel"><input type="checkbox" id="gizmoChk" checked /> 当たり判定を表示</label>
             <span class="hint" id="sceneHint"></span>
           </div>
