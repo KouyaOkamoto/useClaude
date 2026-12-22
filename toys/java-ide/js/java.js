@@ -299,8 +299,9 @@ class Java extends EventTarget {
   async request(server, { method, uri, query, headers, body }) {
     const id = ++this.#sequence;
     const done = new Promise((r) => this.#responses.set(id, r));
-    // リクエストは、ほかの処理の順番待ちに入れない（ブレークポイントで止まっている間もあるため）
-    await this.#main.request(server, id, method, uri, query, headers.map(([k, v]) => `${k}\0${v}\0`).join(''), signed(body));
+    // CheerpJ は同時に2つ呼び出すと失敗する（1ページの CSS と JS が同時に来る）ので、順番に渡す。
+    // 渡すだけですぐ戻り、中身は Java のスレッドが処理するので、ブレークポイントで止まっていても詰まらない
+    await this.#call('request', server, id, method, uri, query, headers.map(([k, v]) => `${k}\0${v}\0`).join(''), signed(body));
     return done;
   }
 
