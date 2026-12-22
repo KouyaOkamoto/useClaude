@@ -1,0 +1,314 @@
+// ブラウザ内の Java（CheerpJ・Java 21）。中身は vendor/jars/ide.jar（java/src/ide）。
+// CheerpJ はページのメインスレッドで動く。利用者のプログラムはループのたびに制御を返すので、実行中も画面は動く。
+import { workspace, toBytes } from './workspace.js';
+
+const LOADER = 'https://cjrtnc.leaningtech.com/5.0/loader.js';
+const jar = (n) => '/app' + new URL(`../vendor/jars/${n}.jar`, import.meta.url).pathname;
+const CORE = [jar('ide'), jar('mysql-connector-j-9.7.0')];
+const TOMCAT = ['tomcat-embed-core-11.0.30', 'tomcat-embed-jasper-11.0.30', 'tomcat-embed-el-11.0.30', 'tomcat-annotations-api-11.0.30', 'tomcat-dbcp-11.0.30'].map(jar);
+export const CWD = '/files/ws';
+const enc = new TextEncoder();
+const signed = (u8) => new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength);
+const unsigned = (b) => new Uint8Array(b);
+
+class Java extends EventTarget {
+  state = 'idle'; // idle | loading | ready | error
+  message = '';
+  /** 実行中のもの: 番号 → { out(err, bytes), exit(status), event } */
+  consoles = new Map();
+  /** デバッガ: js/debug.js が入れる */
+  onSuspend = async () => 'r';
+  onRequest = null;
+  mysql = null;
+  #main = null;
+  #loading = null;
+  #queue = Promise.resolve();
+  #sequence = 0;
+  #pipes = new Map();
+  #inputs = new Map();
+  #written = new Map();
+  #responses = new Map();
+  #serverJobs = new Map();
+
+  #set(state, message = '') {
+    this.state = state;
+    this.message = message;
+    this.dispatchEvent(new Event('change'));
+  }
+
+  start() {
+    return (this.#loading ??= this.#load().catch((e) => {
+      console.error(e);
+      this.#set('error', String(e?.message ?? e));
+      throw e;
+    }));
+  }
+
+  async #load() {
+    this.#set('loading', 'Java を読み込み中…');
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = LOADER;
+      s.crossOrigin = 'anonymous';
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('Java の実行環境（CheerpJ）を読み込めませんでした。ネットワークを確認してください'));
+      document.head.append(s);
+    });
+    await window.cheerpjInit({ version: 21, status: 'none', natives: this.#natives(), javaProperties: ['user.dir=' + CWD, 'java.awt.headless=true'] });
+    const lib = await window.cheerpjRunLibrary([...CORE, ...TOMCAT].join(':'));
+    this.#main = await lib.ide.Main;
+    this.#set('loading', 'コンパイラを準備中…');
+    await new Promise((r) => setTimeout(r, 30));
+    const error = String(await this.#main.init(CORE.join(':')));
+    if (error) throw new Error(error);
+    // 前回の実行の残り（作業フォルダー）を消しておく
+    await this.#main.clear(CWD);
+    await this.#main.clear('/files/tomcat');
+    this.#set('ready');
+  }
+
+  #natives() {
+    const pipes = this.#pipes;
+    return {
+      Java_ide_Native_out: (lib, id, err, b) => { this.consoles.get(id)?.out(err, unsigned(b)); },
+      Java_ide_Native_stdin: async (lib, id) => {
+        const line = await new Promise((resolve) => {
+          this.#inputs.set(id, resolve);
+          this.consoles.get(id)?.wait?.(true);
+        });
+        this.#inputs.delete(id);
+        this.consoles.get(id)?.wait?.(false);
+        return signed(enc.encode(line));
+      },
+      Java_ide_Native_pause: () => new Promise((r) => setTimeout(r, 0)),
+      Java_ide_Native_event: (lib, json) => { this.#event(JSON.parse(String(json))); },
+      Java_ide_Native_suspend: (lib, json) => this.onSuspend(JSON.parse(String(json))),
+      Java_ide_Native_response: (lib, id, status, headers, body) => {
+        const h = String(headers).split('\0');
+        const list = [];
+        for (let i = 0; i + 1 < h.length; i += 2) list.push([h[i], h[i + 1]]);
+        this.#responses.get(id)?.({ status, headers: list, body: unsigned(body) });
+        this.#responses.delete(id);
+      },
+      Java_ide_Native_dbOpen: async (lib, console) => {
+        const p = await this.mysql?.connect();
+        if (!p) return 0;
+        p.console = console;
+        pipes.set(p.id, p);
+        return p.id;
+      },
+      Java_ide_Native_dbSend: (lib, id, b) => { pipes.get(id)?.send(unsigned(b)); },
+      Java_ide_Native_dbReceive: async (lib, id, timeout) => {
+        const p = pipes.get(id);
+        if (!p) return new Int8Array(0);
+        const b = await p.receive(timeout);
+        return b && signed(b);
+      },
+      Java_ide_Native_dbClose: (lib, id) => {
+        pipes.get(id)?.close();
+        pipes.delete(id);
+      },
+    };
+  }
+
+  #event(e) {
+    if (e.type === 'exit') {
+      this.#drop(e.console);
+      this.consoles.get(e.console)?.exit(e.status);
+      this.consoles.delete(e.console);
+    } else if (e.type === 'server') {
+      this.#serverJobs.get(e.job)?.(e);
+      this.#serverJobs.delete(e.job);
+    }
+  }
+
+  /** 閉じ忘れた DB 接続を切る（本物でもプログラムが終われば切れる） */
+  #drop(console) {
+    for (const [id, p] of this.#pipes) if (p.console === console) { p.close(); this.#pipes.delete(id); }
+  }
+
+  /** Java のメソッドは1つずつ呼ぶ */
+  #call(name, ...args) {
+    const job = this.#queue.then(async () => {
+      await this.start();
+      return this.#main[name](...args);
+    });
+    this.#queue = job.catch(() => {});
+    return job;
+  }
+
+  // ---------------------------------------------------------------- コンパイル
+
+  /** プロジェクトのコンパイルに渡すもの。overrides は保存していないエディタの内容 */
+  async #input(name, overrides = null) {
+    const p = workspace.project(name);
+    const libs = [];
+    for (const l of p.libs) {
+      const path = '/files/libs/' + l;
+      const data = workspace.read(l);
+      if (this.#written.get(path) !== data) {
+        const error = String(await this.#call('write', path, signed(toBytes(data).slice())));
+        if (error) throw new Error(error);
+        this.#written.set(path, data);
+      }
+      libs.push(path);
+    }
+    const files = workspace.javaFiles(name).map((k) => k + '\0' + (overrides?.get(k) ?? workspace.read(k)) + '\0').join('');
+    return { p, libs, files, classPath: [...CORE, ...(p.web ? TOMCAT : []), ...libs].join(':') };
+  }
+
+  async check(name, overrides) {
+    const { files, classPath } = await this.#input(name, overrides);
+    return JSON.parse(String(await this.#call('check', classPath, files)));
+  }
+
+  async complete(name, overrides, file, offset) {
+    const { files, classPath } = await this.#input(name, overrides);
+    const r = JSON.parse(String(await this.#call('complete', classPath, files, file, offset)));
+    if (r.error) throw new Error(r.error);
+    return r;
+  }
+
+  async types() { return JSON.parse(String(await this.#call('types', [...CORE, ...TOMCAT].join(':')))); }
+
+  // ---------------------------------------------------------------- 実行
+
+  /** 作業フォルダー（C:\\workspace_java\\プロジェクト にあたる）に、プロジェクトのファイルをそろえる */
+  async #folder(name) {
+    const want = new Map(workspace.under(name).filter((k) => !k.endsWith('/')).map((k) => [k.slice(name.length + 1), workspace.read(k)]));
+    if (this.cwdProject !== name) {
+      await this.#call('clear', CWD);
+      for (const k of [...this.#written.keys()]) if (k.startsWith(CWD + '/')) this.#written.delete(k);
+      this.cwdProject = name;
+    }
+    const now = JSON.parse(String(await this.#call('list', CWD)));
+    for (const k of Object.keys(now)) if (!want.has(k)) await this.#call('remove', `${CWD}/${k}`);
+    for (const [k, data] of want) {
+      const path = `${CWD}/${k}`;
+      if (now[k] && this.#written.get(path) === data) continue;
+      await this.#call('write', path, signed(toBytes(data).slice()));
+      this.#written.set(path, data);
+    }
+    return JSON.parse(String(await this.#call('list', CWD)));
+  }
+
+  /** プログラムが作ったり書き換えたりしたファイルを、ワークスペースに取り込む */
+  async #collect(name, before) {
+    const { isTextPath, decodeText } = await import('./workspace.js');
+    const after = JSON.parse(String(await this.#call('list', CWD)));
+    const changes = new Map();
+    for (const [k, [size, time]] of Object.entries(after)) {
+      if (before[k] && before[k][0] === size && before[k][1] === time) continue;
+      const bytes = unsigned(await this.#call('read', `${CWD}/${k}`));
+      const data = isTextPath(k) ? decodeText(bytes) : bytes;
+      if (data === workspace.read(`${name}/${k}`)) continue;
+      this.#written.set(`${CWD}/${k}`, data);
+      changes.set(`${name}/${k}`, data);
+    }
+    for (const k of Object.keys(before)) if (!after[k]) changes.set(`${name}/${k}`, undefined);
+    if (changes.size && this.cwdProject === name) await workspace.apply(changes);
+  }
+
+  /** console は { out, wait, exit }。breakpoints が文字列ならデバッグ実行。戻り値は番号 */
+  async run(name, mainClass, args, console, breakpoints = null) {
+    await this.start();
+    const before = await this.#folder(name);
+    const { p, libs, files, classPath } = await this.#input(name);
+    const id = ++this.#sequence;
+    const run = [...libs, ...p.sources.map((s) => `${CWD}/${s.slice(name.length + 1)}/`)].join(':');
+    this.consoles.set(id, {
+      ...console,
+      exit: (status) => {
+        console.exit(status);
+        this.#collect(name, before).catch((e) => globalThis.console.warn(e));
+      },
+    });
+    const error = String(await this.#call('run', id, classPath, run, files, mainClass, args, breakpoints));
+    if (error) {
+      this.consoles.delete(id);
+      throw new Error(error);
+    }
+    return id;
+  }
+
+  input(id, line) { this.#inputs.get(id)?.(line); }
+
+  async stop(id) {
+    await this.#main.stop(id);
+    this.#inputs.get(id)?.('');
+    this.dispatchEvent(Object.assign(new Event('stop'), { console: id }));
+    // DB の応答を待っているなら、接続を切って戻らせる
+    setTimeout(() => { if (this.consoles.has(id)) this.#drop(id); }, 300);
+  }
+
+  breakpoints(text) { return this.state === 'ready' ? this.#main.breakpoints(text) : undefined; }
+  skipBreakpoints(skip) { return this.state === 'ready' ? this.#main.skipBreakpoints(skip) : undefined; }
+
+  // ---------------------------------------------------------------- サーバー
+
+  async #server(job, method, ...args) {
+    const done = new Promise((r) => this.#serverJobs.set(job, r));
+    const error = String(await this.#call(method, ...args));
+    if (error) { this.#serverJobs.delete(job); throw new Error(error); }
+    const e = await done;
+    if (e.error) throw new Error(e.error);
+    return e.ms;
+  }
+
+  async serverStart(console) {
+    await this.start();
+    const id = ++this.#sequence;
+    this.consoles.set(id, console);
+    const ms = await this.#server('start', 'serverStart', id, '/files/tomcat');
+    return { id, ms };
+  }
+
+  /** Web アプリの中身を置く。戻り値は { folder, changed } */
+  async publish(name) {
+    const p = workspace.project(name);
+    const folder = `/files/tomcat/webapps/${p.context.replace(/\//g, '#') || 'ROOT'}`;
+    const want = new Map();
+    for (const k of workspace.under(p.webapp)) if (!k.endsWith('/') && !/\/WEB-INF\/lib\/mysql-connector[^/]*$/i.test(k)) want.set(k.slice(p.webapp.length + 1), workspace.read(k));
+    for (const s of p.sources) for (const k of workspace.under(s)) if (!k.endsWith('/') && !k.endsWith('.java') && !k.startsWith(p.webapp + '/')) want.set('WEB-INF/classes/' + k.slice(s.length + 1), workspace.read(k));
+    let changed = 0;
+    for (const [k, data] of want) {
+      const path = `${folder}/${k}`;
+      if (this.#written.get(path) === data) continue;
+      const error = String(await this.#call('write', path, signed(toBytes(data).slice())));
+      if (error) throw new Error(error);
+      this.#written.set(path, data);
+      changed++;
+    }
+    for (const path of [...this.#written.keys()]) {
+      if (path.startsWith(folder + '/') && !want.has(path.slice(folder.length + 1))) {
+        await this.#call('remove', path);
+        this.#written.delete(path);
+        changed++;
+      }
+    }
+    await this.#call('refreshPages');
+    return { folder, changed };
+  }
+
+  async deploy(server, name, breakpoints = null) {
+    const { folder } = await this.publish(name);
+    const { p, files, classPath } = await this.#input(name);
+    return this.#server('deploy', 'deploy', server, p.context ? '/' + p.context : '', folder, classPath, files, breakpoints);
+  }
+
+  async request(server, { method, uri, query, headers, body }) {
+    const id = ++this.#sequence;
+    const done = new Promise((r) => this.#responses.set(id, r));
+    // リクエストは、ほかの処理の順番待ちに入れない（ブレークポイントで止まっている間もあるため）
+    await this.#main.request(server, id, method, uri, query, headers.map(([k, v]) => `${k}\0${v}\0`).join(''), signed(body));
+    return done;
+  }
+
+  async serverStop(id) {
+    await this.#server('stop', 'serverStop', id);
+    this.#drop(id);
+    this.consoles.delete(id);
+  }
+}
+
+export const java = new Java();

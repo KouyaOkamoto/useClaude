@@ -1,0 +1,94 @@
+// Service Worker から届いたリクエストを、ページの中の Tomcat に渡して応答を作る。
+// Tomcat からは http://localhost:8080/アプリ名/… に見え、ブラウザからは このページ/@http/8080/アプリ名/… に見える。
+import { java } from './java.js';
+
+export const PREFIX = new URL('../@http/8080', import.meta.url).pathname;
+const ORIGIN = 'http://localhost:8080';
+
+/** http://localhost:8080/… ⇔ このページの中の URL */
+export const toInner = (url) => (url.startsWith(ORIGIN) ? PREFIX + (url.slice(ORIGIN.length) || '/') : url);
+export function toOuter(href) {
+  const u = new URL(href, location.href);
+  return u.origin === location.origin && u.pathname.startsWith(PREFIX) ? ORIGIN + (u.pathname.slice(PREFIX.length) || '/') + u.search + u.hash : href;
+}
+
+class Web {
+  server = 0;
+  /** Service Worker の応答では Set-Cookie が効かないので、localhost:8080 の Cookie は自分で持つ */
+  cookies = [];
+
+  listen() {
+    navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
+      if (data?.type !== 'http') return;
+      if (!this.server) { ports[0].postMessage(null); return; }
+      try {
+        ports[0].postMessage(await this.#serve(data));
+      } catch (e) {
+        ports[0].postMessage({ status: 500, headers: [['Content-Type', 'text/plain; charset=utf-8']], body: String(e?.stack ?? e) });
+      }
+    });
+  }
+
+  async #serve(m) {
+    const now = Date.now();
+    this.cookies = this.cookies.filter((c) => !c.expires || c.expires > now);
+    const cookie = this.cookies.filter((c) => m.path === c.path || m.path.startsWith(c.path.replace(/\/?$/, '/'))).map((c) => `${c.name}=${c.value}`).join('; ');
+    const headers = [['host', 'localhost:8080'], ['user-agent', navigator.userAgent], ['accept-language', navigator.languages.join(',')],
+      ...m.headers.filter(([k]) => !['host', 'user-agent', 'accept-language', 'cookie', 'referer', 'content-length'].includes(k))];
+    if (cookie) headers.push(['cookie', cookie]);
+    if (m.referrer?.includes(PREFIX)) headers.push(['referer', toOuter(m.referrer)]);
+    const r = await java.request(this.server, { method: m.method, uri: m.path, query: m.query, headers, body: new Uint8Array(m.body ?? 0) });
+    const out = [];
+    let html = false;
+    for (const [k, v] of r.headers) {
+      switch (k.toLowerCase()) {
+        case 'set-cookie': this.#cookie(v, m.path); break;
+        case 'location': {
+          const u = new URL(v, ORIGIN + m.path);
+          out.push([k, u.origin === ORIGIN ? location.origin + PREFIX + u.pathname + u.search + u.hash : u.href]);
+          break;
+        }
+        case 'content-length': case 'transfer-encoding': break;
+        case 'content-type': html = /^text\/html/i.test(v); // fallthrough
+        default: out.push([k, v]);
+      }
+    }
+    let { body } = r;
+    if (html && body.length) {
+      const type = out.find(([k]) => k.toLowerCase() === 'content-type');
+      const charset = /charset=["']?([\w-]+)/i.exec(type[1])?.[1] ?? 'utf-8';
+      body = new TextEncoder().encode(rewrite(new TextDecoder(charset).decode(body)));
+      type[1] = 'text/html; charset=utf-8';
+    }
+    return { status: r.status || 500, headers: out, body };
+  }
+
+  #cookie(text, path) {
+    const [first, ...rest] = text.split(';');
+    const i = first.indexOf('=');
+    const c = { name: first.slice(0, i).trim(), value: first.slice(i + 1).trim(), path: path.replace(/\/[^/]*$/, '') || '/' };
+    for (const a of rest) {
+      const [k, v = ''] = a.trim().split('=');
+      if (/^path$/i.test(k) && v) c.path = v;
+      if (/^max-age$/i.test(k)) c.expires = Date.now() + Number(v) * 1000;
+      if (/^expires$/i.test(k) && !c.expires) c.expires = Date.parse(v) || undefined;
+    }
+    this.cookies = this.cookies.filter((x) => x.name !== c.name || x.path !== c.path);
+    if (!c.expires || c.expires > Date.now()) this.cookies.push(c);
+  }
+}
+
+/** ページの移動だけは Service Worker の範囲の外に出てしまうので、/アプリ名/… と http://localhost:8080/… のリンクを書き換える */
+function rewrite(html) {
+  const fix = (u) => (u.startsWith(ORIGIN) ? toInner(u) : /^\/(?!\/)/.test(u) && !u.startsWith(PREFIX) ? PREFIX + u : u);
+  const text = html
+    .replace(/(\s(?:href|src|action|formaction)\s*=\s*)("([^"]*)"|'([^']*)')/gi, (all, a, q, d, s) => a + q[0] + fix(d ?? s) + q[0])
+    .replace(/(\blocation(?:\.href)?\s*=\s*|\blocation\.(?:assign|replace)\(\s*)(["'])(\/[^"']*|http:\/\/localhost:8080[^"']*)\2/g, (all, a, q, u) => a + q + fix(u) + q)
+    .replace(/(<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*url=)([^"'>]+)/gi, (all, a, u) => a + fix(u));
+  const script = `<script>(()=>{const P=${JSON.stringify(PREFIX)},O=${JSON.stringify(ORIGIN)},f=(u)=>u.startsWith(O)?P+u.slice(O.length):u.startsWith("/")&&!u.startsWith("//")&&!u.startsWith(P)?P+u:u;`
+    + 'addEventListener("click",(e)=>{const a=e.target.closest&&e.target.closest("a[href]");if(a)a.setAttribute("href",f(a.getAttribute("href")))},true);'
+    + 'addEventListener("submit",(e)=>{const a=e.target.getAttribute("action");if(a)e.target.setAttribute("action",f(a))},true);document.currentScript.remove()})()</scr' + 'ipt>';
+  return /<head[^>]*>/i.test(text) ? text.replace(/<head[^>]*>/i, (h) => h + script) : /<html[^>]*>/i.test(text) ? text.replace(/<html[^>]*>/i, (h) => h + script) : /^\s*<!doctype[^>]*>/i.test(text) ? text.replace(/^\s*<!doctype[^>]*>/i, (h) => h + script) : script + text;
+}
+
+export const web = new Web();

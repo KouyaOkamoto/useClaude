@@ -1,0 +1,14 @@
+--- a/sql/sql_class.cc
++++ b/sql/sql_class.cc
+@@ -2060,7 +2060,11 @@
+     // invalid thread id.
+     active_vio->thread_id = real_id;
+ #endif /* USE_PPOLL_IN_VIO */
++#ifdef __EMSCRIPTEN__
++    active_vio->vioshutdown(active_vio);
++#else
+     vio_shutdown(active_vio);
++#endif
+     active_vio = nullptr;
+     m_SSL = nullptr;
+   }
