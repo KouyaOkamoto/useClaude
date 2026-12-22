@@ -6,8 +6,12 @@
 //     矢印とアーチの向きは、ワールドの x・y・z 軸か、そのもの自身の軸（ローカル）。opts.local() で決める（X キーで切りかえ）
 //     End キー: 選んでいるものを、真下にある面（なければ床 y = 0）まで落とす
 //     Shift を押している間は、矢印がそのものの向きの「大きさの矢印」になる: 矢印でその向きだけ、中心の四角で全体を同じ割合で大きくする
+// 見る向き（opts.onViewMode に伝える）: 透視（自由に回す）か、上・前・横から見た正投影（遠くても同じ大きさ）
+//   正投影のときは右ドラッグで透視にもどる。本体のドラッグは見ている面と平行に動かす。右上の軸の印の X・Y・Z をクリックでも切りかえ
+// 見え方（opts.shading()）: lit（光あり）/ unlit（光なし）/ wire（ワイヤーフレーム）
+// 表示するもの（opts.flags()）: { grid（方眼）, icons（カメラ・光などの印）, axes（右上の軸の印） }。当たり判定は opts.gizmos()
 // 再生中は、最新のゲーム画面の命令から形を取り出して、エディタのカメラで見る（選べるのはヒエラルキーから）。
-import { Renderer3D, camera, toScreen, ray, rotation, turn, unturn, add, sub, scale, dot, length, hitMesh, corners, BOX_EDGES, mul3, eulerOf } from './render3d.js';
+import { Renderer3D, camera, toScreen, ray, pixelSize, rotation, turn, unturn, add, sub, scale, dot, length, hitMesh, corners, BOX_EDGES, mul3, eulerOf } from './render3d.js';
 import { frame3d } from './runtime.js';
 
 const AXES = [
@@ -27,6 +31,15 @@ const TF_KEYS = ['x', 'y', 'z', 'rx', 'ry', 'rot', 'sx', 'sy', 'sz'];
 const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
 // ワールドの軸のまわりの回転（rotation と同じ向き。y なら ry を足すのと同じ）
 const axisRotation = (axis, deg) => rotation(axis === 0 ? deg : 0, axis === 1 ? deg : 0, axis === 2 ? deg : 0);
+
+// 正投影の見る向き: 回転（pitch, yaw）と、本体のドラッグで動かす面の向き（見ている向き）
+export const VIEW_MODES = {
+  persp: { name: '透視' },
+  top: { name: '上', pitch: 90, yaw: 0, normal: [0, 1, 0] },
+  front: { name: '前', pitch: 0, yaw: 0, normal: [0, 0, 1] },
+  side: { name: '横', pitch: 0, yaw: -90, normal: [1, 0, 0] },
+};
+const FOV = 50;
 
 const pos = (o) => [o.tf.x, o.tf.y, o.tf.z ?? 0];
 const rot = (o) => [o.tf.rx ?? 0, o.tf.ry ?? 0, o.tf.rot ?? 0];
@@ -53,7 +66,8 @@ export class SceneView3D {
     this.ctx = this.canvas.getContext('2d');
     this.gl = new Renderer3D(this.glCanvas);
     root.sceneView = this; // 調べるとき用（ブラウザのコンソールや自動テストから）
-    this.view = { target: [0, 0.5, 0], yaw: -30, pitch: 25, dist: 12 };
+    this.view = { target: [0, 0.5, 0], yaw: -30, pitch: 25, dist: 12, mode: 'persp' };
+    this.persp = null; // 正投影にする前の透視の向き（もどすとき用）
     this.drag = null;
     this.shift = false; // Shift を押している間は大きさを変える矢印にする
     this.dirty = true;
@@ -108,10 +122,28 @@ export class SceneView3D {
 
   // ---- エディタのカメラ ----
   cam() {
-    const R = rotation(this.view.pitch, this.view.yaw, 0);
-    const p = sub(this.view.target, scale(turn(R, [0, 0, 1]), this.view.dist));
-    return camera({ pos: p, rot: [this.view.pitch, this.view.yaw, 0], fov: 50, near: Math.max(0.01, this.view.dist / 1000), far: this.view.dist * 100 + 1000 }, this.w, this.h);
+    const v = this.view;
+    const R = rotation(v.pitch, v.yaw, 0);
+    const fwd = turn(R, [0, 0, 1]);
+    if (v.mode !== 'persp') {
+      // 正投影: 見えている大きさは、透視で dist 離れて見たときと同じにする。カメラはずっと後ろに置く（手前のものも切れない）
+      const back = 5000;
+      return camera({ pos: sub(v.target, scale(fwd, back)), rot: [v.pitch, v.yaw, 0], fov: FOV, ortho: v.dist * Math.tan((FOV * Math.PI) / 360), near: 1, far: back * 2 }, this.w, this.h);
+    }
+    return camera({ pos: sub(v.target, scale(fwd, v.dist)), rot: [v.pitch, v.yaw, 0], fov: FOV, near: Math.max(0.01, v.dist / 1000), far: v.dist * 100 + 1000 }, this.w, this.h);
   }
+  // 見る向きを変える（persp / top / front / side）。透視にもどすときは、正投影にする前の向きにする
+  setViewMode(mode, notify = true) {
+    const m = VIEW_MODES[mode];
+    if (!m || mode === this.view.mode) return;
+    if (this.view.mode === 'persp') this.persp = { yaw: this.view.yaw, pitch: this.view.pitch };
+    this.view.mode = mode;
+    if (mode === 'persp') Object.assign(this.view, this.persp ?? { yaw: -30, pitch: 25 });
+    else { this.view.pitch = m.pitch; this.view.yaw = m.yaw; }
+    this.dirty = true;
+    if (notify) this.opts.onViewMode?.(mode);
+  }
+  flags() { return { grid: true, icons: true, axes: true, ...this.opts.flags?.() }; }
   // 選んだものなど（中心と半径）が画面に入るようにする
   frame(center, radius) {
     this.view.target = center;
@@ -150,6 +182,12 @@ export class SceneView3D {
   // 画面の点の下にある床（y = 0）の点。床が見えない向きなら、見ている中心と同じ距離の点
   groundAt(p) {
     const r = ray(this.cam(), p.x, p.y);
+    const m = VIEW_MODES[this.view.mode];
+    if (m.normal && m.normal[1] === 0) {
+      // 前・横から見ているとき: 見ている中心を通る、見ている向きの面の上（床には当たらない）
+      const q = planeHitN(r, this.view.target, m.normal) ?? this.view.target;
+      return q.map((v) => this.snapValue(v));
+    }
     const t = Math.abs(r.d[1]) > 1e-6 ? -r.o[1] / r.d[1] : -1;
     const q = t > 0 && t < 1e4 ? add(r.o, scale(r.d, t)) : add(r.o, scale(r.d, this.view.dist));
     return q.map((v) => this.snapValue(v));
@@ -191,13 +229,17 @@ export class SceneView3D {
     const center = pos(o);
     const s0 = toScreen(c, center);
     if (!s0) return null;
-    const unit = (2 * s0.depth * Math.tan((c.fov * Math.PI) / 360)) / this.h; // 1 ピクセルあたりの長さ
+    const unit = pixelSize(c, s0.depth); // 1 ピクセルあたりの長さ
     const len = ARROW_PX * unit;
     const R = rotation(...rot(o));
     const local = !scaling && !!this.opts.local?.();
     const dirs = AXES.map((a) => (scaling || local ? turn(R, a.dir) : a.dir));
     const list = AXES.map((a, i) => ({ ...a, dir: dirs[i], end: toScreen(c, add(center, scale(dirs[i], len))) }));
-    const rings = scaling ? [] : RINGS.map((r) => ({ ...r, color: AXES[r.axis].color, pts: this.ringPoints(c, center, len * ARC_R, r, 0, 90, 16, dirs) }));
+    // 見ている向きとほぼ同じ向きの矢印（画面では点になる）と、真横から見たアーチ（画面では線になる）は、出さないし、つかめない
+    const shortArrow = (a) => !a.end || Math.hypot(a.end.x - s0.x, a.end.y - s0.y) < 12;
+    for (const a of list) a.hidden = shortArrow(a);
+    const flat = (pts) => !pts[0] || !pts[8] || !pts[16] || distToSegment(pts[8], pts[0], pts[16]) < 6;
+    const rings = scaling ? [] : RINGS.map((r) => ({ ...r, color: AXES[r.axis].color, pts: this.ringPoints(c, center, len * ARC_R, r, 0, 90, 16, dirs) })).filter((r) => !flat(r.pts));
     return { o, s0, len, scaling, local, R, center, dirs, list, rings };
   }
   // アーチの点（画面の座標）。t0〜t1 度（0 が a の矢印、90 が b の矢印）。dirs は 3 本の軸の向き
@@ -233,7 +275,7 @@ export class SceneView3D {
     if (!g) return null;
     let best = null, bestD = 9;
     for (const a of g.list) {
-      if (!a.end) continue;
+      if (a.hidden) continue;
       const d = distToSegment(p, g.s0, a.end);
       if (d < bestD) { bestD = d; best = a; }
     }
@@ -249,6 +291,8 @@ export class SceneView3D {
     if (e.button === 1 || (e.button === 2 && e.shiftKey)) { this.drag = { mode: 'pan', sx: p.x, sy: p.y, target: [...this.view.target] }; return; }
     if (e.button === 2 || (e.button === 0 && e.altKey)) { this.drag = { mode: 'orbit', sx: p.x, sy: p.y, yaw: this.view.yaw, pitch: this.view.pitch }; return; }
     if (e.button !== 0) return;
+    const axisHit = this.axisLabelAt(p);
+    if (axisHit) { this.setViewMode(axisHit); return; }
     const ids = this.selectedIds();
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     this.shift = e.shiftKey;
@@ -316,10 +360,12 @@ export class SceneView3D {
   }
 
   // 本体をつかんだ: つかんだ点の高さの、床と平行な面の上で動かす
+  //   上・前・横から見ているときは、見ている向きの面（前なら xy 面）の上で動かす
   startPlaneDrag(p, o, start, narrow = false) {
     const r = ray(this.cam(), p.x, p.y);
     const h = this.pick(p) === o ? hitPoint(r, o) : pos(o);
-    this.drag = { mode: 'plane', y: h[1], grab: planeHit(r, h[1]), lead: o.id, start, moved: false, sx: p.x, sy: p.y, narrow, hit: o.id };
+    const normal = VIEW_MODES[this.view.mode].normal ?? [0, 1, 0];
+    this.drag = { mode: 'plane', at: h, normal, grab: planeHitN(r, h, normal), lead: o.id, start, moved: false, sx: p.x, sy: p.y, narrow, hit: o.id };
   }
 
   move(e) {
@@ -332,12 +378,20 @@ export class SceneView3D {
     }
     if (Math.hypot(p.x - d.sx, p.y - d.sy) > 3) d.moved = true;
     if (d.mode === 'orbit') {
+      if (!d.moved) return;
+      if (this.view.mode !== 'persp') {
+        // 正投影で回したら透視にする（いまの向きから回しはじめる）
+        this.view.mode = 'persp';
+        this.view.pitch = Math.max(-89, Math.min(89, this.view.pitch));
+        Object.assign(d, { yaw: this.view.yaw, pitch: this.view.pitch, sx: p.x, sy: p.y });
+        this.opts.onViewMode?.('persp');
+      }
       this.view.yaw = d.yaw + (p.x - d.sx) * 0.3;
       this.view.pitch = Math.max(-89, Math.min(89, d.pitch + (p.y - d.sy) * 0.3));
       this.dirty = true;
     } else if (d.mode === 'pan') {
       const c = this.cam();
-      const unit = (2 * this.view.dist * Math.tan((c.fov * Math.PI) / 360)) / this.h;
+      const unit = pixelSize(c, this.view.dist);
       const right = turn(c.R, [1, 0, 0]), up = turn(c.R, [0, 1, 0]);
       this.view.target = add(d.target, add(scale(right, -(p.x - d.sx) * unit), scale(up, (p.y - d.sy) * unit)));
       this.dirty = true;
@@ -411,11 +465,12 @@ export class SceneView3D {
       d.factor = f;
     } else if (d.mode === 'plane') {
       if (!d.moved) return;
-      const h = planeHit(ray(this.cam(), p.x, p.y), d.y);
+      const h = planeHitN(ray(this.cam(), p.x, p.y), d.at, d.normal);
       if (!h || !d.grab) return;
       const lead = d.start.find((q) => q.id === d.lead) ?? d.start[0];
-      const dx = this.snapValue(lead.p[0] + h[0] - d.grab[0]) - lead.p[0], dz = this.snapValue(lead.p[2] + h[2] - d.grab[2]) - lead.p[2];
-      this.apply(d, (q) => [q.p[0] + dx, q.p[1], q.p[2] + dz]);
+      // 面の向き（normal の軸）は動かさない。ほかの 2 つを刻みにそろえる
+      const delta = [0, 1, 2].map((i) => (d.normal[i] ? 0 : this.snapValue(lead.p[i] + h[i] - d.grab[i]) - lead.p[i]));
+      this.apply(d, (q) => add(q.p, delta));
     }
   }
 
@@ -538,7 +593,9 @@ export class SceneView3D {
         meshes: objs.filter((o) => o.mesh).map((o) => ({ kind: o.mesh.kind, pos: pos(o), rot: rot(o), scale: scl(o), color: o.mesh.color, alpha: o.active ? 1 : 0.3 })),
       };
     }
-    frame.lines = grid(this.view);
+    const flags = this.flags();
+    frame.shading = this.opts.shading?.() ?? 'lit';
+    if (flags.grid) frame.lines = grid(this.view);
     this.gl.draw(frame);
 
     const c = this.ctx;
@@ -549,7 +606,7 @@ export class SceneView3D {
       c.font = '13px system-ui, sans-serif';
       c.fillText('このブラウザでは WebGL が使えないので、3D のシーンをかけません', 12, 24);
     }
-    if (!playing) for (const o of objs) if (!o.mesh) this.icon(cam, o);
+    if (!playing && flags.icons) for (const o of objs) if (!o.mesh) this.icon(cam, o);
     if (!playing && this.opts.gizmos?.()) for (const o of objs) if (o.col) this.collider(cam, o);
     const sel = this.selectedObject();
     const ids = this.selectedIds();
@@ -569,7 +626,22 @@ export class SceneView3D {
       c.lineWidth = 1;
       c.strokeRect(x + 0.5, y + 0.5, bw, bh);
     }
-    this.axisIndicator(cam);
+    if (flags.axes) this.axisIndicator(cam);
+    this.viewLabel();
+  }
+
+  // 左上の、いまの見る向きと見え方（透視・ふつうなら出さない）
+  viewLabel() {
+    const parts = [];
+    if (this.view.mode !== 'persp') parts.push(`${VIEW_MODES[this.view.mode].name}（正投影）`);
+    const sh = this.opts.shading?.();
+    if (sh === 'unlit') parts.push('光なし');
+    if (sh === 'wire') parts.push('ワイヤーフレーム');
+    if (!parts.length) return;
+    const c = this.ctx;
+    c.font = '12px system-ui, sans-serif';
+    c.fillStyle = '#e5e7ebcc';
+    c.fillText(parts.join(' ・ '), 10, 18);
   }
 
   // カメラ・光・空のオブジェクトの印
@@ -583,7 +655,7 @@ export class SceneView3D {
     if (o.cam) {
       // カメラ: 見ている向きの四角すい
       const R = rotation(...rot(o));
-      const k = Math.min(1.2, s.depth * 0.08);
+      const k = Math.min(1.2, 40 * pixelSize(cam, s.depth));
       const tip = pos(o);
       const a = Math.tan(((o.cam.fov || 60) * Math.PI) / 360) * k;
       const far = [[-a * 4 / 3, -a], [a * 4 / 3, -a], [a * 4 / 3, a], [-a * 4 / 3, a]].map(([x, y]) => toScreen(cam, add(tip, turn(R, [x, y, k]))));
@@ -607,7 +679,7 @@ export class SceneView3D {
       }
       c.stroke();
       const dir = turn(rotation(...rot(o)), [0, 0, 1]);
-      const e = toScreen(cam, add(pos(o), scale(dir, Math.min(2, s.depth * 0.15))));
+      const e = toScreen(cam, add(pos(o), scale(dir, Math.min(2, 70 * pixelSize(cam, s.depth)))));
       if (e) {
         c.setLineDash([4, 3]);
         c.beginPath();
@@ -694,7 +766,7 @@ export class SceneView3D {
     }
     if (d?.mode === 'rotate') this.drawProtractor(g, d);
     for (const a of g.list) {
-      if (!a.end) continue;
+      if (a.hidden) continue;
       const dx = a.end.x - g.s0.x, dy = a.end.y - g.s0.y, l = Math.hypot(dx, dy);
       if (l < 4) continue;
       const ux = dx / l, uy = dy / l;
@@ -788,12 +860,23 @@ export class SceneView3D {
   }
 
   // 右上の、いまの向きの印（x 赤・y 緑・z 青）
+  axisList(cam = this.cam()) {
+    return AXES.map((a) => {
+      const v = [dot(a.dir, turn(cam.R, [1, 0, 0])), dot(a.dir, turn(cam.R, [0, 1, 0])), dot(a.dir, turn(cam.R, [0, 0, 1]))];
+      return { ...a, v, lx: this.w - 34 + v[0] * 30, ly: 34 - v[1] * 30 };
+    }).sort((p, q) => q.v[2] - p.v[2]);
+  }
+  // 右上の軸の印の文字をクリック: X → 横、Y → 上、Z → 前から見る（同じ向きをもう一度で透視にもどる）
+  axisLabelAt(p) {
+    if (!this.flags().axes) return null;
+    const hit = this.axisList().filter((a) => Math.hypot(p.x - a.lx, p.y - a.ly) <= 9 && Math.hypot(a.v[0], a.v[1]) > 0.3)[0];
+    if (!hit) return null;
+    const mode = { x: 'side', y: 'top', z: 'front' }[hit.key];
+    return mode === this.view.mode ? 'persp' : mode;
+  }
   axisIndicator(cam) {
     const c = this.ctx, cx = this.w - 34, cy = 34;
-    const list = AXES.map((a) => {
-      const v = [dot(a.dir, turn(cam.R, [1, 0, 0])), dot(a.dir, turn(cam.R, [0, 1, 0])), dot(a.dir, turn(cam.R, [0, 0, 1]))];
-      return { ...a, v };
-    }).sort((p, q) => q.v[2] - p.v[2]);
+    const list = this.axisList(cam);
     c.font = 'bold 11px system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
@@ -817,10 +900,11 @@ function distToSegment(p, a, b) {
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / Math.max(1e-6, dx * dx + dy * dy)));
   return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
 }
-// 光線と、高さ y の床と平行な面が交わる点
-function planeHit(r, y) {
-  if (Math.abs(r.d[1]) < 1e-6) return null;
-  const t = (y - r.o[1]) / r.d[1];
+// 光線と、点 at を通り normal に垂直な面が交わる点
+function planeHitN(r, at, normal) {
+  const dn = dot(r.d, normal);
+  if (Math.abs(dn) < 1e-6) return null;
+  const t = dot(sub(at, r.o), normal) / dn;
   return t > 0 ? add(r.o, scale(r.d, t)) : null;
 }
 function hitPoint(r, o) {
@@ -829,19 +913,22 @@ function hitPoint(r, o) {
 }
 
 // 床（y = 0）の方眼。見ている所のまわりだけ。10 ごとに少し濃く、x 軸は赤・z 軸は青
+//   前から見ているときは xy 面（z = 0）、横からは zy 面（x = 0）にかく。軸の線はその軸の色
 function grid(view) {
   const step = view.dist > 60 ? 10 : 1;
   const n = 40;
-  const cx = Math.round(view.target[0] / step) * step, cz = Math.round(view.target[2] / step) * step;
+  // 面の 2 つの軸（u・w）。それぞれ 0 の線は、もう片方の軸の色にする（床なら x = 0 の線は z 軸なので青）
+  const [u, w] = view.mode === 'front' ? [0, 1] : view.mode === 'side' ? [2, 1] : [0, 2];
+  const AXIS_COL = [[0.94, 0.27, 0.27, 0.7], [0.13, 0.77, 0.37, 0.7], [0.23, 0.51, 0.96, 0.7]];
+  const cu = Math.round(view.target[u] / step) * step, cw = Math.round(view.target[w] / step) * step;
   const out = [];
+  const pt = (a, b) => { const v = [0, 0, 0]; v[u] = a; v[w] = b; return v; };
   const line = (a, b, col) => out.push(...a, ...col, ...b, ...col);
+  const major = (v) => Math.round(v / step) % 10 === 0;
   for (let i = -n; i <= n; i++) {
-    const x = cx + i * step, z = cz + i * step;
-    const major = (v) => Math.round(v / step) % 10 === 0;
-    const colX = x === 0 ? [0.23, 0.51, 0.96, 0.7] : [1, 1, 1, major(x) ? 0.16 : 0.07];
-    const colZ = z === 0 ? [0.94, 0.27, 0.27, 0.7] : [1, 1, 1, major(z) ? 0.16 : 0.07];
-    line([x, 0, cz - n * step], [x, 0, cz + n * step], colX);
-    line([cx - n * step, 0, z], [cx + n * step, 0, z], colZ);
+    const a = cu + i * step, b = cw + i * step;
+    line(pt(a, cw - n * step), pt(a, cw + n * step), a === 0 ? AXIS_COL[w] : [1, 1, 1, major(a) ? 0.16 : 0.07]);
+    line(pt(cu - n * step, b), pt(cu + n * step, b), b === 0 ? AXIS_COL[u] : [1, 1, 1, major(b) ? 0.16 : 0.07]);
   }
   return new Float32Array(out);
 }

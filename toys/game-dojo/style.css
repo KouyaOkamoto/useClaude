@@ -437,6 +437,9 @@ body.lang-cpp .cpp-only { display: block; }
 .snapbar { display: inline-flex; align-items: center; gap: 3px; }
 .snapbar select.mini { padding: 1px 2px; }
 .snapbar.off select { opacity: .45; }
+.viewbar { display: inline-flex; align-items: center; gap: 3px; }
+.viewbar select.mini { padding: 1px 2px; }
+.viewbar[hidden] { display: none; }
 #spaceBtn.on { border-color: var(--accent); background: #1d3a5c; color: #fff; }
 /* ヒエラルキー: 目（シーンビューで隠す）と鍵（シーンビューで選べなくする） */
 .tree li[data-id] { position: relative; padding-right: 46px; }
