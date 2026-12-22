@@ -1,0 +1,65 @@
+# ブラウザー Java IDE
+
+Eclipse・Tomcat・MySQL を PC に入れずに、ブラウザーのタブ 1 つで Java の研修をこなすための、Eclipse 風の IDE。
+javac も Tomcat も MySQL も本物で、すべてページの中で動く。サーバーは要らない（GitHub Pages に置くだけ）。
+Eclipse Foundation とは関係ない。
+
+## できること
+
+- Eclipse のプロジェクト（zip・フォルダー）の取り込みと書き出し。`.classpath` などに従う。ファイル名と中身の Shift_JIS も読める
+- 補完（`syso` なども）・エラー表示・クイックフィックス・インポートの編成・フォーマット・名前変更・検索・アウトライン
+- 実行・標準入力・強制終了、ブレークポイント・ステップ実行・変数の表示。サーブレットもデバッグできる
+- サーブレット / JSP / EL を Tomcat 11 で実行。内部ブラウザーには `http://localhost:8080/…` と表示する
+- MySQL 9.7（ポート 3306、caching_sha2_password）。`mysql -u root -p`、SQL ファイルの実行、データベースのビュー、再インストール
+- JDBC は手を入れていない接続文字列のまま。複数の接続・トランザクション・ロックも効く
+- パースペクティブ、ビューのドラッグ、ライト / ダーク
+
+ファイルは IndexedDB に入り、どこにも送らない。**ブラウザーのデータを消すと失われる**ので、大事なものは zip に書き出すこと。
+2 つ目のタブで開いたときの MySQL は、保存しない別のデータベースになる。
+
+## しくみ
+
+```
+Java      CheerpJ 5.0（Java 21）の上の vendor/jars/ide.jar。JDK の javac でコンパイルする
+          行番号・停止・デバッガのために、コンパイルの前にソースへ短いコードを差し込む（Build.java の Inserter）
+Tomcat    組み込み Tomcat 11 に、ソケットを使わない ProtocolHandler をつなぐ（Web.java）
+          内部ブラウザーの要求は sw.js → ページ → Tomcat と届く
+MySQL     mysqld を Emscripten で WebAssembly にしたもの。Worker とスレッドで動く
+JDBC      Connector/J のソケットだけを差し替え、MySQL のプロトコルをメモリの上で直接やりとりする（MySocket.java）
+```
+
+MySQL のスレッドには SharedArrayBuffer が要り、それには COOP / COEP ヘッダーが要る。GitHub Pages では付けられないので
+`sw.js` が付ける。そのため最初の 1 回だけ、ページが自動で読み込み直される。
+
+「公式の WebAssembly 版 MySQL」は、MySQL サーバーの**中で** Wasm の関数を動かす機能で、ブラウザーで動く MySQL ではない。
+ここでは有志の移植 [benmerckx/mysql-wasm](https://github.com/benmerckx/mysql-wasm) に手を入れて使っている（`tools/mysql`）。
+
+### CheerpJ をよけているところ
+
+- `ExecutorService` を `shutdown` するとページごと固まる。boolean の `VarHandle.compareAndSet` が終わらないためで、`Pools.java` でよけている
+- Tomcat の弱参照の表の中身が、入れた直後に消えることがある（`Web.java` の `StrongMap`）
+
+## 制限
+
+- PC のブラウザー向け。シークレットウィンドウなど Service Worker を使えない画面では、MySQL が動かない
+- 最初に約 22 MB（MySQL）と CheerpJ の実行環境をダウンロードする。準備に十数秒かかる
+- Java のスレッドは協調型。実行も普通の JVM より遅い
+- 非同期サーブレットは使えない。外のネットワークへの接続もできない
+- `NullPointerException` の詳しい説明（どの変数が null か）は出ない。`new int[-1]` は `ArithmeticException` になる
+- Ctrl+N / Ctrl+W はブラウザーに取られるので、Alt+N / Alt+W を使う
+
+## 開発
+
+```sh
+node toys/java-dojo/tools/serve.mjs 8000     # http://localhost:8000/toys/java-ide/
+node toys/java-ide/tools/e2e.mjs             # 通しの検証（Playwright）。名前を付けると、その部分だけ
+sh toys/java-ide/java/build.sh               # java/ → vendor/jars/ide.jar（JDK 21）
+sh toys/java-ide/tools/editor/build.sh       # vendor/codemirror.js
+toys/java-ide/tools/mysql/build.sh <作業場所>  # vendor/mysql（1 時間ほど）
+```
+
+## ライセンス
+
+- **CheerpJ**（ページから cjrtnc.leaningtech.com を読み込む）は Leaning Technologies の製品。個人・教育などの利用は無料だが、
+  **会社の業務で使うにはライセンスが要る**とされている。使う前に https://cheerpj.com/licensing/ で確かめること
+- ほかの部品は [vendor/README.md](vendor/README.md)

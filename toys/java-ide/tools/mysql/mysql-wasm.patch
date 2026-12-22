@@ -1,0 +1,632 @@
+diff --git a/port/wasm_session.cc b/port/wasm_session.cc
+index c794e4e..ce2a42a 100644
+--- a/port/wasm_session.cc
++++ b/port/wasm_session.cc
+@@ -1,405 +1,260 @@
+-// Local Node pipe transport for the MySQL command service.
++// In-memory client connections for the WebAssembly server.
++//
++// Each connection is a pair of byte pipes between JavaScript and a regular
++// MySQL connection thread. The bytes are the ordinary client/server protocol,
++// so stock drivers (Connector/J) handshake, authenticate and run statements
++// exactly as over a socket. Modeled on Channel_info_shared_mem (Windows).
+ #include <emscripten.h>
++#include <emscripten/proxying.h>
++#include <emscripten/threading.h>
++#include <algorithm>
++#include <cerrno>
+ #include <chrono>
+-#include <cstdio>
+-#include <cstdlib>
+ #include <condition_variable>
++#include <cstdlib>
+ #include <cstring>
++#include <deque>
++#include <map>
++#include <memory>
+ #include <mutex>
+-#include <optional>
+-#include <stdexcept>
+ #include <string>
+-#include <string_view>
+-#include <thread>
+-#include <vector>
+-#include "my_rapidjson_size_t.h"
+-#include "my_time.h"
+-#include "mysql/com_data.h"
+-#include "mysql/service_command.h"
+-#include "mysql/service_security_context.h"
+-#include "mysql/service_srv_session.h"
+-#include "mysql/service_srv_session_info.h"
+-#include "mysql_com.h"
+-#include "rapidjson/stringbuffer.h"
+-#include "rapidjson/writer.h"
++#include "sql/auth/sql_security_ctx.h"
++#include "sql/conn_handler/channel_info.h"
++#include "sql/conn_handler/connection_handler_impl.h"
++#include "sql/conn_handler/connection_handler_manager.h"
++#include "sql/conn_handler/init_net_server_extension.h"
++#include "sql/mysqld.h"
++#include "sql/mysqld_thd_manager.h"
+ #include "sql/sql_class.h"
+-#include "sql_string.h"
++#include "violite.h"
++
++// Runs on the JavaScript thread that owns the module. A null pointer closes.
++EM_JS(void, mysql_wasm_deliver, (int id, const char *data, int size), {
++  Module['onWire'](id, data ? HEAPU8.slice(data, data + size) : null);
++});
+ 
+-EM_JS(bool, mysql_wasm_node, (), { return typeof process === 'object' && !!process.versions?.node; });
++EM_JS(void, mysql_wasm_listening, (), { Module['onListening'](); });
+ 
+ namespace {
+-std::mutex mailbox_mutex;
+-std::condition_variable mailbox_changed;
+-std::string mailbox;
+-bool mailbox_closed = false;
++struct Pipe {
++  std::mutex mutex;
++  std::condition_variable changed;
++  std::string input;
++  size_t position = 0;
++  bool closed = false;
++};
+ 
+-int read_mailbox(char *buffer, size_t capacity) {
+-  std::unique_lock lock(mailbox_mutex);
+-  mailbox_changed.wait(lock, [] { return mailbox_closed || !mailbox.empty(); });
+-  const size_t size = std::min(capacity, mailbox.size());
+-  memcpy(buffer, mailbox.data(), size);
+-  mailbox.erase(0, size);
+-  return size;
+-}
+-}  // namespace
++std::mutex pipes_mutex;
++std::condition_variable pipes_changed;
++std::map<int, std::shared_ptr<Pipe>> pipes;
++std::deque<int> accept_queue;
++bool finished = false;
++int next_id = 1;
+ 
+-extern "C" EMSCRIPTEN_KEEPALIVE void mysql_wasm_submit(const char *frame) {
+-  std::lock_guard lock(mailbox_mutex);
+-  mailbox += frame;
+-  mailbox_changed.notify_one();
++std::shared_ptr<Pipe> find(int id) {
++  std::lock_guard lock(pipes_mutex);
++  auto it = pipes.find(id);
++  return it == pipes.end() ? nullptr : it->second;
+ }
+ 
+-extern "C" EMSCRIPTEN_KEEPALIVE void mysql_wasm_finish() {
+-  std::lock_guard lock(mailbox_mutex);
+-  mailbox_closed = true;
+-  mailbox_changed.notify_one();
+-}
++struct Packet {
++  int id;
++  char *data;
++  int size;
++};
+ 
+-EM_JS(int, mysql_wasm_read, (char *buffer, int length), {
+-  // Read on the server pthread, keeping the JS main thread free for FS proxying.
+-  try {
+-    return require('node:fs').readSync(0, HEAPU8, Number(buffer), length, null);
+-  } catch (error) {
+-    return error.code === 'EAGAIN' || error.code === 'EINTR' ? -2 : -1;
++void deliver(int id, const uchar *data, size_t size) {
++  auto *packet = new Packet{id, nullptr, int(size)};
++  if (data) {
++    packet->data = static_cast<char *>(malloc(size ? size : 1));
++    memcpy(packet->data, data, size);
+   }
+-});
++  emscripten_proxy_async(
++      emscripten_proxy_get_system_queue(), emscripten_main_runtime_thread_id(),
++      [](void *arg) {
++        auto *packet = static_cast<Packet *>(arg);
++        mysql_wasm_deliver(packet->id, packet->data, packet->size);
++        free(packet->data);
++        delete packet;
++      },
++      packet);
++}
+ 
+-namespace {
+-using Writer = rapidjson::Writer<rapidjson::StringBuffer>;
++int id_of(Vio *vio) { return int(mysql_socket_getfd(vio->mysql_socket)); }
+ 
+-void emit(const rapidjson::StringBuffer &json) {
+-  std::fputs("MYSQL_WASM\t", stdout);
+-  std::fwrite(json.GetString(), 1, json.GetSize(), stdout);
+-  std::fputc('\n', stdout);
+-  std::fflush(stdout);
++void hang_up(Pipe &pipe) {
++  std::lock_guard lock(pipe.mutex);
++  pipe.closed = true;
++  pipe.changed.notify_all();
+ }
+ 
+-void string(Writer &out, std::string_view value) {
+-  out.String(value.empty() ? "" : value.data(), value.size());
++size_t pipe_read(Vio *vio, uchar *buffer, size_t size) {
++  auto pipe = find(id_of(vio));
++  if (!pipe) return 0;
++  std::unique_lock lock(pipe->mutex);
++  auto ready = [&] { return pipe->closed || pipe->position < pipe->input.size(); };
++  if (vio->read_timeout >= 0) {
++    if (!pipe->changed.wait_for(lock, std::chrono::milliseconds(vio->read_timeout), ready)) {
++      errno = SOCKET_ETIMEDOUT;
++      return VIO_SOCKET_ERROR;
++    }
++  } else {
++    pipe->changed.wait(lock, ready);
++  }
++  const size_t count = std::min(size, pipe->input.size() - pipe->position);
++  memcpy(buffer, pipe->input.data() + pipe->position, count);
++  pipe->position += count;
++  if (pipe->position == pipe->input.size()) {
++    pipe->input.clear();
++    pipe->position = 0;
++  }
++  return count;
+ }
+ 
+-std::string hex(std::string_view value) {
+-  static constexpr char digits[] = "0123456789abcdef";
+-  std::string result;
+-  result.reserve(value.size() * 2);
+-  for (unsigned char byte : value) {
+-    result.push_back(digits[byte >> 4]);
+-    result.push_back(digits[byte & 15]);
++size_t pipe_write(Vio *vio, const uchar *buffer, size_t size) {
++  auto pipe = find(id_of(vio));
++  if (!pipe) {
++    errno = EPIPE;
++    return VIO_SOCKET_ERROR;
+   }
+-  return result;
++  deliver(id_of(vio), buffer, size);
++  return size;
+ }
+ 
+-unsigned from_digit(char digit) {
+-  if (digit >= '0' && digit <= '9') return digit - '0';
+-  if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
+-  throw std::invalid_argument("invalid hexadecimal data");
++// Unblocks the connection thread but keeps the pipe until the Vio goes away,
++// since KILL calls this from another thread.
++int pipe_shutdown(Vio *vio) {
++  if (vio->inactive) return 0;
++  vio->inactive = true;
++  if (auto pipe = find(id_of(vio))) hang_up(*pipe);
++  return 0;
+ }
+ 
+-std::string unhex(std::string_view value) {
+-  if (value.size() % 2) throw std::invalid_argument("invalid hexadecimal size");
+-  std::string result(value.size() / 2, '\0');
+-  for (size_t i = 0; i < result.size(); ++i) {
+-    result[i] = (from_digit(value[i * 2]) << 4) | from_digit(value[i * 2 + 1]);
++void pipe_delete(Vio *vio) {
++  const int id = id_of(vio);
++  pipe_shutdown(vio);
++  {
++    std::lock_guard lock(pipes_mutex);
++    pipes.erase(id);
+   }
+-  return result;
++  deliver(id, nullptr, 0);
++  internal_vio_delete(vio);
+ }
+ 
+-struct Field {
+-  std::string name;
+-  uint type, charset, flags;
+-};
+-using Row = std::vector<std::optional<std::string>>;
+-struct Result {
+-  std::vector<Field> fields;
+-  std::vector<Row> rows;
+-  ulonglong affected = 0;
+-  ulonglong insert_id = 0;
+-  ulonglong changed = 0;
+-};
+-struct Command {
+-  bool multi = false;
+-  bool preparing = false;
+-  std::vector<Result> results;
+-  Result result;
+-  Row row;
+-  uint errno_value = 0;
+-  std::string error;
+-  std::string sqlstate;
+-};
++bool pipe_connected(Vio *vio) {
++  auto pipe = find(id_of(vio));
++  if (!pipe) return false;
++  std::lock_guard lock(pipe->mutex);
++  return !pipe->closed || pipe->position < pipe->input.size();
++}
+ 
+-Command &context(void *ptr) { return *static_cast<Command *>(ptr); }
++bool pipe_has_data(Vio *vio) {
++  auto pipe = find(id_of(vio));
++  if (!pipe) return false;
++  std::lock_guard lock(pipe->mutex);
++  return pipe->position < pipe->input.size();
++}
+ 
+-const st_command_service_cbs callbacks{
+-    .start_result_metadata = [](void *, uint, uint, const CHARSET_INFO *) { return 0; },
+-    .field_metadata = [](void *ptr, st_send_field *field, const CHARSET_INFO *) {
+-      context(ptr).result.fields.push_back(
+-          {field->col_name, uint(field->type), field->charsetnr, field->flags});
+-      return 0;
+-    },
+-    .end_result_metadata = nullptr,
+-    .start_row = [](void *ptr) { context(ptr).row.clear(); return 0; },
+-    .end_row = [](void *ptr) {
+-      auto &cmd = context(ptr);
+-      cmd.result.rows.push_back(std::move(cmd.row));
+-      return 0;
+-    },
+-    .abort_row = [](void *ptr) { context(ptr).row.clear(); },
+-    .get_client_capabilities = [](void *ptr) -> ulong {
+-      // Found rows makes UPDATE report matched rows, as mysql2 does.
+-      return CLIENT_MULTI_RESULTS | CLIENT_PS_MULTI_RESULTS | CLIENT_FOUND_ROWS |
+-             (context(ptr).multi ? CLIENT_MULTI_STATEMENTS : 0);
+-    },
+-    .get_null = [](void *ptr) { context(ptr).row.emplace_back(); return 0; },
+-    .get_integer = [](void *ptr, longlong value) {
+-      context(ptr).row.emplace_back(std::to_string(value)); return 0;
+-    },
+-    .get_longlong = [](void *ptr, longlong value, uint is_unsigned) {
+-      context(ptr).row.emplace_back(is_unsigned ? std::to_string(ulonglong(value))
+-                                                : std::to_string(value));
+-      return 0;
+-    },
+-    .get_decimal = [](void *ptr, const decimal_t *value) {
+-      char buffer[128];
+-      int length = sizeof(buffer);
+-      if (decimal2string(value, buffer, &length)) return 1;
+-      context(ptr).row.emplace_back(std::in_place, buffer, length);
+-      return 0;
+-    },
+-    .get_double = [](void *ptr, double value, uint32) {
+-      char buffer[32];
+-      const int length = std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+-      context(ptr).row.emplace_back(std::in_place, buffer, length);
+-      return 0;
+-    },
+-    .get_date = [](void *ptr, const MYSQL_TIME *value) {
+-      char buffer[64];
+-      const int length = my_date_to_str(*value, buffer);
+-      context(ptr).row.emplace_back(std::in_place, buffer, length);
+-      return 0;
+-    },
+-    .get_time = [](void *ptr, const MYSQL_TIME *value, uint decimals) {
+-      char buffer[64];
+-      const int length = my_time_to_str(*value, buffer, decimals);
+-      context(ptr).row.emplace_back(std::in_place, buffer, length);
+-      return 0;
+-    },
+-    .get_datetime = [](void *ptr, const MYSQL_TIME *value, uint decimals) {
+-      char buffer[64];
+-      const int length = my_datetime_to_str(*value, buffer, decimals);
+-      context(ptr).row.emplace_back(std::in_place, buffer, length);
+-      return 0;
+-    },
+-    .get_string = [](void *ptr, const char *value, size_t length, const CHARSET_INFO *charset) {
+-      auto &row = context(ptr).row;
+-      if (!charset || charset == &my_charset_bin || charset == &my_charset_utf8mb4_bin) {
+-        row.emplace_back(std::in_place, value, length);
+-      } else {
+-        String utf8;
+-        uint errors = 0;
+-        if (utf8.copy(value, length, charset, &my_charset_utf8mb4_bin, &errors)) return 1;
+-        row.emplace_back(std::in_place, utf8.ptr(), utf8.length());
+-      }
+-      return 0;
+-    },
+-    .handle_ok = [](void *ptr, uint, uint, ulonglong affected, ulonglong insert_id, const char *message) {
+-      auto &cmd = context(ptr);
+-      if (!cmd.preparing) {
+-        // UPDATE reports changed rows only in its info message.
+-        const char *changed = message ? std::strstr(message, "Changed: ") : nullptr;
+-        cmd.result.affected = affected;
+-        cmd.result.insert_id = insert_id;
+-        cmd.result.changed = changed ? std::strtoull(changed + 9, nullptr, 10) : 0;
+-        cmd.results.push_back(std::move(cmd.result));
+-        cmd.result = {};
+-      }
+-    },
+-    .handle_error = [](void *ptr, uint code, const char *error, const char *state) {
+-      auto &cmd = context(ptr);
+-      cmd.errno_value = code;
+-      cmd.error = error;
+-      cmd.sqlstate = state;
+-    },
+-    .shutdown = nullptr,
+-    .connection_alive = nullptr,
+-};
++class Channel_info_wasm : public Channel_info {
++  int m_id;
+ 
+-void run(MYSQL_SESSION session, enum_server_command type, const COM_DATA &data,
+-         Command &cmd) {
+-  if (command_service_run_command(session, type, &data, &my_charset_utf8mb4_bin,
+-                                  &callbacks, CS_TEXT_REPRESENTATION, &cmd) &&
+-      cmd.error.empty()) {
+-    cmd.error = "MySQL command service failed";
++ protected:
++  Vio *create_and_init_vio() const override {
++    // A local socket counts as a secure transport for caching_sha2_password.
++    Vio *vio = vio_new(m_id, VIO_TYPE_SOCKET, VIO_LOCALHOST);
++    if (!vio) return nullptr;
++    vio->viodelete = pipe_delete;
++    vio->read = pipe_read;
++    vio->write = pipe_write;
++    vio->vioshutdown = pipe_shutdown;
++    vio->is_connected = pipe_connected;
++    vio->has_data = pipe_has_data;
++    vio->io_wait = [](Vio *, enum_vio_io_event, int) { return 1; };
++    vio->timeout = [](Vio *, uint, bool) { return 0; };
++    vio->fastsend = [](Vio *) { return 0; };
++    vio->viokeepalive = [](Vio *, bool) { return 0; };
++    vio->is_blocking = [](Vio *) { return true; };
++    vio->set_blocking = [](Vio *, bool) { return 0; };
++    return vio;
+   }
+-}
+ 
+-Command execute(MYSQL_SESSION session, char mode, const std::string &sql,
+-                const std::vector<std::string_view> &args) {
+-  Command cmd;
+-  COM_DATA data{};
+-  if (mode != 'p') {
+-    cmd.multi = mode == 'e';
+-    data.com_query.query = sql.data();
+-    data.com_query.length = sql.size();
+-    run(session, COM_QUERY, data, cmd);
+-    return cmd;
+-  }
++ public:
++  explicit Channel_info_wasm(int id) : m_id(id) {}
+ 
+-  std::vector<std::string> values;
+-  std::vector<PS_PARAM> parameters;
+-  values.reserve(args.size());
+-  parameters.reserve(args.size());
+-  for (auto arg : args) {
+-    if (arg.empty()) throw std::invalid_argument("invalid SQL parameter");
+-    auto &value = values.emplace_back(unhex(arg.substr(1)));
+-    PS_PARAM param{};
+-    param.value = reinterpret_cast<const unsigned char *>(value.data());
+-    param.length = value.size();
+-    switch (arg.front()) {
+-      case 'n': param.type = MYSQL_TYPE_NULL; param.null_bit = 1; break;
+-      case 's': param.type = MYSQL_TYPE_STRING; break;
+-      case 'b': param.type = MYSQL_TYPE_BLOB; break;
+-      case 'd': param.type = MYSQL_TYPE_DOUBLE; break;
+-      case 'u': param.unsigned_type = 1; [[fallthrough]];
+-      case 'i': param.type = MYSQL_TYPE_LONGLONG; break;
+-      default: throw std::invalid_argument("invalid SQL parameter type");
++  THD *create_thd() override {
++    THD *thd = Channel_info::create_thd();
++    if (thd != nullptr) {
++      init_net_server_extension(thd);
++      thd->security_context()->set_host_ptr(my_localhost, strlen(my_localhost));
+     }
+-    if ((param.type == MYSQL_TYPE_DOUBLE || param.type == MYSQL_TYPE_LONGLONG) &&
+-        param.length != 8) throw std::invalid_argument("invalid numeric SQL parameter");
+-    parameters.push_back(param);
+-  }
+-  cmd.preparing = true;
+-  data.com_stmt_prepare.query = sql.data();
+-  data.com_stmt_prepare.length = sql.size();
+-  run(session, COM_STMT_PREPARE, data, cmd);
+-  if (!cmd.error.empty()) return cmd;
+-  if (cmd.result.rows.empty() || cmd.result.rows.front().size() < 3) {
+-    throw std::runtime_error("missing prepared statement metadata");
+-  }
+-  const auto &metadata = cmd.result.rows.front();
+-  const auto id = std::stoul(metadata[0].value());
+-  const auto count = std::stoul(metadata[2].value());
+-  cmd = {};
+-  if (count != parameters.size()) {
+-    cmd.error = "SQL parameter count does not match placeholders";
+-  } else {
+-    data = {};
+-    data.com_stmt_execute.stmt_id = id;
+-    data.com_stmt_execute.parameters = parameters.data();
+-    data.com_stmt_execute.parameter_count = parameters.size();
+-    data.com_stmt_execute.has_new_types = 1;
+-    run(session, COM_STMT_EXECUTE, data, cmd);
++    return thd;
+   }
+-  Command ignored;
+-  data = {};
+-  data.com_stmt_close.stmt_id = id;
+-  run(session, COM_STMT_CLOSE, data, ignored);
+-  return cmd;
+-}
+ 
+-void respond(const Command &cmd) {
+-  rapidjson::StringBuffer buffer;
+-  Writer out(buffer);
+-  out.StartObject();
+-  if (!cmd.error.empty()) {
+-    out.Key("error"); string(out, cmd.error);
+-    out.Key("errno"); out.Uint(cmd.errno_value);
+-    out.Key("sqlstate"); string(out, cmd.sqlstate);
+-  } else {
+-    out.Key("results"); out.StartArray();
+-    for (const auto &result : cmd.results) {
+-      out.StartObject();
+-      out.Key("affectedRows"); out.Uint64(result.affected);
+-      out.Key("changedRows"); out.Uint64(result.changed);
+-      // A string keeps 64-bit IDs exact through JSON.parse.
+-      out.Key("insertId"); string(out, std::to_string(result.insert_id));
+-      out.Key("fields"); out.StartArray();
+-      for (const auto &field : result.fields) {
+-        out.StartObject();
+-        out.Key("name"); string(out, field.name);
+-        out.Key("type"); out.Uint(field.type);
+-        out.Key("charset"); out.Uint(field.charset);
+-        out.Key("flags"); out.Uint(field.flags);
+-        out.EndObject();
++  void send_error_and_close_channel(uint errorcode, int error, bool senderror) override {
++    Channel_info::send_error_and_close_channel(errorcode, error, senderror);
++    if (!senderror) {
++      {
++        std::lock_guard lock(pipes_mutex);
++        pipes.erase(m_id);
+       }
+-      out.EndArray();
+-      out.Key("rows"); out.StartArray();
+-      for (const auto &row : result.rows) {
+-        out.StartArray();
+-        for (const auto &value : row) {
+-          if (value) string(out, hex(*value));
+-          else out.Null();
+-        }
+-        out.EndArray();
+-      }
+-      out.EndArray();
+-      out.EndObject();
++      deliver(m_id, nullptr, 0);
+     }
+-    out.EndArray();
+   }
+-  out.EndObject();
+-  emit(buffer);
++};
++}  // namespace
++
++// Called on the JavaScript thread.
++extern "C" EMSCRIPTEN_KEEPALIVE int mysql_wasm_connect() {
++  std::lock_guard lock(pipes_mutex);
++  if (finished) return 0;
++  const int id = next_id++;
++  pipes.emplace(id, std::make_shared<Pipe>());
++  accept_queue.push_back(id);
++  pipes_changed.notify_one();
++  return id;
+ }
+ 
+-void handle(MYSQL_SESSION session, std::string_view line) {
+-  try {
+-    if (line.size() < 2 || line[1] != '\t' ||
+-        (line[0] != 'q' && line[0] != 'e' && line[0] != 'p')) {
+-      throw std::invalid_argument("invalid SQL command");
+-    }
+-    const char mode = line[0];
+-    line.remove_prefix(2);
+-    auto end = line.find('\t');
+-    auto sql = unhex(line.substr(0, end));
+-    std::vector<std::string_view> args;
+-    while (end != std::string_view::npos) {
+-      line.remove_prefix(end + 1);
+-      end = line.find('\t');
+-      args.push_back(line.substr(0, end));
+-    }
+-    respond(execute(session, mode, sql, args));
+-  } catch (const std::exception &error) {
+-    Command cmd;
+-    cmd.error = error.what();
+-    respond(cmd);
+-  }
++extern "C" EMSCRIPTEN_KEEPALIVE void mysql_wasm_send(int id, const char *data, int size) {
++  auto pipe = find(id);
++  if (!pipe) return;
++  std::lock_guard lock(pipe->mutex);
++  pipe->input.append(data, size);
++  pipe->changed.notify_all();
+ }
+-}  // namespace
+ 
+-bool mysql_wasm_run_session() {
+-  MYSQL_SESSION session = srv_session_open(nullptr, nullptr);
+-  if (!session) return false;
+-  // A real account makes CURRENT_USER(), and so the default definer of views,
+-  // routines and triggers, one that exists in mysql.user.
+-  Security_context *sctx = srv_session_info_get_thd(session)->security_context();
+-  if (security_context_lookup(sctx, "root", "localhost", "127.0.0.1", nullptr))
+-    sctx->skip_grants("root");
++extern "C" EMSCRIPTEN_KEEPALIVE void mysql_wasm_disconnect(int id) {
++  if (auto pipe = find(id)) hang_up(*pipe);
++}
+ 
+-  rapidjson::StringBuffer ready;
+-  Writer writer(ready);
+-  writer.StartObject(); writer.Key("ready"); writer.Bool(true); writer.EndObject();
+-  emit(ready);
++extern "C" EMSCRIPTEN_KEEPALIVE void mysql_wasm_finish() {
++  std::lock_guard lock(pipes_mutex);
++  finished = true;
++  pipes_changed.notify_one();
++}
+ 
+-  std::string pending;
+-  char chunk[4096];
+-  int count;
+-  // The in-process Node runtime submits requests like the browser does.
+-  auto read = mysql_wasm_node() && !getenv("MYSQL_WASM_MAILBOX") ? mysql_wasm_read : +[](char *buffer, int size) { return read_mailbox(buffer, size); };
+-  while ((count = read(chunk, sizeof(chunk))) != 0) {
+-    if (count == -2) {
+-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+-      continue;
+-    }
+-    if (count < 0) break;
+-    size_t scan = pending.size();
+-    pending.append(chunk, count);
+-    size_t start = 0;
+-    size_t end;
+-    while ((end = pending.find('\n', scan)) != std::string::npos) {
+-      handle(session, std::string_view(pending).substr(start, end - start));
+-      scan = start = end + 1;
++// Accepts connections until mysql_wasm_finish().
++bool mysql_wasm_run_session() {
++  emscripten_proxy_async(emscripten_proxy_get_system_queue(), emscripten_main_runtime_thread_id(),
++                         [](void *) { mysql_wasm_listening(); }, nullptr);
++  auto *manager = Connection_handler_manager::get_instance();
++  for (;;) {
++    int id;
++    {
++      std::unique_lock lock(pipes_mutex);
++      pipes_changed.wait(lock, [] { return finished || !accept_queue.empty(); });
++      if (finished) break;
++      id = accept_queue.front();
++      accept_queue.pop_front();
+     }
+-    pending.erase(0, start);
++    manager->process_new_connection(new Channel_info_wasm(id));
++  }
++  // The order of close_connections(), which only runs from the signal thread.
++  set_connection_events_loop_aborted(true);
++  Per_thread_connection_handler::kill_blocked_pthreads();
++  {
++    std::lock_guard lock(pipes_mutex);
++    for (auto &[id, pipe] : pipes) hang_up(*pipe);
+   }
+-  if (count == 0 && !pending.empty()) handle(session, pending);
+-  return srv_session_close(session) == 0 && count == 0;
++  Global_THD_manager::get_instance()->wait_till_no_thd();
++  return true;
+ }
+diff --git a/scripts/configure-emscripten b/scripts/configure-emscripten
+index 42ac01c..76373fa 100755
+--- a/scripts/configure-emscripten
++++ b/scripts/configure-emscripten
+@@ -36,7 +36,7 @@ exec emcmake cmake -S "$source_dir" -B "$build_dir" -G Ninja \
+   -DCMAKE_EXE_LINKER_FLAGS="-Oz -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1" \
+   -Dprotobuf_BUILD_SHARED_LIBS=OFF \
+   -DWITH_NDBCLUSTER_STORAGE_ENGINE=OFF \
+-  -DWITH_PERFSCHEMA_STORAGE_ENGINE=OFF \
++  -DWITH_PERFSCHEMA_STORAGE_ENGINE=ON \
+   -DDISABLE_ALL_PSI=ON \
+   -DWITHOUT_ARCHIVE_STORAGE_ENGINE=ON \
+   -DWITHOUT_BLACKHOLE_STORAGE_ENGINE=ON \

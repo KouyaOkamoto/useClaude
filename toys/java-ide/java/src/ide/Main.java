@@ -1,0 +1,283 @@
+package ide;
+
+import java.io.File;
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** JavaScript から呼ぶ入口。どれもすぐに戻る。プログラムは別のスレッドで動かし、終わったら Native.event で知らせる */
+public final class Main {
+    private Main() { }
+
+    private static final Map<Integer, RunGroup> GROUPS = new HashMap<>();
+
+    /** 起動時に1回。javac とドライバを先に読み込んでおく */
+    public static String init(String classPath) {
+        try {
+            java.util.Locale.setDefault(java.util.Locale.JAPAN);
+            MySocket.install();
+            RunGroup.installStreams();
+        try {
+            Pools.install();
+        } catch (Throwable e) { // JDK の中身が変わっていたら、よけずに動かす
+            System.err.println("スレッドプールの不具合をよけられません: " + e);
+        }
+            Build.Result r = Build.compileForRun(classPath, List.of(new Build.Source("Warm.java", "class Warm { int f() { int s = 0; for (int i = 0; i < 3; i++) s += i; return s; } }")), Build.Mode.RUN);
+            if (!r.ok) return "javac: " + r.diagnostics;
+            return "";
+        } catch (Throwable e) {
+            return trace(e);
+        }
+    }
+
+    static String trace(Throwable e) {
+        java.io.StringWriter w = new java.io.StringWriter();
+        e.printStackTrace(new java.io.PrintWriter(w));
+        return w.toString();
+    }
+
+    /** "パス\0内容\0…" */
+    static List<Build.Source> sources(String files) {
+        List<Build.Source> list = new ArrayList<>();
+        String[] p = files.split("\0", -1);
+        for (int i = 0; i + 1 < p.length; i += 2) list.add(new Build.Source(p[i], p[i + 1]));
+        return list;
+    }
+
+    /** ビルド（エラーと警告を調べる） */
+    public static String check(String classPath, String files) {
+        try {
+            Build.Result r = Build.compile(classPath, sources(files));
+            return Json.of(Json.map("ok", r.ok, "diagnostics", Build.diagnostics(r.diagnostics)));
+        } catch (Throwable e) {
+            return Json.of(Json.map("ok", false, "error", trace(e), "diagnostics", List.of()));
+        }
+    }
+
+    public static String complete(String classPath, String files, String file, int offset) {
+        try {
+            return Json.of(Assist.complete(classPath, sources(files), file, offset));
+        } catch (Throwable e) {
+            return Json.of(Json.map("error", trace(e)));
+        }
+    }
+
+    public static String types(String classPath) {
+        try {
+            return Json.of(Assist.types(classPath));
+        } catch (Throwable e) {
+            return Json.of(Json.map("error", trace(e)));
+        }
+    }
+
+    /** 実行する。args は改行区切り。runPath は実行時だけのクラスパス（src の中の properties など）。breakpoints が null でなければデバッグ実行 */
+    public static String run(int id, String classPath, String runPath, String files, String mainClass, String args, String breakpoints) {
+        try {
+            List<Build.Source> units = sources(files);
+            Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
+            if (breakpoints != null) Dbg.begin(units.stream().map(s -> s.path).toList(), breakpoints);
+            RunGroup g = new RunGroup(id);
+            GROUPS.put(id, g);
+            ClassLoader loader = new Loader(r.classes, runPath, Main.class.getClassLoader());
+            Thread t = new Thread(g, () -> main(g, loader, mainClass, args.isEmpty() ? new String[0] : args.split("\n")), "main", 1 << 26);
+            t.setContextClassLoader(loader);
+            t.start();
+            return "";
+        } catch (Throwable e) {
+            return trace(e);
+        }
+    }
+
+    private static void main(RunGroup g, ClassLoader loader, String mainClass, String[] args) {
+        try {
+            Class<?> c = Class.forName(mainClass, true, loader);
+            Method m = c.getMethod("main", String[].class);
+            m.setAccessible(true);
+            m.invoke(null, (Object) args);
+        } catch (InvocationTargetException e) {
+            g.status = e.getCause() instanceof Rt.Stopped ? g.status : 1;
+            g.uncaughtException(Thread.currentThread(), e.getCause());
+        } catch (ClassNotFoundException e) {
+            g.status = 1;
+            System.err.println("エラー: メイン・クラス" + mainClass + "を検出およびロードできませんでした\n原因: java.lang.ClassNotFoundException: " + mainClass);
+        } catch (NoSuchMethodException e) {
+            g.status = 1;
+            System.err.println("エラー: メイン・メソッドがクラス" + mainClass + "で見つかりません。次のようにメイン・メソッドを定義してください:\n   public static void main(String[] args)");
+        } catch (Throwable e) {
+            g.status = 1;
+            g.uncaughtException(Thread.currentThread(), e);
+        }
+        // main が終わっても、ほかの（デーモンでない）スレッドが残っていれば待つ
+        try {
+            for (;;) {
+                Thread[] ts = new Thread[g.activeCount() + 8];
+                int n = g.enumerate(ts, true);
+                Thread other = null;
+                for (int i = 0; i < n; i++) if (ts[i] != Thread.currentThread() && !ts[i].isDaemon() && ts[i].isAlive()) other = ts[i];
+                if (other == null) break;
+                other.join(200);
+            }
+        } catch (InterruptedException e) {
+            // 停止された
+        }
+        System.out.flush();
+        g.stopped = true;
+        GROUPS.remove(g.id);
+        Native.event(Json.of(Json.map("type", "exit", "console", g.id, "status", g.status)));
+    }
+
+    /** 停止ボタン。ループと待ち（sleep・入力・DB）のどこにいても、次の確認で巻き戻る */
+    public static void stop(int id) {
+        RunGroup g = GROUPS.get(id);
+        if (g != null) g.exit(143);
+    }
+
+    public static void breakpoints(String points) { Dbg.setBreakpoints(points); }
+    public static void skipBreakpoints(boolean skip) { Dbg.skipAll(skip); }
+
+    // ------------------------------------------------------------------ ファイル（作業フォルダー）
+
+    /** ファイルを書く（親フォルダーも作る）。中身が同じなら書かない */
+    public static String write(String path, byte[] data) {
+        try {
+            Path p = Path.of(path);
+            if (Files.isRegularFile(p) && Files.size(p) == data.length && java.util.Arrays.equals(Files.readAllBytes(p), data)) return "";
+            Files.createDirectories(p.getParent());
+            Files.write(p, data);
+            return "";
+        } catch (Throwable e) {
+            return trace(e);
+        }
+    }
+
+    public static byte[] read(String path) throws IOException { return Files.readAllBytes(Path.of(path)); }
+
+    public static void remove(String path) { delete(new File(path), true); }
+
+    /** フォルダーの下を消す */
+    public static void clear(String path) { delete(new File(path), false); }
+
+    static void delete(File f, boolean self) {
+        File[] list = f.listFiles();
+        if (list != null) for (File c : list) delete(c, true);
+        if (self) f.delete();
+    }
+
+    /** フォルダーの下のファイル一覧 {相対パス: [サイズ, 更新日時]} */
+    public static String list(String path) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        walk(new File(path), "", m);
+        return Json.of(m);
+    }
+
+    private static void walk(File dir, String prefix, Map<String, Object> out) {
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (f.isDirectory()) walk(f, prefix + f.getName() + "/", out);
+            else out.put(prefix + f.getName(), List.of(f.length(), f.lastModified()));
+        }
+    }
+
+    // ------------------------------------------------------------------ サーバー
+
+    /** JSP などのファイルだけを置き直したとき。次のアクセスで JSP をコンパイルし直す */
+    public static void refreshPages() { JspCompiler.FRESH.clear(); }
+
+    public static String serverStart(int id, String home) {
+        RunGroup g = new RunGroup(id);
+        GROUPS.put(id, g);
+        return background(g, "start", () -> Web.start(home));
+    }
+
+    /** 配備（コンパイルしたクラスを WEB-INF/classes へ置いて、Web アプリケーションを読み込み直す） */
+    public static String deploy(int id, String context, String folder, String classPath, String files, String breakpoints) {
+        RunGroup g = GROUPS.get(id);
+        if (g == null) return "サーバーが起動していません";
+        return background(g, "deploy", () -> {
+            List<Build.Source> units = sources(files);
+            Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
+            if (breakpoints != null) Dbg.begin(units.stream().map(s -> s.path).toList(), breakpoints);
+            File dir = new File(folder, "WEB-INF/classes");
+            for (Map.Entry<String, byte[]> e : r.classes.entrySet()) {
+                String error = write(new File(dir, e.getKey().replace('.', '/') + ".class").getPath(), e.getValue());
+                if (!error.isEmpty()) throw new IOException(error);
+            }
+            Web.deploy(context, folder, classPath);
+        });
+    }
+
+    public static void request(int id, int request, String method, String uri, String query, String headers, byte[] body) {
+        RunGroup g = GROUPS.get(id);
+        if (g == null) {
+            Native.response(request, 0, "", new byte[0]);
+            return;
+        }
+        Thread t = new Thread(g, () -> Web.request(request, method, uri, query, headers, body), "http-nio-8080-exec-" + Web.nextWorker(), 1 << 24);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public static String serverStop(int id) {
+        RunGroup g = GROUPS.remove(id);
+        if (g == null) return "";
+        return background(g, "stop", () -> {
+            Web.stop();
+            g.stopped = true;
+            g.interrupt();
+        });
+    }
+
+    private interface Job { void run() throws Exception; }
+
+    private static String background(RunGroup g, String name, Job job) {
+        Thread t = new Thread(g, () -> {
+            String error = "";
+            long t0 = System.currentTimeMillis();
+            try {
+                job.run();
+            } catch (Throwable e) {
+                error = trace(e);
+            }
+            Native.event(Json.of(Json.map("type", "server", "job", name, "console", g.id, "error", error, "ms", System.currentTimeMillis() - t0)));
+        }, "main", 1 << 24);
+        t.setContextClassLoader(Main.class.getClassLoader());
+        t.start();
+        return "";
+    }
+
+    /** コンパイルしたクラスと、クラスパスの上のファイル（src の中の properties など）を読むクラスローダー */
+    static final class Loader extends java.net.URLClassLoader {
+        private final Map<String, byte[]> classes;
+
+        Loader(Map<String, byte[]> classes, String classPath, ClassLoader parent) throws IOException {
+            super(urls(classPath), parent);
+            this.classes = classes;
+        }
+
+        private static URL[] urls(String classPath) throws IOException {
+            List<URL> l = new ArrayList<>();
+            for (String p : classPath.split(File.pathSeparator)) if (!p.isEmpty()) l.add(new File(p).toURI().toURL());
+            return l.toArray(new URL[0]);
+        }
+
+        @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
+            byte[] b = classes.get(name);
+            if (b == null) return super.findClass(name);
+            int dot = name.lastIndexOf('.');
+            if (dot > 0 && getDefinedPackage(name.substring(0, dot)) == null) definePackage(name.substring(0, dot), null, null, null, null, null, null, null);
+            return defineClass(name, b, 0, b.length);
+        }
+    }
+
+    static String utf8(byte[] b) { return new String(b, StandardCharsets.UTF_8); }
+}

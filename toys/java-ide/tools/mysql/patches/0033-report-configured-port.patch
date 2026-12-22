@@ -1,0 +1,12 @@
+--- a/sql/mysqld.cc
++++ b/sql/mysqld.cc
+@@ -13397,7 +13397,9 @@
+ 
+   if (opt_noacl && !is_help_or_validate_option()) opt_disable_networking = true;
+ 
++#ifndef __EMSCRIPTEN__  // Connections arrive in memory. Keep reporting the configured port.
+   if (opt_disable_networking) mysqld_port = 0;
++#endif
+ 
+   if (opt_skip_show_db) opt_specialflag |= SPECIAL_SKIP_SHOW_DB;
+ 
