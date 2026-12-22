@@ -13,6 +13,8 @@ let locked = false;
 
 export class ConsolePage {
   running = true;
+  /** 何か書かれるたびに増える */
+  version = 0;
   id = 0;
   #decoders = [new TextDecoder(), new TextDecoder()];
   #pending = [];
@@ -71,7 +73,7 @@ export class ConsolePage {
     workbench.show('console');
   }
 
-  #setTitle() { this.head.textContent = (this.running ? '' : '<終了> ') + this.title; }
+  #setTitle() { this.version++; this.head.textContent = (this.running ? '' : '<終了> ') + this.title; }
   rename(title) { this.title = title; this.#setTitle(); }
 
   /** java.js から */
@@ -79,6 +81,7 @@ export class ConsolePage {
 
   write(text, kind = '') {
     if (!text) return;
+    this.version++;
     if (!this.#pending.length) requestAnimationFrame(() => this.#flush());
     this.#pending.push([text, kind]);
   }
@@ -96,6 +99,7 @@ export class ConsolePage {
   }
 
   #append(text, kind) {
+    this.version++;
     const bottom = this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight < 40;
     if (text.length > LIMIT) text = text.slice(-LIMIT);
     const span = h('span', { class: kind || null });
@@ -142,7 +146,7 @@ export class ConsolePage {
     workbench.refresh('console');
   }
 
-  clear() { this.log.replaceChildren(); this.#size = 0; }
+  clear() { this.version++; this.log.replaceChildren(); this.#size = 0; }
   get text() { this.#flush(); return this.log.textContent; }
 }
 
@@ -182,3 +186,4 @@ root.addEventListener('contextmenu', (e) => {
   showMenu([{ label: 'コピー(C)', key: 'Ctrl+C', enabled: Boolean(s), run: () => navigator.clipboard?.writeText(s) }, { label: 'すべてコピー', run: () => navigator.clipboard?.writeText(current.text) }, '-', { label: 'クリア(E)', run: () => current.clear() }], e.clientX, e.clientY);
 });
 export const currentConsole = () => current;
+export const consolePages = () => pages;

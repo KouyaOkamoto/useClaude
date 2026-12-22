@@ -18,6 +18,8 @@ import { organizeImports, format, quickFix, openDeclaration } from './assist.js'
 import * as wizards from './wizards.js';
 import { sampleFiles, SAMPLES } from './samples.js';
 import { prefs } from './prefs.js';
+import { openClaude, initClaude, claudeBadge } from './claude.js';
+import { folder } from './folder.js';
 
 const editor = () => workbench.active;
 const text = () => (editor()?.kind === 'text' ? editor() : null);
@@ -230,6 +232,7 @@ const C = {
   breakpoint: ['ブレークポイントの切り替え(K)', 'breakpoint', 'Ctrl+Shift+B', () => { const e = text(); e.toggleBreakpoint(e.view.state.doc.lineAt(e.view.state.selection.main.head).from); }, isJava],
   mysqlTerminal: ['mysql コマンドライン', 'terminal', '', openMySQLTerminal], startMySQL: ['MySQL の開始', 'run', '', startMySQL, () => mysql.state !== 'running' && mysql.state !== 'starting'], resetMySQL: ['MySQL の再インストール…', '', '', resetMySQL], browser: ['Web ブラウザー', 'web', '', () => openBrowser()],
   preferences: ['設定(P)…', 'settings', '', () => preferences()], resetPerspective: ['パースペクティブのリセット(R)…', '', '', async () => { if (await confirmBox('パースペクティブのリセット', `現在の ${PERSPECTIVES[workbench.perspective].label} パースペクティブをデフォルトにリセットしますか？`, 'はい')) workbench.resetPerspective(); }], maximize: ['エディタの最大化', 'max', 'Ctrl+M', () => workbench.toggleMaximizeEditor()], fullscreen: ['全画面表示', '', '', fullscreen],
+  claude: ['Claude Code 連携(L)…', 'claude', '', openClaude],
   welcome: ['ようこそ(W)', 'welcome', '', welcome], keys: ['キー・アシスト(K)', '', 'Ctrl+Shift+L', showKeys], about: ['この IDE について(A)', 'info', '', about], home: ['おもちゃの一覧へ', '', '', () => { location.href = '../../'; }],
 };
 const item = (name, label) => { const [l, ic, key, f, on] = C[name]; return { label: label ?? l, icon: ic, key: key.includes(',') ? '' : key, run: safe(f), enabled: on ? Boolean(on()) : true }; };
@@ -249,7 +252,7 @@ const debugItems = () => [item('debugServer'), item('debugJava')];
 const perspectiveItems = () => Object.entries(PERSPECTIVES).map(([k, p]) => ({ label: p.label, icon: p.icon, checked: workbench.perspective === k, run: () => workbench.setPerspective(k) }));
 const viewItems = () => [...workbench.views.values()].map((v) => ({ label: v.title, icon: v.icon, run: () => workbench.show(v.id) }));
 const MENUS = [
-  ['ファイル(F)', () => [{ label: '新規(N)', key: 'Alt+N', items: newItems }, item('openProjects'), '-', item('close'), item('closeAll'), '-', item('save'), item('saveAll'), '-', item('rename'), '-', item('importProjects'), item('exportProjects'), '-', item('properties'), '-', item('home')]],
+  ['ファイル(F)', () => [{ label: '新規(N)', key: 'Alt+N', items: newItems }, item('openProjects'), '-', item('close'), item('closeAll'), '-', item('save'), item('saveAll'), '-', item('rename'), '-', item('importProjects'), item('exportProjects'), item('claude'), '-', item('properties'), '-', item('home')]],
   ['編集(E)', () => [item('undo'), item('redo'), '-', item('delete', '削除(D)'), item('selectAll'), '-', item('find'), '-', item('assist'), item('quickFix')]],
   ['ソース(S)', () => [item('comment'), item('format'), '-', item('organizeImports')]],
   ['リファクタリング(T)', () => [item('rename')]],
@@ -258,7 +261,7 @@ const MENUS = [
   ['プロジェクト(P)', () => [item('build'), item('clean'), { label: '自動的にビルド(M)', checked: prefs.get('autoBuild'), run: () => { prefs.set('autoBuild', !prefs.get('autoBuild')); if (prefs.get('autoBuild')) builder.all(); } }, '-', item('properties')]],
   ['実行(R)', () => [item('run'), item('debug'), '-', { label: '実行(U)', icon: 'run', items: runItems }, { label: 'デバッグ(G)', icon: 'debug', items: debugItems }, item('runSql'), '-', item('breakpoint'), '-', item('resume'), item('into'), item('over'), item('out'), item('stop')]],
   ['データベース(B)', () => [item('mysqlTerminal'), { label: 'データベース・ビュー', icon: 'database', run: () => workbench.show('databases') }, item('newSql', '新規 SQL ファイル…'), '-', item('startMySQL'), item('resetMySQL')]],
-  ['ウィンドウ(W)', () => [{ label: 'パースペクティブ(R)', icon: 'perspective', items: () => [...perspectiveItems(), '-', item('resetPerspective')] }, { label: 'ビューの表示(V)', items: viewItems }, '-', item('maximize'), item('fullscreen'), item('browser'), '-', item('preferences')]],
+  ['ウィンドウ(W)', () => [{ label: 'パースペクティブ(R)', icon: 'perspective', items: () => [...perspectiveItems(), '-', item('resetPerspective')] }, { label: 'ビューの表示(V)', items: viewItems }, '-', item('maximize'), item('fullscreen'), item('browser'), item('claude'), '-', item('preferences')]],
   ['ヘルプ(H)', () => [item('welcome'), item('keys'), '-', item('about')]],
 ];
 
@@ -308,7 +311,10 @@ newButton.addEventListener('pointerdown', (e) => e.preventDefault());
 newButton.addEventListener('click', () => { const r = newButton.getBoundingClientRect(); showMenu(newItems(), r.left, r.bottom); });
 const sep = () => h('span.sep');
 const perspectives = h('div.perspectives');
-toolbar.append(newButton, button('save'), button('saveAll'), sep(), button('resume'), button('stop'), button('into'), button('over'), button('out'), sep(), button('debug'), more('デバッグ', debugItems), button('run'), more('実行', runItems), sep(), button('newPackage'), button('newClass'), button('newServlet'), sep(), button('search'), button('mysqlTerminal'), button('browser'), sep(), button('back'), button('forward'), h('span.spacer'), perspectives);
+const claudeButton = button('claude');
+claudeButton.classList.add('text', 'claude-button');
+claudeButton.append('Claude');
+toolbar.append(newButton, button('save'), button('saveAll'), sep(), button('resume'), button('stop'), button('into'), button('over'), button('out'), sep(), button('debug'), more('デバッグ', debugItems), button('run'), more('実行', runItems), sep(), button('newPackage'), button('newClass'), button('newServlet'), sep(), button('search'), button('mysqlTerminal'), button('browser'), sep(), button('back'), button('forward'), h('span.spacer'), perspectives, sep(), claudeButton);
 
 const status = { cursor: h('span.cursor'), java: h('button.chip'), mysql: h('button.chip'), item: h('span.item') };
 document.querySelector('.statusbar').append(status.item, h('span.spacer'), status.cursor, status.java, status.mysql);
@@ -330,6 +336,8 @@ function refresh() {
     status.mysql.replaceChildren(icon(mysql.state === 'running' ? 'database' : 'databaseOff'), `MySQL: ${m}`);
     status.mysql.title = mysql.message;
     status.mysql.classList.toggle('busy', mysql.state === 'starting');
+    claudeButton.dataset.badge = claudeBadge();
+    claudeButton.title = { '': 'PC の Claude Code と連携する', linked: `「${folder.name}」と連携中`, changed: `「${folder.name}」と連携中: ${folder.changes.size} 個のファイルに変更が届いています`, attention: 'Claude Code 連携: 確認が必要です' }[claudeBadge()];
     status.item.textContent = editor()?.path ?? selectedPath() ?? '';
     if (!text()) status.cursor.textContent = '';
     document.title = (editor() ? `${editor().title} - ` : '') + 'ブラウザー Java IDE';
@@ -416,6 +424,7 @@ async function boot() {
   if (active && workspace.isFile(active)) openFile(active);
   prefs.set('welcomed', true);
   if (!workbench.editors.length) welcome();
+  await initClaude().catch((e) => console.warn('フォルダーとの連携を再開できませんでした', e));
   refresh();
   document.body.classList.add('ready');
   if (crossOriginIsolated && prefs.get('dbPassword') === null && prefs.get('autoStartMySQL')) askSetup();
@@ -429,5 +438,5 @@ async function boot() {
   }
   if (prefs.get('autoStartMySQL') && crossOriginIsolated) await startMySQL();
 }
-window.ide = { java, mysql, workspace, workbench, builder, prefs, web, openFile, commands: hooks.commands };
+window.ide = { folder, java, mysql, workspace, workbench, builder, prefs, web, openFile, commands: hooks.commands };
 boot().catch((e) => { console.error(e); alertBox('起動エラー', 'IDE を起動できませんでした。', 'error', String(e?.stack ?? e)); });

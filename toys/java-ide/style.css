@@ -234,3 +234,55 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 26
   .stack.left, .stack.right { width: auto; height: 260px; }
   .splitter.col { display: none; }
 }
+
+.claude-button { position: relative; margin-left: 2px; }
+.claude-button[data-badge]:not([data-badge=""])::after { content: ""; position: absolute; left: 19px; top: 2px; width: 7px; height: 7px; border-radius: 50%; background: #3c9a4b; box-shadow: 0 0 0 1.5px var(--bg); }
+.claude-button[data-badge="changed"]::after { background: #2f6fbd; }
+.claude-button[data-badge="attention"]::after { background: #d9822b; }
+.claude { height: 100%; overflow: auto; background: var(--panel); outline: none; }
+.claude-in { max-width: 820px; margin: 0 auto; padding: 24px; }
+.claude header { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; }
+.claude h1 { font-size: 22px; margin: 0; }
+.claude header p { margin: 0; }
+.claude h2 { font-size: 14px; margin: 0 0 8px; }
+.claude section { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 12px 0; }
+.claude section p { margin: 4px 0 8px; }
+.claude button:not(.path) { border: 1px solid var(--line); border-radius: 4px; background: var(--tab); padding: 3px 12px; white-space: nowrap; }
+.claude button:hover:not(:disabled) { border-color: var(--accent); }
+.claude button:disabled { opacity: .5; }
+.claude button.main { background: #b4532f; border-color: #b4532f; color: #fff; font-weight: 600; padding: 7px 18px; }
+.claude .dim, .fine { color: var(--dim); }
+.fine { font-size: 11.5px; margin: 18px 0 0; }
+.bridge { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 8px 0 20px; }
+.bridge > div { flex: 1; max-width: 200px; display: flex; flex-direction: column; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 12px 8px; text-align: center; }
+.bridge span:last-child { color: var(--dim); }
+.bridge i { font-style: normal; font-size: 20px; color: var(--dim); }
+.steps { margin: 0 0 14px; padding-left: 22px; }
+.steps li { margin: 8px 0; }
+.steps span { display: block; color: var(--dim); }
+.linked { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--tab); padding: 10px 14px; }
+.lamp { width: 9px; height: 9px; border-radius: 50%; background: #d9822b; }
+[data-state="linked"] > .lamp { background: #3c9a4b; }
+.warn { border: 1px solid #d9822b; border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+.warn p { margin: 0 0 8px; }
+.warn button { margin-right: 8px; }
+.claude .row { display: flex; align-items: center; gap: 8px; min-height: 30px; border-top: 1px solid var(--soft); padding: 3px 0; }
+.claude .path { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.claude button.path { border: 0; background: none; padding: 0; color: var(--accent); }
+.claude button.path:hover { text-decoration: underline; }
+.claude .actions { margin-top: 10px; }
+.claude .added, .diff-head .added { color: var(--ok); }
+.claude .removed, .diff-head .removed { color: var(--error); }
+.link-plan fieldset { border: 1px solid var(--line); border-radius: 4px; margin: 10px 0; }
+.link-plan .check { display: block; margin: 4px 0; }
+.link-plan ul { margin: 4px 0 8px; padding-left: 20px; }
+.diff-page { height: 100%; overflow: auto; background: var(--code); }
+.diff-head { position: sticky; top: 0; left: 0; display: flex; gap: 14px; align-items: center; background: var(--tab); border-bottom: 1px solid var(--line); padding: 6px 12px; }
+.diff { border-collapse: collapse; font-family: var(--mono); min-width: 100%; }
+.diff th { width: 1%; min-width: 40px; padding: 0 8px; text-align: right; font-weight: 400; color: var(--dim); background: var(--gutter); user-select: none; }
+.diff td { white-space: pre; tab-size: 4; padding: 0 8px 0 0; }
+.diff td.sign { width: 1%; padding: 0 6px; user-select: none; }
+.diff tr.added { background: #3c9a4b2e; }
+.diff tr.removed { background: #cc3b3b2b; }
+.diff .gap td { text-align: center; color: var(--dim); background: var(--gutter); }
+.start { margin: 0 0 18px; }
