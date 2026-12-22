@@ -45,9 +45,15 @@ export async function start(file, debug) {
   await java.start();
   const errors = (await builder.build(project)).filter((p) => p.error);
   if (errors.length && !await confirmBox('起動のエラー', `必要なプロジェクトにエラーがあります。起動を続行しますか？\n\n${project}（エラー ${errors.length} 個）`, '続行(P)', 'warning')) { workbench.show('problems'); return; }
-  const main = className(file);
-  const config = prefs.get('launches')[file] ?? {};
   prefs.set('lastLaunch', { type: 'java', file, debug });
+  await begin(file, debug, splitArgs(prefs.get('launches')[file]?.args ?? ''));
+}
+
+/** コンソールを出して動かす。done は、終わると終了コードになる */
+export async function begin(file, debug, args) {
+  const project = file.split('/')[0];
+  let finished;
+  const done = new Promise((r) => { finished = r; });
   const page = new ConsolePage(`${baseName(file).slice(0, -5)} [Java アプリケーション] ${debug ? 'デバッグ ' : ''}(${stamp()})`, { stop: () => stop(page) });
   page.project = project;
   page.debug = debug;
@@ -55,10 +61,9 @@ export async function start(file, debug) {
   running.add(page);
   changed();
   try {
-    const args = splitArgs(config.args ?? '').join('\n');
-    page.id = await java.run(project, main, args, {
+    page.id = await java.run(project, className(file), args.map((a) => a + '\0').join(''), {
       out: (err, b) => page.out(err, b), wait: (on) => page.wait(on),
-      exit: (status) => { page.status = status; page.finish(); running.delete(page); if (suspended?.console === page.id) resume('r'); changed(); },
+      exit: (status) => { page.status = status; page.finish(); running.delete(page); if (suspended?.console === page.id) resume('r'); changed(); finished(status); },
     }, debug ? breakpointText(project) : null);
     if (page.stopping) await java.stop(page.id);
   } catch (e) {
@@ -66,7 +71,9 @@ export async function start(file, debug) {
     page.finish();
     running.delete(page);
     changed();
+    finished(1);
   }
+  return { page, done };
 }
 
 export const running = new Set();

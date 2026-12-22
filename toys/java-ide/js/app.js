@@ -1,4 +1,5 @@
 // 全体の組み立て: メニュー・ツールバー・ショートカット・設定・起動の順番
+import './timers.js';
 import { h, icon, showMenu, closeMenus, dialog, alertBox, confirmBox, formDialog, toast } from './ui.js';
 import { workspace, baseName, parentOf } from './workspace.js';
 import { workbench, PERSPECTIVES, Tree } from './workbench.js';

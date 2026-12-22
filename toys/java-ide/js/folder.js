@@ -58,6 +58,8 @@ class Folder extends EventTarget {
   single = null;
   /** 連携しないプロジェクト */
   excluded = new Set();
+  /** AI からの実行を許可しているか */
+  agent = false;
   /** 両方で変わったファイル */
   conflicts = new Set();
   /** フォルダーから丸ごと消えたプロジェクト */
@@ -86,7 +88,7 @@ class Folder extends EventTarget {
   }
 
   #changed() { this.dispatchEvent(new Event('change')); }
-  #save() { return store.save({ handle: this.#handle, single: this.single, excluded: [...this.excluded], base: this.#base }); }
+  #save() { return store.save({ handle: this.#handle, single: this.single, excluded: [...this.excluded], agent: this.agent, base: this.#base }); }
 
   /** 起動時。前に連携したフォルダーがあれば、続きから始める */
   async restore() {
@@ -98,6 +100,7 @@ class Folder extends EventTarget {
     this.single = saved.single;
     this.excluded = new Set(saved.excluded);
     this.#base = saved.base;
+    this.agent = saved.agent ?? false;
     if (await this.#handle.queryPermission({ mode: 'readwrite' }) === 'granted') this.#start();
     else { this.state = 'locked'; this.#changed(); }
   }
@@ -172,6 +175,7 @@ class Folder extends EventTarget {
     this.#base = new Map();
     this.#written.clear();
     for (const x of [this.conflicts, this.missing, this.failed, this.changes, this.excluded]) x.clear();
+    this.agent = false;
     this.problem = '';
     this.synced = null;
     await store.clear();
@@ -445,9 +449,49 @@ class Folder extends EventTarget {
     }
   }
 
-  /** フォルダーの一番上に、なければ作る。あれば触らず false */
-  async createTop(name, text) {
-    if ((await names(this.#handle)).has(name)) return false;
+  async allowAgent(on) {
+    this.agent = on;
+    await this.#save();
+    this.#changed();
+  }
+
+  async #status(name) { return (await this.#handle.getDirectoryHandle(STATUS_DIR, { create: true })).getDirectoryHandle(name, { create: true }); }
+
+  /** 一番古い依頼を取り出す。{ id, args, old } か null */
+  async takeRequest() {
+    const dir = await this.#status('requests');
+    const list = [];
+    for await (const [name, handle] of dir.entries()) if (handle.kind === 'file' && name.endsWith('.req')) list.push([name, handle]);
+    for (const [name, handle] of list.sort(([a], [b]) => (a < b ? -1 : 1))) {
+      try {
+        const f = await handle.getFile();
+        const text = await f.text();
+        if (!text) continue; // 書いている途中
+        const json = text.replace(/^\ufeff/, '').trim().startsWith('{');
+        let args = [];
+        if (json) { try { args = JSON.parse(text.replace(/^\ufeff/, '')).args; } catch { if (Date.now() - f.lastModified < 2000) continue; } } else args = text.replace(/\0$/, '').split('\0');
+        await dir.removeEntry(name);
+        return { id: name.slice(0, -4), args: Array.isArray(args) ? args.map(String) : [], old: Date.now() - f.lastModified > 60000 };
+      } catch (e) { if (e.name === 'NotAllowedError') throw e; /* 取り消されたか、読めなかった */ }
+    }
+    return null;
+  }
+
+  /** 結果を置く。.done は最後に書くので、これがあれば出力もそろっている */
+  async answerRequest(id, text, code) {
+    const dir = await this.#status('results');
+    for await (const [name, handle] of dir.entries()) {
+      try { if (handle.kind === 'file' && Date.now() - (await handle.getFile()).lastModified > 600000) await dir.removeEntry(name); } catch { /* 読まれて消えた */ }
+    }
+    await put(await dir.getFileHandle(id + '.txt', { create: true }), text);
+    await put(await dir.getFileHandle(id + '.done', { create: true }), String(code));
+  }
+
+  /** フォルダーの一番上に、なければ作る。あれば触らず false。中身が old と同じなら置き換える */
+  async createTop(name, text, old = null) {
+    if ((await names(this.#handle)).has(name)) {
+      if (old === null || digest((await (await (await this.#handle.getFileHandle(name)).getFile()).text()).replace(/\r\n/g, '\n')) !== old) return false;
+    } else if (old !== null) return false;
     await put(await this.#handle.getFileHandle(name, { create: true }), text);
     return true;
   }
