@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -288,6 +288,146 @@ public class DbServlet extends HttpServlet {
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.prefs.get('dbPassword') === 'new');
     assert.deepEqual(await query("SHOW DATABASES LIKE 'keep%'", 'new'), []);
+  },
+  // PC のフォルダーとの連携。選ぶ画面は自動では操作できないので、同じ API で使える OPFS のフォルダーを代わりに渡す
+  async folder(t) {
+    const { page } = t;
+    const stub = () => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('work', { create: true }); };
+    await page.evaluate(stub);
+    const disk = (action, path, text) => page.evaluate(async ([a, p, x]) => {
+      const parts = ('work/' + p).split('/');
+      const name = parts.pop();
+      let d = await navigator.storage.getDirectory();
+      try {
+        for (const s of parts) d = await d.getDirectoryHandle(s, { create: a === 'write' });
+        if (a === 'remove') return await d.removeEntry(name, { recursive: true });
+        const f = await d.getFileHandle(name, { create: a === 'write' });
+        if (a === 'read') return await (await f.getFile()).text();
+        const w = await f.createWritable();
+        await w.write(x);
+        return await w.close();
+      } catch (e) { if (a === 'read' && ['NotFoundError', 'TypeMismatchError', 'NotReadableError'].includes(e.name)) return null; throw e; }
+    }, [action, path, text]);
+    const until = async (path, ok) => {
+      const end = Date.now() + 15000;
+      for (;;) {
+        const x = await disk('read', path);
+        if (ok(x)) return x;
+        if (Date.now() > end) throw new Error(`${path} が変わらない: ${x}`);
+        await page.waitForTimeout(100);
+      }
+    };
+    const ide = (path, text) => page.waitForFunction(([p, x]) => (window.ide.workspace.read(p) ?? null) === x, [path, text], { timeout: 10000 });
+    const sync = () => page.evaluate(() => window.ide.folder.sync());
+    const link = async () => {
+      await page.click('[data-command=claude]');
+      await page.click('.claude .main');
+      await page.waitForSelector('.link-plan');
+    };
+    const A = 'HelloJava/src/t/A.java';
+    const src = (body) => `package t;\n\npublic class A {\n\tpublic static void main(String[] args) {\n\t\t${body}\n\t}\n}\n`;
+
+    // 始める: 書き出しと、フォルダーにあるプロジェクトの取り込み
+    await disk('write', 'FromDisk/src/d/D.java', 'package d;\r\n\r\nclass D {}\r\n');
+    await disk('write', 'Photos/a.txt', 'プロジェクトではない');
+    await t.write(A, src('System.out.println("one");'));
+    await link();
+    await page.check('.link-plan input[value=HelloJava]');
+    await page.click('dialog .primary');
+    await page.waitForSelector('.linked[data-state=linked]');
+    assert.equal(await until(A, Boolean), src('System.out.println("one");'));
+    await ide('FromDisk/src/d/D.java', 'package d;\n\nclass D {}\n');
+    assert.equal(await page.evaluate(() => window.ide.workspace.exists('Photos')), false);
+    assert.equal(await disk('read', 'JdbcSample/.project'), null);
+    assert.match(await until('CLAUDE.md', Boolean), /problems\.txt/);
+
+    // フォルダー → IDE。開いているエディタとコンパイルエラー、AI 向けの書き出し
+    await t.command('run', A);
+    await until('.java-ide/console.txt', (x) => x?.includes('one'));
+    await disk('write', A, src('int n = "two";'));
+    await ide(A, src('int n = "two";'));
+    assert.equal(await t.text(), src('int n = "two";'));
+    await until('.java-ide/problems.txt', (x) => /状態: 完了[\s\S]*HelloJava\/src\/t\/A\.java:5/.test(x));
+    await disk('write', A, src('System.out.println("three");'));
+    await until('.java-ide/problems.txt', (x) => /状態: 完了[\s\S]*問題: 0 件/.test(x));
+    assert.match(await t.run(A), /three/);
+    await t.command('claude');
+    await page.click(`.claude [data-path="${A}"] .path`);
+    assert.match(await page.innerText('.diff-page'), /one[\s\S]*three/);
+
+    // IDE → フォルダー。改行コードは元のまま。削除・改名・追加
+    await t.write('FromDisk/src/d/D.java', 'package d;\n\nclass D { int x; }\n');
+    await until('FromDisk/src/d/D.java', (x) => x === 'package d;\r\n\r\nclass D { int x; }\r\n');
+    await page.evaluate(() => window.ide.workspace.rename('FromDisk/src/d', 'FromDisk/src/e'));
+    await until('FromDisk/src/e/D.java', Boolean);
+    await until('FromDisk/src/d/D.java', (x) => x === null);
+    await disk('write', 'HelloJava/src/t/B.java', 'package t;\n\nclass B {}\n');
+    await ide('HelloJava/src/t/B.java', 'package t;\n\nclass B {}\n');
+    await disk('remove', 'HelloJava/src/t/B.java');
+    await ide('HelloJava/src/t/B.java', null);
+
+    // 保存していない編集とぶつかったら、上書きしないで聞く
+    await t.command('claude', A);
+    await page.evaluate((p) => { const e = window.ide.openFile(p); e.view.dispatch({ changes: { from: 0, insert: '// mine\n' } }); }, A);
+    await disk('write', A, src('System.out.println("disk");'));
+    await page.waitForFunction(() => window.ide.folder.conflicts.size === 1);
+    assert.match(await page.evaluate((p) => window.ide.openFile(p).text, A), /^\/\/ mine/);
+    assert.equal(await disk('read', A), src('System.out.println("disk");'));
+    await t.command('claude');
+    await page.click('.claude .row >> text=IDE を使う');
+    await until(A, (x) => x.startsWith('// mine'));
+    await page.evaluate((p) => { const e = window.ide.openFile(p); e.view.dispatch({ changes: { from: 0, insert: '// again\n' } }); }, A);
+    await disk('write', A, src('System.out.println("disk 2");'));
+    await page.waitForFunction(() => window.ide.folder.conflicts.size === 1);
+    await t.command('claude');
+    await page.click('.claude .row >> text=フォルダーを使う');
+    await ide(A, src('System.out.println("disk 2");'));
+    assert.equal(await page.evaluate((p) => window.ide.openFile(p).text, A), src('System.out.println("disk 2");'));
+    await page.waitForFunction(() => window.ide.folder.conflicts.size === 0, null, { timeout: 5000 });
+
+    // プロジェクトが丸ごと消えても、IDE からは勝手に消さない
+    await disk('remove', 'FromDisk');
+    await page.waitForFunction(() => window.ide.folder.missing.has('FromDisk'));
+    assert.equal(await page.evaluate(() => window.ide.workspace.exists('FromDisk/src/e/D.java')), true);
+    await t.command('claude');
+    await page.click('.claude >> text=フォルダーに書き戻す');
+    await until('FromDisk/src/e/D.java', Boolean);
+
+    // 開き直すと続きから。閉じているあいだの変更も届く
+    await sync();
+    await page.goto('about:blank');
+    const other = await t.context.newPage();
+    await other.goto(new URL('style.css', URL_).href);
+    await other.evaluate(async ([p, x]) => {
+      let d = await (await navigator.storage.getDirectory()).getDirectoryHandle('work');
+      const parts = p.split('/');
+      const name = parts.pop();
+      for (const s of parts) d = await d.getDirectoryHandle(s);
+      const w = await (await d.getFileHandle(name)).createWritable();
+      await w.write(x);
+      await w.close();
+    }, [A, src('System.out.println("closed");')]);
+    await other.close();
+    await page.goto(URL_);
+    await page.waitForFunction(() => window.ide?.folder.state === 'linked', null, { timeout: 20000 });
+    await ide(A, src('System.out.println("closed");'));
+
+    // 元に戻す・解除・つなぎ直し（内容が違うとき）
+    await t.command('claude');
+    await page.click(`.claude [data-path="${A}"] >> text=元に戻す`);
+    await page.click('dialog .primary');
+    await until(A, (x) => x === src('System.out.println("disk 2");'));
+    await page.click('.linked >> text=連携を解除');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.state === 'none');
+    await t.write(A, src('System.out.println("ide");'));
+    await page.waitForTimeout(1500);
+    assert.equal(await disk('read', A), src('System.out.println("disk 2");'));
+    await page.evaluate(stub);
+    await link();
+    await page.check('.link-plan input[value=ide]');
+    await page.click('dialog .primary');
+    await until(A, (x) => x === src('System.out.println("ide");'));
   },
 };
 

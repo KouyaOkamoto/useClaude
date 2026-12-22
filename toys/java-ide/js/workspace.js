@@ -25,6 +25,8 @@ class Workspace extends EventTarget {
   files = new Map();
   #db = null;
   #cache = new Map();
+  /** 次に開いたときにも残るか */
+  get persistent() { return Boolean(this.#db); }
 
   async open() {
     try {

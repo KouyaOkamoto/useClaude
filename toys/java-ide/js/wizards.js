@@ -7,6 +7,7 @@ import { openFile, hooks } from './editor.js';
 import { packageOf, blank } from './assist.js';
 import { workbench } from './workbench.js';
 import { prefs } from './prefs.js';
+import { folder } from './folder.js';
 
 const NAME = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
 const RESERVED = new Set('abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null'.split(' '));
@@ -335,7 +336,8 @@ export async function remove(path) {
   const source = workspace.sourceOf(path);
   const isPackage = source && path !== source && !workspace.isFile(path);
   const name = isPackage ? path.slice(source.length + 1).replace(/\//g, '.') : baseName(path);
-  if (!await confirmBox(project ? 'リソースの削除' : '削除', project ? `ワークスペースからプロジェクト '${name}' を削除しますか？\n\nこのブラウザーの中のファイルが消え、元に戻せません。必要なら先に「エクスポート」で zip に書き出してください。` : `'${name}' を削除してもよろしいですか？`, '削除', 'warning')) return;
+  const linked = folder.state !== 'none' && folder.includes(path) ? `\n\n連携しているフォルダー「${folder.name}」からも削除されます。` : '';
+  if (!await confirmBox(project ? 'リソースの削除' : '削除', project ? `ワークスペースからプロジェクト '${name}' を削除しますか？\n\nこのブラウザーの中のファイルが消え、元に戻せません。必要なら先に「エクスポート」で zip に書き出してください。${linked}` : `'${name}' を削除してもよろしいですか？${linked}`, '削除', 'warning')) return;
   const gone = isPackage ? workspace.list(path).filter((x) => !x.folder).map((x) => x.path) : null;
   const hit = (p) => (gone ? gone.includes(p) : p === path || p?.startsWith(path + '/'));
   for (const e of [...workbench.editors]) if (e.path && hit(e.path)) workbench.removeEditor(e);
