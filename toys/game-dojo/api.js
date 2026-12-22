@@ -166,6 +166,7 @@ const CS = {
       ['Mesh.Kind / Color', '形（MeshKind.Box・Sphere・Plane・Cylinder）/ 色。大きさは Transform.Scale'],
       ['Light.Color / Intensity', '光の色 / 明るさ。向きは Transform（太陽のように、どこでも同じ向き）'],
       ['Camera.Fov / Near / Far', '縦の見える角度（度）/ これより近い・遠いものはかかない。いちばん上の有効なカメラから見る'],
+      ['Camera.Orthographic / OrthoWidth', 'true で正投影（遠近なし。遠くても同じ大きさ）/ そのとき画面の横幅に入る長さ。見下ろしや横スクロールの 3D に'],
       ['new Vector3(x, y, z) / Vector3.Up / Forward …', 'Zero One Up Down Left Right Forward Back。Distance Dot Cross Lerp MoveTowards'],
       ['Shape・Label・Sprite のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
       ['Collider（3D）', 'Kind は ColliderKind.Box（箱）か Sphere（球）。Size（Vector3）× Scale の大きさ。回転は効かない（いつも軸にそろった箱）。箱・球などを置くと自動で付く'],
@@ -204,6 +205,8 @@ const CS = {
       ['Audio.Play(Sound.Coin)', 'はじめから入っている効果音（Coin Jump Hit Explode Shoot Select）'],
       ['Audio.Beep(freq, seconds)', 'freq Hz の音'],
       ['Rand.Range(lo, hi) / Rand.Int(lo, hi) / Rand.Chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
+      ['Rand.Seed(123)', '種を決める。このあとの Rand は毎回同じ並びになる（決めなければ再生するたびに変わる）'],
+      ['var r = new RandomStream(123); r.Int(1, 6)', 'ほかの Rand に影響されない、自分だけの並び。Range / Int / Chance / Reset()（はじめから）。ステージを毎回同じ形に作るときなど'],
       ['Screen.Width / Screen.Height', 'ゲーム画面の大きさ（はじめは 480 / 360。プロジェクトの設定の「画面の大きさ」で変える）'],
       ['Debug.Log(x)', 'コンソールに出す'],
       ['Debug.DrawLine(a, b, Color.Red, 1)', '線をかく（ワールドの位置。1 秒残る。秒を省くとそのフレームだけ、色を省くと黄色）'],
@@ -388,6 +391,7 @@ REGISTER_SCRIPT(Player, speed);`,
       ['mesh->kind / color', '形（MeshKind::Box・Sphere・Plane・Cylinder）/ 色。大きさは transform().scale'],
       ['light->color / intensity', '光の色 / 明るさ。向きは transform()（太陽のように、どこでも同じ向き）'],
       ['camera->fov / near / far', '縦の見える角度（度）/ これより近い・遠いものはかかない。いちばん上の有効なカメラから見る'],
+      ['camera->orthographic / ortho_width', 'true で正投影（遠近なし。遠くても同じ大きさ）/ そのとき画面の横幅に入る長さ。見下ろしや横スクロールの 3D に'],
       ['Vector3{x, y, z} / Vector3::up() / forward() …', 'zero one up down left right forward back。distance dot cross lerp move_towards'],
       ['Shape・Label・Sprite のオブジェクト', '3D でも画面に重ねてかく（スコアなど。座標は 2D と同じ左上 (0, 0)）'],
       ['collider（3D）', 'kind は ColliderKind::Box（箱）か Sphere（球）。size（Vector3）× scale の大きさ。回転は効かない（いつも軸にそろった箱）。箱・球などを置くと自動で付く'],
@@ -426,6 +430,8 @@ REGISTER_SCRIPT(Player, speed);`,
       ['Audio::play(Sound::Coin)', 'はじめから入っている効果音（Coin Jump Hit Explode Shoot Select）'],
       ['Audio::beep(freq, seconds)', 'freq Hz の音'],
       ['Rand::range(lo, hi) / Rand::integer(lo, hi) / Rand::chance(p)', 'lo〜hi の小数 / lo 以上 hi 以下の整数 / 確率 p で true'],
+      ['Rand::seed(123)', '種を決める。このあとの Rand は毎回同じ並びになる（決めなければ再生するたびに変わる）'],
+      ['RandomStream r(123); r.integer(1, 6)', 'ほかの Rand に影響されない、自分だけの並び。range / integer / chance / reset()（はじめから）。ステージを毎回同じ形に作るときなど'],
       ['Screen::WIDTH / Screen::HEIGHT', 'ゲーム画面の大きさ（はじめは 480 / 360。プロジェクトの設定の「画面の大きさ」で変える）'],
       ['Debug::log(x)', 'コンソールに出す（文字・数・Vector2）。std::to_string(n) で数を文字に'],
       ['Debug::draw_line(a, b, RED, 1)', '線をかく（ワールドの位置。1 秒残る。秒を省くとそのフレームだけ、色を省くと黄色）'],
@@ -471,7 +477,8 @@ export function renderApi(root, lang) {
       <tr><td>入力（アクション）</td><td>何も選んでいないときのインスペクターの「入力」。＋ アクションで足して、名前・ボタン / 軸を決める。キーの ＋ を押してから、キーボードのキーかゲームパッドのボタンを押すと登録（右クリックで一覧から）。× で外す。軸は ＋1 と －1 のキーと、スティック。Ctrl + Z で戻せる。ゲームパッドは標準の並び（Xbox 型）で、再生中にボタンを押すとつながる</td></tr>
       <tr><td>親子（ヒエラルキー）</td><td>行をドラッグして、別の行の真ん中に落とすとその子に・行の上下のふちに落とすと並べかえ・何もない所に落とすと親から外す（見た目の位置はそのまま）。▸ / ▾ で子を畳む・開く。右クリック →「子オブジェクトを作る」「親から外す」。インスペクターの Transform は親から見た値、シーンビューでは見た目の位置で動かせる</td></tr>
       <tr><td>F</td><td>シーンビューで、選んでいるオブジェクトに寄る</td></tr>
-      <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 矢印のあいだのアーチ: 回す / Shift + 矢印: その向きの大きさ / Shift + 中心の四角: 形を保って大きさ / 本体のドラッグ: 床と平行に動かす。画面に重ねる文字などは「# 2D（画面）」タブで編集</td></tr>
+      <tr><td>3D のシーンビュー</td><td>右ドラッグ: 視点を回す / 右ボタン + W A S D（前後左右）・Q E（下・上）: 飛ぶ（Shift で 3 倍、右ボタン + ホイールで速さ） / 中ドラッグ（Shift + 右）: 平行移動 / ホイール: 近づく / 赤緑青の矢印: その向きに動かす / 矢印のあいだのアーチ: 回す / Shift + 矢印: その向きの大きさ / Shift + 中心の四角: 形を保って大きさ / 本体のドラッグ: 床と平行に動かす。画面に重ねる文字などは「# 2D（画面）」タブで編集</td></tr>
+      <tr><td>コンテンツブラウザの検索</td><td>type:prefab（種類）/ tag:Enemy（タグ）/ has:Rigidbody（コンポーネント・スクリプト）/ code:LoadScene（コードの中）/ in:Prefabs（フォルダ）/ is:unused（使われていない）。空白: 両方、OR か |: どちらか、頭に -: それ以外。欄の横の ? に例</td></tr>
       <tr><td>インスペクターの項目名</td><td>左右にドラッグすると数が変わる（Shift で 10 倍）</td></tr>
       <tr><td>アニメ（パラパラ）</td><td>コンテンツブラウザの「＋追加 → 新しいアニメ」か、画像を右クリック →「この画像でアニメを作る」。ダブルクリックするとインスペクターで編集できる（画像・fps・くり返すか・マス目で切る・シートのマスをクリックしてコマを足す・コマの並べかえ）。シーンビューへドラッグすると Sprite + Flipbook のオブジェクトができる</td></tr>
       <tr><td>タイルマップ</td><td>コンテンツブラウザでタイルセットの画像を選んでから、ヒエラルキーの「＋ → タイルマップ」。インスペクターのパレットでタイルをクリックして、シーンビューでクリック・ドラッグして塗る（1 回のドラッグが Ctrl + Z 1 回分）。B: ペン / E: 消しゴム / G: 塗りつぶし / I: スポイト / Alt + クリック: そのマスのタイルを拾う / Esc: 塗るのをやめてふつうに選ぶ・動かす。列・行を変えても左上はそのまま。当たる地面と飾りはタイルマップを分けて、飾りの「当たり判定」を外す</td></tr>

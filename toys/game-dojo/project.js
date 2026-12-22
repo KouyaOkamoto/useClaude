@@ -44,6 +44,7 @@
 //   au = { clip: 音の名前, volume, pitch, loop, start: 有効になったら鳴らす, spatial: 距離で小さくする, min, max: その距離 }（AudioSource）
 //   ps = {}（PlayerStart。プレイヤーの始まる所の印）
 //   cam = { fov, near, far, follow: 追いかけるオブジェクトの名前, ox, oy, oz: 相手からのずれ, lag: 遅れ（秒）, look: 3D で相手を向く,
+//           ortho: 正投影（3D）, owidth: そのとき画面の横幅に入る長さ,
 //           limit: 2D で映す範囲を限る, minx, miny, maxx, maxy: その範囲 }（fov・near・far・look は 3D、limit〜maxy は 2D だけ使う）
 // 値の書きかえはインスペクターと同じ「パス」で行う（再生中は同じパスをエンジンに送る）。README の「パス」を参照
 import { normalizeTree } from './tree.js';
@@ -87,7 +88,7 @@ export function tilemapDefaults(image = '', tw = 16, th = 16, cols = 30, rows = 
   return { image, tw, th, cols, rows, order: -10, solid: true, layer: 0, tiles: new Array(cols * rows).fill(-1) };
 }
 export function camDefaults(dim = 2) {
-  return { fov: 60, near: 0.1, far: 1000, follow: '', ox: 0, oy: dim === 3 ? 3 : 0, oz: dim === 3 ? -8 : 0, lag: 0, look: true,
+  return { fov: 60, near: 0.1, far: 1000, ortho: false, owidth: 16, follow: '', ox: 0, oy: dim === 3 ? 3 : 0, oz: dim === 3 ? -8 : 0, lag: 0, look: true,
     limit: false, minx: 0, miny: 0, maxx: 480, maxy: 360 };
 }
 export const dimOf = (project) => (project?.dim === 3 ? 3 : 2);
@@ -101,7 +102,7 @@ const PATH_TYPES = {
   'tf.x': 'float', 'tf.y': 'float', 'tf.rot': 'float', 'tf.sx': 'float', 'tf.sy': 'float',
   'tf.z': 'float', 'tf.rx': 'float', 'tf.ry': 'float', 'tf.sz': 'float', 'tf.anchor': 'int', 'tf.stretch': 'int',
   'mesh.kind': 'int', 'mesh.color': 'Color', 'light.color': 'Color', 'light.intensity': 'float',
-  'cam.fov': 'float', 'cam.near': 'float', 'cam.far': 'float', 'cam.follow': 'string', 'cam.ox': 'float', 'cam.oy': 'float', 'cam.oz': 'float',
+  'cam.fov': 'float', 'cam.ortho': 'bool', 'cam.owidth': 'float', 'cam.near': 'float', 'cam.far': 'float', 'cam.follow': 'string', 'cam.ox': 'float', 'cam.oy': 'float', 'cam.oz': 'float',
   'cam.lag': 'float', 'cam.look': 'bool', 'cam.limit': 'bool', 'cam.minx': 'float', 'cam.miny': 'float', 'cam.maxx': 'float', 'cam.maxy': 'float',
   'shape.kind': 'int', 'shape.w': 'float', 'shape.h': 'float', 'shape.color': 'Color', 'shape.order': 'int', 'shape.screen': 'bool',
   'spr.image': 'string', 'spr.w': 'float', 'spr.h': 'float', 'spr.color': 'Color', 'spr.order': 'int', 'spr.flipx': 'bool', 'spr.flipy': 'bool',
@@ -581,7 +582,7 @@ function writeObject(lines, head, o) {
   if (o.cam) {
     const c = { ...camDefaults(3), ...o.cam };
     lines.push(['A', fmt(c.fov), fmt(c.near), fmt(c.far), escape(c.follow ?? ''), fmt(c.ox), fmt(c.oy), fmt(c.oz), fmt(c.lag), c.look ? 1 : 0,
-      c.limit ? 1 : 0, fmt(c.minx), fmt(c.miny), fmt(c.maxx), fmt(c.maxy)].join('\t'));
+      c.limit ? 1 : 0, fmt(c.minx), fmt(c.miny), fmt(c.maxx), fmt(c.maxy), c.ortho ? 1 : 0, fmt(c.owidth ?? 16)].join('\t'));
   }
   if (o.au) {
     const a = o.au;
@@ -704,7 +705,7 @@ export function parseObjects(text) {
       case 'W': if (cur) cur.mesh = { kind: +p[1], color: +p[2] }; break;
       case 'T': if (cur) cur.light = { color: +p[1], intensity: num(p[2]) }; break;
       case 'A': if (cur) cur.cam = p.length > 4 ? { fov: num(p[1]), near: num(p[2]), far: num(p[3]), follow: unescape(p[4] ?? ''), ox: num(p[5]), oy: num(p[6]), oz: num(p[7]),
-        lag: num(p[8]), look: p[9] !== '0', limit: p[10] === '1', minx: num(p[11]), miny: num(p[12]), maxx: num(p[13]), maxy: num(p[14]) }
+        lag: num(p[8]), look: p[9] !== '0', limit: p[10] === '1', minx: num(p[11]), miny: num(p[12]), maxx: num(p[13]), maxy: num(p[14]), ortho: p[15] === '1', owidth: p[16] === undefined ? 16 : num(p[16]) }
         : { ...camDefaults(3), fov: num(p[1]), near: num(p[2]), far: num(p[3]) }; break;
       case 'B': if (cur) cur.scripts.push({ name: p[1], fields: {} }); break;
       case 'F': if (cur?.scripts.length) cur.scripts.at(-1).fields[p[1]] = p.slice(2).join('\t'); break;

@@ -152,7 +152,7 @@ export class Inspector {
     // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
     if (obj.ps) parts.push(obj.name);
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
-    if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
+    if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []), obj.cam.ortho ? 'ortho' : '');
     if (obj.spr) parts.push(obj.spr.image, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])), obj.fb ? 'fb' : '');
     if (obj.au) parts.push(obj.au.clip, obj.au.spatial ? 's' : '', JSON.stringify((target.sounds ?? []).map((a) => [a.name, a.dur])));
     if (obj.fb) parts.push(obj.fb.anim, JSON.stringify((target.anims ?? []).map((a) => [a.name, a.frames.length])));
@@ -504,14 +504,15 @@ export class Inspector {
       const follow = this.row('Follow', this.select('cam.follow', [['', '（なし）'], ...[...new Set(cur ? [...names, cur] : names)].map((n) => [n, n])], { get: () => String(this.value('cam.follow') ?? '') }));
       const num = (p, step) => this.number(p, { step });
       out.push(this.comp('cam', 'Camera（カメラ）', target.dim === 3 ? [
-        ...this.row('Fov', this.number('cam.fov'), 1),
+        ...this.row('正投影', this.check('cam.ortho')),
+        ...(this.value('cam.ortho') ? this.row('幅', this.number('cam.owidth', { step: 1 }), 0.5) : this.row('Fov', this.number('cam.fov'), 1)),
         ...this.row('Near', this.number('cam.near', { step: 0.1 }), 0.05),
         ...this.row('Far', this.number('cam.far', { step: 10 }), 10),
         ...follow,
         ...this.triple('Offset', [num('cam.ox', 0.1), num('cam.oy', 0.1), num('cam.oz', 0.1)], 0.1),
         ...this.row('Lag', this.number('cam.lag', { step: 0.05 }), 0.05),
         ...this.row('相手を向く', this.check('cam.look')),
-        el('p', { class: 'note' }, 'ヒエラルキーでいちばん上の（有効な）カメラから見た様子が、ゲーム画面になります（Camera.SwitchTo で切りかえ）。Fov は縦に見える角度（度）。Follow を選ぶと、その相手 + Offset の位置へ Lag 秒くらいかけて追いかけます（0 ならぴったり）'),
+        el('p', { class: 'note' }, 'ヒエラルキーでいちばん上の（有効な）カメラから見た様子が、ゲーム画面になります（Camera.SwitchTo で切りかえ）。Fov は縦に見える角度（度）。「正投影」は遠近をつけず（遠くても同じ大きさ）、画面の横に「幅」の長さが入ります。Follow を選ぶと、その相手 + Offset の位置へ Lag 秒くらいかけて追いかけます（0 ならぴったり）'),
       ] : [
         ...follow,
         ...this.pair('Offset', num('cam.ox', 1), num('cam.oy', 1), 'X', 'Y', 1),

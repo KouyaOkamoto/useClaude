@@ -616,6 +616,10 @@ public sealed class Camera : Component
     public float Fov = 60;
     /// <summary>これより近い・遠いものはかかない（3D だけ）</summary>
     public float Near = 0.1f, Far = 1000;
+    /// <summary>true なら正投影（遠近をつけない。遠くても同じ大きさ。3D だけ）。Fov のかわりに OrthoWidth で見える広さを決める</summary>
+    public bool Orthographic;
+    /// <summary>正投影のとき、画面の横幅に入る長さ（3D だけ）</summary>
+    public float OrthoWidth = 16;
 
     GameObject? target;
     internal string FollowName = "";
@@ -894,11 +898,53 @@ public sealed class AudioSource : Component
 public static class Rand
 {
     /// <summary>lo 以上 hi 未満の小数</summary>
-    public static float Range(float lo, float hi) => lo + (hi - lo) * (float)Scene.Rng.NextDouble();
+    public static float Range(float lo, float hi) => Scene.Rng.Range(lo, hi);
     /// <summary>lo 以上 hi 以下の整数</summary>
-    public static int Int(int lo, int hi) => hi < lo ? lo : Scene.Rng.Next(lo, hi + 1);
+    public static int Int(int lo, int hi) => Scene.Rng.Int(lo, hi);
     /// <summary>確率 p（0〜1）で true</summary>
-    public static bool Chance(float p) => Scene.Rng.NextDouble() < p;
+    public static bool Chance(float p) => Scene.Rng.Chance(p);
+    /// <summary>種を決める。同じ種なら、このあとの Range・Int・Chance は毎回同じ並びになる（決めなければ、再生するたびに変わる）</summary>
+    public static void Seed(int seed) => Scene.Rng.Reset(seed);
+}
+
+/// <summary>種を決めて使う、自分だけの乱数の並び。ほかで Rand を何回使っても、こちらの並びは変わらない
+/// （ステージの形は RandomStream、敵の動きは Rand、のように分ける）</summary>
+public sealed class RandomStream
+{
+    uint state;
+    /// <summary>いまの並びの種</summary>
+    public int Seed { get; private set; }
+    public RandomStream(int seed) => Reset(seed);
+    /// <summary>並びのはじめにもどす</summary>
+    public void Reset() => Reset(Seed);
+    /// <summary>種をかえて、その並びのはじめから</summary>
+    public void Reset(int seed)
+    {
+        Seed = seed;
+        unchecked
+        {
+            // 1, 2, 3 … のような近い種でも、はじめからばらばらになるように混ぜる（C++ の engine.cpp と同じ計算）
+            uint s = (uint)seed + 0x9E3779B9u;
+            s ^= s >> 16; s *= 0x85EBCA6Bu; s ^= s >> 13; s *= 0xC2B2AE35u; s ^= s >> 16;
+            state = s != 0 ? s : 2463534242u;
+        }
+    }
+    uint Next() { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state; }
+    float Next01() => (Next() >> 8) / (float)(1 << 24);
+    /// <summary>lo 以上 hi 未満の小数</summary>
+    public float Range(float lo, float hi) => lo + (hi - lo) * Next01();
+    /// <summary>lo 以上 hi 以下の整数</summary>
+    public int Int(int lo, int hi)
+    {
+        if (hi < lo) return lo;
+        unchecked
+        {
+            uint n = (uint)hi - (uint)lo + 1;
+            return n == 0 ? (int)Next() : (int)((uint)lo + Next() % n);
+        }
+    }
+    /// <summary>確率 p（0〜1）で true</summary>
+    public bool Chance(float p) => Next01() < p;
 }
 
 /// <summary>ゲーム画面の大きさ（ピクセル）。プロジェクトの設定で変えられる（はじめは 480 × 360）</summary>

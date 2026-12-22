@@ -303,7 +303,7 @@ export function frame3d(cmds, w, h) {
     const c = (k) => cmds[i + k];
     switch (cmds[i]) {
       case OP.VIEW:
-        f = { bg: c(1), cam: camera({ pos: [c(2), c(3), c(4)], rot: [c(5), c(6), c(7)], fov: c(8), near: c(9), far: c(10) }, w, h), lights: [], meshes: [] };
+        f = { bg: c(1), cam: camera({ pos: [c(2), c(3), c(4)], rot: [c(5), c(6), c(7)], fov: c(8), near: c(9), far: c(10), ortho: c(11) }, w, h), lights: [], meshes: [] };
         break;
       case OP.LIGHT: f?.lights.push({ rot: [c(1), c(2), c(3)], color: c(4), intensity: c(5) }); break;
       case OP.MESH: f?.meshes.push({ kind: c(1), pos: [c(2), c(3), c(4)], rot: [c(5), c(6), c(7)], scale: [c(8), c(9), c(10)], color: c(11) }); break;

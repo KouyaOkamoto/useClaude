@@ -58,7 +58,7 @@ static class Scene
     static readonly List<ActionDef> actions = new();
     internal static float DeltaTime, Elapsed;
     internal static int Frames;
-    internal static Random Rng = new();
+    internal static RandomStream Rng = new(1);
 
     // ---- スクリプトの型（コンパイルしたアセンブリから） ----
     internal static Dictionary<string, Type> ScriptTypes = new();
@@ -147,7 +147,7 @@ static class Scene
     internal static float MusicVolume = 1;
 
     // ---- カメラの切りかえ（Camera.SwitchTo） ----
-    record struct Pose(Vector3 Pos, Vector3 Rot, float Fov);
+    record struct Pose(Vector3 Pos, Vector3 Rot, float Fov, float Ortho = 0); // Ortho: 正投影なら、画面の上半分に入る長さ（0 なら透視）
     static float shakeStrength, shakeTime, shakeLeft; // Camera.Shake
 
     // ---- デバッグ描画（Debug.DrawLine など）。Kind 0 線 / 1 箱 / 2 文字 ----
@@ -321,7 +321,7 @@ static class Scene
         KeysDown = KeysPressed = 0; MouseFlags = 0; Stick = default;
         MouseOverUI = mouseWasDown = uiCapture = false; pressedButton = null;
         actions.Clear();
-        Rng = new Random(seed);
+        Rng = new RandomStream(seed);
         background = Color.Black;
         Is3D = false;
         Error = "";
@@ -656,6 +656,8 @@ static class Scene
                 cm.LimitBounds = At(9) == "1";
                 cm.BoundsMin = new(F(At(10)), F(At(11)));
                 cm.BoundsMax = new(F(At(12)), F(At(13)));
+                cm.Orthographic = At(14) == "1";
+                if (At(15) != "") cm.OrthoWidth = F(At(15));
                 cm.FollowName = Unescape(At(3)); // Offset などを入れたあと（Target の setter は使わない）
             }
             go.Add(cm);
@@ -1345,7 +1347,7 @@ static class Scene
     {
         if (c == null) return Is3D ? new Pose(new(0, 1, -10), Vector3.Zero, 60) : new Pose(new(Screen.Width / 2f, Screen.Height / 2f, 0), Vector3.Zero, 60);
         c.Transform.World(out var p, out var e, out _);
-        return new Pose(p, e, c.Fov);
+        return new Pose(p, e, c.Fov, Is3D && c.Orthographic ? MathF.Max(0.01f, c.OrthoWidth) / 2 * Screen.Height / Screen.Width : 0);
     }
     // いま映している見え方（切りかえの途中なら、前のカメラとのあいだ）
     static Pose ViewPose()
@@ -1357,7 +1359,9 @@ static class Scene
         static float Angle(float a, float b, float k) => a + (((b - a) % 360 + 540) % 360 - 180) * k;
         return new Pose(Vector3.Lerp(from.Pos, to.Pos, k),
             new(Angle(from.Rot.X, to.Rot.X, k), Angle(from.Rot.Y, to.Rot.Y, k), Angle(from.Rot.Z, to.Rot.Z, k)),
-            from.Fov + (to.Fov - from.Fov) * k);
+            from.Fov + (to.Fov - from.Fov) * k,
+            // 正投影どうしは幅もなめらかに。透視と正投影のあいだは、半分の所で切りかわる
+            from.Ortho > 0 && to.Ortho > 0 ? from.Ortho + (to.Ortho - from.Ortho) * k : k < 0.5f ? from.Ortho : to.Ortho);
     }
     // 追いかける相手のいるカメラを動かす（物理のあと。2D の LimitBounds もここ）
     static void MoveCameras(float dt)
@@ -1462,8 +1466,9 @@ static class Scene
         var d = Rot3.Inverse(pose.Rot, p - pose.Pos);
         float near = CurrentCamera()?.Near ?? 0.1f;
         if (d.Z <= MathF.Max(1e-4f, near)) return null;
-        float t = 1 / MathF.Tan(Math.Clamp(pose.Fov, 1, 179) * MathF.PI / 360);
         float aspect = Screen.Width / (float)Screen.Height;
+        if (pose.Ortho > 0) return new Vector2((d.X / (pose.Ortho * aspect) + 1) / 2 * Screen.Width, (1 - d.Y / pose.Ortho) / 2 * Screen.Height);
+        float t = 1 / MathF.Tan(Math.Clamp(pose.Fov, 1, 179) * MathF.PI / 360);
         return new Vector2((d.X * t / aspect / d.Z + 1) / 2 * Screen.Width, (1 - d.Y * t / d.Z) / 2 * Screen.Height);
     }
 
@@ -2058,7 +2063,7 @@ static class Scene
         var cam = CurrentCamera();
         var pose = DrawPose();
         Put(Op.View, background.Rgb, pose.Pos.X, pose.Pos.Y, pose.Pos.Z, pose.Rot.X, pose.Rot.Y, pose.Rot.Z, pose.Fov,
-            cam?.Near ?? 0.1, cam?.Far ?? 1000);
+            cam?.Near ?? 0.1, cam?.Far ?? 1000, pose.Ortho);
         foreach (var o in objects)
         {
             if (!o.ActiveInHierarchy) continue;
@@ -2148,7 +2153,7 @@ static class Scene
                     break;
                 case Camera cm:
                     sb.Append($"A\t{Fmt(cm.Fov)}\t{Fmt(cm.Near)}\t{Fmt(cm.Far)}\t{Escape(cm.Target?.Name ?? "")}\t{Fmt(cm.Offset.X)}\t{Fmt(cm.Offset.Y)}\t{Fmt(cm.Offset.Z)}")
-                      .Append($"\t{Fmt(cm.Lag)}\t{(cm.LookAtTarget ? 1 : 0)}\t{(cm.LimitBounds ? 1 : 0)}\t{Fmt(cm.BoundsMin.X)}\t{Fmt(cm.BoundsMin.Y)}\t{Fmt(cm.BoundsMax.X)}\t{Fmt(cm.BoundsMax.Y)}\n");
+                      .Append($"\t{Fmt(cm.Lag)}\t{(cm.LookAtTarget ? 1 : 0)}\t{(cm.LimitBounds ? 1 : 0)}\t{Fmt(cm.BoundsMin.X)}\t{Fmt(cm.BoundsMin.Y)}\t{Fmt(cm.BoundsMax.X)}\t{Fmt(cm.BoundsMax.Y)}\t{(cm.Orthographic ? 1 : 0)}\t{Fmt(cm.OrthoWidth)}\n");
                     break;
                 case Behaviour b:
                     sb.Append("B\t").Append(b.GetType().Name).Append('\n');
@@ -2201,6 +2206,8 @@ static class Scene
                     case "fov": cam.Fov = F(value); break;
                     case "near": cam.Near = F(value); break;
                     case "far": cam.Far = F(value); break;
+                    case "ortho": cam.Orthographic = value == "1"; break;
+                    case "owidth": cam.OrthoWidth = F(value); break;
                     case "follow": cam.Target = null; cam.FollowName = Unescape(value); break; // 名前で探しなおす
                     case "ox": cam.Offset.X = F(value); break;
                     case "oy": cam.Offset.Y = F(value); break;

@@ -286,8 +286,11 @@ body.drawer .drawer-close { display: inline-block; margin-left: 6px; }
 .crumbs button { background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--text); padding: 1px 5px; white-space: nowrap; }
 .crumbs button:hover, .crumbs button.drop { border-color: var(--accent); }
 .crumbs .sep { color: var(--muted); }
-.cb-search { width: 150px; background: #111317; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
+.cb-search { width: 200px; background: #111317; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
 .cb-search:focus { outline: none; border-color: var(--accent); }
+.cb-search { min-width: 90px; }
+.cb-help { background: transparent; border: 1px solid var(--line); border-radius: 50%; width: 20px; height: 20px; padding: 0; font-size: 11px; line-height: 1; color: var(--muted); flex: none; }
+.cb-help:hover { border-color: var(--accent); color: var(--text); }
 .cb-filter { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; font-size: 12px; color: var(--text); }
 .cb-filter.on { border-color: var(--accent); color: #fff; }
 .cb-grid { flex: 1; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; position: relative; user-select: none; }
