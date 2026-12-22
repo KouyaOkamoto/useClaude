@@ -29,6 +29,13 @@ Eclipse Foundation とは関係ない。
 - File System Access API を使うので、PC の Chrome / Edge だけ。開き直したときに、許可をもう一度求められることがある
 - 両方で変わったファイルは上書きせず、どちらを残すか聞く。片方での削除は、もう片方でも消える。プロジェクトが丸ごと消えたときは聞く
 - `.java-ide/` に、コンパイルエラー（`problems.txt`）・コンソール（`console.txt`）・AI 向けの説明（`README.md`）を書き出す。AI はこれを読んで自分で直せる
+- 「Claude からの実行を許可する」をオンにすると、AI が自分で動かして確かめられる（最初はオフ）。`docker exec` にあたる
+  ```sh
+  sh .java-ide/ide.sh run HelloJava/src/intro/Hello.java
+  sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"
+  sh .java-ide/ide.sh http GET /WebSample/hello
+  ```
+  動くのはタブの中だけだが、データベースと連携中のフォルダーは書き換えられる。そのフォルダーに書き込めるほかのプログラムも、同じことを頼める
 - `.git`・`.claude`・`.vscode`・`node_modules`・`bin`・`target`・`build/classes` などは取り込まない。5000 ファイルまで
 - IDE から Claude にログインすることはない（サブスクリプションのログインを他のアプリに組み込むことは、Anthropic の規約で認められていない）。Anthropic とは関係のない、非公式の機能
 
@@ -48,6 +55,9 @@ MySQL のスレッドには SharedArrayBuffer が要り、それには COOP / CO
 
 「公式の WebAssembly 版 MySQL」は、MySQL サーバーの**中で** Wasm の関数を動かす機能で、ブラウザーで動く MySQL ではない。
 ここでは有志の移植 [benmerckx/mysql-wasm](https://github.com/benmerckx/mysql-wasm) に手を入れて使っている（`tools/mysql`）。
+
+AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイルを置き、IDE が実行して `.java-ide/results` に出力と終了コードを置く（`js/agent.js`）。
+裏に回ったタブではブラウザーがタイマーを最大で 1 分に 1 回まで遅らせるので、隠れているあいだだけ Worker の時計を使う（`js/timers.js`）。
 
 ### CheerpJ をよけているところ
 

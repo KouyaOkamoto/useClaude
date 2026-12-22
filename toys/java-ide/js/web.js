@@ -18,6 +18,7 @@ class Web {
   deploying = Promise.resolve();
   /** Service Worker の応答では Set-Cookie が効かないので、localhost:8080 の Cookie は自分で持つ */
   cookies = [];
+  #other = { cookies: [] };
 
   listen() {
     navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
@@ -32,15 +33,28 @@ class Web {
     });
   }
 
-  async #serve(m) {
+  /** AI からの要求。Cookie は画面のブラウザーと分け、応答は書き換えずに返す */
+  async ask(m) {
+    await this.deploying;
+    if (!this.server) throw new Error('サーバーが動いていません');
+    return this.#serve(m, this.#other);
+  }
+
+  /** other があれば、その Cookie を使う */
+  async #serve(m, other = null) {
+    const jar = other ?? this;
     const now = Date.now();
-    this.cookies = this.cookies.filter((c) => !c.expires || c.expires > now);
-    const cookie = this.cookies.filter((c) => m.path === c.path || m.path.startsWith(c.path.replace(/\/?$/, '/'))).map((c) => `${c.name}=${c.value}`).join('; ');
+    jar.cookies = jar.cookies.filter((c) => !c.expires || c.expires > now);
+    const cookie = jar.cookies.filter((c) => m.path === c.path || m.path.startsWith(c.path.replace(/\/?$/, '/'))).map((c) => `${c.name}=${c.value}`).join('; ');
     const headers = [['host', 'localhost:8080'], ['user-agent', navigator.userAgent], ['accept-language', navigator.languages.join(',')],
       ...m.headers.filter(([k]) => !['host', 'user-agent', 'accept-language', 'cookie', 'referer', 'content-length'].includes(k))];
     if (cookie) headers.push(['cookie', cookie]);
     if (m.referrer?.includes(PREFIX)) headers.push(['referer', toOuter(m.referrer)]);
     const r = await java.request(this.server, { method: m.method, uri: m.path, query: m.query, headers, body: new Uint8Array(m.body ?? 0) });
+    if (other) {
+      for (const [k, v] of r.headers) if (k.toLowerCase() === 'set-cookie') this.#cookie(v, m.path, other);
+      return r;
+    }
     const out = [];
     let html = false;
     for (const [k, v] of r.headers) {
@@ -66,7 +80,7 @@ class Web {
     return { status: r.status || 500, headers: out, body };
   }
 
-  #cookie(text, path) {
+  #cookie(text, path, jar = this) {
     const [first, ...rest] = text.split(';');
     const i = first.indexOf('=');
     const c = { name: first.slice(0, i).trim(), value: first.slice(i + 1).trim(), path: path.replace(/\/[^/]*$/, '') || '/' };
@@ -76,8 +90,8 @@ class Web {
       if (/^max-age$/i.test(k)) c.expires = Date.now() + Number(v) * 1000;
       if (/^expires$/i.test(k) && !c.expires) c.expires = Date.parse(v) || undefined;
     }
-    this.cookies = this.cookies.filter((x) => x.name !== c.name || x.path !== c.path);
-    if (!c.expires || c.expires > Date.now()) this.cookies.push(c);
+    jar.cookies = jar.cookies.filter((x) => x.name !== c.name || x.path !== c.path);
+    if (!c.expires || c.expires > Date.now()) jar.cookies.push(c);
   }
 }
 

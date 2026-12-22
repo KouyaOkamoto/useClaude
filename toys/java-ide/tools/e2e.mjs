@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -339,7 +339,8 @@ public class DbServlet extends HttpServlet {
     await ide('FromDisk/src/d/D.java', 'package d;\n\nclass D {}\n');
     assert.equal(await page.evaluate(() => window.ide.workspace.exists('Photos')), false);
     assert.equal(await disk('read', 'JdbcSample/.project'), null);
-    assert.match(await until('CLAUDE.md', Boolean), /problems\.txt/);
+    assert.match(await until('CLAUDE.md', Boolean), /@\.java-ide\/README\.md/);
+    assert.match(await until('.java-ide/README.md', Boolean), /problems\.txt/);
 
     // フォルダー → IDE。開いているエディタとコンパイルエラー、AI 向けの書き出し
     await t.command('run', A);
@@ -428,6 +429,82 @@ public class DbServlet extends HttpServlet {
     await page.check('.link-plan input[value=ide]');
     await page.click('dialog .primary');
     await until(A, (x) => x === src('System.out.println("ide");'));
+  },
+
+  // AI からの実行の依頼（.java-ide/requests → results）。ide.sh と同じ 2 つの形式で置く
+  async agent(t) {
+    const { page } = t;
+    await page.evaluate(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('work', { create: true }); });
+    await page.click('[data-command=claude]');
+    await page.click('.claude .main');
+    await page.click('dialog .primary');
+    await page.waitForSelector('.linked[data-state=linked]');
+    let n = 0;
+    const ask = (args, { edit = null, nul = false } = {}) => page.evaluate(async ([a, id, zero, before]) => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('work');
+      const d = await root.getDirectoryHandle('.java-ide', { create: true });
+      const [q, r] = [await d.getDirectoryHandle('requests', { create: true }), await d.getDirectoryHandle('results', { create: true })];
+      if (before) { // 直前の編集も、実行に入る
+        const parts = before[0].split('/');
+        let x = root;
+        for (const s of parts.slice(0, -1)) x = await x.getDirectoryHandle(s, { create: true });
+        const w = await (await x.getFileHandle(parts.at(-1), { create: true })).createWritable();
+        await w.write(before[1]);
+        await w.close();
+      }
+      const w = await (await q.getFileHandle(id + '.req', { create: true })).createWritable();
+      await w.write(zero ? a.join('\0') + '\0' : JSON.stringify({ args: a }));
+      await w.close();
+      const read = async (name) => (await (await r.getFileHandle(id + name)).getFile()).text();
+      for (let i = 0; i < 600; i++) {
+        const code = await read('.done').catch(() => '');
+        if (code) return { code: Number(code), text: await read('.txt') };
+        await new Promise((f) => { setTimeout(f, 100); });
+      }
+      throw new Error('返事がない: ' + a.join(' '));
+    }, [args, String(++n).padStart(3, '0'), nul, edit]);
+    const ok = async (args, want, code = 0, o) => { const r = await ask(args, o); assert.equal(r.code, code, `${args.join(' ')}: ${r.text}`); assert.match(r.text, want); return r.text; };
+
+    // 許可するまでは動かない
+    await ok(['run', 'HelloJava/src/intro/Hello.java'], /許可されていません/, 126);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+
+    await ok(['status'], /main: HelloJava\/src\/intro\/Hello\.java[\s\S]*\/WebSample\//);
+    const f = 'HelloJava/src/t/T.java';
+    await ok(['run', f, 'a b', '', '"c"\nd'], /^3:a b\|\|"c"\nd\n/, 0, { nul: true, edit: [f, main('\t\tSystem.out.println(args.length + ":" + String.join("|", args));')] });
+    await ok(['run', '--stdin', '山田\\n2\\n', 'HelloJava/src/intro/Greeting.java'], /2: こんにちは、山田さん/);
+    await ok(['run', f], /NoSuchElementException/, 1, { edit: [f, main('\t\tnew java.util.Scanner(System.in).nextLine();')] });
+    await ok(['run', f], /x\n/, 3, { edit: [f, main('\t\tSystem.out.println("x");\n\t\tSystem.exit(3);')] });
+    await ok(['run', '--timeout', '2', f], /tick[\s\S]*2 秒で終わらなかった/, 124, { edit: [f, main('\t\tSystem.out.println("tick");\n\t\tint i = 0;\n\t\twhile (true) { i++; }')] });
+    await ok(['run', f], /実行していません[\s\S]*T\.java:6/, 1, { edit: [f, main('\t\tint i = "x";')] });
+    await ok(['build'], /T\.java:6/, 1);
+    await ok(['run', 'HelloJava/none.java'], /見つかりません/, 2);
+    await ok(['run', 'HelloJava'], /複数あります/, 2);
+    await ok(['rm'], /使い方/, 2);
+
+    await ok(['sql', "CREATE DATABASE ag; USE ag; CREATE TABLE x (n INT, s VARCHAR(20)); INSERT INTO x VALUES (1, '本; \\'棚\\'')"], /1 row affected/);
+    await ok(['sql', '--db', 'ag', 'SELECT * FROM x'], /\| +1 \| 本; '棚' \|/);
+    await ok(['sql', '--db', 'ag', 'SELECT 5; SELECT * FROM nothing'], /5[\s\S]*ERROR 1146/, 1);
+
+    await ok(['http', 'GET', '/WebSample/hello'], /^HTTP 200[\s\S]*お名前/);
+    await ok(['http', '/WebSample/none'], /^HTTP 404/);
+    const S = 'WebSample/src/main/java/servlet/E.java';
+    const servlet = (body) => `package servlet;\nimport jakarta.servlet.annotation.WebServlet;\nimport jakarta.servlet.http.*;\n@WebServlet("/e")\npublic class E extends HttpServlet {\n\tprotected void doPost(HttpServletRequest q, HttpServletResponse r) throws java.io.IOException {\n\t\t${body}\n\t}\n}\n`;
+    await ok(['http', 'POST', '/WebSample/e', '-d', '{"a":"本"}', '-H', 'X-T: 1'], /^HTTP 201[\s\S]*application\/json[\s\S]*1\{"a":"本"\}2?/, 0, { edit: [S, servlet('r.setStatus(201); r.setContentType("application/json;charset=UTF-8"); r.getWriter().print(q.getHeader("X-T") + new String(q.getInputStream().readAllBytes(), "UTF-8"));')] });
+    const count = 'Integer n = (Integer) q.getSession().getAttribute("n"); n = n == null ? 1 : n + 1; q.getSession().setAttribute("n", n); r.getWriter().print("n=" + n);';
+    await ok(['http', 'POST', '/WebSample/e'], /n=1/, 0, { edit: [S, servlet(count)] });
+    await ok(['http', 'POST', '/WebSample/e'], /n=2/);
+    await ok(['http', 'POST', '/WebSample/e'], /^HTTP 500[\s\S]*Tomcat のログ[\s\S]*こわれた/, 0, { edit: [S, servlet('throw new IllegalStateException("こわれた");')] });
+
+    // 取り消すと、また断る。開き直しても許可は続く
+    assert.match(await page.innerText('.claude'), /http POST \/WebSample\/e/);
+    await page.reload();
+    await page.waitForFunction(() => window.ide?.folder.state === 'linked' && window.ide.folder.agent && window.ide.java.state === 'ready', null, { timeout: 60000 });
+    await t.command('claude');
+    await page.uncheck('.claude section:has-text("Claude からの実行") input');
+    await ok(['status'], /許可されていません/, 126);
   },
 };
 

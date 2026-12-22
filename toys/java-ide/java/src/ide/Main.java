@@ -79,7 +79,7 @@ public final class Main {
         }
     }
 
-    /** 実行する。args は改行区切り。runPath は実行時だけのクラスパス（src の中の properties など）。breakpoints が null でなければデバッグ実行 */
+    /** 実行する。args は 1 つずつ終わりに NUL を付けたもの。runPath は実行時だけのクラスパス（src の中の properties など）。breakpoints が null でなければデバッグ実行 */
     public static String run(int id, String classPath, String runPath, String files, String mainClass, String args, String breakpoints) {
         try {
             List<Build.Source> units = sources(files);
@@ -88,7 +88,7 @@ public final class Main {
             RunGroup g = new RunGroup(id);
             GROUPS.put(id, g);
             ClassLoader loader = new Loader(r.classes, runPath, Main.class.getClassLoader());
-            Thread t = new Thread(g, () -> main(g, loader, mainClass, args.isEmpty() ? new String[0] : args.split("\n")), "main", 1 << 26);
+            Thread t = new Thread(g, () -> main(g, loader, mainClass, args.isEmpty() ? new String[0] : args.substring(0, args.length() - 1).split("\0", -1)), "main", 1 << 26);
             t.setContextClassLoader(loader);
             t.start();
             return "";

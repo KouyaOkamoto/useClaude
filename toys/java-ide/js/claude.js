@@ -10,6 +10,7 @@ import { java } from './java.js';
 import { prefs } from './prefs.js';
 import { SAMPLES } from './samples.js';
 import { folder, STATUS_DIR } from './folder.js';
+import * as agent from './agent.js';
 
 const time = (d) => d.toLocaleTimeString('ja-JP');
 const button = (label, run, props = {}) => h('button', { ...props, onclick: async (e) => {
@@ -116,7 +117,7 @@ const GUIDE = `# このフォルダーについて（AI エージェント向け
 
 1. このフォルダーのファイルを直接編集する。1〜2 秒でブラウザーの IDE に反映され、自動でコンパイルされる
 2. 数秒待ってから \`${STATUS_DIR}/problems.txt\` を読み、コンパイルエラーを確かめる。「状態: 完了」で、「確認した時刻」が編集より後なら最新
-3. 実行は、利用者がブラウザーの ▶ で行う。実行してもらい、\`${STATUS_DIR}/console.txt\`（標準出力・例外・Tomcat のログ）を読む
+3. 動かして確かめる。許可されていれば、下の「自分で実行する」の方法で行う。許可されていなければ、利用者にブラウザーの ▶ で実行してもらい、\`${STATUS_DIR}/console.txt\`（標準出力・例外・Tomcat のログ）を読む
 
 反映されないときは、ブラウザーのタブが開いているか、連携が続いているかを利用者に確かめてください。
 
@@ -127,13 +128,26 @@ const GUIDE = `# このフォルダーについて（AI エージェント向け
 - Web アプリの URL は \`http://localhost:8080/プロジェクト名/\`。ブラウザーの IDE の中からだけ開ける
 - フォルダー 1 つが 1 つのプロジェクト。構成は \`.classpath\` と \`.settings/\` に従う。Maven・Gradle は使えない。ライブラリは \`WEB-INF/lib\` に jar を置く
 - 使えないもの: 外のネットワークへの接続、非同期サーブレット
-- SQL は、利用者が IDE で .sql ファイルを開いて実行する
 - \`bin\`・\`build/classes\`・\`target\` と \`${STATUS_DIR}\` は、IDE に反映されない
+
+${agent.AGENT_GUIDE}`;
+
+/** 説明の本体は .java-ide/README.md に置き、いつも新しくする */
+const POINTER = `# このフォルダーについて
+
+Java・Tomcat・MySQL はこの PC にはなく、連携しているブラウザーの IDE の中だけで動いています。
+\`java\`・\`javac\`・\`mvn\`・\`mysql\` は使わず、作業の前に次の説明を読んでください。
+
+@${STATUS_DIR}/README.md
 `;
+/** 説明をすべて書いていた、最初の版の CLAUDE.md */
+const OLD_GUIDE = '942:5272367695459548';
 
 async function writeGuide() {
   await folder.writeStatus('README.md', GUIDE);
   await folder.writeStatus('.gitignore', '*\n');
+  await folder.writeStatus('ide.sh', agent.SCRIPT);
+  await folder.createTop('CLAUDE.md', POINTER, OLD_GUIDE);
   version = '';
   writeConsole();
   writeProblems();
@@ -181,7 +195,7 @@ async function connect() {
   if (!v) return;
   await folder.link(plan, v);
   await writeGuide();
-  if (v.guide) await folder.createTop('CLAUDE.md', GUIDE);
+  if (v.guide) await folder.createTop('CLAUDE.md', POINTER);
   await folder.sync({ quiet: true });
   toast(`「${folder.name}」と連携しました`);
 }
@@ -227,6 +241,17 @@ function intro() {
 }
 const chat = () => card('ブラウザーのチャットに聞くとき', h('p', {}, 'claude.ai のチャットなど、フォルダーを読めない AI には、開いているファイル・エラー・コンソールをまとめて貼れます。'), button('まとめてコピー', copyForChat));
 
+const CODES = { 0: '成功', 1: '失敗', 2: '使い方の間違い', 124: '時間切れ', 125: '古い依頼', 126: '許可なし' };
+function permission() {
+  const box = h('input', { type: 'checkbox', checked: folder.agent, onchange: async () => {
+    if (box.checked && !await confirmBox('Claude からの実行', 'Claude Code が、この IDE の中でプログラム・SQL・Web アプリを実行できるようにしますか？\n\n「実行 → 結果を見る → 直す」を Claude が自分で繰り返せるようになります。動くのはこのタブの中だけですが、データベースと、連携しているフォルダーの中身は書き換えられます。\n\nこのフォルダーに書き込めるほかのプログラムも、同じことを頼めるようになります。', '許可する')) { box.checked = false; return; }
+    await folder.allowAgent(box.checked);
+  } });
+  return card('Claude からの実行', h('label.check', {}, box, ' Claude からの実行を許可する'),
+    h('p.dim', {}, folder.agent ? 'Claude Code は、プログラム・SQL・Web アプリを自分で動かして確かめられます。止めたいときは、チェックを外してください。' : 'オンにすると、Claude Code が自分で実行して、結果を見ながら直せるようになります。'),
+    agent.history.map((r) => h('div.row', {}, icon(r.code === null ? 'info' : r.code === 0 ? 'run' : 'error'), h('span.path.command', { title: r.args.join(' ') }, r.args.join(' ').replace(/\s+/g, ' ').slice(0, 160) || 'help'), h('span.dim', {}, r.code === null ? '実行中…' : CODES[r.code] ?? `終了コード ${r.code}`), h('span.dim', {}, time(r.time)))));
+}
+
 function live() {
   const list = [...folder.changes].sort((a, b) => b[1].time - a[1].time);
   const left = [...folder.excluded];
@@ -241,8 +266,9 @@ function live() {
       return h('div.row', { 'data-path': p }, icon(fileIcon(p)), h('button.path', { title: '差分を表示', onclick: () => showDiff(p, c.before, c.after, '変更の前', '変更の後') }, p), h('span.kind', {}, c.before === undefined ? '追加' : c.after === undefined ? '削除' : '変更'),
         h('span.added', {}, `+${plus}`), h('span.removed', {}, `−${minus}`), h('span.dim', {}, time(c.time)), button('元に戻す', () => revert(p)));
     }), h('div.actions', {}, button('すべて確認済みにする', () => { folder.changes.clear(); render(); hooks.refresh(); }))] : h('p.dim', {}, 'まだありません。Claude Code がファイルを変更すると、ここに並びます。')),
+    permission(),
     card('Claude Code の使い方', h('p', {}, `「${folder.name}」を Claude Code で開いて頼んでください。頼み方の例:`),
-      ['一覧画面に検索機能を付けて。終わったらコンパイルエラーがないか確認して', '実行したら例外が出ました。console.txt を見て直して'].map((t) => h('div.row', {}, h('span.path', {}, t), button('コピー', async () => { await navigator.clipboard.writeText(t); toast('コピーしました'); }))),
+      (folder.agent ? ['一覧画面に検索機能を付けて。実際に動かして確認して', 'Main.java を実行して、例外が出たら直るまで繰り返して'] : ['一覧画面に検索機能を付けて。終わったらコンパイルエラーがないか確認して', '実行したら例外が出ました。console.txt を見て直して']).map((t) => h('div.row', {}, h('span.path', {}, t), button('コピー', async () => { await navigator.clipboard.writeText(t); toast('コピーしました'); }))),
       h('p.dim', {}, `環境の説明は ${STATUS_DIR}/README.md、エラーは ${STATUS_DIR}/problems.txt、コンソールは ${STATUS_DIR}/console.txt に書き出しています。自分の CLAUDE.md を使っているときは、「${STATUS_DIR}/README.md を読むこと」と書き足してください。`)),
     left.length > 0 && card('連携していないプロジェクト', left.map((p) => h('div.row', {}, icon('project'), h('span.path', {}, p), button('連携に加える', () => folder.include(p))))),
     chat(),
@@ -272,7 +298,8 @@ export const claudeBadge = () => (folder.state === 'none' ? '' : folder.state !=
 export async function initClaude() {
   folder.dirty = (path) => Boolean(textEditors().find((e) => e.path === path)?.dirty);
   folder.addEventListener('change', () => { render(); hooks.refresh(); });
-  folder.addEventListener('tick', () => { tick(); writeConsole(); });
+  folder.addEventListener('tick', () => { tick(); writeConsole(); agent.serve(); });
+  agent.events.addEventListener('change', render);
   folder.addEventListener('attention', () => { openClaude(); toast('フォルダーと IDE の両方で変わったものがあります', 'warning'); });
   folder.addEventListener('pulled', async ({ paths }) => {
     // 消えたファイルのエディタを閉じる

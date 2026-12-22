@@ -20,6 +20,7 @@ export class ConsolePage {
   #pending = [];
   #size = 0;
   #lines = [];
+  #ended = false;
   #waiting = false;
 
   constructor(title, { stop, input = true } = {}) {
@@ -131,10 +132,17 @@ export class ConsolePage {
     }
   }
 
+  /** 標準入力をまとめて渡し、そこで終わりにする */
+  feed(text) {
+    this.#lines.push(...(text.match(/[^\n]*\n|[^\n]+$/g) ?? []));
+    this.#ended = true;
+    this.#feed();
+  }
+
   #feed() {
-    if (!this.#waiting || !this.#lines.length) return;
+    if (!this.#waiting || (!this.#lines.length && !this.#ended)) return;
     this.#waiting = false;
-    java.input(this.id, this.#lines.shift());
+    java.input(this.id, this.#lines.shift() ?? '');
   }
 
   finish() {

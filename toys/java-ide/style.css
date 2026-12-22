@@ -286,3 +286,4 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 26
 .diff tr.removed { background: #cc3b3b2b; }
 .diff .gap td { text-align: center; color: var(--dim); background: var(--gutter); }
 .start { margin: 0 0 18px; }
+.claude .command { font-family: var(--mono); }

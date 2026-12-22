@@ -162,23 +162,32 @@ export async function chooseModules() {
   if (state.status === 'started') { if (removed) await startServer(state.debug); else await publish(); }
 }
 
+export const serverConsole = () => state.page;
+export const serverStatus = () => LABEL[state.status];
+
+/** 追加・始動・配備をして、要求を送れるようにする。配備できなければ false。debug を省くと、動いているサーバーをそのまま使う */
+export async function prepare(project, debug = state.debug) {
+  if (!modules().includes(project)) prefs.set('deployed', [...prefs.get('deployed'), project]);
+  while (busy()) await new Promise((r) => { setTimeout(r, 200); });
+  if (state.status !== 'started' || state.debug !== debug) await startServer(debug);
+  else {
+    if (!published.has(project)) published.set(project, 'dirty');
+    clearTimeout(timer);
+    await publish();
+  }
+  return published.get(project) !== 'error';
+}
+
 /** 「サーバーで実行」: 追加・始動・配備をして、そのページを開く */
 export async function runOnServer(path, debug = false) {
   await hooks.saveAll();
   const project = path.split('/')[0];
   const p = workspace.project(project);
   if (!p.web) { await alertBox('サーバーで実行', '選択したものは、サーバー上では実行できません（動的 Web プロジェクトではありません）。', 'error'); return; }
-  if (!modules().includes(project)) prefs.set('deployed', [...prefs.get('deployed'), project]);
   prefs.set('lastLaunch', { type: 'server', file: path, debug });
   if (busy()) { toast('サーバーの準備中です。少し待ってからもう一度実行してください'); return; }
   try {
-    if (state.status !== 'started' || state.debug !== debug) await startServer(debug);
-    else {
-      if (!published.has(project)) published.set(project, 'dirty');
-      clearTimeout(timer);
-      await publish();
-    }
-    if (published.get(project) === 'error') return;
+    if (!await prepare(project, debug)) return;
     openBrowser(`http://localhost:8080/${p.context ? p.context + '/' : ''}${urlOf(path, p)}`);
   } catch (e) {
     report(e);
