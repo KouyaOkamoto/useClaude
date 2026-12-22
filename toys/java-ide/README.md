@@ -34,6 +34,7 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh run HelloJava/src/intro/Hello.java
   sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"
   sh .java-ide/ide.sh http GET /WebSample/hello
+  sh .java-ide/ide.sh open /WebSample/hello      # IDE のブラウザーに表示する
   ```
   動くのはタブの中だけだが、データベースと連携中のフォルダーは書き換えられる。そのフォルダーに書き込めるほかのプログラムも、同じことを頼める
 - `.git`・`.claude`・`.vscode`・`node_modules`・`bin`・`target`・`build/classes` などは取り込まない。5000 ファイルまで

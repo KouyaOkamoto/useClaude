@@ -212,9 +212,8 @@ async function revert(path) {
   if (!await confirmBox('変更を元に戻す', `'${path}' を、連携で変更が届く前の内容に戻しますか？\n\nそのあとに IDE で編集した分も戻り、PC のフォルダーにも反映されます。`, '元に戻す', 'warning')) return;
   const e = textEditors().find((x) => x.path === path);
   if (e?.dirty) e.replace(e.saved ?? '', true);
-  folder.changes.delete(path);
+  await folder.confirm(path);
   await workspace.write(path, c.before);
-  render();
 }
 
 // ------------------------------------------------------------------ タブ
@@ -249,7 +248,7 @@ function permission() {
   } });
   return card('Claude からの実行', h('label.check', {}, box, ' Claude からの実行を許可する'),
     h('p.dim', {}, folder.agent ? 'Claude Code は、プログラム・SQL・Web アプリを自分で動かして確かめられます。止めたいときは、チェックを外してください。' : 'オンにすると、Claude Code が自分で実行して、結果を見ながら直せるようになります。'),
-    agent.history.map((r) => h('div.row', {}, icon(r.code === null ? 'info' : r.code === 0 ? 'run' : 'error'), h('span.path.command', { title: r.args.join(' ') }, r.args.join(' ').replace(/\s+/g, ' ').slice(0, 160) || 'help'), h('span.dim', {}, r.code === null ? '実行中…' : CODES[r.code] ?? `終了コード ${r.code}`), h('span.dim', {}, time(r.time)))));
+    agent.history.map((r) => h('div.row', {}, icon(r.code === null ? 'info' : r.code || r.status >= 500 ? 'error' : r.status >= 400 ? 'warning' : 'run'), h('span.path.command', { title: r.args.join(' ') }, r.args.join(' ').replace(/\s+/g, ' ').slice(0, 160) || 'help'), h('span.dim', {}, r.code === null ? '実行中…' : r.status ? `HTTP ${r.status}` : CODES[r.code] ?? `終了コード ${r.code}`), h('span.dim', {}, time(r.time)))));
 }
 
 function live() {
@@ -265,10 +264,10 @@ function live() {
       const [plus, minus] = count(c);
       return h('div.row', { 'data-path': p }, icon(fileIcon(p)), h('button.path', { title: '差分を表示', onclick: () => showDiff(p, c.before, c.after, '変更の前', '変更の後') }, p), h('span.kind', {}, c.before === undefined ? '追加' : c.after === undefined ? '削除' : '変更'),
         h('span.added', {}, `+${plus}`), h('span.removed', {}, `−${minus}`), h('span.dim', {}, time(c.time)), button('元に戻す', () => revert(p)));
-    }), h('div.actions', {}, button('すべて確認済みにする', () => { folder.changes.clear(); render(); hooks.refresh(); }))] : h('p.dim', {}, 'まだありません。Claude Code がファイルを変更すると、ここに並びます。')),
+    }), h('div.actions', {}, button('すべて確認済みにする', () => folder.confirm()))] : h('p.dim', {}, 'まだありません。Claude Code がファイルを変更すると、ここに並びます。')),
     permission(),
     card('Claude Code の使い方', h('p', {}, `「${folder.name}」を Claude Code で開いて頼んでください。頼み方の例:`),
-      (folder.agent ? ['一覧画面に検索機能を付けて。実際に動かして確認して', 'Main.java を実行して、例外が出たら直るまで繰り返して'] : ['一覧画面に検索機能を付けて。終わったらコンパイルエラーがないか確認して', '実行したら例外が出ました。console.txt を見て直して']).map((t) => h('div.row', {}, h('span.path', {}, t), button('コピー', async () => { await navigator.clipboard.writeText(t); toast('コピーしました'); }))),
+      (folder.agent ? ['一覧画面に検索機能を付けて。動かして確認したら、できた画面を開いて見せて', 'Main.java を実行して、例外が出たら直るまで繰り返して'] : ['一覧画面に検索機能を付けて。終わったらコンパイルエラーがないか確認して', '実行したら例外が出ました。console.txt を見て直して']).map((t) => h('div.row', {}, h('span.path', {}, t), button('コピー', async () => { await navigator.clipboard.writeText(t); toast('コピーしました'); }))),
       h('p.dim', {}, `環境の説明は ${STATUS_DIR}/README.md、エラーは ${STATUS_DIR}/problems.txt、コンソールは ${STATUS_DIR}/console.txt に書き出しています。自分の CLAUDE.md を使っているときは、「${STATUS_DIR}/README.md を読むこと」と書き足してください。`)),
     left.length > 0 && card('連携していないプロジェクト', left.map((p) => h('div.row', {}, icon('project'), h('span.path', {}, p), button('連携に加える', () => folder.include(p))))),
     chat(),
