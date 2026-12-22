@@ -483,3 +483,7 @@ body.lang-cpp .cpp-only { display: block; }
 #inspector [hidden] { display: none !important; }
 #inspector .mixed { outline: 1px dashed #fbbf24; outline-offset: -1px; }
 #inspector input.mixed::placeholder { color: #fbbf24; }
+
+/* インスペクターの設定: Game Mode の見出し */
+.gm-head { grid-column: 1 / -1; margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.gm-select { min-width: 0; }

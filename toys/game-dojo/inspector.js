@@ -44,7 +44,7 @@ export function placeMenu(menu, anchor) {
   addEventListener('resize', close);
 }
 
-const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', button: '▣', bar: '▬', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', au: '♪', script: '{}' };
+const ICON = { tf: '✥', shape: '■', spr: '▧', fb: '▶', tm: '▦', label: 'T', button: '▣', bar: '▬', col: '▢', rb: '⬇', mesh: '◆', light: '☀', cam: '🎥', au: '♪', ps: '⚑', script: '{}' };
 // 3D のプロジェクトで、3D の Transform（x・y・z）を出すか。Shape・Label だけのもの（画面に重ねる 2D）はピクセルの Transform
 const MIXED = '—'; // 複数選んで値がちがう所
 const transform3d = ({ obj, dim }) => dim === 3 && !((obj.shape || obj.label || obj.spr || obj.bar) && !obj.mesh && !obj.light && !obj.cam);
@@ -150,6 +150,7 @@ export class Inspector {
     for (const s of obj.scripts) parts.push(JSON.stringify(meta[s.name] ?? Object.keys(s.fields)));
     for (const o of target.others ?? []) parts.push(`o${o.id}`, ...Object.keys(COMPONENTS).filter((k) => o[k]), ...o.scripts.map((s) => s.name), o.au?.spatial ? 's' : '');
     // 選べるもの（レイヤー・追いかける相手の名前）が変わったら作り直す
+    if (obj.ps) parts.push(obj.name);
     if (obj.col) parts.push(JSON.stringify(target.layers ?? []));
     if (obj.cam) parts.push(JSON.stringify(target.objectNames ?? []));
     if (obj.spr) parts.push(obj.spr.image, JSON.stringify((target.images ?? []).map((im) => [im.name, im.uid])), obj.fb ? 'fb' : '');
@@ -433,6 +434,13 @@ export class Inspector {
         el('p', { class: 'note' }, (list.length ? '' : '⚠ 音のアセットがありません。アセットの「＋」→「音をインポート…」で WAV / MP3 / OGG を入れます。')
           + `「再生時に鳴らす」をつけると、オブジェクトが出てきたときに鳴ります。スクリプトからは ${cs ? 'GetComponent<AudioSource>().Play()' : 'get_component<AudioSource>()->play()'} で鳴らせます。`
           + `Spatial をつけると、カメラから遠いほど小さく（Min Distance まではそのまま、Max Distance で 0）、左右にも分かれて聞こえます`),
+      ]));
+    }
+    if (this.has('ps')) {
+      const cpp = target.lang === 'cpp';
+      out.push(this.comp('ps', 'PlayerStart（プレイヤーの始まる所）', [
+        el('p', { class: 'note' }, 'シーンの設定の Game Mode で選んだ「プレイヤー」のプレハブが、シーンが始まるときにここ（この位置と回転）に出ます。いくつもあるときは、ヒエラルキーでいちばん上の有効なものから。'
+          + (cpp ? `SceneManager::load_scene("シーン", "${obj.name}") や GameMode::set_start_name("${obj.name}")` : `SceneManager.LoadScene("シーン", "${obj.name}") や GameMode.StartName = "${obj.name}"`) + ' で、ここを選べます'),
       ]));
     }
     if (this.has('col')) {

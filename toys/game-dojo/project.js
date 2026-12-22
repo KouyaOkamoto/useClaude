@@ -23,6 +23,8 @@
 //     （コマは画像の中の範囲。Flipbook は name でさす。エンジンには K 行で渡す）
 //   sounds: [{ uid, name, folder, dur: 秒, data: 'data:audio/wav;base64,…' }]  インポートした音（Audio.Play("名前")・AudioSource の clip でさす。
 //     エンジンには SND 行で名前と長さだけ渡し、PLAY 命令はこの並びの番号でさす）
+//   gameMode?: { player?: プレハブの名前, mode?: プレハブの名前 }  Game Mode。シーンが始まるとき、player は PlayerStart（ps）に、mode（ルール）は 1 つ作る
+//     scenes[i].gameMode に同じ形で書くと、そのシーンだけ変えられる（'' なら「なし」、書かなければプロジェクトと同じ）。エンジンには N 行で渡す
 //   screen?: { w, h }  ゲーム画面の大きさ（なければ 480 × 360。64〜1920。エンジンには SCREEN 行で渡す）
 // }
 // version 2（シーンが 1 つ: objects / background）は、読み込むときに migrate で直す
@@ -40,6 +42,7 @@
 //   col = { kind: 0 四角（箱）| 1 円（球）, w, h, d, trigger, layer, friction? }   rb = { vx, vy, vz, gravity, bounciness, drag? }（d・vz は 3D 用）
 //   mesh = { kind: 0 箱 | 1 球 | 2 板 | 3 円柱, color }  light = { color, intensity }（この 2 つは 3D だけ）
 //   au = { clip: 音の名前, volume, pitch, loop, start: 有効になったら鳴らす, spatial: 距離で小さくする, min, max: その距離 }（AudioSource）
+//   ps = {}（PlayerStart。プレイヤーの始まる所の印）
 //   cam = { fov, near, far, follow: 追いかけるオブジェクトの名前, ox, oy, oz: 相手からのずれ, lag: 遅れ（秒）, look: 3D で相手を向く,
 //           limit: 2D で映す範囲を限る, minx, miny, maxx, maxy: その範囲 }（fov・near・far・look は 3D、limit〜maxy は 2D だけ使う）
 // 値の書きかえはインスペクターと同じ「パス」で行う（再生中は同じパスをエンジンに送る）。README の「パス」を参照
@@ -60,6 +63,7 @@ export const COMPONENTS = {
   light: { title: 'Light', dims: [3], make: () => ({ color: 0xffffff, intensity: 1 }) },
   cam: { title: 'Camera', dims: [2, 3], make: (o, dim = 2) => camDefaults(dim) },
   au: { title: 'AudioSource', dims: [2, 3], make: (o, dim = 2) => audioDefaults(dim) },
+  ps: { title: 'PlayerStart', dims: [2, 3], make: () => ({}) },
 };
 export function audioDefaults(dim = 2, clip = '') {
   return { clip, volume: 1, pitch: 1, loop: false, start: false, spatial: false, min: dim === 3 ? 2 : 100, max: dim === 3 ? 30 : 600 };
@@ -583,10 +587,36 @@ function writeObject(lines, head, o) {
     const a = o.au;
     lines.push(['AU', escape(a.clip ?? ''), fmt(a.volume ?? 1), fmt(a.pitch ?? 1), a.loop ? 1 : 0, a.start ? 1 : 0, a.spatial ? 1 : 0, fmt(a.min ?? 100), fmt(a.max ?? 600)].join('\t'));
   }
+  if (o.ps) lines.push('PS');
   for (const s of o.scripts) {
     lines.push(`B\t${s.name}`);
     for (const [k, v] of Object.entries(s.fields)) lines.push(`F\t${k}\t${v}`);
   }
+}
+
+// ---- Game Mode ----
+// そのシーンで使うプレハブの名前（シーンの設定 → プロジェクトの設定。ないプレハブは ''）
+export function gameModeFor(p, sc) {
+  const pick = (k) => {
+    const n = sc?.gameMode?.[k] ?? p.gameMode?.[k] ?? '';
+    return n && p.prefabs?.some((x) => x.name === n) ? n : '';
+  };
+  return { player: pick('player'), mode: pick('mode') };
+}
+export const GAME_MODE_NAMES = { player: 'プレイヤー', mode: 'ルール' };
+// プレハブ name を選んでいる Game Mode の設定の一覧 → [{ gm: 設定, key: 'player' | 'mode', scene?: シーン }]
+export function gameModeUses(p, name) {
+  const out = [];
+  for (const [gm, scene] of [[p.gameMode], ...p.scenes.map((sc) => [sc.gameMode, sc])]) {
+    for (const key of ['player', 'mode']) if (gm?.[key] === name) out.push({ gm, key, scene });
+  }
+  return out;
+}
+// 設定を変える。target はプロジェクトかシーン。value が undefined なら消す（シーンは「プロジェクトと同じ」）
+export function setGameMode(target, key, value) {
+  const gm = { ...target.gameMode };
+  if (value === undefined) delete gm[key]; else gm[key] = value;
+  if (Object.keys(gm).length) target.gameMode = gm; else delete target.gameMode;
 }
 
 // start: 再生を始めるシーンの番号 / save: セーブの中身 { キー: 値 }
@@ -604,7 +634,8 @@ export function toSceneText(project, start = project.scene ?? 0, save = {}) {
   }
   for (const sc of project.scenes) {
     const kz = typeof sc.killZ === 'number' && Number.isFinite(sc.killZ);
-    lines.push(['N', escape(sc.name), sc.background, fmt(sc.gravity ?? 1), kz ? 1 : 0, fmt(kz ? sc.killZ : 0)].join('\t'));
+    const gm = gameModeFor(project, sc);
+    lines.push(['N', escape(sc.name), sc.background, fmt(sc.gravity ?? 1), kz ? 1 : 0, fmt(kz ? sc.killZ : 0), escape(gm.player), escape(gm.mode)].join('\t'));
     for (const o of sc.objects) writeObject(lines, 'O', o);
   }
   for (const o of project.prefabs) for (const x of [o, ...(o.kids ?? [])]) writeObject(lines, 'P', x);
@@ -665,6 +696,7 @@ export function parseObjects(text) {
         cur.au = { clip: unescape(p[1] ?? ''), volume: num(p[2]), pitch: num(p[3]), loop: p[4] === '1', start: p[5] === '1', spatial: p[6] === '1', min: num(p[7]), max: num(p[8]) };
         if (p.length > 9) cur.au.playing = p[9] === '1'; // 再生中の様子だけ
       } break;
+      case 'PS': if (cur) cur.ps = {}; break;
       case 'BR': if (cur) cur.bar = { value: num(p[1]), w: num(p[2]), h: num(p[3]), fill: +p[4], back: +p[5], dir: +p[6] || 0, order: +p[7] || 0, screen: p[8] !== '0' }; break;
       case 'L': if (cur) cur.label = { size: num(p[1]), color: +p[2], order: +p[3], align: +p[4], text: unescape(p[5] ?? ''), screen: p[6] === '1' }; break;
       case 'C': if (cur) cur.col = { kind: +p[1], w: num(p[2]), h: num(p[3]), d: p.length > 5 ? num(p[5]) : 32, trigger: p[4] === '1', layer: +(p[6] ?? 0) || 0, friction: p.length > 7 ? num(p[7]) : 0 }; break;
@@ -683,7 +715,7 @@ export function parseObjects(text) {
 
 // 再生中の値をシーンのオブジェクトに書き戻す（「変更をシーンに残す」）
 // live: parseSnapshot の selected。touched: 再生中にインスペクターなどで変えた値の path（Rigidbody の速さは、変えたときだけ残す）
-export const KEEP_COMPONENTS = ['shape', 'spr', 'fb', 'tm', 'label', 'button', 'bar', 'col', 'rb', 'mesh', 'light', 'cam', 'au'];
+export const KEEP_COMPONENTS = ['shape', 'spr', 'fb', 'tm', 'label', 'button', 'bar', 'col', 'rb', 'mesh', 'light', 'cam', 'au', 'ps'];
 export function keepRuntime(obj, live, touched = new Set()) {
   obj.name = live.name;
   obj.tag = live.tag;
@@ -910,9 +942,9 @@ export async function loadSample(entry, lang) {
   const p = {
     version: 3, lang, sample: entry.id, dim: scene.dim === 3 ? 3 : 2,
     scenes: scenes.map((sc) => ({ name: sc.name, background: color(sc.background), ...(sc.gravity !== undefined ? { gravity: sc.gravity } : {}),
-      ...(sc.killZ !== undefined ? { killZ: sc.killZ } : {}), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
+      ...(sc.killZ !== undefined ? { killZ: sc.killZ } : {}), ...(sc.gameMode ? { gameMode: sc.gameMode } : {}), objects: sc.objects.map(fill), folder: 'Scenes' })), scene: 0,
     prefabs: prefabList.map((o) => ({ ...fill(o), ...(o.kids ? { kids: o.kids.map(fill) } : {}), folder: 'Prefabs' })), scripts: scripts.map((s) => ({ ...s, folder: 'Scripts' })), meta: {},
-    nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images, sounds, inputs: scene.inputs,
+    nextId: Math.max(0, ...all.map((o) => o.id)) + 1, layers, collision: {}, images, sounds, inputs: scene.inputs, ...(scene.gameMode ? { gameMode: scene.gameMode } : {}),
     anims: (scene.anims ?? []).map((a) => {
       const im = images.find((x) => x.name === a.image);
       const frames = a.grid ? gridFrames(im?.w ?? 0, im?.h ?? 0, ...a.grid) : (a.frames ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
@@ -979,7 +1011,8 @@ export function classUses(p, cls) {
   return out;
 }
 // アセット（kind: scene / script / prefab / image / sound / anim）を使っている所の一覧
-// → [{ at: 'object', scene, id, text } | { at: 'prefab', id, text } | { at: 'anim', name, text } | { at: 'script', file, line, col, text } | { at: 'start', text }]
+// → [{ at: 'object', scene, id, text } | { at: 'prefab', id, text } | { at: 'anim', name, text } | { at: 'script', file, line, col, text } | { at: 'start', text }
+//    | { at: 'settings', scene?, text }]
 export function findReferences(p, kind, name) {
   const out = [];
   const comps = (o) => {
@@ -1005,6 +1038,7 @@ export function findReferences(p, kind, name) {
   }
   if (kind === 'image') for (const a of p.anims ?? []) if (a.image === name) out.push({ at: 'anim', name: a.name, text: `アニメ「${a.name}」のコマの画像` });
   if (kind === 'scene' && p.scenes[0]?.name === name) out.push({ at: 'start', text: 'ゲームはこのシーンから始まります（最初のシーン）' });
+  if (kind === 'prefab') for (const u of gameModeUses(p, name)) out.push({ at: 'settings', scene: u.scene ? p.scenes.indexOf(u.scene) : undefined, text: `${u.scene ? `シーン「${u.scene.name}」` : 'プロジェクト'}の Game Mode（${GAME_MODE_NAMES[u.key]}）` });
   const code = kind === 'script' ? classUses(p, className(name)) : stringUses(p, name);
   for (const u of code) out.push({ at: 'script', file: u.file, line: u.line, col: u.col, text: `${u.file} ${u.line} 行: ${u.text}` });
   return out;

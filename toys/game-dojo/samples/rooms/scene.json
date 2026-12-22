@@ -1,0 +1,551 @@
+{
+ "scripts": [
+  "Rules",
+  "Player",
+  "Door",
+  "Checkpoint",
+  "Coin"
+ ],
+ "gameMode": {
+  "player": "Player",
+  "mode": "Rules"
+ },
+ "scenes": [
+  {
+   "name": "Field",
+   "background": "#38bdf8",
+   "killZ": 420,
+   "objects": [
+    {
+     "id": 1,
+     "name": "Start",
+     "tf": {
+      "x": 40,
+      "y": 300
+     },
+     "ps": {}
+    },
+    {
+     "id": 2,
+     "name": "GroundL",
+     "tf": {
+      "x": 100.0,
+      "y": 340.0
+     },
+     "shape": {
+      "kind": 0,
+      "w": 200,
+      "h": 40,
+      "color": "#4d7c0f",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 200,
+      "h": 40,
+      "trigger": false
+     }
+    },
+    {
+     "id": 3,
+     "name": "GroundR",
+     "tf": {
+      "x": 380.0,
+      "y": 340.0
+     },
+     "shape": {
+      "kind": 0,
+      "w": 200,
+      "h": 40,
+      "color": "#4d7c0f",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 200,
+      "h": 40,
+      "trigger": false
+     }
+    },
+    {
+     "id": 4,
+     "name": "Ledge",
+     "tf": {
+      "x": 75.0,
+      "y": 178.0
+     },
+     "shape": {
+      "kind": 0,
+      "w": 150,
+      "h": 16,
+      "color": "#4d7c0f",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 150,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 5,
+     "name": "Flag",
+     "tf": {
+      "x": 310,
+      "y": 300
+     },
+     "ps": {},
+     "shape": {
+      "kind": 0,
+      "w": 8,
+      "h": 40,
+      "color": "#9ca3af",
+      "order": -1
+     },
+     "col": {
+      "kind": 0,
+      "w": 24,
+      "h": 40,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Checkpoint",
+       "fields": {}
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "name": "CaveDoor",
+     "tf": {
+      "x": 430,
+      "y": 296
+     },
+     "ps": {},
+     "shape": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "color": "#92400e",
+      "order": -1
+     },
+     "col": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Door",
+       "fields": {
+        "scene": "Cave",
+        "door": "FieldDoor"
+       }
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "name": "LedgeDoor",
+     "tf": {
+      "x": 115,
+      "y": 146
+     },
+     "ps": {},
+     "shape": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "color": "#92400e",
+      "order": -1
+     },
+     "col": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Door",
+       "fields": {
+        "scene": "Cave",
+        "door": "UpperDoor"
+       }
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "name": "CoinA",
+     "tf": {
+      "x": 240,
+      "y": 240
+     },
+     "shape": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "color": "#fbbf24",
+      "order": 1
+     },
+     "col": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Coin",
+       "fields": {}
+      }
+     ]
+    },
+    {
+     "id": 9,
+     "name": "CoinB",
+     "tf": {
+      "x": 30,
+      "y": 150
+     },
+     "shape": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "color": "#fbbf24",
+      "order": 1
+     },
+     "col": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Coin",
+       "fields": {}
+      }
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Help",
+     "tf": {
+      "x": 240,
+      "y": 60
+     },
+     "label": {
+      "text": "←→ 移動　スペース ジャンプ　↓ 扉に入る",
+      "size": 14,
+      "color": "#0c4a6e",
+      "order": 5,
+      "align": 1,
+      "screen": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "Cave",
+   "background": "#0f172a",
+   "killZ": 420,
+   "objects": [
+    {
+     "id": 11,
+     "name": "FieldDoor",
+     "tf": {
+      "x": 40,
+      "y": 296
+     },
+     "ps": {},
+     "shape": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "color": "#92400e",
+      "order": -1
+     },
+     "col": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Door",
+       "fields": {
+        "scene": "Field",
+        "door": "CaveDoor"
+       }
+      }
+     ]
+    },
+    {
+     "id": 12,
+     "name": "GroundL",
+     "tf": {
+      "x": 85.0,
+      "y": 340.0
+     },
+     "shape": {
+      "kind": 0,
+      "w": 170,
+      "h": 40,
+      "color": "#475569",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 170,
+      "h": 40,
+      "trigger": false
+     }
+    },
+    {
+     "id": 13,
+     "name": "GroundR",
+     "tf": {
+      "x": 365.0,
+      "y": 340.0
+     },
+     "shape": {
+      "kind": 0,
+      "w": 230,
+      "h": 40,
+      "color": "#475569",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 230,
+      "h": 40,
+      "trigger": false
+     }
+    },
+    {
+     "id": 14,
+     "name": "Step",
+     "tf": {
+      "x": 310.0,
+      "y": 258.0
+     },
+     "shape": {
+      "kind": 0,
+      "w": 80,
+      "h": 16,
+      "color": "#475569",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 80,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 15,
+     "name": "Upper",
+     "tf": {
+      "x": 435.0,
+      "y": 188.0
+     },
+     "shape": {
+      "kind": 0,
+      "w": 90,
+      "h": 16,
+      "color": "#475569",
+      "order": 0
+     },
+     "col": {
+      "kind": 0,
+      "w": 90,
+      "h": 16,
+      "trigger": false
+     }
+    },
+    {
+     "id": 16,
+     "name": "UpperDoor",
+     "tf": {
+      "x": 445,
+      "y": 156
+     },
+     "ps": {},
+     "shape": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "color": "#92400e",
+      "order": -1
+     },
+     "col": {
+      "kind": 0,
+      "w": 30,
+      "h": 48,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Door",
+       "fields": {
+        "scene": "Field",
+        "door": "LedgeDoor"
+       }
+      }
+     ]
+    },
+    {
+     "id": 17,
+     "name": "CoinA",
+     "tf": {
+      "x": 210,
+      "y": 240
+     },
+     "shape": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "color": "#fbbf24",
+      "order": 1
+     },
+     "col": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Coin",
+       "fields": {}
+      }
+     ]
+    },
+    {
+     "id": 18,
+     "name": "CoinB",
+     "tf": {
+      "x": 310,
+      "y": 230
+     },
+     "shape": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "color": "#fbbf24",
+      "order": 1
+     },
+     "col": {
+      "kind": 1,
+      "w": 16,
+      "h": 16,
+      "trigger": true
+     },
+     "scripts": [
+      {
+       "name": "Coin",
+       "fields": {}
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "prefabs": [
+  {
+   "id": 101,
+   "name": "Player",
+   "tf": {
+    "x": 0,
+    "y": 0
+   },
+   "tag": "Player",
+   "shape": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "color": "#2563eb",
+    "order": 10
+   },
+   "col": {
+    "kind": 0,
+    "w": 24,
+    "h": 24,
+    "trigger": false
+   },
+   "rb": {
+    "vx": 0,
+    "vy": 0,
+    "gravity": 1400,
+    "bounciness": 0
+   },
+   "scripts": [
+    {
+     "name": "Player",
+     "fields": {}
+    }
+   ],
+   "children": [
+    {
+     "id": 102,
+     "name": "EyeL",
+     "tf": {
+      "x": -5,
+      "y": -3
+     },
+     "shape": {
+      "kind": 0,
+      "w": 4,
+      "h": 6,
+      "color": "#ffffff",
+      "order": 11
+     }
+    },
+    {
+     "id": 103,
+     "name": "EyeR",
+     "tf": {
+      "x": 5,
+      "y": -3
+     },
+     "shape": {
+      "kind": 0,
+      "w": 4,
+      "h": 6,
+      "color": "#ffffff",
+      "order": 11
+     }
+    }
+   ]
+  },
+  {
+   "id": 104,
+   "name": "Rules",
+   "tf": {
+    "x": 12,
+    "y": 10
+   },
+   "label": {
+    "text": "",
+    "size": 16,
+    "color": "#ffffff",
+    "order": 200,
+    "align": 0,
+    "screen": true
+   },
+   "scripts": [
+    {
+     "name": "Rules",
+     "fields": {}
+    }
+   ]
+  }
+ ]
+}

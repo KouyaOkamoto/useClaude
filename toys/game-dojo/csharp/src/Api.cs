@@ -754,8 +754,27 @@ public static class SceneManager
 {
     /// <summary>シーン（Project の Scenes）を切りかえる。このフレームの終わりに、DontDestroyOnLoad したもの以外を消して読み込む</summary>
     public static void LoadScene(string name) => Scene.LoadScene(name);
+    /// <summary>シーンを切りかえて、start という名前の PlayerStart からプレイヤーを始める（扉で部屋を行き来するなど）</summary>
+    public static void LoadScene(string name, string start) => Scene.LoadScene(name, start);
     /// <summary>いまのシーンの名前</summary>
     public static string CurrentScene => Scene.CurrentScene;
+}
+
+/// <summary>プレイヤーの始まる所の印。シーンの設定（Game Mode）で「プレイヤー」のプレハブを決めておくと、シーンが始まるときにここへ出る。
+/// いくつもあるときは、ヒエラルキーでいちばん上の有効なもの（LoadScene や GameMode.StartName で、オブジェクトの名前で選べる）</summary>
+public sealed class PlayerStart : Component { }
+
+/// <summary>シーンの設定の Game Mode。「プレイヤー」のプレハブは PlayerStart に、「ルール」のプレハブはシーンに 1 つ、シーンが始まるときに自動で作られる</summary>
+public static class GameMode
+{
+    /// <summary>いまのプレイヤー（いない・Destroy されたなら null）。自分で作ったものを入れてもよい</summary>
+    public static GameObject? Player { get => Scene.Player; set => Scene.Player = value; }
+    /// <summary>ルールのオブジェクト（決めていなければ null）。GameMode.Current?.GetComponent&lt;Rules&gt;() のように使う</summary>
+    public static GameObject? Current => Scene.Mode;
+    /// <summary>次の Respawn で使う PlayerStart のオブジェクトの名前（チェックポイントに触れたら入れる）。"" ならいちばん上のもの。シーンを切りかえるともどる</summary>
+    public static string StartName { get => Scene.StartName; set => Scene.StartName = value; }
+    /// <summary>プレイヤーを PlayerStart から出しなおす（いまのプレイヤーは Destroy する）。start で PlayerStart の名前を書ける（書かなければ StartName）</summary>
+    public static GameObject Respawn(string? start = null) => Scene.Respawn(start);
 }
 
 /// <summary>再生を止めても、ページを読み直しても残る値（ブラウザに保存する）。エディタの「Save」で見たり変えたりできる。

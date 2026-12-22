@@ -24,6 +24,7 @@ sealed class ObjectDef
     public int Parent;                                   // 親の id（0 なら親なし）
     public readonly List<ObjectDef> Kids = new();        // プレハブの子孫（プレハブのいちばん上だけが持つ）
     public string[]? Shape, Label, Collider, Rigidbody, Mesh, Light, Camera, Sprite, Flipbook, Tilemap, Button, Bar, Audio; // それぞれの行の値（先頭の記号を除く）
+    public bool PlayerStart;                             // PS 行
     public readonly List<(string Script, List<(string Field, string Value)> Fields)> Scripts = new();
 }
 
@@ -35,6 +36,7 @@ sealed class SceneDef
     public float GravityScale = 1;  // 重力の倍率
     public bool KillZOn;            // Kill Z を使うか
     public float KillZ;
+    public string PlayerPrefab = "", ModePrefab = ""; // Game Mode（"" なら出さない）
     public readonly List<ObjectDef> Objects = new();
 }
 
@@ -302,6 +304,7 @@ static class Scene
         foreach (var o in objects.Concat(added)) o.IsDestroyed = true;
         objects.Clear(); added.Clear(); pendingStart.Clear(); prefabs.Clear(); prefabOf.Clear(); scenes.Clear();
         current = null; pendingScene = null;
+        player = mode = null; playerFrom = modeFrom = startName = pendingStartName = "";
         SaveData.Clear(); SaveDirty = false; SaveSlot = 0;
         ScreenW = 480; ScreenH = 360; ShowStats = false; scriptMs = physicsMs = 0;
         contacts.Clear(); nextContacts.Clear(); contactKeys.Clear(); nextKeys.Clear();
@@ -343,7 +346,8 @@ static class Scene
                 case "M": start = Unescape(p[1]); break;
                 case "N":
                     scenes.Add(new SceneDef { Name = Unescape(p[1]), Background = new Color(p.Length > 2 ? I(p[2]) : 0),
-                        GravityScale = p.Length > 3 && p[3] != "" ? F(p[3]) : 1, KillZOn = p.Length > 4 && p[4] == "1", KillZ = p.Length > 5 ? F(p[5]) : 0 });
+                        GravityScale = p.Length > 3 && p[3] != "" ? F(p[3]) : 1, KillZOn = p.Length > 4 && p[4] == "1", KillZ = p.Length > 5 ? F(p[5]) : 0,
+                        PlayerPrefab = p.Length > 6 ? Unescape(p[6]) : "", ModePrefab = p.Length > 7 ? Unescape(p[7]) : "" });
                     break;
                 case "SND": clips.Add((Unescape(p[1]), p.Length > 2 ? Math.Max(F(p[2]), 0) : 0)); break;
                 case "Q": images.Add((Unescape(p[1]), p.Length > 2 ? I(p[2]) : 0, p.Length > 3 ? I(p[3]) : 0)); break;
@@ -390,6 +394,7 @@ static class Scene
                 case "BN": if (cur != null) cur.Button = p[1..]; break;
                 case "BR": if (cur != null) cur.Bar = p[1..]; break;
                 case "AU": if (cur != null) cur.Audio = p[1..]; break;
+                case "PS": if (cur != null) cur.PlayerStart = true; break;
                 case "I": if (cur != null) cur.Sprite = p[1..]; break;
                 case "J": if (cur != null) cur.Flipbook = p[1..]; break;
                 case "U": if (cur != null) cur.Tilemap = p[1..]; break;
@@ -430,7 +435,75 @@ static class Scene
             made.Add((d, go));
         }
         Link(made);
+        startName = pendingStartName;
+        pendingStartName = "";
+        return EnterGameMode();
+    }
+
+    // ---- Game Mode（シーンの設定の「プレイヤー」と「ルール」のプレハブ）----
+    static GameObject? player, mode;
+    static string playerFrom = "", modeFrom = ""; // player・mode を作ったプレハブの名前
+    static string startName = "", pendingStartName = "";
+    internal static GameObject? Player { get => player is { IsDestroyed: false } ? player : null; set => player = value; }
+    internal static GameObject? Mode => mode is { IsDestroyed: false } ? mode : null;
+    internal static string StartName { get => startName; set => startName = value ?? ""; }
+
+    // シーンに入ったとき: ルールを作り、PlayerStart にプレイヤーを出す。
+    // DontDestroyOnLoad で残っているもの（同じプレハブ）はそのまま使い、プレイヤーは PlayerStart に動かす
+    static bool EnterGameMode()
+    {
+        try
+        {
+            if (current!.ModePrefab != "" && !(Mode != null && modeFrom == current.ModePrefab))
+            {
+                Destroy(Mode);
+                modeFrom = current.ModePrefab;
+                mode = Instantiate(modeFrom, prefabs.TryGetValue(modeFrom, out var d) ? new(d.X, d.Y, d.Z) : Vector3.Zero); // プレハブに書いた位置のまま
+            }
+            if (current.PlayerPrefab != "" && FindStart(startName) is { } at)
+            {
+                if (Player != null && playerFrom == current.PlayerPrefab)
+                {
+                    PutAt(player!, at);
+                    if (player!.GetComponent<Rigidbody>() is { } rb) rb.Velocity = Vector3.Zero;
+                }
+                else SpawnPlayer(at);
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { Error = e.Message; return false; }
+        Prune();
+        objects.AddRange(added); // このフレームからかく
+        added.Clear();
         return true;
+    }
+    static void PutAt(GameObject o, PlayerStart at)
+    {
+        o.Transform.WorldPosition = at.Transform.WorldPosition;
+        o.Transform.WorldEulerAngles = at.Transform.WorldEulerAngles;
+    }
+    static GameObject SpawnPlayer(PlayerStart at)
+    {
+        Destroy(Player);
+        player = Instantiate(playerFrom = current!.PlayerPrefab, at.Transform.WorldPosition);
+        PutAt(player, at);
+        return player;
+    }
+    // 名前の PlayerStart。"" か、見つからないときは、いちばん上の有効なもの
+    static PlayerStart? FindStart(string name)
+    {
+        var list = Alive().Where(o => o.ActiveInHierarchy).Select(o => o.GetComponent<PlayerStart>()).OfType<PlayerStart>().ToList();
+        if (name != "")
+        {
+            if (list.FirstOrDefault(s => s.GameObject.Name == name) is { } hit) return hit;
+            Console.WriteLine($"PlayerStart「{name}」がシーン「{CurrentScene}」にありません{(list.Count > 0 ? $"（かわりに「{list[0].GameObject.Name}」から始めます）" : "")}");
+        }
+        return list.FirstOrDefault();
+    }
+    internal static GameObject Respawn(string? name)
+    {
+        if (current == null || current.PlayerPrefab == "") throw new InvalidOperationException($"シーン「{CurrentScene}」の「プレイヤー」のプレハブが決まっていません（何も選んでいないときのインスペクターの Game Mode で選びます）");
+        var at = FindStart(name ?? startName) ?? throw new InvalidOperationException($"シーン「{CurrentScene}」に PlayerStart がありません（ヒエラルキーの ＋ から置きます）");
+        return SpawnPlayer(at);
     }
 
     // シーンやプレハブの設計図の親子（Parent は設計図の id）を、作ったオブジェクトにつなぐ
@@ -587,6 +660,7 @@ static class Scene
             }
             go.Add(cm);
         }
+        if (d.PlayerStart) go.Add(new PlayerStart());
         foreach (var (script, fields) in d.Scripts)
         {
             if (!ScriptTypes.TryGetValue(script, out var t))
@@ -639,11 +713,12 @@ static class Scene
         foreach (var c in obj.Transform.children) Destroy(c.GameObject); // 子も消える
     }
 
-    internal static void LoadScene(string name)
+    internal static void LoadScene(string name, string start = "")
     {
         if (!scenes.Any(x => x.Name == name))
             throw new ArgumentException($"シーン「{name}」がありません（Project の Scenes にある名前を書きます。いまあるのは {string.Join("・", scenes.Select(x => x.Name))}）");
         pendingScene = name;
+        pendingStartName = start ?? "";
     }
     internal static string CurrentScene => current?.Name ?? "";
 
@@ -2042,6 +2117,9 @@ static class Scene
                     break;
                 case Bar br:
                     sb.Append($"BR\t{Fmt(br.Value)}\t{Fmt(br.Size.X)}\t{Fmt(br.Size.Y)}\t{br.FillColor.Rgb}\t{br.BackColor.Rgb}\t{(int)br.Direction}\t{br.Order}\t{(br.Screen ? 1 : 0)}\n");
+                    break;
+                case PlayerStart:
+                    sb.Append("PS\n");
                     break;
                 case AudioSource au:
                     sb.Append($"AU\t{Escape(au.Clip)}\t{Fmt(au.Volume)}\t{Fmt(au.Pitch)}\t{(au.Loop ? 1 : 0)}\t{(au.PlayOnStart ? 1 : 0)}\t{(au.Spatial ? 1 : 0)}\t{Fmt(au.MinDistance)}\t{Fmt(au.MaxDistance)}\t{(VoiceAlive(au.voice) ? 1 : 0)}\n");

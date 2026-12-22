@@ -92,6 +92,12 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 
 - シーン: `SceneManager.LoadScene("名前")`（C++ は `SceneManager::load_scene`）で切りかえる。フレームの終わりに、`DontDestroyOnLoad` したもの以外を全部消して、そのシーンのオブジェクトを作る（Start は次のフレーム）。同じシーンを読み直すとやりなおしになる。ないシーンの名前を書くと、その場でエラーになる。プレハブはどのシーンからでも使える。
 - シーンをまたいで値を持つには、`DontDestroyOnLoad` したオブジェクトのフィールドか、`Save`（再生を止めても残る）。DontDestroyOnLoad したオブジェクトがいるシーンに戻ると、そのシーンのものがもう 1 つ作られるので、サンプル（stages の GameManager）のように「前からいるなら自分を消す」を書く。
+- Game Mode（何も選んでいないときのインスペクター）: 「プレイヤー」と「ルール」のプレハブを選ぶと、シーンが始まるとき（オブジェクトを作ったあと、Start の前）に自動で出す。プロジェクト全体の設定を、シーンごとに変えられる（「同じ」「（なし）」か別のプレハブ）。
+  - プレイヤーは `PlayerStart` コンポーネントの付いたオブジェクト（ヒエラルキーの ＋ →「プレイヤースタート」）の位置と回転に出る。いくつもあれば、ヒエラルキーでいちばん上の有効なもの。`SceneManager.LoadScene("シーン", "名前")` なら、その名前のもの（ないとコンソールに知らせて、いちばん上のものから）。PlayerStart のないシーンではプレイヤーは出ない（タイトル画面など）。
+  - ルールは、プレハブに書いた位置に 1 つ出る。
+  - `GameMode.Player`・`GameMode.Current`（ルール）・`GameMode.Respawn()`・`GameMode.StartName`（次の Respawn で使う PlayerStart の名前。シーンを切りかえるともどる）。C++ は `GameMode::player()`・`current()`・`respawn()`・`set_start_name()`。
+  - `DontDestroyOnLoad` で残っているものが同じプレハブなら、新しく作らずにそれを使う（プレイヤーは PlayerStart に動かして、速さを 0 にする）。ちがうプレハブのシーンに入ったら、残っていたものを消して作りなおす。
+  - プレハブの名前を変えると設定も書きかわる。消すとコンソールで知らせる（ないプレハブは出さない）。
 - C# の static フィールドは、スクリプトを変えずに再生しなおすと前の再生の値が残ることがある（コンパイルの結果を使い回すため）。前の再生のオブジェクトは `IsDestroyed` が true になる。
 
 - 物理: Rigidbody は `Velocity` と `Gravity`（下向き。3D では -Y）で動く。`Collider.Size`・`Rigidbody.Velocity`・`Collision.Normal` は `Vector3`（2D では Z を使わず、`Vector2` のままでも書ける）。Collider どうしが重なると、どちらかに Rigidbody があれば押し返して（`Bounciness` で跳ね返る）、重なった瞬間に `OnCollision`。どちらかが Trigger なら押し返さずに `OnTrigger`。下から押し返されたら `Grounded`。
@@ -146,7 +152,7 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | `M 名前` | 再生を始めるシーン |
 | `AN アンカー 伸ばす` | O 行のあと。アンカー（0 左上 / 1 上 / 2 右上 / 3 左 / 4 真ん中 / 5 右 / 6 左下 / 7 下 / 8 右下）と伸ばす（1 横 / 2 縦 / 3 両方）。親のないものだけ効く。x y はアンカーの点（画面の幅 × 0・0.5・1、高さ × 0・0.5・1。伸ばす向きは 0.5）からの位置。伸ばす向きの Shape・Sprite・Bar の幅（高さ）は 画面 + w。なければ 0 0（今までどおり） |
 | `SCREEN 幅 高さ` | ゲーム画面の大きさ（なければ 480 360。64〜1920 にそろえる） |
-| `N 名前 背景色 重力の倍率 KillZを使う KillZ` | シーン（このあとの O 行がそのシーンのオブジェクト）。重力の倍率はなければ 1、KillZ を使うは 0 / 1。前の形の `G 背景色` だけでもよい（シーン「Main」1 つ） |
+| `N 名前 背景色 重力の倍率 KillZを使う KillZ プレイヤー ルール` | シーン（このあとの O 行がそのシーンのオブジェクト）。重力の倍率はなければ 1、KillZ を使うは 0 / 1。プレイヤー・ルールは Game Mode のプレハブの名前（シーンとプロジェクトの設定を合わせた結果。空なら出さない）。前の形の `G 背景色` だけでもよい（シーン「Main」1 つ） |
 | `O id 名前 Tag 有効 x y 回転 sx sy z rx ry sz 親` | シーンのオブジェクト（このあとの行がそのコンポーネント）。id はシーンをまたいでかさならない。z〜sz は 3D 用（なくてもよい）。親は親の id（0 かなければ親なし）。親がいれば x〜sz は親から見た値。子は親より後ろに書く |
 | `P …` | プレハブ（O と同じ形。名前で Instantiate する）。親がすぐ前のプレハブの中の id の P 行は、そのプレハブの子（名前では Instantiate できない。Instantiate するといっしょに新しい id で作られる） |
 | `X 名前0 名前1 …` | コリジョンのレイヤーの名前（0 は Default） |
@@ -163,6 +169,7 @@ C++（`cpp/engine.h`）と C#（`csharp/src/Api.cs`）は同じしくみ・同�
 | `J アニメ Speed AutoPlay` | Flipbook（I 行のあと。snapshot では後ろに `いまのコマ 流れているか` が付く） |
 | `U 画像 tw th 列 行 Order 当たり判定 レイヤー タイル` | Tilemap（画像は名前、tw th は 1 マスの大きさ。タイルは左上から行ごとに並べた番号を、続けて同じものを `番号*数` にまとめてカンマでつなぐ。`.` は空（-1）。例 `.*40,1*10,2`。snapshot ではいまのタイル） |
 | `AU 音 音量 ピッチ くり返す 再生時に鳴らす Spatial min max` | AudioSource（音は名前。snapshot では後ろに `鳴っているか` が付く） |
+| `PS` | PlayerStart（値はない） |
 | `C 形 w h Trigger d レイヤー 摩擦` | Collider（d は 3D の奥行き。なければ 32。レイヤーは番号。摩擦はなければ 0） |
 | `R vx vy 重力 跳ね返り vz 空気の抵抗` | Rigidbody（vz は 3D 用。空気の抵抗（Drag）はなければ 0） |
 | `W 形 色` | Mesh（形は 0 箱 / 1 球 / 2 板 / 3 円柱。大きさ 1 が Scale 1） |
@@ -263,6 +270,7 @@ C++ 版と C# 版は同じ動き。
 | physics | 物理いろいろ（ふつうの床は Friction 0.8、氷は 0 で、←→ で加速するプレイヤーが氷の上ではすべる。触れている床を OnCollision / OnCollisionExit で覚えて「氷の上」などと出す（タグ `Ground` と `Ground.Ice` を HasTag("Ground") でまとめて調べる）。Drag でふわふわ落ちる葉っぱ（タグ `Item.Leaf`）を拾う。低重力ゾーンは OnTrigger で `Physics.GravityScale` を下げ、OnTriggerExit でもどす。穴に落ちるとシーンの Kill Z で消え、出しなおして Camera.Shake。C キーで当たり判定の箱・速さの線・数を Debug.Draw… で出す） |
 | events | イベントとインターフェース（プレイヤーの `HealthChanged`（HP と最大 HP）・`Died`、敵の `Defeated`、箱の `Broken` を Hud が登録して、HP のバー・スコア・メッセージを変える。敵もプレイヤーの `Died` に登録してよろこぶ。倒された敵の登録は自動で外れ、画面の「Died を聞いているスクリプト」が減る。`IDamageable` をプレイヤー・敵・箱が実装し、トゲは `GetComponent<IDamageable>()`、ボムは `FindAllOfType<IDamageable>()` で相手のクラスを知らずにダメージを与える。やられたら 2 秒後に SetTimer でやりなおし） |
 | sound | 音（音はこのページのオリジナル。`tools/samples/sounds.mjs` で合成した WAV。BGM を `PlayMusic` でくり返し、Z で止める・鳴らす、X で音量を変える。スペースでジャンプの音を `Rand.Range` でピッチを変えて鳴らす。コインは `PlayAt` で拾った場所から（右のコインは右から聞こえる）。ベルに触れるとベルの AudioSource を `Play`。噴水の AudioSource は Loop・再生時に鳴らす・Spatial で、近づくほど大きく聞こえる。scene.json の `sounds` に音のファイルを書く） |
+| rooms | 部屋めぐり（シーンが 2 つ。プレイヤーもルールもシーンには置かず、Game Mode の設定から出す。扉には PlayerStart も付けてあり、`LoadScene(scene, door)` で向こうの扉から出てくる。旗に触れると `GameMode.StartName` が変わり、落ちて Kill Z で消えると Rules が `GameMode.Respawn()` で出しなおす。取ったコインは DontDestroyOnLoad の Rules が覚えている） |
 | stages | ステージセレクト（シーンが 4 つ。LoadScene・DontDestroyOnLoad・Save でクリアを記録して次のステージを開く。↑↓ でセーブデータを 3 つ切りかえる（Save.Slot）。GameManager の unlockAll で全部開けるデバッグ） |
 
 ## ビルド（GitHub Actions）

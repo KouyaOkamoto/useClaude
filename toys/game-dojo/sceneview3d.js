@@ -606,7 +606,7 @@ export class SceneView3D {
       c.font = '13px system-ui, sans-serif';
       c.fillText('このブラウザでは WebGL が使えないので、3D のシーンをかけません', 12, 24);
     }
-    if (!playing && flags.icons) for (const o of objs) if (!o.mesh) this.icon(cam, o);
+    if (!playing && flags.icons) for (const o of objs) if (!o.mesh || o.ps) this.icon(cam, o);
     if (!playing && this.opts.gizmos?.()) for (const o of objs) if (o.col) this.collider(cam, o);
     const sel = this.selectedObject();
     const ids = this.selectedIds();
@@ -687,6 +687,21 @@ export class SceneView3D {
         c.lineTo(e.x, e.y);
         c.stroke();
       }
+    } else if (o.ps) {
+      // PlayerStart: 旗と、プレイヤーの向く方の矢印
+      c.strokeStyle = c.fillStyle = '#4ade80';
+      const dir = turn(rotation(...rot(o)), [0, 0, 1]);
+      const e = toScreen(cam, add(pos(o), scale(dir, 1)));
+      if (e && Math.hypot(e.x - s.x, e.y - s.y) > 4) {
+        const a = Math.atan2(e.y - s.y, e.x - s.x);
+        c.beginPath();
+        c.moveTo(s.x, s.y); c.lineTo(e.x, e.y);
+        for (const d of [2.6, -2.6]) { c.moveTo(e.x, e.y); c.lineTo(e.x + Math.cos(a + d) * 7, e.y + Math.sin(a + d) * 7); }
+        c.stroke();
+      }
+      c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x, s.y - 20); c.stroke();
+      c.beginPath(); c.moveTo(s.x, s.y - 20); c.lineTo(s.x + 13, s.y - 15); c.lineTo(s.x, s.y - 9); c.closePath(); c.fill();
+      c.beginPath(); c.arc(s.x, s.y, 3, 0, Math.PI * 2); c.fill();
     } else {
       c.strokeStyle = '#9ca3af';
       c.beginPath();
