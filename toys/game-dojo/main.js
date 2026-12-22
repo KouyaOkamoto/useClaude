@@ -168,7 +168,7 @@ function saveNow() {
 addEventListener('beforeunload', saveNow);
 
 // 元に戻す（シーンとプレハブと、コンテンツブラウザのフォルダ。コードはエディタ自身の「元に戻す」を使う）
-const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, screen: project.screen ?? null, prefabs: project.prefabs, nextId: project.nextId, inputs: project.inputs,
+const sceneState = () => JSON.stringify({ scenes: project.scenes, scene: project.scene, screen: project.screen ?? null, gameMode: project.gameMode ?? null, prefabs: project.prefabs, nextId: project.nextId, inputs: project.inputs,
   folders: project.folders, layers: project.layers, collision: project.collision, scriptFolders: project.scripts.map((x) => [x.name, x.folder || '']),
   anims: project.anims, images: project.images.map(({ data, ...m }) => m), sounds: (project.sounds ?? []).map(({ data, ...m }) => m) });
 // 画像と音の中身（data）は imageData に取っておく（記録が大きくならないように。uid でさす）
@@ -181,6 +181,7 @@ function restore(state) {
   const { scriptFolders, images, sounds: soundList, ...rest } = JSON.parse(state);
   Object.assign(project, rest);
   if (!project.screen) delete project.screen; // 480 × 360 にもどしたとき
+  if (!project.gameMode) delete project.gameMode;
   if (images) project.images = images.filter((m) => imageData.has(m.uid)).map((m) => ({ ...m, data: imageData.get(m.uid) }));
   if (soundList) project.sounds = soundList.filter((m) => imageData.has(m.uid)).map((m) => ({ ...m, data: imageData.get(m.uid) }));
   for (const [name, folder] of scriptFolders ?? []) { const x = project.scripts.find((q) => q.name === name); if (x) x.folder = folder; }
@@ -506,7 +507,10 @@ function gotoReference(r) {
     showTab('scene');
     if (findObject(r.id)) selectObjects([r.id], r.id);
   } else if (r.at === 'prefab' && findPrefab(r.id)) select({ kind: 'prefab', id: r.id });
-  else if (r.at === 'anim' && findAnim(r.name)) select({ kind: 'anim', name: r.name });
+  else if (r.at === 'settings') {
+    if (r.scene !== undefined && r.scene !== project.scene && project.scenes[r.scene]) openScene(r.scene);
+    select(null); // 何も選ばないと、インスペクターにシーンとプロジェクトの設定が出る
+  } else if (r.at === 'anim' && findAnim(r.name)) select({ kind: 'anim', name: r.name });
 }
 // コンソールに「どこで使っているか」を出す（1 行ずつクリックでそこへ）
 function showReferences(kind, item) {
@@ -573,9 +577,11 @@ function renameItem(kind, o, name) {
   if (kind === 'scene' && !P.validSceneName(name)) return 'シーンの名前に使えない文字があります（タブ・改行・\\）';
   const old = o.name;
   record();
+  const modes = kind === 'prefab' ? P.gameModeUses(project, old) : [];
+  for (const u of modes) u.gm[u.key] = name;
   o.name = name;
   changed();
-  log('info', `${KIND_NAMES[kind]}「${old}」を「${name}」にしました`);
+  log('info', `${KIND_NAMES[kind]}「${old}」を「${name}」にしました${modes.length ? `（Game Mode の設定 ${modes.length} か所も書きかえました）` : ''}`);
   warnCodeUses(kind, old, 'の名前を変えました');
   return null;
 }
@@ -904,7 +910,7 @@ function deleteSelected() {
   changed();
 }
 
-const KINDS_3D = { empty3: 'GameObject', cube: 'Cube', sphere: 'Sphere', plane: 'Plane', cylinder: 'Cylinder', camera: 'Camera', light: 'Light', audio3: 'Audio Source' };
+const KINDS_3D = { empty3: 'GameObject', cube: 'Cube', sphere: 'Sphere', plane: 'Plane', cylinder: 'Cylinder', camera: 'Camera', light: 'Light', audio3: 'Audio Source', start3: 'Player Start' };
 // parent を渡すと、その子にする（親と同じ所に置く）
 function addObject(kind, parent = 0) {
   if (play) return;
@@ -913,7 +919,7 @@ function addObject(kind, parent = 0) {
   // 3D のプロジェクトでは、3D のものは「シーン」タブ、2D の画面に重ねるものは「2D（画面）」タブで編集する
   if (is3dProject() && view2d() === three && isSceneTab()) showTab(three ? 'scene' : 'scene2d');
   const names = { empty: 'GameObject', rect: 'Square', circle: 'Circle', text: 'Text', sprite: 'Sprite', flipbook: 'Flipbook', tilemap: 'Tilemap', camera2d: 'Main Camera',
-    button: 'Button', bar: 'Bar', panel: 'Panel', uiimage: 'Image', audio: 'Audio Source', ...KINDS_3D };
+    button: 'Button', bar: 'Bar', panel: 'Panel', uiimage: 'Image', audio: 'Audio Source', start: 'Player Start', ...KINDS_3D };
   const c = scene.spawn();
   const o = P.newObject(project.nextId++, uniqueName(names[kind], project.objects), c.x, c.y, c.z);
   if (three) {
@@ -935,6 +941,7 @@ function addObject(kind, parent = 0) {
     o.shape.color = kind === 'circle' ? 0xfbbf24 : 0x60a5fa;
   }
   if (kind === 'text') o.label = P.COMPONENTS.label.make();
+  if (kind === 'start' || kind === 'start3') { o.ps = P.COMPONENTS.ps.make(); if (three) o.tf.y = 1; }
   if (kind === 'audio' || kind === 'audio3') {
     // コンテンツブラウザで音を 1 つ選んでいれば、それを鳴らす
     const picked = browser.selected().filter((a) => a.kind === 'sound');
@@ -1169,6 +1176,7 @@ function renderInspector() {
   }
   // カメラの Follow に出す名前: シーンのオブジェクト（プレハブなら全部のシーンのもの）
   const names = (sel.kind === 'prefab' ? project.scenes.flatMap((sc) => sc.objects) : project.objects).filter((x) => x !== o).map((x) => x.name);
+  for (const sc of sel.kind === 'prefab' ? project.scenes : [project.scenes[project.scene]]) { const n = P.gameModeFor(project, sc).player; if (n) names.unshift(n); } // PlayerStart に出るプレイヤー
   const others = editTargets().slice(1);
   inspector.show({ mode: sel.kind, obj: o, others: others.length ? others : undefined, meta: project.meta, scriptNames: scriptNames(), lang, dim: P.dimOf(project),
     layers: project.layers, images: project.images, anims: project.anims, sounds: project.sounds, objectNames: [...new Set(names)], tags: P.allTags(project),
@@ -1177,6 +1185,46 @@ function renderInspector() {
 
 // 画面の大きさの候補
 const SCREEN_PRESETS = [[480, 360, '4:3'], [640, 480, '4:3'], [640, 360, '16:9'], [960, 540, '16:9'], [360, 640, '縦長'], [400, 400, '正方形']];
+// Game Mode の設定の行（where: 'project' | 'scene'）
+function gameModeRows(where) {
+  const head = el('p', { class: 'gm-head' }, where === 'scene' ? 'Game Mode（このシーン。「同じ」はプロジェクトの設定のまま）' : 'Game Mode（どのシーンでも）');
+  return [head, ...Object.entries(P.GAME_MODE_NAMES).flatMap(([key, title]) => {
+    const s = el('select', { class: `gm-select gm-${where}-${key}`, title: key === 'player' ? 'シーンが始まるとき、PlayerStart に出すプレハブ' : 'シーンが始まるときに 1 つ作るプレハブ（スコアや勝ち負けを受け持つスクリプトなど）' });
+    s.addEventListener('change', () => {
+      record();
+      const v = s.value === '=' ? undefined : s.value.slice(1);
+      P.setGameMode(where === 'scene' ? project.scenes[project.scene] : project, key, where === 'project' && !v ? undefined : v);
+      changed();
+    });
+    return [el('span', { class: 'field-label' }, title), s];
+  })];
+}
+function renderGameMode(root) {
+  const sc = project.scenes[project.scene];
+  for (const where of ['project', 'scene']) for (const key of Object.keys(P.GAME_MODE_NAMES)) {
+    const s = root.querySelector(`.gm-${where}-${key}`);
+    const base = project.gameMode?.[key] ?? '';
+    const cur = where === 'scene' ? sc.gameMode?.[key] : base;
+    const names = project.prefabs.map((p) => p.name);
+    // 値: "=" はプロジェクトと同じ、":" はなし、":名前" はそのプレハブ
+    const opts = [...(where === 'scene' ? [['=', `同じ（${base || 'なし'}）`]] : []), [':', '（なし）'], ...names.map((n) => [`:${n}`, n])];
+    if (cur && !names.includes(cur)) opts.push([`:${cur}`, `${cur}（ないプレハブ）`]);
+    const sig = JSON.stringify(opts);
+    if (s.dataset.sig !== sig) { s.dataset.sig = sig; s.replaceChildren(...opts.map(([v, t]) => el('option', { value: v }, t))); }
+    s.value = cur === undefined ? '=' : `:${cur}`;
+    s.disabled = !!play;
+  }
+  const gm = P.gameModeFor(project, sc);
+  const byId = byIdOf();
+  const starts = project.objects.filter((o) => o.ps && activeIn(byId, o));
+  const note = root.querySelector('.gm-note');
+  const text = gm.player && !starts.length ? `⚠ このシーンには PlayerStart がないので、プレイヤー「${gm.player}」は出ません（ヒエラルキーの ＋ →「プレイヤースタート」で置きます）`
+    : !gm.player && starts.length ? '⚠ PlayerStart がありますが、プレイヤーのプレハブが選ばれていません'
+    : gm.player ? `プレイヤー「${gm.player}」は「${starts[0].name}」から始まります${starts.length > 1 ? `（PlayerStart は ${starts.length} 個。LoadScene("${sc.name}", "名前") で選べます）`.replace('LoadScene', lang === 'cpp' ? 'load_scene' : 'LoadScene') : ''}` : '';
+  note.textContent = text;
+  note.hidden = !text;
+}
+
 // 何も選んでいないとき: シーンの設定
 function sceneSettings() {
   const root = $('inspector');
@@ -1220,6 +1268,8 @@ function sceneSettings() {
         el('span', { class: 'field-label' }, '重力の倍率'), grav,
         el('span', { class: 'field-label' }, 'Kill Z'), el('span', { class: 'killz' }, killOn, killZ),
         el('p', { class: 'note killz-note' }),
+        ...gameModeRows('scene'),
+        el('p', { class: 'note gm-note' }),
         el('p', { class: 'note' }, 'オブジェクトを選ぶと、ここにその中身が出ます。')));
     root.replaceChildren(box);
     const dim = el('select', { class: 'dim-select', title: '2D か 3D か（プロジェクト全体）' }, el('option', { value: '2' }, '2D'), el('option', { value: '3' }, '3D'));
@@ -1250,6 +1300,8 @@ function sceneSettings() {
         el('span', { class: 'field-label' }, '画面の大きさ'), el('span', { class: 'screen-size' }, preset, sw, '×', sh),
         el('p', { class: 'note screen-note' }),
         el('span', { class: 'field-label' }, '最初のシーン'), first,
+        ...gameModeRows('project'),
+        el('p', { class: 'note' }, 'シーンが始まるとき、プレイヤーのプレハブを PlayerStart（プレイヤースタート）に、ルールのプレハブを 1 つ、自動で出します。どのシーンにも置かなくてよくなります。シーンの方で選ぶと、そのシーンだけ変えられます'),
         el('span', { class: 'field-label cpp-order' }, 'スクリプトの順番'),
         el('ol', { class: 'order-list cpp-order' }),
         el('p', { class: 'note cpp-order' }, 'C++ はこの順に #include します。ほかのスクリプトのクラスを使うときは、使われる方を上にします（コンテンツブラウザのフォルダとは関係ありません）'))));
@@ -1260,6 +1312,7 @@ function sceneSettings() {
       el('header', {}, el('span', { class: 'cicon' }, '⌨'), el('span', { class: 'ctitle' }, '入力（アクション）')),
       el('div', { class: 'rows input-rows' })));
   }
+  renderGameMode(root);
   renderLayerSettings(root.querySelector('.layer-rows'));
   renderInputSettings(root.querySelector('.input-rows'));
   const cpp = lang === 'cpp';
@@ -1579,6 +1632,7 @@ function removeAssets({ folders, scenes, scripts, prefabs, images = [], sounds: 
   if (uses) log('warn', `消した画像を使っている Sprite が ${uses} 個あります（何もかかれなくなります。インスペクターで画像を選びなおします）`);
   if (soundUses) log('warn', `消した音を使っている AudioSource が ${soundUses} 個あります（鳴らなくなります。インスペクターで音を選びなおします）`);
   if (animUses) log('warn', `消したアニメを使っている Flipbook が ${animUses} 個あります（動かなくなります。インスペクターでアニメを選びなおします）`);
+  for (const x of prefabs) warnGameMode(x.name);
   const scriptUses = scripts.reduce((s, x) => s + P.allObjects(project).filter((o) => o.scripts?.some((b) => b.name === P.className(x.name))).length, 0);
   if (scriptUses) log('warn', `消したスクリプトが付いているオブジェクトが ${scriptUses} 個あります（「クラスが見つかりません」になります。インスペクターで外します）`);
   for (const [kind, name] of codeWarn) warnCodeUses(kind, name, 'を消しました');
@@ -1751,6 +1805,12 @@ function deletePrefab(p) {
   project.prefabs = project.prefabs.filter((x) => x !== p);
   if (sel?.kind === 'prefab' && sel.id === p.id) sel = null;
   changed();
+  warnGameMode(p.name);
+}
+// 消したプレハブを Game Mode で選んでいたら知らせる
+function warnGameMode(name) {
+  const uses = P.gameModeUses(project, name);
+  if (uses.length) log('warn', `消したプレハブ「${name}」を Game Mode で選んでいます（${uses.map((u) => `${u.scene ? `シーン「${u.scene.name}」` : 'プロジェクト'}の${P.GAME_MODE_NAMES[u.key]}`).join('・')}）。出てこなくなるので、何も選んでいないときのインスペクターで選びなおします`);
 }
 
 // x, y, z を省くと、いま見ている所に置く（3D のものは 3D のビューの中心の床、2D のものは 2D のビューの中心）
@@ -2686,6 +2746,7 @@ const ADD_ITEMS = (parent = 0) => (is3dProject() ? [
   { label: 'カメラ', note: 'いちばん上のカメラから見た様子がゲーム画面になる', run: () => addObject('camera', parent) },
   { label: '光', run: () => addObject('light', parent) },
   { label: '音（AudioSource）', note: '音を鳴らす。Spatial ならカメラから遠いほど小さく聞こえる', run: () => addObject('audio3', parent) },
+  { label: 'プレイヤースタート', note: 'プレイヤーの始まる所の印。シーンの設定の Game Mode で選んだプレハブがここに出る', run: () => addObject('start3', parent) },
   '画面に重ねる 2D（スコアなど）',
   { label: '四角', run: () => addObject('rect', parent) },
   { label: '円', run: () => addObject('circle', parent) },
@@ -2707,6 +2768,7 @@ const ADD_ITEMS = (parent = 0) => (is3dProject() ? [
   { label: 'タイルマップ', note: 'タイルセットの画像をマス目に並べる。インスペクターでタイルを選んで、シーンビューで塗る', run: () => addObject('tilemap', parent) },
   { label: 'カメラ', note: '位置が画面の真ん中になる。Follow で追いかける（横スクロールなど）', run: () => addObject('camera2d', parent) },
   { label: '音（AudioSource）', note: '音を鳴らす。Spatial ならカメラから遠いほど小さく聞こえる', run: () => addObject('audio', parent) },
+  { label: 'プレイヤースタート', note: 'プレイヤーの始まる所の印。シーンの設定の Game Mode で選んだプレハブがここに出る', run: () => addObject('start', parent) },
   'UI（画面に固定。ボタンは OnClick）',
   { label: 'ボタン', note: '四角 + Button + 子のテキスト。押すとスクリプトの OnClick', run: () => addObject('button', parent) },
   { label: 'バー（HP・ゲージ）', note: 'Bar。Value（0〜1）の分だけ色をぬる', run: () => addObject('bar', parent) },

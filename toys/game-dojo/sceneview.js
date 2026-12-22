@@ -513,7 +513,8 @@ export class SceneView {
     if (!playing) {
       // 形のないオブジェクトの印 / 無効なオブジェクトの薄い影
       for (const o of this.opts.getObjects()) {
-        if (!hasBody(o)) { if (o.au) this.speaker(o.tf.x, o.tf.y, o.active ? '#38bdf8' : '#4b5563'); else this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563'); }
+        if (o.ps) this.startMark(o, o.active ? '#4ade80' : '#4b5563');
+        else if (!hasBody(o)) { if (o.au) this.speaker(o.tf.x, o.tf.y, o.active ? '#38bdf8' : '#4b5563'); else this.cross(o.tf.x, o.tf.y, o.active ? '#9ca3af' : '#4b5563'); }
         else if (o.tm && !(this.opts.getImages?.() ?? []).some((im) => im.name === o.tm.image)) this.missing(o, o.tm.image ? `「${o.tm.image}」がない` : 'タイルセットなし');
         else if (o.spr && !(this.opts.getImages?.() ?? []).some((im) => im.name === o.spr.image)) {
           // 画像を選んでいない（ない画像の）Sprite: 点線の四角と「画像なし」
@@ -597,6 +598,33 @@ export class SceneView {
       c.strokeStyle = t?.tool === 'erase' ? '#f87171' : '#fbbf24';
       c.strokeRect(x, y, cb.w, cb.h);
     }
+    c.restore();
+  }
+
+  // PlayerStart の印（旗。根もとがその位置）。回してあれば、向きの線も
+  startMark(o, color) {
+    const c = this.ctx, z = this.cam.zoom, s = 7 / z, { x, y, rot } = o.tf;
+    c.save();
+    c.fillStyle = color;
+    c.strokeStyle = color;
+    c.lineWidth = 1.5 / z;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x, y - s * 2.6); c.stroke();
+    c.beginPath(); c.moveTo(x, y - s * 2.6); c.lineTo(x + s * 1.7, y - s * 1.9); c.lineTo(x, y - s * 1.2); c.closePath(); c.fill();
+    c.beginPath(); c.arc(x, y, s * 0.45, 0, Math.PI * 2); c.fill();
+    if (rot) {
+      const a = (rot * Math.PI) / 180;
+      c.setLineDash([4 / z, 3 / z]);
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * s * 3.5, y + Math.sin(a) * s * 3.5); c.stroke();
+      c.setLineDash([]);
+    }
+    c.font = `${11 / z}px system-ui, sans-serif`;
+    c.textAlign = 'center';
+    c.textBaseline = 'top';
+    c.lineWidth = 3 / z;
+    c.lineJoin = 'round';
+    c.strokeStyle = '#111827cc';
+    c.strokeText(o.name, x, y + s * 0.8);
+    c.fillText(o.name, x, y + s * 0.8);
     c.restore();
   }
 

@@ -41,6 +41,7 @@ struct ObjectDef {
   int parent = 0;               // 親の id（0 なら親なし）
   std::vector<ObjectDef> kids;  // プレハブの子孫（プレハブのいちばん上だけが持つ）
   std::vector<std::string> shape, label, collider, rigidbody, mesh, light, camera, sprite, flipbook, tilemap, button, bar, audio;  // それぞれの行の値（先頭の記号を除く）
+  bool player_start = false;    // PS 行
   std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> scripts;
 };
 
@@ -52,6 +53,7 @@ struct SceneDef {
   bool kill_z_on = false;   // Kill Z を使うか
   float kill_z = 0;
   std::vector<ObjectDef> objects;
+  std::string player_prefab, mode_prefab;  // Game Mode（"" なら出さない）
 };
 
 // ---- 入力と時間 ----
@@ -78,6 +80,11 @@ bool is_3d = false;  // D 行が 3 なら 3D のプロジェクト
 std::vector<SceneDef> scenes;
 int current = -1;        // いまのシーン（scenes の番号）
 int pending_scene = -1;  // load_scene で次に読むシーン（フレームの終わりに切りかえる）
+// Game Mode（シーンの設定の「プレイヤー」と「ルール」のプレハブ）
+GameObject* player_ = nullptr;
+GameObject* mode_ = nullptr;
+std::string player_from, mode_from;  // player_・mode_ を作ったプレハブの名前
+std::string start_name_, pending_start_name;
 std::map<std::string, ObjectDef> prefabs;
 std::map<int, std::string> prefab_of;  // プレハブの中の id → そのプレハブの名前
 // セーブ（Save::set_int など）。再生を止めても残すため、変わったら JS に渡す
@@ -572,6 +579,7 @@ GameObject* create(const ObjectDef& d, int id) {
     }
     EngineAccess::add(*go, c);
   }
+  if (d.player_start) EngineAccess::add(*go, new PlayerStart());
   for (auto& [script, fields] : d.scripts) {
     auto it = registry().find(script);
     if (it == registry().end()) {
@@ -626,6 +634,8 @@ void prune() {
   added.erase(std::remove_if(added.begin(), added.end(), gone), added.end());
 }
 
+void enter_game_mode();
+
 // シーンに入る: dont_destroy_on_load していないオブジェクトを全部消して、そのシーンのオブジェクトを作る
 bool enter(int index) {
   for (auto* list : {&objects, &added})
@@ -653,6 +663,9 @@ bool enter(int index) {
     made.push_back({&d, go});
   }
   link(made);
+  start_name_ = std::move(pending_start_name);
+  pending_start_name.clear();
+  enter_game_mode();
   return true;
 }
 
@@ -665,6 +678,7 @@ int scene_index(const std::string& name) {
 std::string load(const std::string& text, std::uint32_t seed) {
   objects.clear(); added.clear(); pending_start.clear(); prefabs.clear(); prefab_of.clear(); owned.clear();
   scenes.clear(); current = pending_scene = -1;
+  player_ = mode_ = nullptr; player_from.clear(); mode_from.clear(); start_name_.clear(); pending_start_name.clear();
   save_data.clear(); save_dirty = false; save_slot = 0;
   Screen::WIDTH = 480; Screen::HEIGHT = 360; show_stats_ = false; script_ms = physics_ms = 0;
   contacts.clear(); next_contacts.clear(); contact_keys.clear(); next_keys.clear();
@@ -715,6 +729,8 @@ std::string load(const std::string& text, std::uint32_t seed) {
       sd.gravity_scale = at(p, 3).empty() ? 1 : to_f(at(p, 3));
       sd.kill_z_on = at(p, 4) == "1";
       sd.kill_z = to_f(at(p, 5));
+      sd.player_prefab = unescape(at(p, 6));
+      sd.mode_prefab = unescape(at(p, 7));
       scenes.push_back(std::move(sd));
       cur = nullptr;
     }
@@ -774,6 +790,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
     else if (k == "BN") cur->button = rest;
     else if (k == "BR") cur->bar = rest;
     else if (k == "AU") cur->audio = rest;
+    else if (k == "PS") { if (cur) cur->player_start = true; }
     else if (k == "I") cur->sprite = rest;
     else if (k == "J") cur->flipbook = rest;
     else if (k == "U") cur->tilemap = rest;
@@ -849,6 +866,77 @@ void destroy(GameObject* obj) {
   EngineAccess::destroy(*obj);
   for (Transform* c : obj->transform().children()) destroy(&c->game_object());  // 子も消える
 }
+
+// ---- Game Mode ----
+namespace {
+GameObject* alive_or_null(GameObject* o) { return o && !o->is_destroyed() ? o : nullptr; }
+void put_at(GameObject* o, PlayerStart* at) {
+  o->transform().set_world_position(at->transform().world_position());
+  o->transform().set_world_euler_angles(at->transform().world_euler_angles());
+}
+GameObject* spawn_player(PlayerStart* at) {
+  destroy(alive_or_null(player_));
+  player_from = scenes[current].player_prefab;
+  player_ = instantiate(player_from, at->transform().world_position());
+  put_at(player_, at);
+  return player_;
+}
+// 名前の PlayerStart。"" か、見つからないときは、いちばん上の有効なもの
+PlayerStart* find_start(const std::string& name) {
+  PlayerStart* first = nullptr;
+  for (auto* list : {&objects, &added})
+    for (auto* o : *list) {
+      if (o->is_destroyed() || !o->active_in_hierarchy()) continue;
+      auto* s = o->get_component<PlayerStart>();
+      if (!s) continue;
+      if (name.empty() || o->name == name) return s;
+      if (!first) first = s;
+    }
+  if (!name.empty())
+    Debug::log("PlayerStart「" + name + "」がシーン「" + scenes[current].name + "」にありません" +
+               (first ? "（かわりに「" + first->game_object().name + "」から始めます）" : ""));
+  return first;
+}
+// シーンに入ったとき: ルールを作り、PlayerStart にプレイヤーを出す。
+// dont_destroy_on_load で残っているもの（同じプレハブ）はそのまま使い、プレイヤーは PlayerStart に動かす
+void enter_game_mode() {
+  const SceneDef& sc = scenes[current];
+  if (!sc.mode_prefab.empty() && !(alive_or_null(mode_) && mode_from == sc.mode_prefab)) {
+    destroy(alive_or_null(mode_));
+    mode_from = sc.mode_prefab;
+    auto d = prefabs.find(mode_from);
+    mode_ = instantiate(mode_from, d == prefabs.end() ? Vector3() : Vector3(d->second.x, d->second.y, d->second.z));  // プレハブに書いた位置のまま
+  }
+  if (!sc.player_prefab.empty()) {
+    if (PlayerStart* at = find_start(start_name_)) {
+      if (alive_or_null(player_) && player_from == sc.player_prefab) {
+        put_at(player_, at);
+        if (auto* rb = player_->get_component<Rigidbody>()) rb->velocity = {};
+      } else spawn_player(at);
+    }
+  }
+  prune();
+  objects.insert(objects.end(), added.begin(), added.end());  // このフレームからかく
+  added.clear();
+}
+}  // namespace
+
+namespace GameMode {
+GameObject* player() { return alive_or_null(player_); }
+void set_player(GameObject* obj) { player_ = obj; }
+GameObject* current() { return alive_or_null(mode_); }
+const std::string& start_name() { return start_name_; }
+void set_start_name(const std::string& name) { start_name_ = name; }
+GameObject* respawn(const std::string& start) {
+  const SceneDef& sc = scenes[::current];
+  if (sc.player_prefab.empty())
+    fail("シーン「" + sc.name + "」の「プレイヤー」のプレハブが決まっていません（何も選んでいないときのインスペクターの Game Mode で選びます）");
+  PlayerStart* at = find_start(start.empty() ? start_name_ : start);
+  if (!at) fail("シーン「" + sc.name + "」に PlayerStart がありません（ヒエラルキーの ＋ から置きます）");
+  return spawn_player(at);
+}
+}  // namespace GameMode
+
 void dont_destroy_on_load(GameObject* obj) {
   if (obj) EngineAccess::persistent(obj->transform().root().game_object()) = true;  // 親ごと残す
 }
@@ -1021,7 +1109,7 @@ void Transform::set_parent(Transform* p, bool keep_world) {
 }
 
 namespace SceneManager {
-void load_scene(const std::string& name) {
+void load_scene(const std::string& name, const std::string& start) {
   int i = scene_index(name);
   if (i < 0) {
     std::string names;
@@ -1029,6 +1117,7 @@ void load_scene(const std::string& name) {
     fail("シーン「" + name + "」がありません（Project の Scenes にある名前を書きます。いまあるのは " + names + "）");
   }
   pending_scene = i;
+  pending_start_name = start;
 }
 const std::string& current_scene() {
   static const std::string none;
@@ -2563,6 +2652,7 @@ void write_object(std::string& s, GameObject* o) {
       s += "BR\t" + fmt(std::isfinite(br->value) ? std::clamp(br->value, 0.0f, 1.0f) : 0) + "\t" + fmt(br->size.x) + "\t" + fmt(br->size.y) + "\t" +
            std::to_string(br->fill_color.rgb) + "\t" + std::to_string(br->back_color.rgb) + "\t" + std::to_string(int(br->direction)) + "\t" +
            std::to_string(br->order) + "\t" + (br->screen ? "1" : "0") + "\n";
+    else if (dynamic_cast<PlayerStart*>(c.get())) s += "PS\n";
     else if (auto* au = dynamic_cast<AudioSource*>(c.get()))
       s += "AU\t" + escape(au->clip()) + "\t" + fmt(au->volume) + "\t" + fmt(au->pitch) + "\t" + (au->loop ? "1" : "0") + "\t" +
            (au->play_on_start ? "1" : "0") + "\t" + (au->spatial ? "1" : "0") + "\t" + fmt(au->min_distance) + "\t" + fmt(au->max_distance) +

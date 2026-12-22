@@ -369,6 +369,10 @@ class AudioSource : public Component {
   bool was_active_ = false;
 };
 
+// プレイヤーの始まる所の印。シーンの設定（Game Mode）で「プレイヤー」のプレハブを決めておくと、シーンが始まるときにここへ出る。
+// いくつもあるときは、ヒエラルキーでいちばん上の有効なもの（load_scene や GameMode::set_start_name で、オブジェクトの名前で選べる）
+class PlayerStart : public Component {};
+
 // タイルマップ（2D）。タイルセットの画像を tile_size のマスに切って、列 × 行のマス目に並べてかく。
 // 位置（transform）はマップ全体の中心。マスの大きさは tile_size × transform().scale。回転は効かない。
 // マス (x, y) は左上が (0, 0)、右が +x、下が +y。タイルの番号は画像の左上のマスが 0 で、右へ、下の段へと数える。-1 は空き
@@ -600,9 +604,20 @@ void dont_destroy_on_load(GameObject* obj);  // シーンを切りかえても�
 
 namespace SceneManager {
 // シーン（Project の Scenes）を切りかえる。このフレームの終わりに、dont_destroy_on_load したもの以外を消して読み込む
-void load_scene(const std::string& name);
+// start を書くと、その名前の PlayerStart からプレイヤーを始める（扉で部屋を行き来するなど）
+void load_scene(const std::string& name, const std::string& start = "");
 const std::string& current_scene();  // いまのシーンの名前
 }  // namespace SceneManager
+
+// シーンの設定の Game Mode。「プレイヤー」のプレハブは PlayerStart に、「ルール」のプレハブはシーンに 1 つ、シーンが始まるときに自動で作られる
+namespace GameMode {
+GameObject* player();                 // いまのプレイヤー（いない・destroy されたなら nullptr）
+void set_player(GameObject* obj);     // 自分で作ったものをプレイヤーにする
+GameObject* current();                // ルールのオブジェクト（決めていなければ nullptr）
+const std::string& start_name();      // 次の respawn で使う PlayerStart のオブジェクトの名前。シーンを切りかえるともどる
+void set_start_name(const std::string& name);  // チェックポイントに触れたら入れる（"" ならいちばん上のもの）
+GameObject* respawn(const std::string& start = "");  // プレイヤーを PlayerStart から出しなおす（いまのプレイヤーは destroy する）
+}  // namespace GameMode
 
 // 再生を止めても、ページを読み直しても残る値（ブラウザに保存する）。エディタの「Save」で見たり変えたりできる
 namespace Save {
