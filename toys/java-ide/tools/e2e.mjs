@@ -210,6 +210,14 @@ const SCENARIOS = {
     await t.page.waitForTimeout(2000);
     await t.page.click('.address button[title=更新]');
     await t.shows('書き換えた時刻');
+    // CSS・JS・fetch が同時に来ても、全部返る
+    const answers = await t.frame().evaluate(async () => {
+      const all = [];
+      for (let k = 0; k < 10; k++) all.push(...await Promise.all([...Array(8).keys()].map(async (i) => { const r = await fetch(`/WebSample/css/style.css?${i}`); return `${r.status} ${(await r.text()).length}`; })));
+      return all;
+    });
+    assert.deepEqual([...new Set(answers)], [answers[0]]);
+    assert.match(answers[0], /^200 [1-9]/);
     // サーブレットから JDBC。リダイレクトとブレークポイントも
     await t.write(S + 'DbServlet.java', `package servlet;
 import java.io.IOException;

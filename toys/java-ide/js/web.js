@@ -14,12 +14,15 @@ export function toOuter(href) {
 
 class Web {
   server = 0;
+  /** 配備し直している間は、アプリが一瞬なくなって 404 になるので、終わるまで待つ */
+  deploying = Promise.resolve();
   /** Service Worker の応答では Set-Cookie が効かないので、localhost:8080 の Cookie は自分で持つ */
   cookies = [];
 
   listen() {
     navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
       if (data?.type !== 'http') return;
+      await this.deploying;
       if (!this.server) { ports[0].postMessage(null); return; }
       try {
         ports[0].postMessage(await this.#serve(data));

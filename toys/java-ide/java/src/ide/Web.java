@@ -114,7 +114,15 @@ final class Web {
         ctx.setClearReferencesRmiTargets(false);
         ctx.setClearReferencesThreadLocals(false);
         // 既定では5秒のあいだ古い中身を返すので、直した JSP がすぐに反映されない
-        org.apache.catalina.webresources.StandardRoot resources = new org.apache.catalina.webresources.StandardRoot(ctx);
+        org.apache.catalina.webresources.StandardRoot resources = new org.apache.catalina.webresources.StandardRoot(ctx) {
+            // CheerpJ では、いくつものスレッドが同時にファイルを探すと、あるのに「ない」（404）になることがある。
+            // 起動して最初の同時アクセスでは1つずつにしても起きるので、なかったときは探し直す
+            @Override protected synchronized org.apache.catalina.WebResource getResource(String path, boolean validate, boolean useClassLoaderResources) {
+                org.apache.catalina.WebResource r = super.getResource(path, validate, useClassLoaderResources);
+                for (int i = 0; i < 2 && !r.exists(); i++) r = super.getResource(path, validate, useClassLoaderResources);
+                return r;
+            }
+        };
         resources.setCachingAllowed(false);
         ctx.setResources(resources);
         // Tomcat 10 以降の conf/web.xml の既定値

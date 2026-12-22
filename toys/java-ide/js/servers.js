@@ -98,7 +98,9 @@ async function deploy(project) {
   if (errors.length) state.page?.write(`警告: プロジェクト ${project} にはコンパイル・エラーがあります。エラーのあるクラスは配備されません（${errors.length} 個）\n`, 'err');
   try {
     // デバッガが覚えるファイルの表は1つなので、ブレークポイントは最後に配備したプロジェクトで効く
-    await java.deploy(state.id, project, state.debug ? breakpointText(project) : null);
+    const job = java.deploy(state.id, project, state.debug ? breakpointText(project) : null);
+    web.deploying = job.catch(() => {});
+    await job;
     published.set(project, 'ok');
   } catch (e) {
     published.set(project, 'error');
