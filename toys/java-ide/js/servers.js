@@ -260,4 +260,16 @@ export function openBrowser(url) {
   if (url) e.go(url);
   return e;
 }
+/** 内部ブラウザーに表示し、読み込みが終わるのを待つ。{ status, url, title, text } を返す */
+export async function show(url) {
+  const { frame } = openBrowser();
+  const loaded = new Promise((resolve) => {
+    const done = () => { if (frame.contentWindow.location.href === 'about:blank') return; frame.removeEventListener('load', done); resolve(); };
+    frame.addEventListener('load', done);
+  });
+  openBrowser(url);
+  await loaded;
+  const { document: d, location: l, performance: p } = frame.contentWindow;
+  return { status: p.getEntriesByType('navigation')[0]?.responseStatus || 0, url: toOuter(l.href), title: d.title, text: d.body?.innerText ?? '' };
+}
 export const initServers = render;

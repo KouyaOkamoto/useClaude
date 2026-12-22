@@ -413,17 +413,23 @@ public class DbServlet extends HttpServlet {
     await page.waitForFunction(() => window.ide?.folder.state === 'linked', null, { timeout: 20000 });
     await ide(A, src('System.out.println("closed");'));
 
+    // 届いた変更は、開き直しても残る
+    assert.match(await page.evaluate((p) => window.ide.folder.changes.get(p).before, A), /one/);
+    await page.waitForTimeout(500);
+    await page.reload();
+    await page.waitForFunction((p) => window.ide?.folder.state === 'linked' && window.ide.folder.changes.has(p), A, { timeout: 20000 });
+
     // 元に戻す・解除・つなぎ直し（内容が違うとき）
     await t.command('claude');
     await page.click(`.claude [data-path="${A}"] >> text=元に戻す`);
     await page.click('dialog .primary');
-    await until(A, (x) => x === src('System.out.println("disk 2");'));
+    await until(A, (x) => x === src('System.out.println("one");'));
     await page.click('.linked >> text=連携を解除');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.state === 'none');
     await t.write(A, src('System.out.println("ide");'));
     await page.waitForTimeout(1500);
-    assert.equal(await disk('read', A), src('System.out.println("disk 2");'));
+    assert.equal(await disk('read', A), src('System.out.println("one");'));
     await page.evaluate(stub);
     await link();
     await page.check('.link-plan input[value=ide]');
@@ -497,6 +503,16 @@ public class DbServlet extends HttpServlet {
     await ok(['http', 'POST', '/WebSample/e'], /n=1/, 0, { edit: [S, servlet(count)] });
     await ok(['http', 'POST', '/WebSample/e'], /n=2/);
     await ok(['http', 'POST', '/WebSample/e'], /^HTTP 500[\s\S]*Tomcat のログ[\s\S]*こわれた/, 0, { edit: [S, servlet('throw new IllegalStateException("こわれた");')] });
+
+    // 画面に出す
+    assert.match(await page.innerText('.claude'), /HTTP 500[\s\S]*HTTP 404/);
+    await ok(['open', '/WebSample/hello'], /表示しました[\s\S]*HTTP 200[\s\S]*お名前/);
+    await t.shows('お名前');
+    assert.equal(await page.evaluate(() => window.ide.workbench.active.id), 'browser');
+    await ok(['open', '/WebSample/hello'], /HTTP 200/);
+    await ok(['open', '/WebSample/none'], /HTTP 404/, 1);
+    await ok(['open', 'https://example.com/'], /開けるのは/, 2);
+    await t.command('claude');
 
     // 取り消すと、また断る。開き直しても許可は続く
     assert.match(await page.innerText('.claude'), /http POST \/WebSample\/e/);

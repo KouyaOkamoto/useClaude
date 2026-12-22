@@ -44,9 +44,9 @@ const store = {
       return r.result;
     } finally { db.close(); }
   },
-  load: () => store.run('readonly', (s) => s.get('link')),
-  save: (v) => store.run('readwrite', (s) => s.put(v, 'link')),
-  clear: () => store.run('readwrite', (s) => s.delete('link')),
+  load: (key = 'link') => store.run('readonly', (s) => s.get(key)),
+  save: (v, key = 'link') => store.run('readwrite', (s) => s.put(v, key)),
+  clear: () => store.run('readwrite', (s) => s.clear()),
 };
 
 class Folder extends EventTarget {
@@ -101,6 +101,7 @@ class Folder extends EventTarget {
     this.excluded = new Set(saved.excluded);
     this.#base = saved.base;
     this.agent = saved.agent ?? false;
+    this.changes = await store.load('changes') ?? new Map();
     if (await this.#handle.queryPermission({ mode: 'readwrite' }) === 'granted') this.#start();
     else { this.state = 'locked'; this.#changed(); }
   }
@@ -315,6 +316,7 @@ class Folder extends EventTarget {
       const saved = workspace.apply(apply, { whole: true, external: true });
       this.dispatchEvent(Object.assign(new Event('pulled'), { paths: [...apply.keys()] }));
       await saved;
+      if (!quiet) await store.save(this.changes, 'changes');
       touched = true;
     }
 
@@ -410,6 +412,13 @@ class Folder extends EventTarget {
     const next = this.#queue.then(f);
     this.#queue = next.catch(() => {});
     return next;
+  }
+
+  /** 届いた変更を、確認済みとして一覧から外す。path を省くとすべて */
+  async confirm(path) {
+    if (path === undefined) this.changes.clear(); else this.changes.delete(path);
+    await store.save(this.changes, 'changes');
+    this.#changed();
   }
 
   /** いまフォルダーにある内容。なければ undefined */

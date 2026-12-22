@@ -5,7 +5,7 @@ import { workspace, baseName } from './workspace.js';
 import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
-import { prepare, serverConsole, serverStatus } from './servers.js';
+import { prepare, serverConsole, serverStatus, show } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { java } from './java.js';
@@ -16,7 +16,7 @@ import { folder } from './folder.js';
 const LIMIT = 100000;
 const ROWS = 200;
 
-/** タブに出す履歴。新しい順 { time, args, code } */
+/** タブに出す履歴。新しい順 { time, args, code, status（HTTP の番号） } */
 export const history = [];
 export const events = new EventTarget();
 
@@ -80,7 +80,27 @@ function notes(project) {
   return out.map((s) => s + '\n').join('');
 }
 
-// ------------------------------------------------------------------ 依頼ごとの処理。[出力, 終了コード] を返す
+function address(path) {
+  const url = new URL(/^https?:/.test(path) ? path : path.replace(/^\/?/, '/'), 'http://localhost:8080');
+  if (url.origin !== 'http://localhost:8080') throw new Refused(`開けるのは http://localhost:8080/ の下だけです: ${path}`);
+  return url;
+}
+
+/** URL の Web アプリを配備して、要求を送れるようにする。log() は、この依頼のあとに出た Tomcat のログ */
+async function deploy(url) {
+  const apps = projects().filter((p) => workspace.project(p).web);
+  const context = (p) => workspace.project(p).context;
+  const project = apps.filter((p) => !context(p) || `${url.pathname}/`.startsWith(`/${context(p)}/`)).sort((a, b) => context(b).length - context(a).length)[0];
+  if (!project) throw new Refused(`このパスの Web アプリがありません。使えるもの: ${apps.map((p) => `/${context(p)}/`).join(' ') || 'なし'}`);
+  await java.start();
+  const page = serverConsole();
+  const before = page?.text.length ?? 0;
+  const log = () => { const now = serverConsole(); return now ? now.text.slice(now === page ? before : 0).trim() : ''; };
+  const ok = await limit(prepare(project), 120);
+  return { project, log, failed: ok ? '' : `配備できませんでした。\n${report([project]).text}\n${log()}\n` };
+}
+
+// ------------------------------------------------------------------ 依頼ごとの処理。[出力, 終了コード, HTTP の番号] を返す
 
 const COMMANDS = {
   async run(args) {
@@ -141,24 +161,29 @@ const COMMANDS = {
   async http(args) {
     const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout' }, true);
     const method = (o.method ?? (/^[A-Za-z]+$/.test(rest[0] ?? '') ? rest.shift() : o.data === undefined ? 'GET' : 'POST')).toUpperCase();
-    const url = new URL((rest[0] ?? '').replace(/^\/?/, rest[0]?.startsWith('http') ? '' : '/'), 'http://localhost:8080');
-    if (!rest[0] || url.origin !== 'http://localhost:8080') throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]');
+    if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]');
     const time = seconds(o.timeout, 60);
-    const web_ = projects().filter((p) => workspace.project(p).web);
-    const project = web_.filter((p) => { const c = workspace.project(p).context; return !c || `${url.pathname}/`.startsWith(`/${c}/`); }).sort((a, b) => workspace.project(b).context.length - workspace.project(a).context.length)[0];
-    if (!project) throw new Refused(`このパスの Web アプリがありません。使えるもの: ${web_.map((p) => `/${workspace.project(p).context}/`).join(' ') || 'なし'}`);
-    await java.start();
-    const before = serverConsole()?.text.length ?? 0;
-    const page = serverConsole();
-    const log = () => { const now = serverConsole(); return now ? now.text.slice(now === page ? before : 0).trim() : ''; };
-    if (!await limit(prepare(project), 120)) return [`配備できませんでした。\n${report([project]).text}\n${log()}\n`, 1];
+    const url = address(rest[0]);
+    const { project, log, failed } = await deploy(url);
+    if (failed) return [failed, 1];
     const r = report([project]);
     const headers = (o.headers ?? []).map((x) => { const i = x.indexOf(':'); return [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]; });
     if (o.data !== undefined && !headers.some(([k]) => k === 'content-type')) headers.push(['content-type', /^\s*[[{]/.test(o.data) ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded']);
     const x = await limit(web.ask({ method, path: url.pathname, query: url.search.slice(1), headers, body: o.data === undefined ? null : new TextEncoder().encode(o.data) }), time);
     const type = x.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
     const body = !x.body.length ? '' : /text|json|xml|javascript|urlencoded/i.test(type) || !type ? new TextDecoder(/charset=["']?([\w-]+)/i.exec(type)?.[1] ?? 'utf-8').decode(x.body) : `（${type}、${x.body.length} バイト）`;
-    return [`${notes(project)}${r.errors ? `注意: コンパイルエラーのあるクラスは配備されていません。\n${r.text}\n` : ''}HTTP ${x.status}\n${x.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${body}\n${x.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, 0];
+    return [`${notes(project)}${r.errors ? `注意: コンパイルエラーのあるクラスは配備されていません。\n${r.text}\n` : ''}HTTP ${x.status}\n${x.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${body}\n${x.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, 0, x.status];
+  },
+
+  /** 利用者に見せるため、IDE の中のブラウザーでページを開く */
+  async open(args) {
+    const [o, [path]] = options(args, { '--timeout': 'timeout' }, true);
+    if (!path) throw new Refused('使い方: open /プロジェクト名/パス');
+    const url = address(path);
+    const { project, log, failed } = await deploy(url);
+    if (failed) return [failed, 1];
+    const r = await limit(show(url.href), seconds(o.timeout, 60));
+    return [`${notes(project)}IDE のブラウザーに表示しました。\nHTTP ${r.status}\nURL: ${r.url}\n題名: ${r.title}\n\n${r.text.trim().slice(0, 4000)}\n${r.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, r.status >= 400 ? 1 : 0, r.status];
   },
 
   async status() {
@@ -176,6 +201,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   run [--stdin '1行目\\n2行目\\n'] ファイル.java [引数…]   main を実行する
   sql [--db 名前] "SELECT …"   |   sql -f ファイル.sql    SQL を実行する
   http [メソッド] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]   Tomcat に配備して要求を送る
+  open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
 `;
 
 async function answer({ args, old }) {
@@ -187,8 +213,7 @@ async function answer({ args, old }) {
     // 直前の編集まで取り込んでから動かす
     await folder.sync();
     if (folder.problem) return [`フォルダーと IDE をそろえられませんでした: ${folder.problem}\n`, 1];
-    const [text, code] = await COMMANDS[name](rest);
-    return [text, code];
+    return await COMMANDS[name](rest);
   } catch (e) {
     return [`${e.output ? e.output.trimEnd() + '\n' : ''}${e instanceof Refused || e.code === undefined ? e.message ?? e : e}\n`, e instanceof Refused ? e.code : 1];
   }
@@ -208,8 +233,9 @@ export async function serve() {
         history.unshift(record);
         history.length = Math.min(history.length, 30);
         events.dispatchEvent(new Event('change'));
-        const [text, code] = await answer(r);
+        const [text, code, status] = await answer(r);
         record.code = code;
+        record.status = status;
         await folder.answerRequest(r.id, cut(text), code);
         // 実行で作られたファイルも、すぐフォルダーに出す
         events.dispatchEvent(new Event('change'));
@@ -256,9 +282,11 @@ sh .java-ide/ide.sh run --stdin '山田\\n2\\n' HelloJava/src/intro/Greeting.jav
 sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"   # SQL。ファイルなら sql -f パス.sql
 sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ）
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
+sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザーに表示して、利用者に見せる
 \`\`\`
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
+- \`http\` は画面に出ない。画面のある変更は、確かめたあと、最後に \`open\` でできあがったページを見せること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと
 - \`sh\` がないときは、\`.java-ide/requests/好きな名前.req\` に \`{"args":["run","HelloJava/src/intro/Hello.java"]}\` と書く（UTF-8）。\`.java-ide/results/同じ名前.done\`（終了コード）ができたら、\`.txt\` が出力
