@@ -431,6 +431,8 @@ class Camera : public Component {
  public:
   float fov = 60;                  // 縦の見える角度（度。3D だけ）
   float near = 0.1f, far = 1000;  // これより近い・遠いものはかかない（3D だけ）
+  bool orthographic = false;       // true なら正投影（遠近をつけない。遠くても同じ大きさ。3D だけ）。fov のかわりに ortho_width で広さを決める
+  float ortho_width = 16;          // 正投影のとき、画面の横幅に入る長さ（3D だけ）
   Vector3 offset;                  // 追いかける相手からどれだけ離れた所にいるか（2D は z を使わない）
   float lag = 0;                   // 追いつくまでの遅れ（だいたいの秒数。0 ならぴったり付いていく）
   bool look_at_target = true;      // 3D で、いつも相手の方を向く
@@ -685,7 +687,28 @@ namespace Rand {
 float range(float lo, float hi);  // lo 以上 hi 未満の小数
 int integer(int lo, int hi);      // lo 以上 hi 以下の整数
 bool chance(float p);             // 確率 p（0〜1）で true
+// 種を決める。同じ種なら、このあとの range・integer・chance は毎回同じ並びになる（決めなければ、再生するたびに変わる）
+void seed(int seed);
 }  // namespace Rand
+
+// 種を決めて使う、自分だけの乱数の並び。ほかで Rand を何回使っても、こちらの並びは変わらない
+// （ステージの形は RandomStream、敵の動きは Rand、のように分ける）
+class RandomStream {
+ public:
+  explicit RandomStream(int seed = 0) { reset(seed); }
+  int seed() const { return seed_; }  // いまの並びの種
+  void reset() { reset(seed_); }      // 並びのはじめにもどす
+  void reset(int seed);               // 種をかえて、その並びのはじめから
+  float range(float lo, float hi);    // lo 以上 hi 未満の小数
+  int integer(int lo, int hi);        // lo 以上 hi 以下の整数
+  bool chance(float p);               // 確率 p（0〜1）で true
+
+ private:
+  std::uint32_t next();
+  float next01() { return float(next() >> 8) / float(1 << 24); }
+  int seed_ = 0;
+  std::uint32_t state_ = 1;
+};
 
 // ゲーム画面の大きさ（ピクセル）。プロジェクトの設定で変えられる（はじめは 480 × 360）。書きかえないこと
 namespace Screen {

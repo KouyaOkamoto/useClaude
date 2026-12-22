@@ -72,7 +72,7 @@ const char* const KEY_NAMES[] = {"Left", "Right", "Up", "Down", "Space", "Enter"
                                  "PadA", "PadB", "PadX", "PadY", "PadL", "PadR", "PadStart", "PadSelect", "PadUp", "PadDown", "PadLeft", "PadRight"};
 float delta = 0, elapsed_time = 0;
 int frames = 0;
-std::uint32_t rng = 2463534242u;
+RandomStream rng{1};
 
 // ---- シーン ----
 Color background = BLACK;
@@ -177,6 +177,7 @@ float music_volume_ = 1;
 struct Pose {
   Vector3 pos, rot;
   float fov;
+  float ortho = 0;  // 正投影なら、画面の上半分に入る長さ（0 なら透視）
 };
 Camera* view_override = nullptr;
 bool blending = false;
@@ -575,6 +576,8 @@ GameObject* create(const ObjectDef& d, int id) {
       c->limit_bounds = at(d.camera, 9) == "1";
       c->bounds_min = {to_f(at(d.camera, 10)), to_f(at(d.camera, 11))};
       c->bounds_max = {to_f(at(d.camera, 12)), to_f(at(d.camera, 13))};
+      c->orthographic = at(d.camera, 14) == "1";
+      if (!at(d.camera, 15).empty()) c->ortho_width = to_f(at(d.camera, 15));
       EngineAccess::follow_name(*c) = unescape(at(d.camera, 3));
     }
     EngineAccess::add(*go, c);
@@ -696,7 +699,7 @@ std::string load(const std::string& text, std::uint32_t seed) {
   keys_down = keys_pressed = 0; mouse_flags = 0; stick = {};
   mouse_over_ui_ = mouse_was_down = ui_capture = false; pressed_button = nullptr;
   actions.clear();
-  rng = seed ? seed : 2463534242u;
+  rng.reset(int(seed));
   background = BLACK;
   is_3d = false;
   error.clear();
@@ -815,12 +818,6 @@ std::vector<GameObject*> alive() {
   for (auto* o : added) if (!o->is_destroyed()) v.push_back(o);
   return v;
 }
-
-std::uint32_t next_random() {
-  rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
-  return rng;
-}
-float random01() { return float(next_random() >> 8) / float(1 << 24); }
 
 void fail(const std::string& message) {
   std::fprintf(stderr, "%s\n", message.c_str());
@@ -1636,7 +1633,7 @@ Pose camera_pose(Camera* c) {
   auto& t = c->transform();
   Vector3 p, e, k;
   EngineAccess::world(t, p, e, k);
-  return {p, e, c->fov};
+  return {p, e, c->fov, is_3d && c->orthographic ? std::max(0.01f, c->ortho_width) / 2 * Screen::HEIGHT / Screen::WIDTH : 0};
 }
 // いま映している見え方（切りかえの途中なら、前のカメラとのあいだ）
 Pose view_pose() {
@@ -1647,7 +1644,9 @@ Pose view_pose() {
   auto angle = [k](float a, float b) { return a + (std::fmod(std::fmod(b - a, 360.0f) + 540.0f, 360.0f) - 180) * k; };
   return {Vector3::lerp(blend_from.pos, to.pos, k),
           {angle(blend_from.rot.x, to.rot.x), angle(blend_from.rot.y, to.rot.y), angle(blend_from.rot.z, to.rot.z)},
-          blend_from.fov + (to.fov - blend_from.fov) * k};
+          blend_from.fov + (to.fov - blend_from.fov) * k,
+          // 正投影どうしは幅もなめらかに。透視と正投影のあいだは、半分の所で切りかわる
+          blend_from.ortho > 0 && to.ortho > 0 ? blend_from.ortho + (to.ortho - blend_from.ortho) * k : k < 0.5f ? blend_from.ortho : to.ortho};
 }
 }  // namespace
 void Camera::switch_to(Camera* camera, float blend) {
@@ -1918,10 +1917,29 @@ bool AudioSource::is_playing() const { return find_voice(voice_) != nullptr; }
 void AudioSource::play_one_shot(const std::string& name, float vol) { play_clip(name, vol, pitch, this, nullptr); }
 
 namespace Rand {
-float range(float lo, float hi) { return lo + (hi - lo) * random01(); }
-int integer(int lo, int hi) { return hi < lo ? lo : lo + int(next_random() % std::uint32_t(hi - lo + 1)); }
-bool chance(float p) { return random01() < p; }
+float range(float lo, float hi) { return rng.range(lo, hi); }
+int integer(int lo, int hi) { return rng.integer(lo, hi); }
+bool chance(float p) { return rng.chance(p); }
+void seed(int seed) { rng.reset(seed); }
 }  // namespace Rand
+void RandomStream::reset(int seed) {
+  seed_ = seed;
+  // 1, 2, 3 … のような近い種でも、はじめからばらばらになるように混ぜる（C# の RandomStream と同じ計算）
+  std::uint32_t s = std::uint32_t(seed) + 0x9E3779B9u;
+  s ^= s >> 16; s *= 0x85EBCA6Bu; s ^= s >> 13; s *= 0xC2B2AE35u; s ^= s >> 16;
+  state_ = s ? s : 2463534242u;
+}
+std::uint32_t RandomStream::next() {
+  state_ ^= state_ << 13; state_ ^= state_ >> 17; state_ ^= state_ << 5;
+  return state_;
+}
+float RandomStream::range(float lo, float hi) { return lo + (hi - lo) * next01(); }
+int RandomStream::integer(int lo, int hi) {
+  if (hi < lo) return lo;
+  std::uint32_t n = std::uint32_t(hi) - std::uint32_t(lo) + 1;
+  return n ? int(std::uint32_t(lo) + next() % n) : int(next());
+}
+bool RandomStream::chance(float p) { return next01() < p; }
 
 namespace Screen {
 int WIDTH = 480;
@@ -2348,7 +2366,7 @@ void render_3d() {
   Camera* cam = Camera::current();
   Pose v = draw_pose();
   put({OP_VIEW, float(background.rgb), v.pos.x, v.pos.y, v.pos.z, v.rot.x, v.rot.y, v.rot.z, v.fov, cam ? cam->near : 0.1f,
-       cam ? cam->far : 1000});
+       cam ? cam->far : 1000, v.ortho});
   for (auto* o : objects) {
     if (!o->active_in_hierarchy()) continue;
     for (auto& c : EngineAccess::components(*o)) {
@@ -2370,8 +2388,12 @@ bool to_screen(Vector3 p, Vector2& out) {
   Camera* cam = Camera::current();
   float near = cam ? cam->near : 0.1f;
   if (d.z <= std::max(1e-4f, near)) return false;
-  float t = 1 / std::tan(std::clamp(pose.fov, 1.0f, 179.0f) * 3.14159265358979f / 360);
   float aspect = Screen::WIDTH / float(Screen::HEIGHT);
+  if (pose.ortho > 0) {
+    out = {(d.x / (pose.ortho * aspect) + 1) / 2 * Screen::WIDTH, (1 - d.y / pose.ortho) / 2 * Screen::HEIGHT};
+    return true;
+  }
+  float t = 1 / std::tan(std::clamp(pose.fov, 1.0f, 179.0f) * 3.14159265358979f / 360);
   out = {(d.x * t / aspect / d.z + 1) / 2 * Screen::WIDTH, (1 - d.y * t / d.z) / 2 * Screen::HEIGHT};
   return true;
 }
@@ -2687,7 +2709,8 @@ void write_object(std::string& s, GameObject* o) {
       s += "A\t" + fmt(cm->fov) + "\t" + fmt(cm->near) + "\t" + fmt(cm->far) + "\t" + escape(tg ? tg->name : "") + "\t" +
            fmt(cm->offset.x) + "\t" + fmt(cm->offset.y) + "\t" + fmt(cm->offset.z) + "\t" + fmt(cm->lag) + "\t" +
            (cm->look_at_target ? "1" : "0") + "\t" + (cm->limit_bounds ? "1" : "0") + "\t" + fmt(cm->bounds_min.x) + "\t" +
-           fmt(cm->bounds_min.y) + "\t" + fmt(cm->bounds_max.x) + "\t" + fmt(cm->bounds_max.y) + "\n";
+           fmt(cm->bounds_min.y) + "\t" + fmt(cm->bounds_max.x) + "\t" + fmt(cm->bounds_max.y) + "\t" +
+           (cm->orthographic ? "1" : "0") + "\t" + fmt(cm->ortho_width) + "\n";
     }
     else if (auto* b = dynamic_cast<Behaviour*>(c.get())) {
       s += "B\t" + b->script_name() + "\n";
@@ -2752,6 +2775,8 @@ void set_value(int id, const std::string& path, const std::string& value) {
       if (b == "fov") c->fov = to_f(value);
       else if (b == "near") c->near = to_f(value);
       else if (b == "far") c->far = to_f(value);
+      else if (b == "ortho") c->orthographic = value == "1";
+      else if (b == "owidth") c->ortho_width = to_f(value);
       else if (b == "follow") { c->set_target(nullptr); EngineAccess::follow_name(*c) = unescape(value); }  // 名前で探しなおす
       else if (b == "ox") c->offset.x = to_f(value);
       else if (b == "oy") c->offset.y = to_f(value);

@@ -2508,6 +2508,9 @@ const viewOpts = {
   local: () => snapCfg.local,
   shading: () => viewCfg.shading,
   flags: () => viewCfg,
+  aspect: () => WIDTH / HEIGHT,
+  flySpeed: () => viewCfg.fly,
+  onFlySpeed: (dir) => setFlySpeed(FLY_SPEEDS[Math.min(FLY_SPEEDS.length - 1, Math.max(0, FLY_SPEEDS.indexOf(viewCfg.fly) + dir))]),
   onViewMode: () => renderViewBar(),
 };
 // シーンビューに出すもの（隠したものと、その子は出さない）
@@ -2542,7 +2545,7 @@ function applyDim() {
   $('gizmoLabel').hidden = d3; // 画面に重ねる 2D には当たり判定を付けない。3D のビューでは「表示」メニューに入れる
   renderViewBar();
   $('sceneHint').textContent = three
-    ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく ／ X: 矢印をワールド・ローカルの向きに ／ End: 真下の面まで落とす ／ H: 隠す ／ 右上の X・Y・Z: 横・上・前から見る'
+    ? 'クリック: 選ぶ ／ 矢印: 移動 ／ アーチ: 回す ／ Shift + 矢印: その向きに大きさ ／ Shift + 中心: 全体の大きさ ／ 本体: 床と平行に移動 ／ 右ドラッグ: 視点を回す ／ 右ボタン + W A S D・Q E: 飛ぶ ／ 中ドラッグ（Shift + 右）: 平行移動 ／ ホイール: 近づく ／ X: 矢印をワールド・ローカルの向きに ／ End: 真下の面まで落とす ／ H: 隠す ／ 右上の X・Y・Z: 横・上・前から見る'
     : d3 ? `画面に重ねる 2D の Shape・Label（スコアなど）。左上が (0, 0)、画面は ${WIDTH} × ${HEIGHT}。3D のものは「# シーン」タブで編集します`
       : 'クリック: 選ぶ（Shift / Ctrl で足す） ／ ドラッグ: 移動 ／ 何もない所をドラッグ: 範囲選択 ／ 角: 大きさ ／ ○: 回転 ／ 右ドラッグ: 視点移動 ／ ホイール: ズーム ／ H: 隠す';
   scene.invalidate();
@@ -2625,12 +2628,14 @@ $('spaceBtn').addEventListener('click', toggleSpace);
 
 // ---- 3D のシーンビューの見る向き・見え方・表示するもの（見え方と表示はこのブラウザに覚える。見る向きは開くたびに透視） ----
 const SHADINGS = { lit: '光あり', unlit: '光なし', wire: 'ワイヤーフレーム' };
-const VIEW_DEFAULT = { shading: 'lit', grid: true, icons: true, axes: true };
+const FLY_SPEEDS = [0.5, 1, 2, 5, 10, 20, 50]; // 右ボタン + WASD で飛ぶ速さ（1 秒に動く長さ）
+const VIEW_DEFAULT = { fly: 5, shading: 'lit', grid: true, icons: true, axes: true };
 const viewCfg = (() => {
   const c = { ...VIEW_DEFAULT };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE + 'view3d') || 'null');
     if (saved && SHADINGS[saved.shading]) c.shading = saved.shading;
+    if (FLY_SPEEDS.includes(saved?.fly)) c.fly = saved.fly;
     for (const k of ['grid', 'icons', 'axes']) if (typeof saved?.[k] === 'boolean') c[k] = saved[k];
   } catch { /* こわれていれば最初の値 */ }
   return c;
@@ -2645,6 +2650,15 @@ function renderViewBar() {
   if (!sm.options.length) sm.replaceChildren(...Object.entries(SHADINGS).map(([k, name]) => el('option', { value: k }, name)));
   vm.value = scene3d.view.mode;
   sm.value = viewCfg.shading;
+  const fs = $('flySpeed');
+  if (!fs.options.length) fs.replaceChildren(...FLY_SPEEDS.map((v) => el('option', { value: v }, `速さ ${v}`)));
+  fs.value = viewCfg.fly;
+}
+function setFlySpeed(v) {
+  if (!FLY_SPEEDS.includes(v)) return;
+  viewCfg.fly = v;
+  saveView();
+  renderViewBar();
 }
 function setViewMode(mode) {
   scene3d.setViewMode(mode, false);
@@ -2664,6 +2678,7 @@ function toggleShowFlag(k) {
 }
 $('viewMode').addEventListener('change', (e) => setViewMode(e.target.value));
 $('shadeMode').addEventListener('change', (e) => setShading(e.target.value));
+$('flySpeed').addEventListener('change', (e) => setFlySpeed(Number(e.target.value)));
 menu($('showBtn'), $('showMenu'), () => {
   const item = (k, label, on) => ({ label: `${on ? '✓' : '\u2003'} ${label}`, run: () => toggleShowFlag(k) });
   return [

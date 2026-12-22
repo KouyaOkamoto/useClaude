@@ -15,6 +15,7 @@
 //   placeSound(name) / previewSound(name)
 //   newAnim(folder, image) / editAnim(anim) / placeAnim(name) / editingAnim()（インスペクターに出ているアニメの名前）
 import * as P from './project.js';
+import { EXAMPLES, makeMatcher } from './search.js';
 import { drawImageCmd, WIDTH } from './runtime.js';
 
 export const KINDS = {
@@ -69,10 +70,12 @@ export class ContentBrowser {
   hasContent(path) { return this.all().some((a) => a.kind === 'folder' ? P.parentFolder(a.path) === path : this.where(a) === path); }
   // いま並べるもの
   items() {
-    const q = this.search.trim().toLowerCase();
+    const q = this.search.trim();
     let list = this.all();
-    if (q) list = list.filter((a) => P.inFolder(this.where(a), this.cur) && this.name(a).toLowerCase().includes(q) && !(a.kind === 'folder' && a.path === this.cur));
-    else list = list.filter((a) => this.where(a) === this.cur);
+    if (q) {
+      const match = makeMatcher(this.p, q); // 「tag:」だけのような書きかけなら null（下のフォルダも全部出す）
+      list = list.filter((a) => P.inFolder(this.where(a), this.cur) && !(a.kind === 'folder' && a.path === this.cur) && (!match || match(a, this.name(a), this.where(a))));
+    } else list = list.filter((a) => this.where(a) === this.cur);
     if (this.filter.size) list = list.filter((a) => this.filter.has(a.kind));
     return list.sort((a, b) => (b.kind === 'folder') - (a.kind === 'folder') || byName(this.name(a), this.name(b)) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   }
@@ -86,15 +89,17 @@ export class ContentBrowser {
     this.backBtn = el('button', { type: 'button', class: 'nav', title: '戻る（Alt + ←）' }, '◀');
     this.fwdBtn = el('button', { type: 'button', class: 'nav', title: '進む（Alt + →）' }, '▶');
     this.crumbs = el('div', { class: 'crumbs', 'aria-label': 'いまのフォルダ' });
-    this.searchBox = el('input', { class: 'cb-search', type: 'search', placeholder: '検索（下のフォルダも）', spellcheck: 'false', 'aria-label': 'アセットを検索' });
+    this.searchBox = el('input', { class: 'cb-search', type: 'search', placeholder: '検索（下のフォルダも）', title: '例: type:prefab tag:Enemy ／ 空白はどちらも、OR か | はどちらか、頭の - は「でない」', spellcheck: 'false', 'aria-label': 'アセットを検索' });
+    this.helpBtn = el('button', { type: 'button', class: 'cb-help', title: '検索の書き方', 'aria-label': '検索の書き方' }, '?');
     this.filterBtn = el('button', { type: 'button', class: 'cb-filter', title: '種類でしぼる' }, '種類 ▾');
     this.grid = el('div', { class: 'cb-grid', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'アセット' });
     this.foot = el('div', { class: 'cb-foot' });
     this.root.replaceChildren(this.tree, el('div', { class: 'cb-main' },
-      el('div', { class: 'cb-bar' }, this.addBtn, this.backBtn, this.fwdBtn, this.crumbs, this.searchBox, this.filterBtn), this.grid, this.foot));
+      el('div', { class: 'cb-bar' }, this.addBtn, this.backBtn, this.fwdBtn, this.crumbs, this.searchBox, this.helpBtn, this.filterBtn), this.grid, this.foot));
 
     this.addBtn.addEventListener('click', (e) => { e.stopPropagation(); this.h.popup(this.addBtn, this.addItems()); });
     this.filterBtn.addEventListener('click', (e) => { e.stopPropagation(); this.h.popup(this.filterBtn, this.filterItems()); });
+    this.helpBtn.addEventListener('click', (e) => { e.stopPropagation(); this.h.popup(this.helpBtn, this.searchHelp()); });
     this.backBtn.addEventListener('click', () => this.goBack());
     this.fwdBtn.addEventListener('click', () => this.goFwd());
     this.searchBox.addEventListener('input', () => { this.search = this.searchBox.value; this.render(); });
@@ -576,6 +581,20 @@ export class ContentBrowser {
   filterItems() {
     const row = (k) => ({ label: `${this.filter.has(k) ? '☑' : '☐'} ${KINDS[k].label}`, key: '', run: () => { if (this.filter.has(k)) this.filter.delete(k); else this.filter.add(k); this.render(); } });
     return ['見せる種類（選ばないと全部）', ...Object.keys(KINDS).map(row), '-', { label: 'しぼるのをやめる', key: '', disabled: !this.filter.size, run: () => { this.filter.clear(); this.render(); } }];
+  }
+  // 検索の書き方。押すと検索欄に足して、値の所を選ぶ（すぐ書きかえられる）
+  searchHelp() {
+    const add = (ex) => {
+      const box = this.searchBox, head = box.value.trim();
+      box.value = (head ? `${head} ` : '') + ex;
+      this.search = box.value;
+      this.render();
+      box.focus();
+      box.setSelectionRange(box.value.length - ex.length + ex.indexOf(':') + 1, box.value.length);
+    };
+    return ['検索の書き方（押すと検索欄に足します）',
+      ...EXAMPLES.map(([ex, note]) => ({ label: ex, note, run: () => add(ex) })), '-',
+      '空白: 両方に合う ／ OR か |: どちらか ／ 頭に -: それ以外', '例: type:prefab,scene -tag:Enemy'];
   }
   folderMenu(e, path) {
     const playing = this.h.playing();

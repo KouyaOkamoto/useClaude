@@ -33,6 +33,8 @@ const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
 const axisRotation = (axis, deg) => rotation(axis === 0 ? deg : 0, axis === 1 ? deg : 0, axis === 2 ? deg : 0);
 
 // 正投影の見る向き: 回転（pitch, yaw）と、本体のドラッグで動かす面の向き（見ている向き）
+// 飛ぶキー → [右, 上, 前]
+const FLY = { KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyQ: [0, -1, 0], KeyE: [0, 1, 0] };
 export const VIEW_MODES = {
   persp: { name: '透視' },
   top: { name: '上', pitch: 90, yaw: 0, normal: [0, 1, 0] },
@@ -69,6 +71,7 @@ export class SceneView3D {
     this.view = { target: [0, 0.5, 0], yaw: -30, pitch: 25, dist: 12, mode: 'persp' };
     this.persp = null; // 正投影にする前の透視の向き（もどすとき用）
     this.drag = null;
+    this.keys = new Set(); // 右ボタンを押しているあいだの W A S D Q E（飛ぶ）
     this.shift = false; // Shift を押している間は大きさを変える矢印にする
     this.dirty = true;
     this.w = 1;
@@ -84,7 +87,15 @@ export class SceneView3D {
     const shift = (e) => { if (this.shift !== e.shiftKey) { this.shift = e.shiftKey; this.dirty = true; } };
     window.addEventListener('keydown', shift);
     window.addEventListener('keyup', shift);
-    window.addEventListener('blur', () => { this.shift = false; this.dirty = true; });
+    window.addEventListener('blur', () => { this.shift = false; this.keys.clear(); this.dirty = true; });
+    // 右ボタンを押しているあいだは W A S D Q E を飛ぶのに使う（エディタのショートカットより先に受ける）
+    window.addEventListener('keydown', (e) => {
+      if (this.drag?.mode !== 'orbit' || !this.drag.fly || !FLY[e.code] || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.keys.add(e.code);
+    }, true);
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code), true);
     c.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-prefab') || e.dataTransfer.types.includes('text/x-image') || e.dataTransfer.types.includes('text/x-anim') || e.dataTransfer.types.includes('text/x-sound')) e.preventDefault(); });
     c.addEventListener('drop', (e) => {
       const name = e.dataTransfer.getData('text/x-prefab');
@@ -99,7 +110,11 @@ export class SceneView3D {
       if (sound) opts.onDropSound?.(sound, p[0], p[1], p[2]);
       else opts.onDropPrefab(name, p[0], p[1], p[2]);
     });
-    const loop = () => {
+    let last = 0;
+    const loop = (now) => {
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); // 止まっていたあとに飛びすぎない
+      last = now;
+      if (this.keys.size) this.fly(dt);
       if (this.dirty && this.canvas.offsetParent) this.draw();
       requestAnimationFrame(loop);
     };
@@ -132,6 +147,11 @@ export class SceneView3D {
     }
     return camera({ pos: sub(v.target, scale(fwd, v.dist)), rot: [v.pitch, v.yaw, 0], fov: FOV, near: Math.max(0.01, v.dist / 1000), far: v.dist * 100 + 1000 }, this.w, this.h);
   }
+  // 透視のときのカメラの場所
+  eye() {
+    const v = this.view;
+    return sub(v.target, scale(turn(rotation(v.pitch, v.yaw, 0), [0, 0, 1]), v.dist));
+  }
   // 見る向きを変える（persp / top / front / side）。透視にもどすときは、正投影にする前の向きにする
   setViewMode(mode, notify = true) {
     const m = VIEW_MODES[mode];
@@ -163,6 +183,27 @@ export class SceneView3D {
     if (!o) return this.fit();
     const s = scl(o).map(Math.abs);
     this.frame(pos(o), Math.max(0.5, o.mesh ? Math.hypot(...s) / 2 : 1));
+  }
+  // 右ボタンを押しながら W A S D Q E: 見ている向きに飛ぶ（Q・E は真下・真上）。正投影なら画面の上下左右に動く。Shift で 3 倍
+  fly(dt) {
+    const d = this.drag;
+    if (!d?.fly) { this.keys.clear(); return; }
+    const m = [0, 0, 0];
+    for (const k of this.keys) FLY[k].forEach((v, i) => { m[i] += v; });
+    if (!d.flying) { d.flying = true; this.rebase(); }
+    const { R } = this.cam();
+    const flat = this.view.mode !== 'persp';
+    let v = turn(R, flat ? [m[0], m[2], 0] : [m[0], 0, m[2]]);
+    if (!flat) v = add(v, [0, m[1], 0]);
+    const len = Math.hypot(...v);
+    if (len < 1e-6) return;
+    this.view.target = add(this.view.target, scale(v, ((this.opts.flySpeed?.() ?? 5) * (this.shift ? 3 : 1) * dt) / len));
+    this.dirty = true;
+  }
+  // 視点を回すドラッグを、いまのマウスの位置と向きから数えなおす
+  rebase() {
+    const d = this.drag;
+    Object.assign(d, { sx: d.x ?? d.sx, sy: d.y ?? d.sy, yaw: this.view.yaw, pitch: this.view.pitch });
   }
   zoomBy(f) {
     this.view.dist = Math.min(5000, Math.max(0.2, this.view.dist / f));
@@ -289,7 +330,7 @@ export class SceneView3D {
     const p = this.local(e);
     const playing = this.opts.isPlaying();
     if (e.button === 1 || (e.button === 2 && e.shiftKey)) { this.drag = { mode: 'pan', sx: p.x, sy: p.y, target: [...this.view.target] }; return; }
-    if (e.button === 2 || (e.button === 0 && e.altKey)) { this.drag = { mode: 'orbit', sx: p.x, sy: p.y, yaw: this.view.yaw, pitch: this.view.pitch }; return; }
+    if (e.button === 2 || (e.button === 0 && e.altKey)) { this.drag = { mode: 'orbit', fly: e.button === 2, sx: p.x, sy: p.y, yaw: this.view.yaw, pitch: this.view.pitch }; return; }
     if (e.button !== 0) return;
     const axisHit = this.axisLabelAt(p);
     if (axisHit) { this.setViewMode(axisHit); return; }
@@ -378,6 +419,8 @@ export class SceneView3D {
     }
     if (Math.hypot(p.x - d.sx, p.y - d.sy) > 3) d.moved = true;
     if (d.mode === 'orbit') {
+      d.x = p.x;
+      d.y = p.y;
       if (!d.moved) return;
       if (this.view.mode !== 'persp') {
         // 正投影で回したら透視にする（いまの向きから回しはじめる）
@@ -386,8 +429,11 @@ export class SceneView3D {
         Object.assign(d, { yaw: this.view.yaw, pitch: this.view.pitch, sx: p.x, sy: p.y });
         this.opts.onViewMode?.('persp');
       }
+      // 飛びはじめたら、見ている所のまわりではなく、カメラのいる所で首を振る
+      const eye = d.flying ? this.eye() : null;
       this.view.yaw = d.yaw + (p.x - d.sx) * 0.3;
       this.view.pitch = Math.max(-89, Math.min(89, d.pitch + (p.y - d.sy) * 0.3));
+      if (eye) this.view.target = add(this.view.target, sub(eye, this.eye()));
       this.dirty = true;
     } else if (d.mode === 'pan') {
       const c = this.cam();
@@ -531,6 +577,7 @@ export class SceneView3D {
   up(e) {
     const d = this.drag;
     this.drag = null;
+    this.keys.clear();
     if (!d) return;
     if (d.mode === 'orbit' && d.deselect && !d.moved) this.opts.onSelectMany([]);
     if (d.mode === 'box') {
@@ -547,6 +594,7 @@ export class SceneView3D {
 
   wheel(e) {
     e.preventDefault();
+    if (this.drag?.fly) { if (e.deltaY) this.opts.onFlySpeed?.(e.deltaY < 0 ? 1 : -1); return; } // 右ボタンを押しながらホイール: 飛ぶ速さ
     this.zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
   }
 
@@ -657,6 +705,21 @@ export class SceneView3D {
       const R = rotation(...rot(o));
       const k = Math.min(1.2, 40 * pixelSize(cam, s.depth));
       const tip = pos(o);
+      if (o.cam.ortho) {
+        // 正投影: 実際に映る広さの四角を、カメラの前のほうへのばした箱
+        const hw = Math.max(0.01, o.cam.owidth ?? 16) / 2, hh = hw / (this.opts.aspect?.() ?? 4 / 3), len = Math.max(k, hw / 4);
+        const rect = (z) => [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => toScreen(cam, add(tip, turn(R, [x, y, z]))));
+        const n = rect(0), f = rect(len);
+        c.strokeStyle = '#e5e7eb';
+        c.beginPath();
+        if ([...n, ...f].every(Boolean)) {
+          for (const r of [n, f]) { r.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y))); c.closePath(); }
+          n.forEach((q, i) => { c.moveTo(q.x, q.y); c.lineTo(f[i].x, f[i].y); });
+        }
+        c.stroke();
+        c.restore();
+        return;
+      }
       const a = Math.tan(((o.cam.fov || 60) * Math.PI) / 360) * k;
       const far = [[-a * 4 / 3, -a], [a * 4 / 3, -a], [a * 4 / 3, a], [-a * 4 / 3, a]].map(([x, y]) => toScreen(cam, add(tip, turn(R, [x, y, k]))));
       c.strokeStyle = '#e5e7eb';
