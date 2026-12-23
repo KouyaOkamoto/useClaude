@@ -468,8 +468,8 @@ case API-2 番号の指定なし
     assert.match(out, /NG {4}BAD-1[^\n]*book \+1）\n +\d+ 行目: expect 登録しました[\s\S]*× 「登録しました」/);
     assert.match(out, /ERROR BAD-2/);
     assert.match(out, /HTTP 404 でした（それが正しいなら --status 404）/);
-    assert.match(out, /データベースは base の状態に戻しました/);
-    await ok(['sql', '--db', 'cs', 'SELECT COUNT(*) c FROM book'], /\| 2 \|/);
+    assert.match(out, /データベース cs は、始める前の状態に戻しました/);
+    await ok(['sql', '--db', 'cs', 'SELECT COUNT(*) c FROM book'], /\| 3 \|/);
     const made = await files();
     for (const f of ['ADD-1_1.png', 'ADD-1_追加後.png', 'ADD-1_db_after.txt', 'ADD-1_db_before.txt', 'ADD-1_db_diff.txt', 'ADD-2_1.png', 'BAD-1_ng.png', 'BAD-2_error.png', 'API-1_http_1.txt', 'results.json']) assert.ok(made.includes(f), `${f}: ${made}`);
     assert.ok(!made.includes('BAD-1_1.png') && !made.includes('API-2_ng.png'));
@@ -492,6 +492,51 @@ case API-2 番号の指定なし
     assert.deepEqual([now.total, now.ok, now.cases.map((c) => c.id).join()], [7, 5, 'ADD-1,ADD-2,DEL-1,BAD-1,BAD-2,API-1,API-2']);
     assert.ok((await files()).includes('BAD-1_1.png') && !(await files()).includes('BAD-1_ng.png'));
     await run(['ZZ'], /そのケースはありません/, 2);
+
+    // 前提の状態を手順で作る。改行・空・JSON の中身を確かめる
+    await t.write(W + 'view.jsp', top + '<!DOCTYPE html><title>表示</title><% try (ResultSet r = s.executeQuery("SELECT memo FROM book WHERE memo IS NOT NULL")) { while (r.next()) { %><p style="white-space:<%=request.getParameter("ws")%>"><%=r.getString(1)%></p><% } } } %>');
+    await t.write(W + 'empty.jsp', '<% response.setStatus(204); %>');
+    await t.write(W + 'json.jsp', '<%@ page contentType="application/json; charset=UTF-8"%>{ "b": [1, {"c": null}],\n "a": "x" }');
+    await t.write('WebSample/test/new.sql', "DROP DATABASE IF EXISTS cn; CREATE DATABASE cn; USE cn; CREATE TABLE n (id INT PRIMARY KEY AUTO_INCREMENT, s VARCHAR(9)); INSERT INTO n (s) VALUES ('一');");
+    const S = (body) => `set --db cs --table book --restore 追加後\nstate 追加後 --restore 二冊\n  open /WebSample/books.jsp\n  fill 題名 状態 メモ "1 行目\\n2 行目"\n  click 追加\n  expect 追加しました\nstate 二冊\n  sql "DELETE FROM book WHERE id > 2"\n  sql "ALTER TABLE book AUTO_INCREMENT = 3"\nstate 作る --db cn\n  sql -f WebSample/test/new.sql\nstate だめ --restore base\n  click ない\n${body}`;
+    await run(['--no-evidence'], /自分自身に戻って/, 2, 'set --db cs\nstate a --restore b\n sql "SELECT 1"\nstate b --restore a\n sql "SELECT 1"\ncase X-1\n sql "SELECT 1"\n');
+    const st = await run(['--no-evidence'], /10 件: OK 4、NG 4、実行できなかったもの 2/, 1, S(`case S-1 改行
+  expect-sql "SELECT id, title FROM book WHERE id > 2" 3 状態
+  open /WebSample/view.jsp?ws=pre-line --exact "1 行目\\n2 行目"
+  expect --exact "1 行目\\n2 行目"
+  expect "1 行目2 行目" --timeout 0.1
+case S-2 改行がつぶれている
+  open /WebSample/view.jsp?ws=normal
+  expect "1 行目 2 行目"
+  expect --exact "1 行目\\n2 行目" --timeout 0.2
+case S-3
+  http GET /WebSample/empty.jsp --status 204 --empty
+  http GET /WebSample/json.jsp --json '{"a":"x","b":[1,{"c":null}]}'
+case S-4
+  http GET /WebSample/json.jsp --empty
+case S-5
+  http GET /WebSample/json.jsp --json '{"a":"y","b":[1,{"d":1}]}'
+case S-6 できない前提 --restore だめ
+  open /WebSample/books.jsp
+case S-7 できない前提 --restore だめ
+  open /WebSample/books.jsp
+case S-8 ほかには影響しない --restore 二冊
+  sql "INSERT INTO book (title) VALUES ('x')"
+  expect-db +1
+case S-9 --db cn --table n --restore 作る
+  sql "INSERT INTO n (s) VALUES ('二')"
+  expect-db n +1
+case S-10 --restore 二冊
+  open /WebSample/view.jsp
+  expect --exact ない --timeout 0.1
+`).replace('  expect "1 行目2 行目" --timeout 0.1\n', ''));
+    assert.equal(st.match(/^準備 /gm).length, 3, st);
+    assert.match(st, /改行か空白が違います。実際は "1 行目 2 行目"/);
+    assert.match(st, /本文は空のはずが/);
+    assert.match(st, /JSON の中身が違います: \.a: "y" のはずが "x"、\.b\[1\]\.d: ありません、\.b\[1\]\.c: 余分です/);
+    assert.match(st, /S-7[\s\S]*前提の状態 だめ を作れていません/);
+    assert.match(st, /cs は、始める前の状態に戻しました[\s\S]*cn は、始める前はなかった/);
+    await ok(['sql', '--db', 'cs', 'SELECT title FROM book'], /始める前/);
   },
 
   async recover(t) {
