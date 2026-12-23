@@ -372,12 +372,16 @@ function moveEditors(map) {
   for (const [a, b] of map) if (points[a]) { points[b] = points[a]; delete points[a]; }
   const open = workbench.editors.filter((e) => map.has(e.path));
   const active = workbench.active?.path;
+  const ids = new Map([...map].map(([a, b]) => ['file:' + a, 'file:' + b]));
+  // 開き直しても、同じグループの同じ場所に戻す
+  const saved = JSON.parse(JSON.stringify(workbench.arrangement()), (k, v) => (typeof v === 'string' ? ids.get(v) ?? v : v));
   for (const e of open) workbench.removeEditor(e);
   prefs.set('breakpoints', points);
   if (!open.length) return;
   workspace.addEventListener('change', () => setTimeout(() => {
     for (const e of open) if (workspace.isFile(map.get(e.path))) openFile(map.get(e.path));
-    if (map.has(active)) openFile(map.get(active));
+    workbench.arrange(saved);
+    if (active) openFile(map.get(active) ?? active);
   }, 0), { once: true });
 }
 
