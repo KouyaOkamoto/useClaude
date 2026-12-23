@@ -92,15 +92,19 @@ function matches(doc, name, { field = false, within = null } = {}) {
     tiers = [(e) => names(e).includes(want), (e) => e.name === name || e.id === name, (e) => names(e).some((n) => n.includes(want))];
   }
   if (within !== null) {
-    // その文字から外へたどって、最初に見つかる範囲（表なら同じ行）
+    // その文字のある行から外へたどって、最初に見つかる範囲で選ぶ。
+    // 目印にした文字そのものは、名前の一部が合っていても選ばない（「編集確認用」という本の行で「編集」を押すとき）
     const close = new Set();
     for (const h of holders(doc, within)) {
-      for (let a = h; a; a = a.parentElement) {
-        const inside = pool.filter((e) => a.contains(e) && tiers.some((t) => t(e)));
-        if (inside.length) { for (const e of inside) close.add(e); break; }
+      const others = pool.filter((e) => !e.contains(h) && !h.contains(e));
+      for (let a = h.closest('tr,li,[role=row]') ?? h; a; a = a.parentElement) {
+        const hit = tiers.map((t) => others.filter((e) => a.contains(e) && t(e))).find((x) => x.length);
+        if (hit) { for (const e of hit) close.add(e); break; }
       }
+      // <label> や、行全体がボタンのとき
+      if (!close.size) for (const e of pool) if ((e.contains(h) || h.contains(e)) && tiers.some((t) => t(e))) close.add(e);
     }
-    pool = pool.filter((e) => close.has(e));
+    return [...close];
   }
   for (const t of tiers) { const hit = pool.filter(t); if (hit.length) return hit; }
   // addEventListener で押せるようにしただけの div などは、見分けられないので文字で選ぶ
