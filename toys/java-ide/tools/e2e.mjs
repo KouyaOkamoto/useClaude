@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -332,6 +332,69 @@ const SCENARIOS = {
     assert.equal(await page.evaluate(() => window.ideDialog), undefined);
     await ok(['open', '/WebSample/form.jsp'], /HTTP 200/);
     await ok(['fill', '題名', 'こころ', '--enter'], /Enter を押しました[\s\S]*save\.jsp → 302[\s\S]*こころ/);
+  },
+
+  async snapshot(t) {
+    const { page } = t;
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const file = (name) => page.evaluate(async (n) => window.ide.folder.readSnapshot(n), name);
+    const sql = (text, want = /./, code = 0) => ok(['sql', '--db', 'sn', text], want, code);
+    await ok(['db', 'list'], /保存したものはありません/);
+    await ok(['db', 'save', 'x', '--db', 'nai'], /データベース nai はありません/, 2);
+    await ok(['sql', `CREATE DATABASE sn CHARACTER SET utf8mb4; USE sn;
+      CREATE TABLE book (id INT PRIMARY KEY AUTO_INCREMENT, title VARCHAR(100) COMMENT 'x AUTO_INCREMENT=99', price INT);
+      INSERT INTO book (title, price) VALUES ('こころ', 480), ('a''b\\\\c;\\n改行 -- 😀', NULL), ('消す', 1); DELETE FROM book WHERE id = 3;
+      CREATE TABLE \`odd\`\`名\` (a FLOAT, d DOUBLE, n DECIMAL(20,5), b VARBINARY(9), e BLOB, t BIT(12), j JSON, ts TIMESTAMP(3) NULL, dt DATETIME, y YEAR, tm TIME, k ENUM('あ','い'), g INT AS (y + 1) STORED, h INT INVISIBLE DEFAULT 7, p POINT, v VECTOR(2), l TEXT CHARACTER SET latin1);
+      INSERT INTO \`odd\`\`名\` (a, d, n, b, e, t, j, ts, dt, y, tm, k, h, p, v, l) VALUES (1234567.8, 0.1, 12.5, 0x00FF27, '', b'101', '{"a": "\\\\"b"}', '2026-01-02 03:04:05.678', '2026-01-02 03:04:05', 2026, '-12:00:01', 'い', 8, 0x000000000101000000000000000000F03F0000000000000040, TO_VECTOR('[1.5,2]'), 'é');
+      INSERT INTO \`odd\`\`名\` (a) VALUES (NULL);
+      CREATE TABLE child (id INT PRIMARY KEY AUTO_INCREMENT, book_id INT, FOREIGN KEY (book_id) REFERENCES zparent (id)) `.replace('zparent', 'book') + `;
+      INSERT INTO child (book_id) VALUES (2);
+      CREATE TABLE zero (id INT PRIMARY KEY AUTO_INCREMENT); SET sql_mode='NO_AUTO_VALUE_ON_ZERO'; INSERT INTO zero VALUES (0);
+      CREATE TABLE many (id INT PRIMARY KEY, s VARCHAR(200)); INSERT INTO many WITH RECURSIVE r AS (SELECT 1 n UNION ALL SELECT n + 1 FROM r WHERE n < 900) SELECT n, REPEAT('x', 199) FROM r; INSERT INTO many SELECT id + 900, s FROM many;
+      CREATE VIEW b AS SELECT title FROM book; CREATE VIEW a AS SELECT * FROM b;
+      DELIMITER ;;
+      CREATE TRIGGER tr BEFORE INSERT ON book FOR EACH ROW BEGIN SET NEW.price = IFNULL(NEW.price, 100); END;;
+      CREATE PROCEDURE pr() BEGIN SELECT 'x;y'; SELECT COUNT(*) FROM book; END;;
+      DELIMITER ;`], /Query OK/);
+    await ok(['db', 'save', 'start'], /book: 2 行（次の番号 4）[\s\S]*many: 1800 行\n[\s\S]*zero: 1 行（次の番号 1）/);
+    await ok(['db', 'save', 'start'], /もう保存してあります/, 2);
+    await ok(['db', 'save', 'before-restore'], /別の名前に/, 2);
+    await ok(['db', 'save', '../x'], /使えない文字/, 2);
+    const shown = await sql('SELECT *, h, HEX(b), HEX(p), HEX(v), a + 0e0 FROM `odd``名`; SELECT * FROM a; SHOW CREATE TABLE book');
+    const strip = (s) => s.replace(/\(\d+\.\d+ sec\)/g, '');
+
+    // 変えて、戻す。番号も戻り、あとから作った表は消える
+    await sql("INSERT INTO book (title) VALUES ('追加'); UPDATE book SET price = 1; DELETE FROM `odd``名`; DROP VIEW a; DROP PROCEDURE pr; DROP TRIGGER tr; CREATE TABLE extra (n INT); ALTER TABLE child ADD c INT");
+    await ok(['db', 'restore', 'start'], /sn を start の状態に戻しました\n[\s\S]*book: 2 行（次の番号 4）[\s\S]*db restore before-restore/);
+    await ok(['db', 'save', 'again'], /保存しました/);
+    assert.equal(await file('again'), await file('start'));
+    assert.equal(strip(await sql('SELECT *, h, HEX(b), HEX(p), HEX(v), a + 0e0 FROM `odd``名`; SELECT * FROM a; SHOW CREATE TABLE book')), strip(shown));
+    await sql("INSERT INTO book (title) VALUES ('番号'); SELECT id, price FROM book WHERE title = '番号'", /\| +4 \| +100 \|/);
+    await sql('CALL pr()', /x;y/);
+    // 取り消せる
+    await ok(['db', 'restore', 'before-restore'], /extra: 0 行/);
+    await sql("SELECT title FROM book WHERE id = 4", /追加/);
+
+    // ほかの接続が使っていたら、何も変えずに理由を返す
+    const before = await file('before-restore');
+    await page.evaluate(async () => { const { MySQLClient } = await import('./js/mysql-client.js'); window.held = await MySQLClient.connect(window.ide.mysql, { user: 'root', password: window.ide.prefs.get('dbPassword'), database: 'sn' }); await window.held.query('START TRANSACTION'); await window.held.query('SELECT * FROM book'); });
+    await ok(['db', 'restore', 'start'], /ほかの接続が表を使っています[\s\S]*復元する前の状態/, 1);
+    await page.evaluate(() => window.held.query('COMMIT'));
+    await sql('SELECT COUNT(*) FROM extra; SELECT title FROM book WHERE id = 4', /追加/);
+    assert.notEqual(await file('before-restore'), before);
+    // 途中で失敗したら、元に戻す
+    await page.evaluate(async () => { const f = window.ide.folder; await f.writeSnapshot('broken', (await f.readSnapshot('start')).replace(/DROP TABLE IF EXISTS `many`;/, 'BROKEN;')); });
+    await ok(['db', 'restore', 'broken'], /復元できませんでした[\s\S]*復元する前の状態のままです/, 1);
+    await sql('SELECT COUNT(*) FROM extra; SELECT title FROM book WHERE id = 4', /追加/);
+    // 接続は、使うデータベースを見失わない。データベースごと消えていても戻せる
+    assert.equal(await page.evaluate(async () => (await window.held.query('SELECT DATABASE()'))[0].rows[0][0]), 'sn');
+    await sql('DROP DATABASE sn');
+    await ok(['db', 'restore', 'start'], /book: 2 行/);
+    await ok(['db', 'list'], /start .*KB[\s\S]*again/);
+    await ok(['db', 'restore', 'nai'], /保存されていません。あるもの: .*start/, 2);
   },
 
   async recover(t) {

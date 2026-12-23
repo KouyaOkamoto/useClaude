@@ -475,6 +475,20 @@ class Folder extends EventTarget {
 
   async #status(name) { return (await this.#handle.getDirectoryHandle(STATUS_DIR, { create: true })).getDirectoryHandle(name, { create: true }); }
 
+  /** .java-ide/db に保存したもの。[{ name, time, size }] */
+  async snapshots() {
+    const dir = await this.#status('db');
+    const out = [];
+    for await (const [name, handle] of dir.entries()) if (handle.kind === 'file' && name.endsWith('.sql')) { const f = await handle.getFile(); out.push({ name: name.slice(0, -4), time: f.lastModified, size: f.size }); }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
+  async readSnapshot(name) {
+    try { return await (await (await (await this.#status('db')).getFileHandle(name + '.sql')).getFile()).text(); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+  }
+
+  async writeSnapshot(name, text) { await put(await (await this.#status('db')).getFileHandle(name + '.sql', { create: true }), text); }
+
   /** .java-ide のハンドル */
   statusDirectory() { return this.#handle.getDirectoryHandle(STATUS_DIR, { create: true }); }
 

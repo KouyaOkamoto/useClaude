@@ -10,6 +10,9 @@ const UTF8MB4 = 255;
 
 export const NUMERIC = new Set([0, 1, 2, 3, 4, 5, 8, 9, 13, 246]);
 
+/** バイナリーの列（BLOB など）か。値は 0x… の文字列で渡す */
+export const isBinary = (c) => c.charset === 63 && [252, 253, 254, 16, 255, 249, 250, 251].includes(c.type);
+
 export class MySQLError extends Error {
   constructor(code, state, message) {
     super(message);
@@ -230,7 +233,7 @@ export class MySQLClient {
           const v = x.lenencBytes();
           if (v === null) return null;
           // バイナリーの列（BLOB など）は mysql コマンドと同じく 0x… で見せる
-          if (c.charset === 63 && [252, 253, 254, 16, 255, 249, 250, 251].includes(c.type)) return '0x' + [...v].map((y) => y.toString(16).padStart(2, '0').toUpperCase()).join('');
+          if (isBinary(c)) return '0x' + [...v].map((y) => y.toString(16).padStart(2, '0').toUpperCase()).join('');
           return dec.decode(v);
         }));
       }
