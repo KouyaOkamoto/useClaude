@@ -1,5 +1,6 @@
 // 右上の Claude ボタンのタブ。PC のフォルダーと連携して、PC の Claude Code にコードを書いてもらい、ここで動かす。
 // コンパイルエラーとコンソールは .java-ide/ に書き出すので、Claude Code は自分で結果を読める。
+import * as log from './log.js';
 import { h, icon, fileIcon, dialog, confirmBox, alertBox, toast } from './ui.js';
 import { workspace, baseName, parentOf } from './workspace.js';
 import { workbench } from './workbench.js';
@@ -92,6 +93,11 @@ const relative = (line) => (folder.single ? line.replaceAll(folder.single + '/',
 
 let checking = 0;
 let checked = null;
+function writeLog() {
+  const t = log.text();
+  if (t) folder.writeStatus('log.txt', t);
+}
+
 function writeProblems() {
   const list = problemLines(linked());
   const why = java.state !== 'ready' ? '確認中（Java を準備しています）' : checking ? '確認中（少し待って、もう一度読むこと）' : !prefs.get('autoBuild') ? '「自動的にビルド」がオフのため、古いことがあります' : '完了';
@@ -148,6 +154,9 @@ async function writeGuide() {
   await folder.writeStatus('.gitignore', '*\n');
   await folder.writeStatus('ide.sh', agent.SCRIPT);
   await folder.createTop('CLAUDE.md', POINTER, OLD_GUIDE);
+  const dir = await folder.statusDirectory();
+  log.watchIn(dir);
+  try { log.restore(await (await (await dir.getFileHandle('log.txt')).getFile()).text()); } catch { /* まだない */ }
   version = '';
   writeConsole();
   writeProblems();
@@ -285,7 +294,7 @@ function render() {
   page.replaceChildren(h('div.claude-in', {}, h('header', {}, icon('claude', 'big'), h('div', {}, h('h1', {}, 'Claude Code 連携'), h('p.dim', {}, 'コードは PC に、Java・Tomcat・MySQL はこのタブに。'))),
     ...(s === 'none' ? intro() : [
       h('div.linked', { 'data-state': s }, h('span.lamp'), h('b', {}, folder.name), h('span', {}, { linked: '連携中', locked: '許可待ち', lost: 'フォルダーが見つかりません' }[s]), s === 'linked' && clock, h('span.spacer'), s === 'linked' && button('今すぐそろえる', () => folder.sync()), unlink),
-      ...(s === 'linked' ? live() : [h('div.warn', {}, h('p', {}, s === 'locked' ? 'ブラウザーを開き直したので、フォルダーを使う許可がもう一度必要です。「アクセスするたびに許可」を選ぶと、次からは聞かれません。' : 'フォルダーが移動したか、削除されました。元の場所に戻して再開するか、解除して選び直してください。'), button('連携を再開', () => folder.resume(), { class: 'main' }))]),
+      ...(s === 'linked' ? live() : [h('div.warn', {}, h('p', {}, s === 'locked' ? 'ブラウザーを開き直したので、フォルダーを使う許可がもう一度必要です。「アクセスするたびに許可」を選ぶと、次からは聞かれません。' : 'フォルダーが移動したか、削除されました。元の場所に戻して再開するか、解除して選び直してください。'), button('連携を再開', async () => { if (await folder.resume()) { await writeGuide(); agent.restarted(); } }, { class: 'main' }))]),
     ].flat(Infinity).filter(Boolean)),
     h('p.fine', {}, 'このページは、フォルダーの中身をどこにも送りません。Claude にログインせず、Claude Code の会話も扱いません。Anthropic とは関係のない、非公式のページです。')));
   page.scrollTop = at;
@@ -296,8 +305,8 @@ export const claudeBadge = () => (folder.state === 'none' ? '' : folder.state !=
 
 export async function initClaude() {
   folder.dirty = (path) => Boolean(textEditors().find((e) => e.path === path)?.dirty);
-  folder.addEventListener('change', () => { render(); hooks.refresh(); });
-  folder.addEventListener('tick', () => { tick(); writeConsole(); agent.serve(); });
+  folder.addEventListener('change', () => { if (folder.state !== 'linked') log.watchIn(null); render(); hooks.refresh(); });
+  folder.addEventListener('tick', () => { tick(); writeConsole(); writeLog(); agent.serve(); });
   agent.events.addEventListener('change', render);
   folder.addEventListener('attention', () => { openClaude(); toast('フォルダーと IDE の両方で変わったものがあります', 'warning'); });
   folder.addEventListener('pulled', async ({ paths }) => {
@@ -313,6 +322,6 @@ export async function initClaude() {
   builder.addEventListener('change', () => { if (!checking) { checked = new Date(); writeProblems(); } });
   java.addEventListener('change', writeProblems);
   await folder.restore();
-  if (folder.state === 'linked') await writeGuide();
+  if (folder.state === 'linked') { await writeGuide(); agent.restarted(); }
   if (folder.state === 'locked') openClaude();
 }

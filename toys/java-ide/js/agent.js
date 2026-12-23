@@ -14,6 +14,7 @@ import { web, toOuter } from './web.js';
 import * as ui from './page.js';
 import { prefs } from './prefs.js';
 import { folder } from './folder.js';
+import { note, running, track } from './log.js';
 
 const LIMIT = 100000;
 const ROWS = 200;
@@ -68,15 +69,20 @@ function options(args, names, anywhere = false) {
 
 const seconds = (v, normal) => { const n = v === undefined ? normal : Number(v); if (!(n > 0)) throw new Refused(`--timeout は秒数で書いてください: ${v}`); return Math.min(n, 600); };
 
-async function limit(job, s, onstop) {
+async function limit(job, s, onstop, message = `${s} 秒で終わらなかったので止めました（--timeout 秒数 で延ばせます）`) {
   let timer;
   const over = Symbol('over');
   const r = await Promise.race([job, new Promise((done) => { timer = setTimeout(() => done(over), s * 1000); })]);
   clearTimeout(timer);
   if (r !== over) return r;
   await onstop?.();
-  throw new Refused(`${s} 秒で終わらなかったので止めました（--timeout 秒数 で延ばせます）`, 124);
+  throw new Refused(message, 124);
 }
+
+/** 準備の処理を待つ。待つのをやめるだけで、処理は裏で続く */
+const step = (label, job, s = 60) => limit(job, s, null, `${label}が ${s} 秒たっても終わりません。\n裏では続いているので、少し待ってからもう一度試してください。それでも同じなら、sh .java-ide/ide.sh restart で IDE を再起動できます。`);
+const startJava = () => step('Java の準備', java.start(), 100);
+const build = (project) => step(`${project} のビルド`, builder.build(project));
 
 function report(names) {
   const list = names.flatMap((p) => builder.problems.get(p) ?? []);
@@ -103,11 +109,11 @@ async function deploy(url) {
   const apps = projects().filter((p) => workspace.project(p).web);
   const project = projectOf(url, apps);
   if (!project) throw new Refused(`このパスの Web アプリがありません。使えるもの: ${apps.map((p) => `/${workspace.project(p).context}/`).join(' ') || 'なし'}`);
-  await java.start();
+  await startJava();
   const page = serverConsole();
   const before = page?.text.length ?? 0;
   const log = () => { const now = serverConsole(); return now ? now.text.slice(now === page ? before : 0).trim() : ''; };
-  const ok = await limit(prepare(project), 120);
+  const ok = await step(`Tomcat への ${project} の配備`, prepare(project), 100);
   return { project, log, failed: ok ? '' : `配備できませんでした。\n${report([project]).text}\n${log()}\n` };
 }
 
@@ -157,11 +163,11 @@ const COMMANDS = {
     const files = mainFiles(project).filter((f) => f === p || f.startsWith(p + '/'));
     if (!files.length) throw new Refused(`main メソッドがありません: ${path}`);
     if (files.length > 1) throw new Refused(`main メソッドのあるクラスが複数あります。1 つ選んでください:\n${files.map(short).join('\n')}`);
-    await java.start();
-    await builder.build(project);
+    await startJava();
+    await build(project);
     const r = report([project]);
     if (r.errors) return [`コンパイルエラーがあるので、実行していません。\n${r.text}\n`, 1];
-    const { page, done } = await begin(files[0], false, rest);
+    const { page, done } = await step('プログラムの開始', begin(files[0], false, rest));
     page.feed((o.stdin ?? '').replace(/\\n/g, '\n'));
     let status;
     try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = page.text; throw e; }
@@ -170,8 +176,8 @@ const COMMANDS = {
 
   async build(args) {
     const names = args.length ? [resolve(args[0]).split('/')[0]] : projects();
-    await java.start();
-    for (const p of names) await builder.build(p);
+    await startJava();
+    for (const p of names) await build(p);
     const r = report(names);
     return [r.text ? `${r.text}\n` : 'エラーはありません。\n', r.errors ? 1 : 0];
   },
@@ -192,11 +198,11 @@ const COMMANDS = {
     for (const project of names) {
       const selection = selectTests(p ?? project).map((c) => (method ? `${c}#${method}` : c));
       if (!selection.length) throw new Refused(`JUnit 5 のテストがありません: ${path}`);
-      await java.start();
-      await builder.build(project);
+      await startJava();
+      await build(project);
       const r = report([project]);
       if (r.errors) { out += `${project}: コンパイルエラーがあるので、テストしていません。\n${r.text}\n`; code = 1; continue; }
-      const { session, page, done } = await runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection);
+      const { session, page, done } = await step('テストの開始', runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection));
       const text = () => `${notes(project)}${describe(session)}${page.text.trim() ? `\n===== 出力 =====\n${page.text.trimEnd()}\n` : ''}`;
       let status;
       try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = out + text(); throw e; }
@@ -213,15 +219,15 @@ const COMMANDS = {
     const text = o.file ? workspace.read(resolve(o.file)) : rest.join(' ');
     if (typeof text !== 'string' || !text.trim()) throw new Refused('使い方: sql [--db データベース名] "SQL"　または　sql -f ファイル.sql');
     if (prefs.get('dbPassword') === null) throw new Refused('MySQL の初期設定（root のパスワード）が済んでいません。IDE の画面で決めてもらってください。');
-    if (mysql.state !== 'running' && !await startMySQL()) throw new Refused('MySQL を始められませんでした。');
-    const c = await MySQLClient.connect(mysql, { user: prefs.get('dbUser'), password: prefs.get('dbPassword'), database: o.db ?? '' });
+    if (mysql.state !== 'running' && !await step('MySQL の準備', startMySQL(), 100)) throw new Refused('MySQL を始められませんでした。');
+    const c = await step('MySQL への接続', MySQLClient.connect(mysql, { user: prefs.get('dbUser'), password: prefs.get('dbPassword'), database: o.db ?? '' }), 30);
     let out = '';
     try {
       const { list, rest: last } = splitSql(text);
       for (const { sql, end } of [...list, { sql: last }]) {
         if (!sql.replace(/--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, '').trim()) continue;
         const t = performance.now();
-        const results = await limit(c.query(sql), seconds(o.timeout, 60), () => c.close());
+        const results = await limit(track('SQL', c.query(sql)), seconds(o.timeout, 60), () => c.close());
         for (const r of results) {
           const shown = r.rows?.length > ROWS ? { ...r, rows: r.rows.slice(0, ROWS) } : r;
           out += formatResult(shown, (performance.now() - t) / 1000, end === 'G').trimEnd() + '\n';
@@ -369,19 +375,51 @@ const COMMANDS = {
     project ??= projectOf(shot.url, projects());
     if (!project) throw new Refused(`連携していないプロジェクトのページです: ${shot.url}`);
     const saved = await saveShot(shot, out);
-    await folder.sync();
+    await step('フォルダーとの同期', folder.sync(), 40);
     const status = page?.status;
     return [`${notes(project)}保存しました: ${short(saved)}（${shot.width}×${shot.height}）\n${status ? `HTTP ${status}\n` : ''}URL: ${shot.url}\n${shot.missing.length ? `注意: 画像に入れられなかったもの:\n${shot.missing.map((m) => `  ${m}`).join('\n')}\n` : ''}${status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, status >= 400 ? 1 : 0, status];
   },
 
+  /** IDE のページを読み込み直す。返事は、立ち上がったあとの restarted() が書く */
+  async restart(args, id) {
+    const dirty = textEditors().filter((e) => e.dirty);
+    if (dirty.length) throw new Refused(`IDE に保存していない編集があるので、再起動しません（${dirty.map((e) => short(e.path)).join('、')}）。利用者に、保存するか元に戻してもらってください。`, 1);
+    note(`再起動します。動いていた処理: ${running().join('、') || 'なし'}`);
+    // 途中だった依頼にも返事をする
+    const old = working;
+    if (old && old !== id) await folder.answerRequest(old, 'IDE を再起動したので、中断しました。もう一度依頼してください。\n', 125);
+    // データベースの書き込みを待つ。MySQL が止まっていたら、あきらめる
+    await Promise.race([mysql.save().catch(() => {}), new Promise((r) => { setTimeout(r, 8000); })]);
+    sessionStorage.setItem(RESTART, JSON.stringify({ id, time: Date.now(), was: running(5) }));
+    location.reload();
+    return new Promise(() => {});
+  },
+
   async status() {
     const list = projects();
-    return [`Java: ${java.state === 'ready' ? '準備完了' : '準備中'}\nMySQL: ${mysql.state === 'running' ? '実行中' : '停止'}\nTomcat: ${serverStatus()}\n\n${list.map((p) => {
+    return [`Java: ${java.state === 'ready' ? '準備完了' : '準備中'}\nMySQL: ${mysql.state === 'running' ? '実行中' : '停止'}\nTomcat: ${serverStatus()}\n${running(5).length ? `動いている処理: ${running(5).join('、')}\n` : ''}\n${list.map((p) => {
       const i = workspace.project(p);
       return `${p}${i.web ? `　Web アプリ: /${i.context}/` : ''}\n${mainFiles(p).map((f) => `  main: ${short(f)}\n`).join('')}${testFiles(p).map((f) => `  test: ${short(f)}\n`).join('')}`;
     }).join('')}`, 0];
   },
 };
+
+const RESTART = 'java-ide-restart';
+/** 読み込み直したあとに、再起動の依頼に返事をする */
+export async function restarted() {
+  const saved = JSON.parse(sessionStorage.getItem(RESTART) ?? 'null');
+  sessionStorage.removeItem(RESTART);
+  if (!saved) return;
+  let text;
+  let code = 0;
+  try {
+    await startJava();
+    if (prefs.get('autoStartMySQL') && prefs.get('dbPassword') !== null) await step('MySQL の準備', startMySQL(), 60);
+    text = `IDE を再起動しました（${Math.round((Date.now() - saved.time) / 1000)} 秒）。Tomcat は、次に http や open を使うときに始まります。\n`;
+  } catch (e) { text = `IDE を再起動しましたが、準備が終わりません: ${e.message}\n`; code = 1; }
+  if (saved.was.length) text += `再起動の前に続いていた処理: ${saved.was.join('、')}\n`;
+  await folder.answerRequest(saved.id, text, code);
+}
 
 const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   status                                         状態と、実行できるもの
@@ -393,6 +431,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
+  restart                                        固まったときに、IDE のページを読み込み直す（保存していない編集があれば断る）。直前までの動きは .java-ide/log.txt
   look                                           いま開いているページの、入力欄・ボタン・リンクと文字
   fill 欄の名前 値 [欄の名前 値 …] [--enter]     入力する。選択は選択肢の文字、チェックとラジオは on / off、ファイルはパス
   click ボタンやリンクの文字 [--accept] [--answer 文字]   押す。confirm は --accept がなければキャンセル。--answer は prompt に入れる文字
@@ -402,36 +441,48 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
 
 const known = (e) => e instanceof Refused || e instanceof ui.Unable;
 
-async function answer({ args, old }) {
+async function answer({ id, args, old }) {
   if (old) return ['依頼が古いので実行していません（IDE のタブが閉じていたようです）。もう一度依頼してください。\n', 125];
   if (!folder.agent) return ['Claude からの実行が許可されていません。IDE の右上の「Claude」のタブで、「Claude からの実行を許可する」をオンにしてもらってください。\n', 126];
   const [name, ...rest] = args;
   if (!Object.hasOwn(COMMANDS, name ?? '')) return [HELP, name && name !== 'help' ? 2 : 0];
   try {
     // 直前の編集まで取り込んでから動かす
-    await folder.sync();
+    if (name !== 'status') await step('フォルダーとの同期', folder.sync(), 40);
     if (folder.problem) return [`フォルダーと IDE をそろえられませんでした: ${folder.problem}\n`, 1];
-    return await COMMANDS[name](rest);
+    return await COMMANDS[name](rest, id);
   } catch (e) {
+    const slow = known(e) && e.code === 124 ? running(5) : [];
+    if (slow.length) e.message += `\n続いている処理: ${slow.join('、')}`;
     return [`${e.output ? e.output.trimEnd() + '\n' : ''}${known(e) || e.code === undefined ? e.message ?? e : e}\n`, known(e) ? e.code : 1];
   }
 }
 
 let busy = false;
+/** 依頼を受け持っているのがこのタブか・いまの依頼の番号 */
+let holding = false;
+let working = null;
+let interrupting = false;
 /** 届いている依頼を、古い順に 1 つずつ片付ける */
 export async function serve() {
-  if (busy || folder.state !== 'linked') return;
+  if (folder.state !== 'linked') return;
+  if (busy) { await interrupt(); return; }
   busy = true;
   try {
     // 2 つのタブで開いていても、1 回だけ動かす
     await navigator.locks.request('java-ide-agent', { ifAvailable: true }, async (lock) => {
       if (!lock) return;
+      holding = true;
       for (let r; (r = await folder.takeRequest());) {
         const record = { time: new Date(), args: r.args, code: null };
         history.unshift(record);
         history.length = Math.min(history.length, 30);
         events.dispatchEvent(new Event('change'));
+        working = r.id;
+        const start = performance.now();
         const [text, code, status] = await answer(r);
+        working = null;
+        note(`依頼 ${r.args[0] ?? 'help'}: 終了コード ${code}${status ? `、HTTP ${status}` : ''}（${((performance.now() - start) / 1000).toFixed(1)} 秒）`);
         record.code = code;
         record.status = status;
         await folder.answerRequest(r.id, cut(text), code);
@@ -440,7 +491,19 @@ export async function serve() {
         folder.sync();
       }
     });
-  } catch (e) { console.warn(e); } finally { busy = false; }
+  } catch (e) { console.warn(e); } finally { busy = false; holding = false; working = null; }
+}
+
+/** 依頼を片付けている途中でも、再起動だけは受け付ける。固まった依頼を待っていては、再起動できない */
+async function interrupt() {
+  if (!holding || interrupting) return;
+  interrupting = true;
+  try {
+    const r = await folder.takeRequest('restart');
+    if (!r) return;
+    const [text, code] = r.old || !folder.agent ? await answer(r) : await COMMANDS.restart([], r.id).catch((e) => [`${e.message}\n`, e.code ?? 1]);
+    await folder.answerRequest(r.id, text, code);
+  } catch (e) { console.warn(e); } finally { interrupting = false; }
 }
 
 /** フォルダーに置くスクリプト。引数を NUL で区切って渡すので、改行や引用符を含んでいてもよい */
@@ -459,6 +522,16 @@ while [ ! -s "$d/results/$id.done" ]; do
       echo "IDE から返事がありません。ブラウザーのタブが開いていて、フォルダーと連携中か、または別の依頼を実行中でないかを確かめてください。" >&2
       exit 125
     fi
+  fi
+  if [ -f "$d/frozen.txt" ] && [ $(($(date +%s) - start)) -ge 5 ]; then
+    rm -f "$d/requests/$id.req"
+    cat "$d/frozen.txt" >&2
+    echo "restart の命令も届かないので、利用者にブラウザーのタブを読み込み直してもらってください。直前までの動きは .java-ide/log.txt にあります。" >&2
+    exit 125
+  fi
+  if [ "$1" = restart ] && [ $(($(date +%s) - start)) -ge 110 ]; then
+    echo "再起動のあと、IDE から返事がありません。フォルダーの許可を求めて止まっていることがあります。利用者に、ブラウザーのタブを見てもらってください。" >&2
+    exit 125
   fi
   if [ $(($(date +%s) - start)) -ge 900 ]; then echo "時間切れです。" >&2; exit 124; fi
 done
@@ -483,6 +556,8 @@ sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備し�
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
 sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザーに表示して、利用者に見せる
 sh .java-ide/ide.sh screenshot /WebSample/hello           # ページを PNG に。WebSample/evidence/ に入る（-o で名前を決められる）
+sh .java-ide/ide.sh screenshot --width 375                # スマートフォンの幅で。--visible なら最初の画面だけ、--no-bar なら URL と日時なし
+sh .java-ide/ide.sh restart                               # 固まったときに、IDE を読み込み直す
 sh .java-ide/ide.sh look                                  # 開いているページの入力欄・ボタン・リンクと文字
 sh .java-ide/ide.sh fill 題名 "こころ" 値段 480            # 欄に入れる（--enter で最後に Enter）
 sh .java-ide/ide.sh click 登録                             # 押す。表の中なら click 編集 --in こころ、番号で選ぶなら click 編集 --nth 2
@@ -499,6 +574,7 @@ sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody
 - \`confirm\` は、\`click\` に \`--accept\` を付けたときだけ OK になる。\`alert\` などの文字は出力に出るが、スクリーンショットには写らない
 - 画面からの登録・削除も DB を変える。テストで足したデータは、最後に消すか利用者に伝えること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
+- 124 の「…が終わりません」が続くときは、\`.java-ide/log.txt\`（IDE の動きの記録。止まっている処理と、そこまでに起きたこと）を読んでから \`restart\` する。終わったら、固まったことと記録の要点を利用者に伝えること。\`restart\` すると、開いていたページとログインの状態は消える（ファイルとデータベースは残る）
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと
 - \`sh\` がないときは、\`.java-ide/requests/好きな名前.req\` に \`{"args":["run","HelloJava/src/intro/Hello.java"]}\` と書く（UTF-8）。\`.java-ide/results/同じ名前.done\`（終了コード）ができたら、\`.txt\` が出力
 `;

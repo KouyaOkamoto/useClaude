@@ -1,6 +1,7 @@
 // 自動ビルドと「問題」ビュー。保存したときだけでなく、打っている途中もコンパイルしてエラーを出す。
 import { h, showMenu } from './ui.js';
 import { java } from './java.js';
+import { track } from './log.js';
 import { workspace, baseName, parentOf } from './workspace.js';
 import { Tree } from './workbench.js';
 import { openFile, textEditors, overrides } from './editor.js';
@@ -25,7 +26,7 @@ class Builder extends EventTarget {
   async build(project) {
     clearTimeout(this.#timers.get(project));
     if (this.#running) { this.#again.add(project); return this.#running.then(() => this.build(project)); }
-    this.#running = this.#build(project).finally(() => { this.#running = null; });
+    this.#running = track(`${project} のビルド`, this.#build(project)).finally(() => { this.#running = null; });
     return this.#running;
   }
 
