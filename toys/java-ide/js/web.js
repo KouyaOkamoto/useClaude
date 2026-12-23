@@ -19,16 +19,30 @@ class Web {
   /** Service Worker の応答では Set-Cookie が効かないので、localhost:8080 の Cookie は自分で持つ */
   cookies = [];
   #other = { cookies: [] };
+  /** 画面のブラウザーからの要求の記録と、いま処理中の数・最後に終わった時刻（js/page.js が、画面が落ち着いたかを見る） */
+  log = [];
+  active = 0;
+  last = 0;
 
   listen() {
     navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
       if (data?.type !== 'http') return;
-      await this.deploying;
-      if (!this.server) { ports[0].postMessage(null); return; }
+      const entry = { method: data.method, path: data.path + (data.query ? '?' + data.query : ''), destination: data.destination, status: 0 };
+      if (this.log.length > 5000) this.log.splice(0, 4000);
+      this.log.push(entry);
+      this.active++;
       try {
-        ports[0].postMessage(await this.#serve(data));
+        await this.deploying;
+        if (!this.server) { ports[0].postMessage(null); return; }
+        const r = await this.#serve(data);
+        entry.status = r.status;
+        ports[0].postMessage(r);
       } catch (e) {
+        entry.status = 500;
         ports[0].postMessage({ status: 500, headers: [['Content-Type', 'text/plain; charset=utf-8']], body: String(e?.stack ?? e) });
+      } finally {
+        this.active--;
+        this.last = performance.now();
       }
     });
   }
@@ -103,6 +117,8 @@ function rewrite(html) {
     .replace(/(\blocation(?:\.href)?\s*=\s*|\blocation\.(?:assign|replace)\(\s*)(["'])(\/[^"']*|http:\/\/localhost:8080[^"']*)\2/g, (all, a, q, u) => a + q + fix(u) + q)
     .replace(/(<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*url=)([^"'>]+)/gi, (all, a, u) => a + fix(u));
   const script = `<script>(()=>{const P=${JSON.stringify(PREFIX)},O=${JSON.stringify(ORIGIN)},f=(u)=>u.startsWith(O)?P+u.slice(O.length):u.startsWith("/")&&!u.startsWith("//")&&!u.startsWith(P)?P+u:u;`
+    // AI が操作しているあいだは、ダイアログの答えを IDE に聞く（js/page.js）
+    + 'for(const k of["alert","confirm","prompt"]){const o=window[k].bind(window);window[k]=(m="",d)=>{let g;try{g=top.ideDialog}catch(e){}return g?g(k,String(m),d):k==="prompt"&&d!==undefined?o(m,d):o(m)}}'
     + 'addEventListener("click",(e)=>{const a=e.target.closest&&e.target.closest("a[href]");if(a)a.setAttribute("href",f(a.getAttribute("href")))},true);'
     + 'addEventListener("submit",(e)=>{const a=e.target.getAttribute("action");if(a)e.target.setAttribute("action",f(a))},true);document.currentScript.remove()})()</scr' + 'ipt>';
   return /<head[^>]*>/i.test(text) ? text.replace(/<head[^>]*>/i, (h) => h + script) : /<html[^>]*>/i.test(text) ? text.replace(/<html[^>]*>/i, (h) => h + script) : /^\s*<!doctype[^>]*>/i.test(text) ? text.replace(/^\s*<!doctype[^>]*>/i, (h) => h + script) : script + text;

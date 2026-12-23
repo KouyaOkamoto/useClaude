@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -263,6 +263,67 @@ const SCENARIOS = {
     await ok(['screenshot', '-o', 'WebSample/evidence/x.jpg'], /\.png/, 2);
     await ok(['screenshot', '/Nai/x'], /Web アプリがありません/, 2);
     assert.equal(await page.evaluate(() => document.querySelector('.browser iframe').style.width), '');
+  },
+
+  async drive(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    const top = '<%@ page contentType="text/html; charset=UTF-8" import="java.util.*"%><% request.setCharacterEncoding("UTF-8"); List<String[]> books = (List<String[]>) application.getAttribute("books"); if (books == null) { books = new ArrayList<>(); books.add(new String[] {"吾輩は猫である", "880"}); books.add(new String[] {"鼻", "400"}); application.setAttribute("books", books); } %>';
+    await t.write(W + 'list.jsp', top + `<!DOCTYPE html><title>一覧</title><h1>本棚</h1><% if (request.getParameter("done") != null) { %><p>登録しました</p><script>alert("ようこそ");</script><% } %>
+      <table><tbody><% for (int i = 0; i < books.size(); i++) { %><tr><td><%=books.get(i)[0]%><td><%=books.get(i)[1]%>円<td><a href="form.jsp">編集</a><td><form action="save.jsp" method="post" onsubmit="return confirm('削除しますか？')"><input type="hidden" name="del" value="<%=i%>"><button>削除</button></form></tr><% } %></table>
+      <a href="form.jsp" target="_blank">追加</a> <button disabled>一括</button> <button onclick="fetch('part.jsp').then(r=>r.text()).then(s=>document.querySelector('#p').textContent=s)">取得</button><p id="p"></p><p style="display:none">秘密</p>
+      <div style="position:relative;width:200px;height:40px"><button style="width:100%;height:100%">下</button><div id="cover" style="position:absolute;inset:0;background:#ccc">幕</div></div><button onclick="fetch('nai')">裏で404</button><div id="d">自作ボタン</div><script>document.querySelector('#d').addEventListener('click',()=>{document.querySelector('#p').textContent='押された '+prompt('名前は？','無名')});</script><a href="err.jsp">例外</a> <a href="csv.jsp">CSV</a>`);
+    await t.write(W + 'form.jsp', `<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>追加</title><form action="save.jsp" method="post"><table><tr><th>題名：<td><input name="title" required maxlength="10"></tr></table><label for="pr">値段 *</label><input id="pr" name="price" type="number"><br>著者: <input name="author" oninput="this.nextElementSibling.textContent=this.value.length+'文字'"><i></i><br>
+      <label>分類 <select name="kind"><option value="a">小説<option value="b">詩集</select></label><label><input type="radio" name="st" value="1">読了</label><label><input type="radio" name="st" value="0">未読</label><input type="checkbox" name="c">確認した <input name="ro" value="x" readonly title="固定"><input type="file" name="f" title="添付"><button>登録</button></form>`);
+    await t.write(W + 'save.jsp', top + '<% Thread.sleep(700); if (request.getParameter("del") != null) books.remove(Integer.parseInt(request.getParameter("del"))); else books.add(new String[] {request.getParameter("title") + "/" + request.getParameter("kind") + request.getParameter("st") + request.getParameter("c"), request.getParameter("price")}); response.sendRedirect("list.jsp" + (request.getParameter("del") == null ? "?done=1" : "")); %>');
+    await t.write(W + 'part.jsp', '<%@ page contentType="text/plain; charset=UTF-8"%><% Thread.sleep(500); %>届いた');
+    await t.write(W + 'err.jsp', '<% if (true) throw new IllegalStateException("だめ"); %>');
+    await t.write(W + 'csv.jsp', '<%@ page contentType="text/csv; charset=UTF-8"%><% response.setHeader("Content-Disposition", "attachment; filename=a.csv"); %>a,b');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+
+    await ok(['click', '登録'], /先にページを開いて/, 2);
+    await ok(['open', '/WebSample/list.jsp'], /HTTP 200/);
+    const seen = await ok(['look'], /\[リンク\] 編集 ×2[\s\S]*\[ボタン\] 一括［無効］/);
+    assert.doesNotMatch(seen, /秘密/);
+    // 押す。新しいタブの指定でも続けられる
+    await ok(['click', '追加'], /このタブで開きました[\s\S]*GET \/WebSample\/form\.jsp → 200[\s\S]*題名: 追加/);
+    await ok(['look'], /\[入力\] 題名 \(title\) = 「」［必須・10 文字まで］[\s\S]*\[選択\] 分類 \(kind\) = 「小説」（小説 \/ 詩集）/);
+    // 必須のまま送ると、ブラウザーに止められる
+    await ok(['click', '登録'], /入力チェック: 入力「題名」: .+[\s\S]*form\.jsp/, 1);
+    await ok(['fill', '題名', '注文の多い料理店と山猫', '値段', '500', '著者', '宮沢賢治', '分類', '詩集', '未読', 'on', '確認した', 'on', '添付', W + 'part.jsp'], /maxlength=10 なので、11 文字のうち 10 文字[\s\S]*4文字/);
+    await ok(['expect', '--value', '題名', '注文の多い料理店と山', '--value', '分類', '詩集', '--value', '未読', 'on', '--value', '読了', 'off'], /4 件すべて/);
+    await ok(['fill', '値段', '高い'], /入れられません.*数値だけ/, 1);
+    await ok(['fill', '値段', '500'], /「500」/);
+    await ok(['fill', '固定', 'y'], /読み取り専用/, 1);
+    await ok(['fill', '分類', '漫画'], /選べるもの: 小説 \/ 詩集/, 1);
+    // 遅い登録と、移った先の alert も待つ
+    await ok(['click', '登録'], /alert が出ました: 「ようこそ」[\s\S]*POST \/WebSample\/save\.jsp → 302[\s\S]*GET \/WebSample\/list\.jsp\?done=1 → 200[\s\S]*注文の多い料理店と山\/b0on/);
+    await ok(['expect', '登録しました', '--not', 'エラー', '--not', '秘密', '--url', 'done=1', '--title', '一覧', '--count', 'css=tbody tr', '3'], /○ 「登録しました」がある[\s\S]*6 件すべて/);
+    await ok(['expect', '500円', '--in', '注文の多い料理店と山/b0on'], /1 件すべて/);
+    await ok(['expect', '--timeout', '1', '400円', '999円', '--in', '鼻'], /○ 「400円」[\s\S]*× 「999円」[\s\S]*2 件のうち 1 件が違います/, 1);
+    await ok(['screenshot', '-o', 'WebSample/evidence/IT-02.png'], /done=1/);
+    // 同じ名前がいくつもあるとき
+    await ok(['click', '削除'], /3 個あります[\s\S]*1\. ボタン「削除」.*吾輩は猫である/, 2);
+    await ok(['click', '削除', '--in', '鼻'], /confirm が出ました: 「削除しますか？」 → キャンセル/);
+    await ok(['expect', '鼻'], /すべて/);
+    await ok(['click', '削除', '--in', '鼻', '--accept'], /→ OK[\s\S]*save\.jsp → 302/);
+    await ok(['expect', '--not', '鼻', '--count', 'css=tbody tr', '2'], /すべて/);
+    // 裏の通信を待つ・見分けにくいボタン・押せないもの
+    await ok(['click', '取得'], /part\.jsp → 200[\s\S]*届いた/);
+    await ok(['click', '自作ボタン', '--answer', '太郎'], /→ 「太郎」[\s\S]*押された 太郎/);
+    await ok(['click', '裏で404'], /nai → 404/);
+    await ok(['click', '一括'], /無効/, 1);
+    await ok(['click', '下'], /隠れていて押せません/, 1);
+    await ok(['click', 'ないもの'], /見つかりません/, 1);
+    await ok(['click', 'CSV'], /csv\.jsp → 200[\s\S]*一覧/);
+    await ok(['click', '例外'], /err\.jsp → 500[\s\S]*IllegalStateException/, 1);
+    // 操作が終われば、ダイアログは本物に戻る。IDE は止まっていない
+    assert.equal(await page.evaluate(() => window.ideDialog), undefined);
+    await ok(['open', '/WebSample/form.jsp'], /HTTP 200/);
+    await ok(['fill', '題名', 'こころ', '--enter'], /Enter を押しました[\s\S]*save\.jsp → 302[\s\S]*こころ/);
   },
 
   async junit(t) {

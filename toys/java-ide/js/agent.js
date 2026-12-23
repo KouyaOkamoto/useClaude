@@ -1,7 +1,7 @@
 // PC の AI からの実行の依頼に答える。docker exec にあたるもの。
 // .java-ide/ide.sh が requests/ に依頼を置く → ここで実行する → results/ に出力（.txt）と終了コード（.done）を置く。
 // 許可されるまでは断る。画面の確認ダイアログは出さず、できないときは理由を返す。
-import { workspace, baseName } from './workspace.js';
+import { workspace, baseName, toBytes } from './workspace.js';
 import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
@@ -10,7 +10,8 @@ import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, sav
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { java } from './java.js';
-import { web } from './web.js';
+import { web, toOuter } from './web.js';
+import * as ui from './page.js';
 import { prefs } from './prefs.js';
 import { folder } from './folder.js';
 
@@ -108,6 +109,40 @@ async function deploy(url) {
   const log = () => { const now = serverConsole(); return now ? now.text.slice(now === page ? before : 0).trim() : ''; };
   const ok = await limit(prepare(project), 120);
   return { project, log, failed: ok ? '' : `配備できませんでした。\n${report([project]).text}\n${log()}\n` };
+}
+
+/** いま開いているページの window */
+function current() {
+  try { return openBrowser().page(); } catch (e) { throw new Refused(`${e.message}（open /プロジェクト名/パス）`); }
+}
+
+/** 印だけのオプション（値のないもの）を抜き出す */
+function flagsOf(args, names) {
+  const on = new Set(args.filter((a) => names.includes(a)));
+  return [on, args.filter((a) => !on.has(a))];
+}
+
+const nth = (v) => { if (v !== undefined && !(Number.isInteger(Number(v)) && v > 0)) throw new Refused(`--nth は 1 からの番号です: ${v}`); return v === undefined ? undefined : Number(v); };
+
+/** 画面を操作し、起きたことと、そのあとの画面を返す */
+async function act(o, accept, action, quiet) {
+  const win = current();
+  const here = new URL(toOuter(win.location.href));
+  const time = seconds(o.timeout, 30);
+  // 直前の編集を配備してから
+  const { project, log, failed } = await deploy(here);
+  if (failed) return [failed, 1];
+  const r = await ui.operate(win, () => action(win), { accept, answer: o.answer ?? null, time, quiet });
+  let now;
+  try {
+    now = { url: toOuter(win.location.href), title: win.document.title, text: win.document.body?.innerText ?? '' };
+  } catch { return [`${r.value.join('\n')}\n${r.said.join('\n')}\nlocalhost の外のページに移りました。ここから先は操作できません。\n`, 1]; }
+  // 画面の移動の結果。移動していなければ、裏の通信（fetch）の番号は画面の番号ではない
+  const page = r.requests.findLast((x) => x.destination === undefined || x.destination === 'iframe' || x.destination === 'document');
+  const status = page?.status || undefined;
+  const bad = r.requests.some((x) => x.status >= 500);
+  return [`${notes(project)}${[...r.value, ...r.said, ...r.requests.map((x) => `${x.method} ${x.path} → ${x.status || '応答なし'}`)].join('\n')}\n${r.late ? `注意: ${time} 秒たっても読み込みが終わりません（--timeout 秒数 で延ばせます）\n` : ''}URL: ${now.url}\n題名: ${now.title}\n\n${now.text.trim().slice(0, 4000)}\n${bad && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`,
+    r.late ? 124 : status >= 400 || r.said.some((x) => x.startsWith('入力チェック')) ? 1 : 0, status];
 }
 
 // ------------------------------------------------------------------ 依頼ごとの処理。[出力, 終了コード, HTTP の番号] を返す
@@ -224,8 +259,86 @@ const COMMANDS = {
     const url = address(path);
     const { project, log, failed } = await deploy(url);
     if (failed) return [failed, 1];
-    const r = await limit(show(url.href), seconds(o.timeout, 60));
-    return [`${notes(project)}IDE のブラウザーに表示しました。\nHTTP ${r.status}\nURL: ${r.url}\n題名: ${r.title}\n\n${r.text.trim().slice(0, 4000)}\n${r.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, r.status >= 400 ? 1 : 0, r.status];
+    const { value: r, said } = await ui.operate(openBrowser().frame.contentWindow, () => limit(show(url.href), seconds(o.timeout, 60)), { quiet: 0 });
+    return [`${notes(project)}IDE のブラウザーに表示しました。\nHTTP ${r.status}\n${said.map((x) => x + '\n').join('')}URL: ${r.url}\n題名: ${r.title}\n\n${r.text.trim().slice(0, 4000)}\n${r.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, r.status >= 400 ? 1 : 0, r.status];
+  },
+
+  /** いま開いているページにあるもの */
+  async look() {
+    const win = current();
+    const d = win.document;
+    const list = ui.outline(d);
+    return [`URL: ${toOuter(win.location.href)}\n題名: ${d.title}\n\n操作できるもの:\n${list || '  なし'}\n\n文字:\n${ui.textOf(d).trim().slice(0, 8000)}\n`, 0];
+  },
+
+  /** 欄に入れる。対象と値の組は、いくつでも */
+  async fill(args) {
+    const [on, left] = flagsOf(args, ['--enter', '--accept']);
+    const [o, pairs] = options(left, { '--in': 'within', '--nth': 'nth', '--answer': 'answer', '--timeout': 'timeout' }, true);
+    if (!pairs.length || pairs.length % 2) throw new Refused('使い方: fill 欄の名前 値 [欄の名前 値 …] [--in 同じ行の文字] [--nth 番号] [--enter]');
+    return act(o, on.has('--accept'), async (win) => {
+      const out = [];
+      let e;
+      for (let i = 0; i < pairs.length; i += 2) {
+        try {
+          e = ui.find(win.document, pairs[i], { field: true, within: o.within ?? null, nth: nth(o.nth) });
+          const r = ui.fill(e, pairs[i + 1], (path) => { const p = resolve(path); return new File([toBytes(workspace.read(p))], baseName(p)); });
+          out.push(`入力しました: ${r.said}`, ...r.note);
+        } catch (x) { if (out.length) x.message = `${out.join('\n')}\n${x.message}`; throw x; }
+        // 値を変えただけで送信や書き換えが起きる画面もある
+        if (i + 2 < pairs.length) await ui.wait(60);
+      }
+      if (on.has('--enter')) { ui.enter(e); out.push('Enter を押しました'); }
+      return out;
+    });
+  },
+
+  async click(args) {
+    const [on, left] = flagsOf(args, ['--accept']);
+    const [o, [name, ...more]] = options(left, { '--in': 'within', '--nth': 'nth', '--answer': 'answer', '--timeout': 'timeout' }, true);
+    if (!name || more.length) throw new Refused('使い方: click ボタンやリンクの文字 [--in 同じ行の文字] [--nth 番号] [--accept] [--answer 文字]');
+    return act(o, on.has('--accept'), (win) => {
+      const e = ui.find(win.document, name, { within: o.within ?? null, nth: nth(o.nth) });
+      const what = ui.describe(e);
+      return [`押しました: ${what}`, ...ui.click(e)];
+    });
+  },
+
+  /** 画面を確かめる。すべて合えば 0、1 つでも違えば 1 */
+  async expect(args) {
+    const usage = '使い方: expect 文字 … [--not 文字] [--in 同じ行の文字] [--url 文字] [--title 文字] [--value 欄の名前 値] [--count 文字かcss=セレクター 数] [--timeout 秒数]';
+    const checks = [];
+    let within = null;
+    let time = 5;
+    const next = (a) => { if (!args.length) throw new Refused(`${a} に値がありません\n${usage}`); return args.shift(); };
+    const has = (s, x) => ui.squeeze(s).includes(ui.squeeze(x));
+    const win = current();
+    const doc = () => win.document;
+    while (args.length) {
+      const a = args.shift();
+      if (a === '--in') within = next(a);
+      else if (a === '--timeout') time = seconds(next(a), 5);
+      else if (a === '--not') { const x = next(a); checks.push([`「${x}」がない`, () => !has(ui.textOf(doc(), within), x)]); }
+      else if (a === '--url') { const x = next(a); checks.push([`URL に「${x}」を含む`, () => toOuter(win.location.href).includes(x), () => toOuter(win.location.href)]); }
+      else if (a === '--title') { const x = next(a); checks.push([`題名に「${x}」を含む`, () => has(doc().title, x), () => doc().title]); }
+      else if (a === '--value') { const [n, x] = [next(a), next(a)]; const v = () => ui.fieldValue(ui.find(doc(), n, { field: true, within })); checks.push([`${n} の値が「${x}」`, () => v() === x, v]); }
+      else if (a === '--count') { const [n, x] = [next(a), Number(next(a))]; if (!Number.isInteger(x) || x < 0) throw new Refused(usage); checks.push([`${n} が ${x} 個`, () => ui.count(doc(), n) === x, () => `${ui.count(doc(), n)} 個`]); }
+      else if (a.startsWith('--')) throw new Refused(`知らないオプションです: ${a}\n${usage}`);
+      else { if (!ui.squeeze(a)) throw new Refused('空の文字は確かめられません'); checks.push([`「${a}」がある`, () => has(ui.textOf(doc(), within), a)]); }
+    }
+    if (!checks.length) throw new Refused(usage);
+    // 表示が遅れてくる画面のために、すべて合うまで少し待つ
+    const end = performance.now() + time * 1000;
+    let results;
+    for (;;) {
+      results = checks.map(([label, test, now]) => {
+        try { return test() ? [true, label] : [false, `${label}${now ? `　→ 実際は「${now()}」` : ''}`]; } catch (e) { if (e.code === 2) throw e; return [false, `${label}　→ ${e.message}`]; }
+      });
+      if (results.every(([ok]) => ok) || performance.now() > end) break;
+      await ui.wait(100);
+    }
+    const ng = results.filter(([ok]) => !ok).length;
+    return [`${within === null ? '' : `「${within}」のある行（まとまり）の中:\n`}${results.map(([ok, s]) => `${ok ? '○' : '×'} ${s}`).join('\n')}\n${ng ? `${results.length} 件のうち ${ng} 件が違います` : `${results.length} 件すべて合っています`}\nURL: ${toOuter(win.location.href)}\n${ng ? `\n画面の文字:\n${ui.textOf(doc()).trim().slice(0, 4000)}\n` : ''}`, ng ? 1 : 0];
   },
 
   /** 内部ブラウザーのページを PNG にして、フォルダーに置く。パスを省くと、いま開いているページ */
@@ -246,7 +359,7 @@ const COMMANDS = {
       const d = await deploy(url);
       if (d.failed) return [d.failed, 1];
       ({ project, log } = d);
-      page = await limit(show(url.href), time);
+      ({ value: page } = await ui.operate(openBrowser().frame.contentWindow, () => limit(show(url.href), time), { quiet: 0 }));
     }
     const browser = openBrowser();
     try { browser.page(); } catch (e) { throw new Refused(e.message); }
@@ -279,7 +392,14 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
+  look                                           いま開いているページの、入力欄・ボタン・リンクと文字
+  fill 欄の名前 値 [欄の名前 値 …] [--enter]     入力する。選択は選択肢の文字、チェックとラジオは on / off、ファイルはパス
+  click ボタンやリンクの文字 [--accept] [--answer 文字]   押す。confirm は --accept がなければキャンセル。--answer は prompt に入れる文字
+  expect 文字 … [--not 文字] [--url 文字] [--title 文字] [--value 欄の名前 値] [--count 文字 数]   画面を確かめる。違えば終了コード 1
+    対象は画面に見える名前か css=セレクター。いくつもあるときは --in 同じ行の文字、または --nth 番号
 `;
+
+const known = (e) => e instanceof Refused || e instanceof ui.Unable;
 
 async function answer({ args, old }) {
   if (old) return ['依頼が古いので実行していません（IDE のタブが閉じていたようです）。もう一度依頼してください。\n', 125];
@@ -292,7 +412,7 @@ async function answer({ args, old }) {
     if (folder.problem) return [`フォルダーと IDE をそろえられませんでした: ${folder.problem}\n`, 1];
     return await COMMANDS[name](rest);
   } catch (e) {
-    return [`${e.output ? e.output.trimEnd() + '\n' : ''}${e instanceof Refused || e.code === undefined ? e.message ?? e : e}\n`, e instanceof Refused ? e.code : 1];
+    return [`${e.output ? e.output.trimEnd() + '\n' : ''}${known(e) || e.code === undefined ? e.message ?? e : e}\n`, known(e) ? e.code : 1];
   }
 }
 
@@ -362,12 +482,19 @@ sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備し�
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
 sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザーに表示して、利用者に見せる
 sh .java-ide/ide.sh screenshot /WebSample/hello           # ページを PNG に。WebSample/evidence/ に入る（-o で名前を決められる）
+sh .java-ide/ide.sh look                                  # 開いているページの入力欄・ボタン・リンクと文字
+sh .java-ide/ide.sh fill 題名 "こころ" 値段 480            # 欄に入れる（--enter で最後に Enter）
+sh .java-ide/ide.sh click 登録                             # 押す。表の中なら click 編集 --in こころ
+sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody tr" 31   # 確かめる
 \`\`\`
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
 - JUnit 5 は IDE に入っている。jar を置く必要はなく、テストを \`test\`（Maven の形なら \`src/test/java\`）フォルダーに書けば \`test\` で動く（\`.classpath\` には自動で足される）。Mockito・AssertJ などは入っていない
 - \`http\` は画面に出ない。画面のある変更は、確かめたあと、最後に \`open\` でできあがったページを見せること
-- 見た目（崩れ・文字・配置）は、\`screenshot\` で撮った PNG を読んで確かめる。テストの証跡を頼まれたら \`-o プロジェクト名/evidence/IT-01.png\` のように名前を付けて残す。撮れるのは開いただけの画面と、利用者がいま開いている画面（パスを省く）。ボタンを押したり入力したりはできないので、必要なら利用者に操作してもらってから撮ること
+- 見た目（崩れ・文字・配置）は、\`screenshot\` で撮った PNG を読んで確かめる。テストの証跡を頼まれたら \`-o プロジェクト名/evidence/IT-01.png\` のように名前を付けて残す。パスを省くと、いま開いている画面をそのまま撮る
+- 画面のテストは、\`open\` → \`look\` で欄やボタンの名前を知る → \`fill\` \`click\` → \`expect\` → \`screenshot\`（パスなし）の順に進める。\`expect\` が失敗しても、期待する値のほうを結果に合わせて書き換えないこと。失敗した画面も撮り、結果をそのまま報告する
+- \`confirm\` は、\`click\` に \`--accept\` を付けたときだけ OK になる。\`alert\` などの文字は出力に出るが、スクリーンショットには写らない
+- 画面からの登録・削除も DB を変える。テストで足したデータは、最後に消すか利用者に伝えること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと
 - \`sh\` がないときは、\`.java-ide/requests/好きな名前.req\` に \`{"args":["run","HelloJava/src/intro/Hello.java"]}\` と書く（UTF-8）。\`.java-ide/results/同じ名前.done\`（終了コード）ができたら、\`.txt\` が出力
