@@ -39,6 +39,11 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh http GET /WebSample/hello
   sh .java-ide/ide.sh open /WebSample/hello      # IDE のブラウザーに表示する
   sh .java-ide/ide.sh screenshot /WebSample/hello -o WebSample/evidence/IT-01.png
+  # 開いているページの操作と確認。対象は、画面に見えるラベルやボタンの文字で選ぶ
+  sh .java-ide/ide.sh look
+  sh .java-ide/ide.sh fill 題名 こころ 値段 480
+  sh .java-ide/ide.sh click 編集 --in こころ      # 「こころ」のある行の「編集」。confirm に OK するなら --accept
+  sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody tr" 31   # 違えば終了コード 1
   ```
   動くのはタブの中だけだが、データベースと連携中のフォルダーは書き換えられる。そのフォルダーに書き込めるほかのプログラムも、同じことを頼める
 - `.git`・`.claude`・`.vscode`・`node_modules`・`bin`・`target`・`build/classes` などは取り込まない。5000 ファイルまで
@@ -74,6 +79,7 @@ AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイ�
 ## 制限
 
 - スクリーンショットは、画面の画素ではなく、同じ HTML と CSS を同じブラウザーに描き直させたもの（`js/screenshot.js`）。`alert` などのダイアログ・開いた選択肢・ページのスクロールバー・マウスを載せたときの色・Shadow DOM・ほかのサイトの iframe は写らない
+- AI からの画面の操作（`js/page.js`）は、スクリプトで起こしたイベントなので、`event.isTrusted` は false になる。マウスを載せる・ドラッグする・ページの中の iframe や Shadow DOM を操作する・`window.open` で開いた画面を操作することはできない
 - PC のブラウザー向け。シークレットウィンドウなど Service Worker を使えない画面では、MySQL が動かない
 - 最初に約 22 MB（MySQL）と CheerpJ の実行環境をダウンロードする。準備に十数秒かかる
 - Java のスレッドは協調型。実行も普通の JVM より遅い

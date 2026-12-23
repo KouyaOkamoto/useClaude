@@ -34,7 +34,7 @@ function isolate(h) {
 
 async function toTomcat(request, path, search) {
   const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
-  const message = { type: 'http', method: request.method, path, query: search.slice(1), headers: [...request.headers], referrer: request.referrer, body };
+  const message = { type: 'http', method: request.method, path, query: search.slice(1), headers: [...request.headers], referrer: request.referrer, destination: request.destination, body };
   const pages = (await self.clients.matchAll({ type: 'window' })).filter((c) => new URL(c.url).pathname.replace(/index\.html$/, '') === BASE);
   const answer = await new Promise((resolve) => {
     let left = pages.length;
