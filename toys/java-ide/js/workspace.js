@@ -112,7 +112,7 @@ class Workspace extends EventTarget {
 
   /**
    * プロジェクトの構成。Eclipse の設定ファイル（.classpath など）があればそれに従い、なければフォルダーの形から決める。
-   * { name, web, sources: [ソースフォルダー], webapp, context, libs: [jar のパス] }
+   * { name, web, sources: [ソースフォルダー], tests: [そのうちテスト用], junit: JUnit 5 を使うか, webapp, context, libs: [jar のパス] }
    */
   project(name) {
     const hit = this.#cache.get(name);
@@ -125,17 +125,23 @@ class Workspace extends EventTarget {
     const files = this.under(name).map((k) => k.slice(p.length));
     const classpath = xml('.classpath');
     const component = xml('.settings/org.eclipse.wst.common.component');
-    let sources = [...(classpath?.querySelectorAll('classpathentry[kind="src"]') ?? [])]
+    const entries = [...(classpath?.querySelectorAll('classpathentry[kind="src"]') ?? [])];
+    const marked = entries.filter((x) => x.querySelector('attribute[name="test"][value="true"]')).map((x) => x.getAttribute('path'));
+    let sources = entries
       .map((x) => x.getAttribute('path')).filter((x) => x && !x.startsWith('/') && files.some((f) => f.startsWith(x + '/')));
     if (!sources.length) sources = ['src/main/java', 'src'].filter((d) => files.some((f) => f.startsWith(d + '/'))).slice(0, 1);
+    if (!classpath && files.some((f) => f.startsWith('src/test/java/')) && !sources.includes('src')) sources.push('src/test/java');
     let webapp = [...(component?.querySelectorAll('wb-resource[deploy-path="/"]') ?? [])]
       .map((x) => x.getAttribute('source-path').replace(/^\//, '')).find((d) => files.some((f) => f.startsWith(d + '/')));
     webapp ??= ['src/main/webapp', 'WebContent', 'webapp'].find((d) => files.some((f) => f.startsWith(d + '/')));
     const context = component?.querySelector('property[name="context-root"]')?.getAttribute('value') ?? name;
     const libs = files.filter((f) => f.endsWith('.jar') && (webapp ? f.startsWith(webapp + '/WEB-INF/lib/') : true))
       .concat([...(classpath?.querySelectorAll('classpathentry[kind="lib"]') ?? [])].map((x) => x.getAttribute('path')).filter((f) => files.includes(f)));
+    // 設定ファイルのないプロジェクトでは、使っているかどうかをソースから決める
+    const junit = classpath ? Boolean(classpath.querySelector('classpathentry[kind="con"][path^="org.eclipse.jdt.junit.JUNIT_CONTAINER"]:not([path$="/3"], [path$="/4"])'))
+      : files.some((f) => f.endsWith('.java') && /^\s*import\s+(static\s+)?org\.junit\.jupiter\./m.test(this.files.get(p + f)));
     const info = {
-      name, web: Boolean(webapp), sources: sources.map((d) => p + d), webapp: webapp && p + webapp, context: context.replace(/^\//, ''),
+      name, web: Boolean(webapp), sources: sources.map((d) => p + d), tests: sources.filter((d) => marked.includes(d) || /^(src\/)?test(\/java)?$/.test(d)).map((d) => p + d), junit, webapp: webapp && p + webapp, context: context.replace(/^\//, ''),
       // Connector/J は、認証に手を入れたものを常に使う（java/patched）
       libs: [...new Set(libs)].filter((f) => !/mysql-connector/i.test(f)).map((f) => p + f),
     };

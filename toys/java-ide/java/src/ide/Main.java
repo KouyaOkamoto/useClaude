@@ -116,7 +116,11 @@ public final class Main {
             g.status = 1;
             g.uncaughtException(Thread.currentThread(), e);
         }
-        // main が終わっても、ほかの（デーモンでない）スレッドが残っていれば待つ
+        finish(g);
+    }
+
+    /** main が終わっても、ほかの（デーモンでない）スレッドが残っていれば待ってから、終わりを知らせる */
+    private static void finish(RunGroup g) {
         try {
             for (;;) {
                 Thread[] ts = new Thread[g.activeCount() + 8];
@@ -133,6 +137,63 @@ public final class Main {
         g.stopped = true;
         GROUPS.remove(g.id);
         Native.event(Json.of(Json.map("type", "exit", "console", g.id, "status", g.status)));
+    }
+
+    /** JUnit 5 のテストを実行する。selection は ide.junit.Tests を参照。経過は type が test のイベントで知らせる */
+    public static String test(int id, String classPath, String runPath, String junitPath, String files, String selection, String breakpoints) {
+        try {
+            List<Build.Source> units = sources(files);
+            Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
+            if (breakpoints != null) Dbg.begin(units.stream().map(s -> s.path).toList(), breakpoints);
+            if (junit == null) junit = new JUnitLoader(junitPath);
+            RunGroup g = new RunGroup(id);
+            GROUPS.put(id, g);
+            ClassLoader loader = new Loader(r.classes, runPath, junit);
+            java.util.function.Consumer<Map<String, Object>> events = m -> {
+                m.put("type", "test");
+                m.put("console", id);
+                Native.event(Json.of(m));
+            };
+            java.util.function.BooleanSupplier stopped = () -> g.stopped;
+            Thread t = new Thread(g, () -> {
+                try {
+                    Method m = junit.loadClass("ide.junit.Tests").getMethod("run", ClassLoader.class, java.util.Collection.class, String.class, java.util.function.Consumer.class, java.util.function.BooleanSupplier.class);
+                    int bad = (Integer) m.invoke(null, loader, r.classes.keySet(), selection, events, stopped);
+                    if (!g.stopped) g.status = bad == 0 ? 0 : 1;
+                } catch (Throwable e) {
+                    if (!g.stopped) g.status = 1;
+                    g.uncaughtException(Thread.currentThread(), e instanceof InvocationTargetException x ? x.getCause() : e);
+                }
+                finish(g);
+            }, "main", 1 << 26);
+            t.setContextClassLoader(loader);
+            t.start();
+            return "";
+        } catch (Throwable e) {
+            return trace(e);
+        }
+    }
+
+    private static JUnitLoader junit;
+
+    /** JUnit の jar と、ide.jar の中の ide.junit・差し替えたクラスを読む。使うときに初めて作り、次からは使い回す（起動を遅くしないため、本体のクラスパスには入れない） */
+    private static final class JUnitLoader extends java.net.URLClassLoader {
+        JUnitLoader(String classPath) throws IOException { super(Loader.urls(classPath), Main.class.getClassLoader()); }
+
+        @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.startsWith("ide.junit.") && !name.equals("org.junit.jupiter.params.provider.ValueArgumentsProvider")) return super.loadClass(name, resolve);
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> c = findLoadedClass(name);
+                if (c != null) return c;
+                try (java.io.InputStream in = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                    if (in == null) throw new ClassNotFoundException(name);
+                    byte[] b = in.readAllBytes();
+                    return defineClass(name, b, 0, b.length);
+                } catch (IOException e) {
+                    throw new ClassNotFoundException(name, e);
+                }
+            }
+        }
     }
 
     /** 停止ボタン。ループと待ち（sleep・入力・DB）のどこにいても、次の確認で巻き戻る */

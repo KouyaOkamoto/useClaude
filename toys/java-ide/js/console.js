@@ -108,7 +108,7 @@ export class ConsolePage {
     // スタックトレースの (Main.java:12) は、クリックでその行へ
     if (kind === 'err') {
       for (const m of text.matchAll(/at (?:[\w.]+\/)?([\w.$]+)\.[\w<>$]+\((\w+\.java):(\d+)\)/g)) {
-        const file = find(m[1], m[2]);
+        const file = sourceFile(m[1], m[2]);
         if (!file) continue;
         const from = m.index + m[0].lastIndexOf('(') + 1;
         span.append(text.slice(at, from), h('a', { onclick: () => openFile(file)?.reveal(Number(m[3])) }, `${m[2]}:${m[3]}`));
@@ -158,7 +158,7 @@ export class ConsolePage {
   get text() { this.#flush(); return this.log.textContent; }
 }
 
-function find(cls, file) {
+export function sourceFile(cls, file) {
   const pkg = cls.split('.').slice(0, -1).join('/');
   const tail = '/' + (pkg ? pkg + '/' : '') + file;
   return [...workspace.files.keys()].find((k) => k.endsWith(tail) && k.slice(0, -tail.length) === workspace.sourceOf(k));

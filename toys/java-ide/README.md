@@ -9,6 +9,7 @@ Eclipse Foundation とは関係ない。
 - Eclipse のプロジェクト（zip・フォルダー）の取り込みと書き出し。`.classpath` などに従う。ファイル名と中身の Shift_JIS も読める
 - 補完（`syso` なども）・エラー表示・クイックフィックス・インポートの編成・フォーマット・名前変更・検索・アウトライン
 - 実行・標準入力・強制終了、ブレークポイント・ステップ実行・変数の表示。サーブレットもデバッグできる
+- JUnit 5 のテスト（パラメーター化テスト・`@Nested` も）。結果のビュー、失敗だけの再実行、テストのデバッグ、テスト・ケースの作成
 - サーブレット / JSP / EL を Tomcat 11 で実行。内部ブラウザーには `http://localhost:8080/…` と表示する
 - MySQL 9.7（ポート 3306、caching_sha2_password）。`mysql -u root -p`、SQL ファイルの実行、データベースのビュー、再インストール
 - JDBC は手を入れていない接続文字列のまま。複数の接続・トランザクション・ロックも効く
@@ -32,6 +33,7 @@ Eclipse Foundation とは関係ない。
 - 「Claude からの実行を許可する」をオンにすると、AI が自分で動かして確かめられる（最初はオフ）。`docker exec` にあたる
   ```sh
   sh .java-ide/ide.sh run HelloJava/src/intro/Hello.java
+  sh .java-ide/ide.sh test                       # JUnit 5 のテスト。全部通れば終了コード 0
   sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"
   sh .java-ide/ide.sh http GET /WebSample/hello
   sh .java-ide/ide.sh open /WebSample/hello      # IDE のブラウザーに表示する
@@ -47,6 +49,7 @@ Java      CheerpJ 5.0（Java 21）の上の vendor/jars/ide.jar。JDK の javac 
           行番号・停止・デバッガのために、コンパイルの前にソースへ短いコードを差し込む（Build.java の Inserter）
 Tomcat    組み込み Tomcat 11 に、ソケットを使わない ProtocolHandler をつなぐ（Web.java）
           内部ブラウザーの要求は sw.js → ページ → Tomcat と届く
+JUnit     JUnit 5.14 を、テストを初めて動かすときに読む（ide/junit/Tests.java）
 MySQL     mysqld を Emscripten で WebAssembly にしたもの。Worker とスレッドで動く
 JDBC      Connector/J のソケットだけを差し替え、MySQL のプロトコルをメモリの上で直接やりとりする（MySocket.java）
 ```
@@ -64,12 +67,14 @@ AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイ�
 
 - `ExecutorService` を `shutdown` するとページごと固まる。boolean の `VarHandle.compareAndSet` が終わらないためで、`Pools.java` でよけている
 - Tomcat の弱参照の表の中身が、入れた直後に消えることがある（`Web.java` の `StrongMap`）
+- 基本型の配列を `Serializable[]` に入れると `ClassCastException` になる。JUnit の `@ValueSource` がこれに当たるので、そのクラスだけ `java/src/org/junit` のものに差し替えている
 
 ## 制限
 
 - PC のブラウザー向け。シークレットウィンドウなど Service Worker を使えない画面では、MySQL が動かない
 - 最初に約 22 MB（MySQL）と CheerpJ の実行環境をダウンロードする。準備に十数秒かかる
 - Java のスレッドは協調型。実行も普通の JVM より遅い
+- テストは JUnit 5 だけ。JUnit 4・Mockito・AssertJ・カバレッジはない。最初のテストは準備に 10 秒ほどかかる
 - 非同期サーブレットは使えない。外のネットワークへの接続もできない
 - `NullPointerException` の詳しい説明（どの変数が null か）は出ない。`new int[-1]` は `ArithmeticException` になる
 - Ctrl+N / Ctrl+W はブラウザーに取られるので、Alt+N / Alt+W を使う

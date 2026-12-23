@@ -49,22 +49,25 @@ export async function start(file, debug) {
   await begin(file, debug, splitArgs(prefs.get('launches')[file]?.args ?? ''));
 }
 
-/** コンソールを出して動かす。done は、終わると終了コードになる */
-export async function begin(file, debug, args) {
-  const project = file.split('/')[0];
+/** コンソールを出して動かす。done は、終わると終了コードになる。tests（{ project, title, selection, take }）があれば、main の代わりに JUnit のテストを動かす */
+export async function begin(file, debug, args, tests = null) {
+  const project = tests?.project ?? file.split('/')[0];
   let finished;
   const done = new Promise((r) => { finished = r; });
-  const page = new ConsolePage(`${baseName(file).slice(0, -5)} [Java アプリケーション] ${debug ? 'デバッグ ' : ''}(${stamp()})`, { stop: () => stop(page) });
+  const page = new ConsolePage(`${tests?.title ?? baseName(file).slice(0, -5)} [${tests ? 'JUnit' : 'Java アプリケーション'}] ${debug ? 'デバッグ ' : ''}(${stamp()})`, { stop: () => stop(page) });
   page.project = project;
   page.debug = debug;
   page.file = file;
   running.add(page);
   changed();
   try {
-    page.id = await java.run(project, className(file), args.map((a) => a + '\0').join(''), {
+    const target = {
       out: (err, b) => page.out(err, b), wait: (on) => page.wait(on),
       exit: (status) => { page.status = status; page.finish(); running.delete(page); if (suspended?.console === page.id) resume('r'); changed(); finished(status); },
-    }, debug ? breakpointText(project) : null);
+      test: tests?.take,
+    };
+    const points = debug ? breakpointText(project) : null;
+    page.id = await (tests ? java.test(project, tests.selection, target, points) : java.run(project, className(file), args.map((a) => a + '\0').join(''), target, points));
     if (page.stopping) await java.stop(page.id);
   } catch (e) {
     page.write(String(e.message ?? e) + '\n', 'err');

@@ -15,7 +15,7 @@ const tree = new Tree({
 tree.ontoggle = () => prefs.set('expanded', [...tree.expanded]);
 let linked = false;
 
-const HIDDEN = /^\.|^(bin|build)$/;
+const HIDDEN = /^\.|^(bin|bin-test|build)$/;
 const SERVER_LIBS = ['mysql-connector-j-9.7.0.jar', 'jsp-api.jar', 'servlet-api.jar', 'el-api.jar', 'annotations-api.jar'];
 const node = (path, props) => ({ id: path, path, marker: builder.marker(path), ...props });
 const files = (dir) => workspace.list(dir).filter((x) => !HIDDEN.test(x.name));
@@ -50,6 +50,7 @@ function render() {
       return [...p.sources.map((s) => node(s, { icon: 'source', label: s.slice(name.length + 1), children: () => packages(s) })),
         { id: name + ':jre', icon: 'library', label: 'JRE システム・ライブラリー', extra: '[JavaSE-17]', children: [jar('java.base'), jar('java.sql')] },
         p.web && { id: name + ':tomcat', icon: 'library', label: 'サーバー・ランタイム', extra: '[Apache Tomcat v11.0]', children: SERVER_LIBS.map(jar) },
+        p.junit && { id: name + ':junit', icon: 'library', label: 'JUnit 5', children: ['junit-jupiter-api-5.14.5.jar', 'junit-jupiter-params-5.14.5.jar', 'junit-jupiter-engine-5.14.5.jar'].map(jar) },
         { id: name + ':libs', icon: 'library', label: '参照ライブラリー', children: [...(p.web ? [] : [jar(SERVER_LIBS[0])]), ...jars] },
         ...files(name).filter((x) => !p.sources.includes(x.path)).map((x) => folder(x, p))].filter(Boolean);
     } });

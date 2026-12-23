@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 jars=../vendor/jars
-cp=$(ls $jars/*.jar | grep -v '/ide\.jar$' | tr '\n' ':')
+cp=$(ls $jars/*.jar $jars/junit/*.jar | grep -v '/ide\.jar$' | tr '\n' ':')
 # shellcheck disable=SC2046
 javac -source 21 -target 21 -nowarn \
   --add-exports jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED \

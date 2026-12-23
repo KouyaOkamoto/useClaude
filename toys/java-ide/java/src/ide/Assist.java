@@ -171,6 +171,8 @@ final class Assist {
         "java.lang", "java.util", "java.util.function", "java.util.stream", "java.util.concurrent", "java.util.concurrent.atomic", "java.util.regex", "java.io", "java.nio.file",
         "java.nio.charset", "java.math", "java.text", "java.time", "java.time.format", "java.time.temporal", "java.sql", "java.net", "java.lang.reflect", "javax.sql", "javax.naming",
         "jakarta.servlet", "jakarta.servlet.http", "jakarta.servlet.annotation",
+        // テストを書くのに使うものだけ。クラスパスに JUnit がなければ出ない
+        "org.junit.jupiter.api", "org.junit.jupiter.api.io", "org.junit.jupiter.api.condition", "org.junit.jupiter.api.extension", "org.junit.jupiter.params", "org.junit.jupiter.params.provider",
     };
 
     /** クラス名の候補（import も付ける）と「インポートの編成」に使う、クラス名とパッケージの表 */

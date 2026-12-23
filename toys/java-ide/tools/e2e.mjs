@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -66,6 +66,79 @@ const SCENARIOS = {
     await t.page.waitForTimeout(1500);
     await t.command('stop');
     await run;
+  },
+
+  async junit(t) {
+    const { page } = t;
+    const view = () => page.innerText('[data-view=junit]');
+    const ended = (counts) => page.waitForFunction((c) => { const x = document.querySelector('[data-view=junit]')?.innerText ?? ''; return /秒で終了/.test(x) && x.includes(c); }, counts, { timeout: 40000 }).catch(async () => { throw new Error('テストが終わらない: ' + await view()); });
+    // サンプル: 1 つ失敗 → 直して再実行 → 緑
+    await t.command('run', 'JUnitSample/test/shop/PriceTest.java');
+    await ended('実行: 7/7');
+    assert.match(await view(), /エラー: 0\s*失敗: 1[\s\S]*5000 円なら送料は 0 円[\s\S]*expected: <0> but was: <500>/);
+    assert.equal(await page.getAttribute('.junit-bar', 'data-state'), 'bad');
+    await page.click('.junit-trace a');
+    assert.equal(await page.evaluate(() => { const v = window.ide.workbench.active.view; return v.state.doc.lineAt(v.state.selection.main.head).text.trim(); }), 'assertEquals(expected, Price.shipping(total));');
+    await t.write('JUnitSample/src/shop/Price.java', await page.evaluate(() => window.ide.workspace.read('JUnitSample/src/shop/Price.java').replace('total > 5000', 'total >= 5000')));
+    await page.click('[title="テストを再実行 - 失敗したものだけ"]');
+    await ended('実行: 1/1');
+    assert.equal(await page.getAttribute('.junit-bar', 'data-state'), 'good');
+
+    // いろいろな書き方。JUnit は自動でビルド・パスに入り、行番号も出る
+    const f = 'HelloJava/test/t/ATest.java';
+    const code = (body) => `package t;\n\nimport static org.junit.jupiter.api.Assertions.*;\nimport org.junit.jupiter.api.*;\nimport org.junit.jupiter.params.ParameterizedTest;\nimport org.junit.jupiter.params.provider.*;\nclass ATest {\n${body}\n}\n`;
+    await t.write(f, code(`	int n;
+	@BeforeEach void before() { n++; }
+	@Test void error() {
+		Object o = null;
+		o.toString();
+	}
+	@Test @Disabled("あとで") void off() { }
+	@ParameterizedTest @ValueSource(ints = {1, 2}) void values(int i) { assertTrue(i > 0); }
+	@ParameterizedTest @ValueSource(strings = {"a"}) @NullSource void strings(String s) { }
+	@ParameterizedTest @MethodSource("list") void method(String s) { assertEquals(1, s.length()); }
+	static java.util.stream.Stream<String> list() { return java.util.stream.Stream.of("a", "b"); }
+	@TestFactory java.util.List<DynamicTest> made() { return java.util.List.of(DynamicTest.dynamicTest("d", () -> assertEquals(1, 1))); }
+	@Test void temp(@org.junit.jupiter.api.io.TempDir java.nio.file.Path d) throws Exception { java.nio.file.Files.writeString(d.resolve("a"), "x"); }
+	@Nested class Inner { @Test void deep() { assertEquals(1, n); System.out.println("deep"); } }`));
+    await t.command('run', f);
+    await ended('実行: 11/11（スキップ 1）');
+    assert.match(await view(), /エラー: 1\s*失敗: 0[\s\S]*NullPointerException\s+at t\.ATest\.error\(ATest\.java:12\)/);
+    assert.match(await t.console(), /<終了> ATest \[JUnit\][\s\S]*deep/);
+    assert.match(await page.evaluate(() => window.ide.workspace.read('HelloJava/.classpath')), /path="test"[\s\S]*JUNIT_CONTAINER\/5/);
+
+    // 終わらないテストを止める・ブレークポイントで止まる
+    await t.write(f, code('\t@Test void loop() {\n\t\tint i = 0;\n\t\twhile (true) i++;\n\t}'));
+    await t.command('run', f);
+    await page.waitForFunction(() => window.ide.workbench && document.querySelector('[data-view=junit]').innerText.includes('loop()'), null, { timeout: 20000 });
+    await page.waitForTimeout(500);
+    await t.command('stop');
+    await ended('実行: 0/1');
+    await t.write(f, code('\t@Test void stop() {\n\t\tint i = 41;\n\t\ti++;\n\t\tassertEquals(42, i);\n\t}'));
+    await t.breakpoint(f, 'i++;');
+    await t.command('debug', f);
+    await page.waitForFunction(() => document.querySelector('[data-view=variables]')?.innerText.includes('41'), null, { timeout: 20000 });
+    await t.command('resume');
+    await ended('実行: 1/1');
+
+    // 新規作成: public メソッドごとのひな形
+    await t.command('newTest', 'HelloJava/src/debug/Average.java');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.workbench.active?.path?.endsWith('AverageTest.java'));
+    assert.match(await t.text(), /package debug;[\s\S]*import static org\.junit[\s\S]*class AverageTest \{[\s\S]*@Test\s+void test\(\)/);
+    assert.ok(!(await page.evaluate(() => window.ide.builder.build('HelloJava'))).some((p) => p.error));
+
+    // インポートの編成で、assertEquals の static インポートも入る
+    await t.write('HelloJava/test/t/BTest.java', 'package t;\n\nclass BTest {\n\t@Test\n\tvoid a() {\n\t\tassertEquals(1, 1);\n\t}\n}\n');
+    await t.command('organizeImports', 'HelloJava/test/t/BTest.java');
+    await page.waitForFunction(() => /import static org\.junit\.jupiter\.api\.Assertions\.\*;\s+import org\.junit\.jupiter\.api\.Test;/.test(window.ide.workbench.active.text), null, { timeout: 20000 });
+    await t.command('save');
+
+    // Web プロジェクトのテストは、配備されない
+    await t.write('WebSample/src/test/java/w/WTest.java', 'package w;\nimport org.junit.jupiter.api.*;\nclass WTest { @Test void a() { Assertions.assertNotNull(new jakarta.servlet.http.Cookie("a", "b")); } }\n');
+    await t.command('run', 'WebSample/src/test/java/w/WTest.java');
+    await ended('実行: 1/1');
+    assert.equal(await page.getAttribute('.junit-bar', 'data-state'), 'good');
   },
 
   // CheerpJ のままだと、プールの shutdown でページごと固まる（java/src/ide/Pools.java）
@@ -376,7 +449,7 @@ public class DbServlet extends HttpServlet {
     assert.equal(await disk('read', A), src('System.out.println("disk");'));
     await t.command('claude');
     await page.click('.claude .row >> text=IDE を使う');
-    await until(A, (x) => x.startsWith('// mine'));
+    await until(A, (x) => x?.startsWith('// mine'));
     await page.evaluate((p) => { const e = window.ide.openFile(p); e.view.dispatch({ changes: { from: 0, insert: '// again\n' } }); }, A);
     await disk('write', A, src('System.out.println("disk 2");'));
     await page.waitForFunction(() => window.ide.folder.conflicts.size === 1);
@@ -503,6 +576,17 @@ public class DbServlet extends HttpServlet {
     await ok(['http', 'POST', '/WebSample/e'], /n=1/, 0, { edit: [S, servlet(count)] });
     await ok(['http', 'POST', '/WebSample/e'], /n=2/);
     await ok(['http', 'POST', '/WebSample/e'], /^HTTP 500[\s\S]*Tomcat のログ[\s\S]*こわれた/, 0, { edit: [S, servlet('throw new IllegalStateException("こわれた");')] });
+
+    // JUnit。test フォルダーに置くだけで動く
+    const T = 'HelloJava/test/t/AgTest.java';
+    const junit = (body) => `package t;\nimport static org.junit.jupiter.api.Assertions.*;\nimport org.junit.jupiter.api.Test;\nclass AgTest {\n\t@Test void plus() { assertEquals(2, 1 + 1); }\n\t@Test void minus() {\n\t\t${body}\n\t}\n}\n`;
+    await ok(['build'], /./, 1);
+    await ok(['test', T], /追加しました: ソース・フォルダー test、JUnit 5[\s\S]*コンパイルエラー[\s\S]*T\.java:6/, 1, { edit: [T, junit('assertEquals(1, 3 - 1);')] });
+    await ok(['test', T], /^成功  t\.AgTest > plus\(\)\s+失敗  t\.AgTest > minus\(\)\s+[^\n]*expected: <1> but was: <2>\s+at t\.AgTest\.minus\(AgTest\.java:7\)[\s\S]*テスト 2 件: 成功 1、失敗 1/, 1, { edit: [f, main('')] });
+    await ok(['test', T + '#plus'], /テスト 1 件: 成功 1、失敗 0/);
+    await ok(['test', 'HelloJava'], /テスト 2 件: 成功 2/, 0, { edit: [T, junit('assertEquals(2, 3 - 1);')] });
+    await ok(['test', '--timeout', '3', T], /3 秒で終わらなかった/, 124, { edit: [T, junit('while (true) { }')] });
+    await ok(['test', 'JdbcSample'], /テストがありません/, 2);
 
     // 画面に出す
     assert.match(await page.innerText('.claude'), /HTTP 500[\s\S]*HTTP 404/);

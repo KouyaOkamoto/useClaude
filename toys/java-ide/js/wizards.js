@@ -8,6 +8,7 @@ import { packageOf, blank } from './assist.js';
 import { workbench } from './workbench.js';
 import { prefs } from './prefs.js';
 import { folder } from './folder.js';
+import { addJUnit, addTestSource, isTest } from './junit.js';
 
 const NAME = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
 const RESERVED = new Set('abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null'.split(' '));
@@ -68,6 +69,56 @@ export async function newType(path, kind = 'class') {
   const head = `public ${v.abstract ? 'abstract ' : ''}${v.final ? 'final ' : ''}${kind === 'annotation' ? '@interface' : kind} ${v.name}${kind === 'record' ? '()' : ''}${base}${impl}`;
   const code = (v.pkg ? `package ${v.pkg};\n\n` : '') + (imports.length ? [...new Set(imports)].sort().map((i) => `import ${i};\n`).join('') + '\n' : '') + `${head} {\n${body}}\n`;
   await create(`${v.source}/${v.pkg ? v.pkg.replace(/\./g, '/') + '/' : ''}${v.name}.java`, code, 'TODO');
+}
+
+/** 引数のないテスト用の名前にする: add → testAdd。同じ名前が続くときは番号を付ける */
+function stubs(file) {
+  const seen = new Map();
+  const code = blank(workspace.read(file) ?? '');
+  return [...code.matchAll(/\bpublic\s+(?:(?:static|final|synchronized)\s+)*(?:<[^>]*>\s*)?[\w.<>[\], ?]+\s+(\w+)\s*\([^)]*\)[^;{]*\{/g)].map((m) => m[1]).filter((n) => n !== 'main').map((n) => {
+    const count = (seen.get(n) ?? 0) + 1;
+    seen.set(n, count);
+    return `test${n[0].toUpperCase()}${n.slice(1)}${count > 1 ? count : ''}`;
+  });
+}
+
+export async function newTest(path) {
+  const p = place(path);
+  if (!p.source) { noSource(); return; }
+  // テストは、本体と別のソース・フォルダーに置く（Eclipse の test、Maven の src/test/java）
+  const folders = workspace.projects().flatMap((n) => {
+    const x = workspace.project(n);
+    const own = x.sources.filter((s) => !x.tests.includes(s));
+    const tests = x.tests.length || !own.length ? x.tests : [`${n}/${own.some((s) => s.endsWith('/src/main/java')) ? 'src/test/java' : 'test'}`];
+    return [...tests, ...own];
+  });
+  const project = p.source.split('/')[0];
+  const types = workspace.projects().flatMap((n) => workspace.javaFiles(n)).filter((f) => !isTest(f) && !/(package|module)-info\.java$/.test(f));
+  const qualified = (f) => (packageOf(f) ? packageOf(f) + '.' : '') + baseName(f).slice(0, -5);
+  const under = types.includes(path) ? path : '';
+  const target = (x) => `${x.source}/${x.pkg ? x.pkg.replace(/\./g, '/') + '/' : ''}${x.name}.java`;
+  const v = await formDialog({
+    title: '新規 JUnit テスト・ケース', header: { title: 'JUnit テスト・ケース', message: 'JUnit 5 のテストを作成します。JUnit 5 はビルド・パスに自動で追加されます。' },
+    fields: [{ name: 'source', label: 'ソース・フォルダー(D):', type: 'select', options: folders, value: folders.find((f) => f.startsWith(project + '/')) }, { name: 'pkg', label: 'パッケージ(K):', value: p.pkg, hint: '（デフォルト）' },
+      { name: 'name', label: '名前(M):', value: under ? baseName(under).slice(0, -5) + 'Test' : '', autofocus: true },
+      { name: 'under', label: 'テスト元クラス(L):', type: 'select', value: under, options: [{ value: '', label: '（なし）' }, ...types.map((f) => ({ value: f, label: `${qualified(f)}（${f.split('/')[0]}）` }))] },
+      { name: 'stubs', label: 'テスト元クラスの public メソッドごとに、テストのひな形を作る', type: 'checkbox', value: true },
+      { name: 'before', label: '@BeforeEach setUp()（テストのたびに、前に動く）', type: 'checkbox' }, { name: 'after', label: '@AfterEach tearDown()（テストのたびに、後に動く）', type: 'checkbox' }],
+    check: (x) => badPackage(x.pkg) ?? (!x.name ? '型の名前が空です。' : !NAME.test(x.name) || RESERVED.has(x.name) ? `型の名前が無効です。'${x.name}' は有効な識別子ではありません` : workspace.exists(target(x)) ? '型は既に存在します。'
+      : x.under && x.under.split('/')[0] !== x.source.split('/')[0] ? 'テスト元クラスは、ソース・フォルダーと同じプロジェクトから選んでください。' : null),
+  });
+  if (!v) return;
+  const name = v.source.split('/')[0];
+  if (!workspace.project(name).sources.includes(v.source)) await addTestSource(name, v.source.slice(name.length + 1));
+  await addJUnit(name);
+  const methods = v.under && v.stubs ? stubs(v.under) : [];
+  const jupiter = ['Test', v.before && 'BeforeEach', v.after && 'AfterEach'].filter(Boolean).sort();
+  const outer = v.under && packageOf(v.under) && packageOf(v.under) !== v.pkg ? `import ${qualified(v.under)};\n` : '';
+  const body = [v.before && '\t@BeforeEach\n\tvoid setUp() throws Exception {\n\t}\n', v.after && '\t@AfterEach\n\tvoid tearDown() throws Exception {\n\t}\n', ...(methods.length ? methods : ['test']).map((m) => `\t@Test\n\tvoid ${m}() {\n\t\tfail("まだ実装されていません");\n\t}\n`)].filter(Boolean).join('\n');
+  const code = `${v.pkg ? `package ${v.pkg};\n\n` : ''}import static org.junit.jupiter.api.Assertions.*;\n\n${jupiter.map((n) => `import org.junit.jupiter.api.${n};\n`).join('')}${outer ? '\n' + outer : ''}\nclass ${v.name} {\n\n${body}\n}\n`;
+  const e = await create(target(v), code);
+  const i = code.indexOf('fail(');
+  if (e?.view) e.revealOffset(i, code.indexOf('\n', i));
 }
 
 async function create(path, text, mark) {

@@ -287,3 +287,16 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 26
 .diff .gap td { text-align: center; color: var(--dim); background: var(--gutter); }
 .start { margin: 0 0 18px; }
 .claude .command { font-family: var(--mono); }
+
+/* JUnit */
+.junit { display: flex; flex-direction: column; }
+.junit-counts { flex: none; padding: 4px 8px; }
+.junit-counts > div { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.junit-counts span { display: inline-flex; align-items: center; gap: 3px; }
+.junit-bar { flex: none; height: 12px; margin: 2px 8px 6px; border: 1px solid var(--line); background: var(--soft); }
+.junit-bar > div { height: 100%; width: 0; transition: width .1s; }
+.junit-bar[data-state=good] > div { background: #4f9e4f; }
+.junit-bar[data-state=bad] > div { background: #b8434a; }
+.junit .tree { flex: 3 1 0; min-height: 60px; border-top: 1px solid var(--soft); }
+.junit-label { flex: none; padding: 2px 8px; border-block: 1px solid var(--soft); color: var(--dim); }
+.junit-trace { flex: 2 1 0; min-height: 60px; overflow: auto; padding: 4px 8px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font: 12px/1.5 var(--mono, monospace); }
