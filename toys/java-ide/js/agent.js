@@ -1,7 +1,7 @@
 // PC の AI からの実行の依頼に答える。docker exec にあたるもの。
 // .java-ide/ide.sh が requests/ に依頼を置く → ここで実行する → results/ に出力（.txt）と終了コード（.done）を置く。
 // 許可されるまでは断る。画面の確認ダイアログは出さず、できないときは理由を返す。
-import { workspace, baseName, toBytes } from './workspace.js';
+import { workspace, baseName, decodeText, toBytes } from './workspace.js';
 import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
@@ -10,6 +10,7 @@ import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, sav
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { databaseOf, dump, load } from './snapshot.js';
+import * as script from './scenario.js';
 import { java } from './java.js';
 import { web, toOuter } from './web.js';
 import * as ui from './page.js';
@@ -170,6 +171,29 @@ async function withDatabase(label, s, job) {
   try { return await track(label, job(query)); } finally { if (!c.closed) c.close(); }
 }
 
+/** saved（保存した SQL）の状態にする。keep なら、戻す前の状態を残す */
+async function restoreDatabase(name, saved, s, keep = true) {
+  const db = databaseOf(saved);
+  if (!db) throw new Refused(`.java-ide/db/${name}.sql は、db save で作ったファイルではありません。`);
+  let before = null;
+  let missing = [];
+  await withDatabase('DB の復元の前の保存', s, async (query) => {
+    if (!(await query('SELECT schema_name FROM information_schema.schemata')).rows.some((r) => r[0] === db)) return;
+    ({ text: before, notes: missing } = await dump(query, db));
+    if (keep) await folder.writeSnapshot(BEFORE, before);
+  });
+  try {
+    const summary = await withDatabase('DB の復元', s, async (query) => { await load(query, db, saved); return (await dump(query, db)).summary; });
+    return { db, summary, before, missing };
+  } catch (e) {
+    const why = e.code === 1205 ? 'ほかの接続が表を使っています。確定していないトランザクション（mysql コマンドラインや実行中のプログラム）を終わらせてください。' : e.message;
+    let after = '';
+    const spare = keep ? BEFORE : 'restore-failed';
+    if (before !== null) after = await withDatabase('DB の復元の取り消し', s, (query) => load(query, db, before)).then(() => 'データは、復元する前の状態のままです。', async (x) => { if (!keep) await folder.writeSnapshot(spare, before); return `復元する前の状態にも戻せませんでした（${x.message}）。${spare} に残してあります。`; });
+    throw new Refused(`復元できませんでした: ${why}\n${after}`, 1);
+  } finally { refreshDatabases(); }
+}
+
 const COMMANDS = {
   async run(args) {
     const [o, [path, ...rest]] = options(args, { '--stdin': 'stdin', '--timeout': 'timeout' });
@@ -284,24 +308,8 @@ const COMMANDS = {
 
     if (o.db || flags.size) throw new Refused(`${usage}\n復元する先は、保存したときのデータベースです。`);
     if (saved === null) throw new Refused(`${name} は保存されていません。あるもの: ${(await folder.snapshots()).map((x) => x.name).join('、') || 'なし'}`);
-    const db = databaseOf(saved);
-    if (!db) throw new Refused(`.java-ide/db/${name}.sql は、db save で作ったファイルではありません。`);
-    let before = null;
-    let missing = [];
-    await withDatabase('DB の復元の前の保存', s, async (query) => {
-      if (!(await query('SELECT schema_name FROM information_schema.schemata')).rows.some((r) => r[0] === db)) return;
-      ({ text: before, notes: missing } = await dump(query, db));
-      await folder.writeSnapshot(BEFORE, before);
-    });
-    try {
-      const summary = await withDatabase('DB の復元', s, async (query) => { await load(query, db, saved); return (await dump(query, db)).summary; });
-      return [`${db} を ${name} の状態に戻しました\n${rowsText(summary)}${before === null ? '' : `戻す前の状態は ${BEFORE} に残しました（取り消すなら db restore ${BEFORE}）\n`}${missing.map((x) => `注意: 戻す前の状態のうち、${x}\n`).join('')}`, 0];
-    } catch (e) {
-      const why = e.code === 1205 ? 'ほかの接続が表を使っています。確定していないトランザクション（mysql コマンドラインや実行中のプログラム）を終わらせてください。' : e.message;
-      let after = '';
-      if (before !== null) after = await withDatabase('DB の復元の取り消し', s, (query) => load(query, db, before)).then(() => 'データは、復元する前の状態のままです。', (x) => `復元する前の状態にも戻せませんでした（${x.message}）。${BEFORE} に残してあります。`);
-      throw new Refused(`復元できませんでした: ${why}\n${after}`, 1);
-    } finally { refreshDatabases(); }
+    const { db, summary, before, missing } = await restoreDatabase(name, saved, s);
+    return [`${db} を ${name} の状態に戻しました\n${rowsText(summary)}${before === null ? '' : `戻す前の状態は ${BEFORE} に残しました（取り消すなら db restore ${BEFORE}）\n`}${missing.map((x) => `注意: 戻す前の状態のうち、${x}\n`).join('')}`, 0];
   },
 
   async http(args) {
@@ -411,6 +419,168 @@ const COMMANDS = {
     return [`${within === null ? '' : `「${within}」のある行（まとまり）の中:\n`}${results.map(([ok, s]) => `${ok ? '○' : '×'} ${s}`).join('\n')}\n${ng ? `${results.length} 件のうち ${ng} 件が違います` : `${results.length} 件すべて合っています`}\nURL: ${toOuter(win.location.href)}\n${ng ? `\n画面の文字:\n${ui.textOf(doc()).trim().slice(0, 4000)}\n` : ''}`, ng ? 1 : 0];
   },
 
+  /** 手順をまとめて実行し、証跡を残す。書き方は scenario.js */
+  async scenario(args) {
+    const [on, left] = flagsOf(args, ['--force', '--no-evidence']);
+    const [path, ...only] = left;
+    if (!path || left.some((a) => a.startsWith('--'))) throw new Refused('使い方: scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence]');
+    const file = resolve(path);
+    const source = workspace.read(file);
+    if (source === undefined) throw new Refused(`ファイルではありません: ${path}`);
+    let plan;
+    try { plan = script.parse(typeof source === 'string' ? source : decodeText(source)); } catch (e) { throw new Refused(`${short(file)} に間違いがあるので、実行していません。\n${e.message}`); }
+    const match = (id) => only.some((x) => new RegExp(`^${x.split('*').map((t) => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i').test(id));
+    const cases = only.length ? plan.cases.filter((c) => match(c.id)) : plan.cases;
+    if (!cases.length) throw new Refused(`そのケースはありません: ${only.join(' ')}`);
+
+    // 途中で気づくと時間が無駄になるので、先に確かめる
+    const restores = new Map();
+    for (const { set, id } of cases) {
+      if (set.table && !set.db) throw new Refused(`${id}: --table には --db が必要です`);
+      if (!set.restore || restores.has(set.restore)) continue;
+      const saved = await folder.readSnapshot(set.restore).catch(() => null);
+      if (saved === null) throw new Refused(`${set.restore} は保存されていません。先に db save ${set.restore} で保存してください。`);
+      restores.set(set.restore, saved);
+    }
+    const project = file.split('/')[0];
+    const dir = `${project}/evidence/${baseName(file).replace(/\.[^.]+$/, '')}`;
+    const keep = !on.has('--no-evidence');
+    let past = [];
+    const old = workspace.read(`${dir}/results.json`);
+    if (keep && old) { try { past = JSON.parse(typeof old === 'string' ? old : decodeText(old)).cases; } catch { throw new Refused(`${short(dir)}/results.json を読めません。フォルダーを別の名前にしてから、やり直してください。`); } }
+    if (keep && !on.has('--force')) {
+      const taken = cases.filter((c) => past.some((p) => p.id === c.id) || workspace.under(dir).some((p) => baseName(p).startsWith(c.id + '_')));
+      if (taken.length) throw new Refused(`${short(dir)} に、前の証跡があります（${taken.slice(0, 5).map((c) => c.id).join('、')}${taken.length > 5 ? ` など ${taken.length} 件` : ''}）。撮り直すなら --force、確かめるだけなら --no-evidence を付けてください。`);
+    }
+
+    const clock = (d) => d.toLocaleString('ja-JP');
+    const started = new Date();
+    const results = [];
+    const lines = [];
+    let kept = false;
+    let late = 0;
+    let stopped = '';
+    const restore = async (name) => { await restoreDatabase(name, restores.get(name), 60, !kept); kept = true; };
+    for (const c of cases) {
+      const { db, table, width } = c.set;
+      const begun = new Date();
+      const files = new Map();
+      const steps = [];
+      const shots = [];
+      const replies = [];
+      let failure = null; // { kind: 'NG' か 'ERROR', line, command, reason, output }
+      let first = null;
+      let last = null;
+      const read = (tables) => withDatabase('表の読み取り', 60, async (query) => { await query('USE `' + db.replace(/`/g, '``') + '`'); return script.snapshot(query, db, tables); });
+      const shoot = async (name, o = {}) => {
+        const browser = openBrowser();
+        try { browser.page(); } catch (e) { throw new Refused(e.message); }
+        await ui.wait(300);
+        const shot = await limit(browser.shootAt({ width: Number(o.width ?? width ?? 1280), height: 800, full: !o.visible, bar: !o.bare }), 60);
+        const file = `${c.id}_${name}.png`;
+        files.set(file, new Uint8Array(await shot.blob.arrayBuffer()));
+        shots.push(file);
+        return [`撮りました: ${file}（${shot.width}×${shot.height}）\nURL: ${shot.url}\n${shot.missing.map((m) => `注意: 画像に入れられなかったもの: ${m}\n`).join('')}`, 0];
+      };
+      const special = {
+        async shot(a) {
+          const [flags, rest] = flagsOf(a, ['--visible', '--no-bar']);
+          const [o, [name = String(shots.length + 1), ...more]] = options(rest, { '--width': 'width' }, true);
+          if (more.length || /[\\/:*?"<>|\s]/.test(name) || name.startsWith('-') || (o.width !== undefined && !(o.width >= 200 && o.width <= 3000))) throw new Refused('使い方: shot [名前] [--width 幅] [--visible] [--no-bar]');
+          if (files.has(`${c.id}_${name}.png`)) throw new Refused(`同じ名前で、もう撮っています: ${name}`);
+          return shoot(name, { width: o.width, visible: flags.has('--visible'), bare: flags.has('--no-bar') });
+        },
+        async wait([s, ...more]) {
+          if (!(s > 0 && s <= 60) || more.length) throw new Refused('使い方: wait 秒数（60 まで）');
+          await ui.wait(s * 1000);
+          return ['', 0];
+        },
+        async 'expect-db'(a) {
+          if (!first) throw new Refused('expect-db を使うには、set か case に --db と --table が必要です');
+          try { return script.expectChanges(a, script.compare(first, await read(table))); } catch (e) { throw e.code === undefined ? new Refused(e.message) : e; }
+        },
+        async 'expect-sql'([sql, ...want]) {
+          if (!sql || !want.length || !db) throw new Refused('使い方: expect-sql "SELECT …" 値 …（set か case に --db も必要です）');
+          const r = await withDatabase('SQL', 60, async (query) => { await query('USE `' + db.replace(/`/g, '``') + '`'); return query(sql); });
+          const now = (r.rows ?? []).flat().map((v) => v ?? 'NULL');
+          const ok = now.length === want.length && now.every((v, i) => v === want[i]);
+          return [`${ok ? '○' : '×'} ${want.map((v) => `「${v}」`).join(' ')}${ok ? '' : `　→ 実際は ${now.slice(0, 50).map((v) => `「${v}」`).join(' ') || '0 行'}`}\n`, ok ? 0 : 1];
+        },
+        sql: (a) => COMMANDS.sql(db && !a.includes('--db') ? ['--db', db, ...a] : a),
+      };
+      const play = async (s) => {
+        const start = performance.now();
+        const run = special[s.name] ?? COMMANDS[s.name];
+        const out = await attempt(() => run([...s.args]));
+        const [text, code, status, thrown] = out;
+        const broken = thrown || code === 2 || code > 100;
+        const reason = broken ? '手順を実行できませんでした' : script.judge(s, out);
+        // パスワードの欄に入れた値は、証跡に残さない
+        const secret = s.name === 'fill' && /「＊+」/.test(text);
+        steps.push({ line: s.line, command: secret ? 'fill（パスワードを含むので省略。入れた欄は output）' : s.text, ok: !reason, ...(status ? { status } : {}), seconds: Math.round((performance.now() - start) / 100) / 10, output: text.trim().slice(0, 4000) });
+        if (s.name === 'http') {
+          const name = `${c.id}_http_${replies.length + 1}.txt`;
+          files.set(name, `${c.id}　${s.text}\n実行日時: ${clock(new Date())}\n\n${text}`);
+          replies.push(name);
+        }
+        if (code === 124) late++;
+        if (reason) failure = { kind: broken ? 'ERROR' : 'NG', name: s.name, line: s.line, command: steps.at(-1).command, reason, output: text.trim() };
+        return !reason;
+      };
+      const [trouble] = await attempt(async () => {
+        // 前のケースのログインや画面を引き継がない
+        web.cookies = [];
+        const { frame } = openBrowser();
+        if (frame.src) { frame.src = 'about:blank'; for (let i = 0; i < 40 && frame.contentWindow.location.href !== 'about:blank'; i++) await ui.wait(50); }
+        if (c.set.restore) await restore(c.set.restore);
+        for (const s of plan.before) if (!await play(s)) { failure.kind = 'ERROR'; return ['']; }
+        if (table) first = await read(table);
+        const from = clock(new Date());
+        for (const s of c.steps) if (!await play(s)) break;
+        if (first) {
+          last = await read(table);
+          files.set(`${c.id}_db_before.txt`, script.tableText(`${c.id}　操作の前`, from, first));
+          files.set(`${c.id}_db_after.txt`, script.tableText(`${c.id}　操作のあと`, clock(new Date()), last));
+        }
+        return [''];
+      });
+      if (trouble) late++;
+      if (trouble) failure ??= { kind: 'ERROR', line: c.line, command: `case ${c.id}`, reason: 'ケースの準備か後始末ができませんでした', output: trouble.trim() };
+      if (failure && !['http', 'sql', 'expect-sql'].includes(failure.name)) await shoot(failure.kind === 'NG' ? 'ng' : 'error').catch(() => {});
+      const changes = last ? script.compare(first, last) : null;
+      if (changes) files.set(`${c.id}_db_diff.txt`, `${c.id}　操作の前とあとの違い\n\n${script.diffText(changes)}`);
+      const time = (Date.now() - begun) / 1000;
+      const result = { id: c.id, title: c.title, result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, shots, http: replies, db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
+      results.push(result);
+      lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? `\n      ${failure.line} 行目: ${failure.command}\n      ${failure.reason}\n${failure.output.split('\n').slice(0, 12).map((x) => `      | ${x}`).join('\n')}` : ''}`);
+      // 途中で止まっても残るように、ケースごとに書き出す
+      if (keep) {
+        const before = past.find((p) => p.id === c.id);
+        const change = new Map();
+        for (const f of [...(before?.shots ?? []), ...(before?.http ?? []), ...(before?.db ? [before.db.before, before.db.after, before.db.diff] : [])]) if (workspace.isFile(`${dir}/${f}`)) change.set(`${dir}/${f}`, undefined);
+        for (const [f, v] of files) change.set(`${dir}/${f}`, v);
+        past = [...past.filter((p) => p.id !== c.id), result];
+        const order = plan.cases.map((x) => x.id);
+        past.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        const n = (k) => past.filter((p) => p.result === k).length;
+        change.set(`${dir}/results.json`, JSON.stringify({ scenario: short(file), updated: new Date().toISOString(), total: past.length, ok: n('OK'), ng: n('NG'), error: n('ERROR'), cases: past }, null, 2) + '\n');
+        await workspace.apply(change);
+        await step('フォルダーとの同期', folder.sync(), 40);
+      }
+      note(`scenario ${c.id}: ${result.result}`);
+      if (late >= 2) { stopped = '時間切れや準備の失敗が続いたので、残りを中止しました。.java-ide/log.txt を確かめてください。'; break; }
+    }
+    let end = '';
+    if (kept) {
+      const name = cases.findLast((c) => c.set.restore).set.restore;
+      const [t, code] = await attempt(async () => { await restore(name); return ['', 0]; });
+      end = code ? `注意: 最後に ${name} の状態に戻せませんでした。${t}` : `データベースは ${name} の状態に戻しました。始める前の状態は ${BEFORE} にあります。\n`;
+    }
+    const n = (k) => results.filter((x) => x.result === k).length;
+    const bad = n('NG') + n('ERROR') + (cases.length - results.length);
+    return [`${notes(project)}${lines.join('\n')}\n\n${results.length} 件: OK ${n('OK')}、NG ${n('NG')}、実行できなかったもの ${n('ERROR')}${cases.length > results.length ? `、未実施 ${cases.length - results.length}` : ''}（${Math.round((Date.now() - started) / 1000)} 秒）\n${stopped ? stopped + '\n' : ''}${end}${keep ? `証跡: ${short(dir)}/（結果は results.json）\n` : ''}`, bad ? 1 : 0];
+  },
+
   /** 内部ブラウザーのページを PNG にして、フォルダーに置く。パスを省くと、いま開いているページ */
   async screenshot(args) {
     const flags = new Set(args.filter((a) => /^--(visible|no-bar|force)$/.test(a)));
@@ -495,6 +665,8 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
+  scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence]   手順をまとめて実行し、画像・表の前後・合否を プロジェクト/evidence/ファイル名/ に残す。番号は IT1-ADD-* でもよい
+    書き方は .java-ide/README.md の「手順をまとめて実行する」
   restart                                        固まったときに、IDE のページを読み込み直す（保存していない編集があれば断る）。直前までの動きは .java-ide/log.txt
   look                                           いま開いているページの、入力欄・ボタン・リンクと文字
   fill 欄の名前 値 [欄の名前 値 …] [--enter]     入力する。選択は選択肢の文字、チェックとラジオは on / off、ファイルはパス
@@ -510,15 +682,20 @@ async function answer({ id, args, old }) {
   if (!folder.agent) return ['Claude からの実行が許可されていません。IDE の右上の「Claude」のタブで、「Claude からの実行を許可する」をオンにしてもらってください。\n', 126];
   const [name, ...rest] = args;
   if (!Object.hasOwn(COMMANDS, name ?? '')) return [HELP, name && name !== 'help' ? 2 : 0];
-  try {
+  return attempt(async () => {
     // 直前の編集まで取り込んでから動かす
     if (name !== 'status') await step('フォルダーとの同期', folder.sync(), 40);
     if (folder.problem) return [`フォルダーと IDE をそろえられませんでした: ${folder.problem}\n`, 1];
-    return await COMMANDS[name](rest, id);
-  } catch (e) {
+    return COMMANDS[name](rest, id);
+  });
+}
+
+/** 投げられた失敗も [出力, 終了コード, なし, true] にする */
+async function attempt(job) {
+  try { return await job(); } catch (e) {
     const slow = known(e) && e.code === 124 ? running(5) : [];
     if (slow.length) e.message += `\n続いている処理: ${slow.join('、')}`;
-    return [`${e.output ? e.output.trimEnd() + '\n' : ''}${known(e) || e.code === undefined ? e.message ?? e : e}\n`, known(e) ? e.code : 1];
+    return [`${e.output ? e.output.trimEnd() + '\n' : ''}${known(e) || e.code === undefined ? e.message ?? e : e}\n`, known(e) ? e.code : 1, undefined, true];
   }
 }
 
@@ -579,6 +756,8 @@ mkdir -p "$d/requests" "$d/results"
 if [ $# -eq 0 ]; then set -- help; fi
 printf '%s\\0' "$@" > "$d/requests/$id.tmp" && mv "$d/requests/$id.tmp" "$d/requests/$id.req" || exit 125
 start=$(date +%s)
+max=900
+if [ "$1" = scenario ]; then max=7200; fi
 while [ ! -s "$d/results/$id.done" ]; do
   sleep 0.2 2>/dev/null || sleep 1
   if [ -f "$d/requests/$id.req" ] && [ $(($(date +%s) - start)) -ge 20 ]; then
@@ -597,12 +776,64 @@ while [ ! -s "$d/results/$id.done" ]; do
     echo "再起動のあと、IDE から返事がありません。フォルダーの許可を求めて止まっていることがあります。利用者に、ブラウザーのタブを見てもらってください。" >&2
     exit 125
   fi
-  if [ $(($(date +%s) - start)) -ge 900 ]; then echo "時間切れです。" >&2; exit 124; fi
+  if [ $(($(date +%s) - start)) -ge $max ]; then echo "時間切れです。" >&2; exit 124; fi
 done
 code=$(cat "$d/results/$id.done")
 cat "$d/results/$id.txt"
 rm -f "$d/results/$id.txt" "$d/results/$id.done"
 exit "$code"
+`;
+
+const SCENARIO_GUIDE = `
+## 手順をまとめて実行する
+
+画面のテストがいくつもあるときは、手順をファイル（\`BookShelf/test/IT1.scenario\` など）に書き、\`sh .java-ide/ide.sh scenario BookShelf/test/IT1.scenario\` で一度に実行する。1 つずつ命令するより速く、証跡も自動で残り、直したあとに同じ確認を繰り返せる。
+
+\`\`\`
+# 全ケースに共通の設定。--restore は、ケースの前ごとに戻す状態（先に db save start --db bookshelf）
+set --db bookshelf --table book --restore start
+
+# ログインなど、どのケースの前にも行う手順（なければ書かない）
+before
+  open /BookShelf/login
+  fill ユーザー yamada パスワード "pass word"
+  click ログイン
+
+case IT1-ADD-02 未読の本を追加できる
+  open /BookShelf/books
+  click 追加
+  fill 題名 "IT1 追加" 値段 1200 あらすじ "1 行目\\n2 行目"
+  shot
+  click 保存
+  expect 追加しました
+  shot
+  expect-db +1
+  expect-sql "SELECT title, price FROM book ORDER BY id DESC LIMIT 1" "IT1 追加" 1200
+
+case IT1-ADD-05 題名が空なら追加されない
+  open /BookShelf/books/new
+  click 保存 --blocked
+  shot
+  expect-db 0
+
+case IT1-API-03 ない番号は 404 --width 375
+  http GET /BookShelf/api/books/999 --status 404 --has 見つかりません
+\`\`\`
+
+- 使える手順: \`open\` \`fill\` \`click\` \`expect\` \`look\` \`http\` \`sql\`（書き方は ide.sh と同じ）と、次のもの
+  - \`shot [名前] [--width 幅] [--visible] [--no-bar]\`: 撮る。\`番号_1.png\` のように保存される
+  - \`expect-db [表] +1 ~1 -1\`: ケースの始めからの、追加・変更・削除の行数。書かなかった種類は 0。変わらないなら \`expect-db 0\`
+  - \`expect-sql "SELECT …" 値 …\`: 結果の値を、左上から順に比べる。NULL は \`NULL\`
+  - \`wait 秒数\`: \`click\` と \`expect\` は自分で待つので、ふつうは要らない
+- \`open\`・\`click\`・\`fill\`・\`http\`・\`sql\` には、\`--status 番号\`（400 以上が正しいとき）、\`--has 文字\`（出力にあること。confirm の文章など）、\`--blocked\`（ブラウザーの入力チェックで止まること）を付けられる
+- \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈
+- ケースごとに、Cookie と画面は最初からになる。失敗したケースは、その画面を撮って次に進む
+- 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
+- \`OK\` は合格、\`NG\` は期待と違う、\`ERROR\` は手順を実行できなかった（ボタンが見つからないなど。手順の書き間違いかもしれない）
+- \`scenario ファイル IT1-ADD-02 IT1-EDT-*\` で一部だけ。前の証跡があると断るので、撮り直すなら \`--force\`（実行するケースの分だけ置き換える）、直したあとの確認だけなら \`--no-evidence\`
+- 1 ケースに数秒かかる。ケースが多いときは、裏で実行するか、命令の時間切れを長くする。待つのをやめても IDE は続けていて、\`results.json\` はケースごとに更新される
+- 期待する値は、仕様から書くこと。動かした結果に合わせて書き換えない
+- 最後に、データベースは \`--restore\` の状態に戻る。始める前の状態は \`before-restore\` に残る
 `;
 
 export const AGENT_GUIDE = `## 自分で実行する
@@ -628,6 +859,7 @@ sh .java-ide/ide.sh look                                  # 開いているペ�
 sh .java-ide/ide.sh fill 題名 "こころ" 値段 480            # 欄に入れる（--enter で最後に Enter）
 sh .java-ide/ide.sh click 登録                             # 押す。表の中なら click 編集 --in こころ、番号で選ぶなら click 編集 --nth 2
 sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody tr" 31   # 確かめる
+sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario  # 手順をまとめて実行し、証跡を残す（下の「手順をまとめて実行する」）
 \`\`\`
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
@@ -644,4 +876,4 @@ sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody
 - 124 の「…が終わりません」が続くときは、\`.java-ide/log.txt\`（IDE の動きの記録。止まっている処理と、そこまでに起きたこと）を読んでから \`restart\` する。終わったら、固まったことと記録の要点を利用者に伝えること。\`restart\` すると、開いていたページとログインの状態は消える（ファイルとデータベースは残る）
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと
 - \`sh\` がないときは、\`.java-ide/requests/好きな名前.req\` に \`{"args":["run","HelloJava/src/intro/Hello.java"]}\` と書く（UTF-8）。\`.java-ide/results/同じ名前.done\`（終了コード）ができたら、\`.txt\` が出力
-`;
+${SCENARIO_GUIDE}`;
