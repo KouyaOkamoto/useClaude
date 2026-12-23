@@ -282,8 +282,9 @@ const COMMANDS = {
       for (let i = 0; i < pairs.length; i += 2) {
         try {
           e = ui.find(win.document, pairs[i], { field: true, within: o.within ?? null, nth: nth(o.nth) });
+          const part = ui.loose(e, pairs[i]);
           const r = ui.fill(e, pairs[i + 1], (path) => { const p = resolve(path); return new File([toBytes(workspace.read(p))], baseName(p)); });
-          out.push(`入力しました: ${r.said}`, ...r.note);
+          out.push(`入力しました: ${r.said}`, ...part, ...r.note);
         } catch (x) { if (out.length) x.message = `${out.join('\n')}\n${x.message}`; throw x; }
         // 値を変えただけで送信や書き換えが起きる画面もある
         if (i + 2 < pairs.length) await ui.wait(60);
@@ -300,7 +301,7 @@ const COMMANDS = {
     return act(o, on.has('--accept'), (win) => {
       const e = ui.find(win.document, name, { within: o.within ?? null, nth: nth(o.nth) });
       const what = ui.describe(e);
-      return [`押しました: ${what}`, ...ui.click(e)];
+      return [`押しました: ${what}`, ...ui.loose(e, name), ...ui.click(e)];
     });
   },
 
@@ -484,7 +485,7 @@ sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザ�
 sh .java-ide/ide.sh screenshot /WebSample/hello           # ページを PNG に。WebSample/evidence/ に入る（-o で名前を決められる）
 sh .java-ide/ide.sh look                                  # 開いているページの入力欄・ボタン・リンクと文字
 sh .java-ide/ide.sh fill 題名 "こころ" 値段 480            # 欄に入れる（--enter で最後に Enter）
-sh .java-ide/ide.sh click 登録                             # 押す。表の中なら click 編集 --in こころ
+sh .java-ide/ide.sh click 登録                             # 押す。表の中なら click 編集 --in こころ、番号で選ぶなら click 編集 --nth 2
 sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody tr" 31   # 確かめる
 \`\`\`
 
@@ -493,6 +494,8 @@ sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody
 - \`http\` は画面に出ない。画面のある変更は、確かめたあと、最後に \`open\` でできあがったページを見せること
 - 見た目（崩れ・文字・配置）は、\`screenshot\` で撮った PNG を読んで確かめる。テストの証跡を頼まれたら \`-o プロジェクト名/evidence/IT-01.png\` のように名前を付けて残す。パスを省くと、いま開いている画面をそのまま撮る
 - 画面のテストは、\`open\` → \`look\` で欄やボタンの名前を知る → \`fill\` \`click\` → \`expect\` → \`screenshot\`（パスなし）の順に進める。\`expect\` が失敗しても、期待する値のほうを結果に合わせて書き換えないこと。失敗した画面も撮り、結果をそのまま報告する
+- 対象の名前は、ちょうど合うものが優先。なければ名前の一部が合うものを選び、出力に「注意: …名前の一部が合う…」と出る。目当てのボタンが画面から消えていて別のものを押した可能性があるので、出たら必ず確かめること
+- 合うものがいくつもあるときは、何も押さずに候補を出して終了コード 2。\`--in 同じ行の文字\` か \`--nth 番号\`（1 から。\`--in\` と一緒なら、その中での番号）で 1 つに決める
 - \`confirm\` は、\`click\` に \`--accept\` を付けたときだけ OK になる。\`alert\` などの文字は出力に出るが、スクリーンショットには写らない
 - 画面からの登録・削除も DB を変える。テストで足したデータは、最後に消すか利用者に伝えること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること

@@ -316,6 +316,11 @@ const SCENARIOS = {
     await ok(['expect', '--not', '鼻', '--count', 'css=tbody tr', '2'], /すべて/);
     // 裏の通信を待つ・見分けにくいボタン・押せないもの
     await ok(['click', '取得'], /part\.jsp → 200[\s\S]*届いた/);
+    // 名前の一部だけで選んだら、そう伝える
+    assert.doesNotMatch(await ok(['click', '取得'], /押しました/), /名前の一部/);
+    await ok(['click', '取'], /押しました: ボタン「取得」\n注意: 「取」にちょうど合うものがない/);
+    await ok(['click', '編集', '--nth', '3'], /list\.jsp|form\.jsp/);
+    await ok(['open', '/WebSample/list.jsp'], /HTTP 200/);
     await ok(['click', '自作ボタン', '--answer', '太郎'], /→ 「太郎」[\s\S]*押された 太郎/);
     await ok(['click', '裏で404'], /nai → 404/);
     await ok(['click', '一括'], /無効/, 1);

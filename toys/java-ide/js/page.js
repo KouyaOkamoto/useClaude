@@ -122,6 +122,9 @@ export function find(doc, name, { nth, ...o } = {}) {
   return list[0];
 }
 
+/** 名前の一部だけで選んだときの注意。目当てのボタンが消えていて、似た名前の別のものを選んだのかもしれない */
+export const loose = (e, name) => (/^css=/.test(name) || names(e).includes(plain(name)) || e.name === name || e.id === name || squeeze(e.textContent) === squeeze(name) ? [] : [`注意: 「${name}」にちょうど合うものがないので、名前の一部が合う${describe(e)}を選びました。`]);
+
 export const count = (doc, name) => (/^css=/.test(name) ? css(doc, name.slice(4)).filter(visible).length : holders(doc, name).length);
 
 /** --in の範囲の文字（省くとページ全体） */
