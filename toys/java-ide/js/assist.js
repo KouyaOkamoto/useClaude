@@ -13,14 +13,23 @@ const TEMPLATES = [
   ['try', 'try catch ブロック', 'try {\n\t${}\n} catch (${Exception} e) {\n\te.printStackTrace();\n}'], ['trywith', 'try-with-resources', 'try (${resource}) {\n\t${}\n} catch (${Exception} e) {\n\te.printStackTrace();\n}'],
 ];
 
-let typeTable = null;
+// JUnit 5 の Assertions のメソッド。static インポートで使う
+const ASSERTIONS = 'assertAll assertArrayEquals assertDoesNotThrow assertEquals assertFalse assertInstanceOf assertIterableEquals assertLinesMatch assertNotEquals assertNotNull assertNotSame assertNull assertSame assertThrows assertThrowsExactly assertTimeout assertTimeoutPreemptively assertTrue fail'.split(' ');
+const ASSERTION_CLASS = 'org.junit.jupiter.api.Assertions';
+const JUNIT_TEMPLATES = [['test', 'テスト・メソッド (JUnit 5)', '@Test\nvoid ${name}() {\n\t${}\n}']];
+const usesJUnit = (project) => workspace.project(project).junit;
+
+/** JUnit を使うかどうか → 表 */
+const typeTables = new Map();
 /** 単純名 → [完全修飾名]。JDK とサーブレットの分は一度だけ取る */
 async function typeNames(project) {
-  typeTable ??= await java.types().then((m) => {
+  const junit = usesJUnit(project);
+  if (!typeTables.has(junit)) typeTables.set(junit, await java.types(junit).then((m) => {
     const out = new Map();
     for (const [p, names] of Object.entries(m)) if (Array.isArray(names)) for (const n of names) (out.get(n) ?? out.set(n, []).get(n)).push(`${p}.${n}`);
     return out;
-  });
+  }));
+  const typeTable = typeTables.get(junit);
   const all = new Map(typeTable);
   for (const [name, full] of projectTypes(project)) all.set(name, [full, ...(typeTable.get(name) ?? [])]);
   return all;
@@ -67,7 +76,12 @@ export async function complete(ed, context) {
   }
   if (!member && !/^\s*import\b/.test(line)) {
     for (const k of KEYWORDS) options.push({ label: k, type: 'keyword', boost: -20 });
-    for (const [name, info, text] of TEMPLATES) options.push(CM.snippetCompletion(text, { label: name, detail: ' - ' + info, type: 'template', boost: name === word.text ? 60 : -10 }));
+    const junit = usesJUnit(ed.path.split('/')[0]);
+    if (junit && /^[af]/.test(word.text) && !options.some((o) => o.label === 'assertEquals')) for (const name of ASSERTIONS) options.push({ label: name, type: 'method', detail: ` - ${ASSERTION_CLASS}`, apply: (view, c, from, to) => {
+      CM.snippet(`${name}(\${})`)(view, c, from, to);
+      addAssertions(ed);
+    } });
+    for (const [name, info, text] of junit ? [...TEMPLATES, ...JUNIT_TEMPLATES] : TEMPLATES) options.push(CM.snippetCompletion(text, { label: name, detail: ' - ' + info, type: 'template', boost: name === word.text ? 60 : -10 }));
     if (/^[A-Z]/.test(word.text)) {
       const names = await typeNames(ed.path.split('/')[0]);
       const pkg = packageOf(ed.path);
@@ -116,6 +130,13 @@ export function addImport(ed, full, pkg = packageOf(ed.path)) {
   ed.view.dispatch({ changes: change });
 }
 
+function addAssertions(ed) {
+  const { list, after, hasPackage } = importRange(ed.text);
+  if (list.some((i) => i.static && i.name === ASSERTION_CLASS + '.*')) return;
+  const line = `import static ${ASSERTION_CLASS}.*;`;
+  ed.view.dispatch({ changes: list.length ? { from: list[0].from, insert: line + (list[0].static ? '\n' : '\n\n') } : { from: after, insert: (hasPackage ? '\n\n' : '') + line + (hasPackage ? '' : '\n\n') } });
+}
+
 const GROUPS = ['java', 'javax', 'jakarta', 'org', 'com'];
 const group = (n) => { const i = GROUPS.indexOf(n.split('.')[0]); return i < 0 ? 9 : i; };
 const order = (a, b) => group(a) - group(b) || (a < b ? -1 : a > b ? 1 : 0);
@@ -153,6 +174,9 @@ export async function organizeImports(ed, ask = true) {
     }
     keep.add(c[0]);
   }
+  // assertEquals などを、インポートせずに使っている
+  const calls = new Set([...body.matchAll(/(?<![\w.$])([a-z]\w*)\s*\(/g)].map((m) => m[1]).filter((n) => ASSERTIONS.includes(n)));
+  if (usesJUnit(project) && [...calls].some((n) => !statics.has(`${ASSERTION_CLASS}.${n}`) && !new RegExp(`[\\w>\\]]\\s+(?<!\\b(?:return|else|throw)\\s+)${n}\\s*\\(`).test(body))) statics.add(ASSERTION_CLASS + '.*');
   const sorted = [...keep].sort(order);
   const lines = [];
   sorted.forEach((n, i) => { if (i && group(n) !== group(sorted[i - 1])) lines.push(''); lines.push(`import ${n};`); });
@@ -218,6 +242,9 @@ export async function quickFix(ed, problems) {
   if (p) {
     const word = ed.view.state.wordAt(Math.min(p.start, ed.view.state.doc.length));
     const name = word ? ed.view.state.sliceDoc(word.from, word.to) : '';
+    const project = ed.path.split('/')[0];
+    if (!usesJUnit(project) && (/doesnt\.exist/.test(p.code) && /org\.junit/.test(p.message + line.text) || /cant\.resolve/.test(p.code) && (ASSERTIONS.includes(name) || /^@(Test|BeforeEach|AfterEach|BeforeAll|AfterAll|DisplayName|ParameterizedTest)\b/.test(line.text.trim())))) fixes.push({ label: 'JUnit 5 ライブラリーをビルド・パスに追加します', run: () => editor.hooks.commands.addJUnit() });
+    if (usesJUnit(project) && /cant\.resolve/.test(p.code) && ASSERTIONS.includes(name)) fixes.push({ label: `'${ASSERTION_CLASS}.*' の static インポートを追加します`, run: () => addAssertions(ed) });
     if (/cant\.resolve/.test(p.code) && /^[A-Z]/.test(name)) for (const full of (await typeNames(ed.path.split('/')[0])).get(name) ?? []) if (full.includes('.')) fixes.push({ label: `'${name}' をインポートします (${full.replace(/\.\w+$/, '')})`, run: () => addImport(ed, full) });
     if (/cant\.resolve/.test(p.code) && /^[a-z]/.test(name) && !/^\s*\(/.test(ed.text.slice(word.to))) fixes.push({ label: `ローカル変数 '${name}' を作成します`, run: () => {
       const indent = /^\s*/.exec(line.text)[0];

@@ -3,7 +3,7 @@
 
 export const COMPONENT = '.settings/org.eclipse.wst.common.component';
 
-export function projectFiles(name, { web = false, context = name } = {}) {
+export function projectFiles(name, { web = false, context = name, junit = false } = {}) {
   const builder = (n) => `\t\t<buildCommand>\n\t\t\t<name>${n}</name>\n\t\t\t<arguments>\n\t\t\t</arguments>\n\t\t</buildCommand>\n`;
   const files = {
     '.project': `<?xml version="1.0" encoding="UTF-8"?>
@@ -22,7 +22,7 @@ ${web ? '\t\t<nature>org.eclipse.wst.common.project.facet.core.nature</nature>\n
     '.classpath': `<?xml version="1.0" encoding="UTF-8"?>
 <classpath>
 	<classpathentry kind="src" path="${web ? 'src/main/java' : 'src'}"/>
-	<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-17"/>
+${junit ? '\t<classpathentry kind="src" output="bin-test" path="test">\n\t\t<attributes>\n\t\t\t<attribute name="test" value="true"/>\n\t\t</attributes>\n\t</classpathentry>\n\t<classpathentry kind="con" path="org.eclipse.jdt.junit.JUNIT_CONTAINER/5"/>\n' : ''}	<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-17"/>
 ${web ? '\t<classpathentry kind="con" path="org.eclipse.jst.server.core.container/org.eclipse.jst.server.tomcat.runtimeTarget/Tomcat v11.0"/>\n\t<classpathentry kind="con" path="org.eclipse.jst.j2ee.internal.web.container"/>\n' : ''}	<classpathentry kind="output" path="${web ? 'build/classes' : 'bin'}"/>
 </classpath>
 `,
@@ -311,14 +311,82 @@ h1 {
 `,
 };
 
+const JUNIT = {
+  'src/shop/Price.java': `package shop;
+
+/** 税込み価格と送料の計算。1 か所だけ間違いがあります */
+public class Price {
+
+	/** 税込み（10%）。1 円未満は切り捨て */
+	public static int withTax(int price) {
+		if (price < 0) {
+			throw new IllegalArgumentException("価格は 0 以上にしてください: " + price);
+		}
+		return price * 110 / 100;
+	}
+
+	/** 送料。税込み 5000 円以上なら無料、それ以外は 500 円 */
+	public static int shipping(int total) {
+		return total > 5000 ? 0 : 500;
+	}
+
+}
+`,
+  'test/shop/PriceTest.java': `package shop;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/**
+ * JUnit 5 のテスト。▶（Ctrl+F11）で実行すると、「JUnit」ビューに結果が出ます。
+ *
+ * 1. 実行すると、1 つだけ失敗して、バーが赤くなります
+ * 2. 失敗したテストを選び、下の「障害トレース」の行番号を押すと、その行へ移ります
+ * 3. Price.java を直して、もう一度実行し、バーを緑にしてください
+ */
+class PriceTest {
+
+	@Test
+	@DisplayName("税込み価格は 10% 増し")
+	void withTax() {
+		assertEquals(1100, Price.withTax(1000));
+	}
+
+	@Test
+	@DisplayName("1 円未満は切り捨て")
+	void roundDown() {
+		assertEquals(108, Price.withTax(99));
+	}
+
+	@Test
+	@DisplayName("マイナスの価格は例外になる")
+	void negative() {
+		assertThrows(IllegalArgumentException.class, () -> Price.withTax(-1));
+	}
+
+	@ParameterizedTest(name = "{0} 円なら送料は {1} 円")
+	@CsvSource({ "0, 500", "4999, 500", "5000, 0", "5001, 0" })
+	void shipping(int total, int expected) {
+		assertEquals(expected, Price.shipping(total));
+	}
+
+}
+`,
+};
+
 export const SAMPLES = {
   HelloJava: { label: 'HelloJava（実行・標準入力・デバッグ）', files: HELLO },
+  JUnitSample: { label: 'JUnitSample（JUnit 5 のテスト）', files: JUNIT, junit: true },
   JdbcSample: { label: 'JdbcSample（JDBC で MySQL に接続）', files: JDBC },
   WebSample: { label: 'WebSample（サーブレットと JSP）', files: WEB, web: true },
 };
 export function sampleFiles(name) {
   const s = SAMPLES[name];
-  const all = projectFiles(name, { web: s.web });
+  const all = projectFiles(name, { web: s.web, junit: s.junit });
   for (const [k, v] of Object.entries(s.files)) {
     all.set(`${name}/${k}`, v);
     for (let d = k; d.includes('/');) { d = d.slice(0, d.lastIndexOf('/')); all.delete(`${name}/${d}/`); }

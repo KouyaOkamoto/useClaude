@@ -267,7 +267,7 @@ function live() {
     }), h('div.actions', {}, button('すべて確認済みにする', () => folder.confirm()))] : h('p.dim', {}, 'まだありません。Claude Code がファイルを変更すると、ここに並びます。')),
     permission(),
     card('Claude Code の使い方', h('p', {}, `「${folder.name}」を Claude Code で開いて頼んでください。頼み方の例:`),
-      (folder.agent ? ['一覧画面に検索機能を付けて。動かして確認したら、できた画面を開いて見せて', 'Main.java を実行して、例外が出たら直るまで繰り返して'] : ['一覧画面に検索機能を付けて。終わったらコンパイルエラーがないか確認して', '実行したら例外が出ました。console.txt を見て直して']).map((t) => h('div.row', {}, h('span.path', {}, t), button('コピー', async () => { await navigator.clipboard.writeText(t); toast('コピーしました'); }))),
+      (folder.agent ? ['一覧画面に検索機能を付けて。動かして確認したら、できた画面を開いて見せて', '主なクラスに JUnit のテストを書いて。全部通るまで直して'] : ['一覧画面に検索機能を付けて。終わったらコンパイルエラーがないか確認して', '実行したら例外が出ました。console.txt を見て直して']).map((t) => h('div.row', {}, h('span.path', {}, t), button('コピー', async () => { await navigator.clipboard.writeText(t); toast('コピーしました'); }))),
       h('p.dim', {}, `環境の説明は ${STATUS_DIR}/README.md、エラーは ${STATUS_DIR}/problems.txt、コンソールは ${STATUS_DIR}/console.txt に書き出しています。自分の CLAUDE.md を使っているときは、「${STATUS_DIR}/README.md を読むこと」と書き足してください。`)),
     left.length > 0 && card('連携していないプロジェクト', left.map((p) => h('div.row', {}, icon('project'), h('span.path', {}, p), button('連携に加える', () => folder.include(p))))),
     chat(),

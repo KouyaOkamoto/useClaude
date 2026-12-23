@@ -10,6 +10,8 @@ const LAYOUTS = {
   database: { label: 'データベース', icon: 'database', left: ['databases', 'explorer'], right: [], bottom: ['sqlresult', 'terminal', 'console'], w: [270, 230], h: 280 },
 };
 export const PERSPECTIVES = LAYOUTS;
+/** どのパースペクティブにも最初は出ていないビューを、開くときの場所 */
+const HOME = { junit: 'left' };
 const ZONES = ['left', 'right', 'bottom'];
 
 class Workbench extends EventTarget {
@@ -111,7 +113,7 @@ class Workbench extends EventTarget {
   show(id, focus = false) {
     let z = this.zoneOf(id);
     if (!z) {
-      z = ZONES.find((n) => LAYOUTS[this.perspective][n].includes(id)) ?? ZONES.find((n) => Object.values(LAYOUTS).some((l) => l[n].includes(id))) ?? 'bottom';
+      z = ZONES.find((n) => LAYOUTS[this.perspective][n].includes(id)) ?? ZONES.find((n) => Object.values(LAYOUTS).some((l) => l[n].includes(id))) ?? HOME[id] ?? 'bottom';
       this.layout[z].push(id);
     }
     if (this.maximized && this.maximized !== z) this.maximized = null;

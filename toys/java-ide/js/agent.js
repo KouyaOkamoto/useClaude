@@ -5,6 +5,7 @@ import { workspace, baseName } from './workspace.js';
 import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
+import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
 import { prepare, serverConsole, serverStatus, show } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
@@ -131,6 +132,38 @@ const COMMANDS = {
     return [r.text ? `${r.text}\n` : 'エラーはありません。\n', r.errors ? 1 : 0];
   },
 
+  async test(args) {
+    const [o, [target]] = options(args, { '--timeout': 'timeout' }, true);
+    const time = seconds(o.timeout, 120);
+    const [path, method] = (target ?? '').split('#');
+    const p = path ? resolve(path) : null;
+    let out = '';
+    for (const n of p ? [p.split('/')[0]] : projects()) {
+      const added = await prepareTests(n);
+      if (added.length) out += `${n} のビルド・パス（.classpath）に追加しました: ${added.join('、')}\n`;
+    }
+    const names = p ? [p.split('/')[0]] : projects().filter((n) => testFiles(n).length);
+    if (method && !p?.endsWith('.java')) throw new Refused('メソッドは、ファイル.java#メソッド名 と書いてください');
+    let code = 0;
+    for (const project of names) {
+      const selection = selectTests(p ?? project).map((c) => (method ? `${c}#${method}` : c));
+      if (!selection.length) throw new Refused(`JUnit 5 のテストがありません: ${path}`);
+      await java.start();
+      await builder.build(project);
+      const r = report([project]);
+      if (r.errors) { out += `${project}: コンパイルエラーがあるので、テストしていません。\n${r.text}\n`; code = 1; continue; }
+      const { session, page, done } = await runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection);
+      const text = () => `${notes(project)}${describe(session)}${page.text.trim() ? `\n===== 出力 =====\n${page.text.trimEnd()}\n` : ''}`;
+      let status;
+      try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = out + text(); throw e; }
+      if (!session.nodes.size || !session.tests.length && !session.bad.length) { out += `動かせるテストがありません: ${target ?? project}\n${page.text}`; code = 1; continue; }
+      out += names.length > 1 ? `■ ${project}\n${text()}\n` : text();
+      if (status) code = 1;
+    }
+    if (!names.length) throw new Refused('JUnit 5 のテストがありません。test フォルダー（Maven の形なら src/test/java）に、@Test の付いたメソッドのあるクラスを作ってください。');
+    return [out, code];
+  },
+
   async sql(args) {
     const [o, rest] = options(args, { '--db': 'db', '-f': 'file', '--file': 'file', '--timeout': 'timeout' }, true);
     const text = o.file ? workspace.read(resolve(o.file)) : rest.join(' ');
@@ -190,7 +223,7 @@ const COMMANDS = {
     const list = projects();
     return [`Java: ${java.state === 'ready' ? '準備完了' : '準備中'}\nMySQL: ${mysql.state === 'running' ? '実行中' : '停止'}\nTomcat: ${serverStatus()}\n\n${list.map((p) => {
       const i = workspace.project(p);
-      return `${p}${i.web ? `　Web アプリ: /${i.context}/` : ''}\n${mainFiles(p).map((f) => `  main: ${short(f)}\n`).join('')}`;
+      return `${p}${i.web ? `　Web アプリ: /${i.context}/` : ''}\n${mainFiles(p).map((f) => `  main: ${short(f)}\n`).join('')}${testFiles(p).map((f) => `  test: ${short(f)}\n`).join('')}`;
     }).join('')}`, 0];
   },
 };
@@ -199,6 +232,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   status                                         状態と、実行できるもの
   build [プロジェクト]                           コンパイルして問題を出す
   run [--stdin '1行目\\n2行目\\n'] ファイル.java [引数…]   main を実行する
+  test [フォルダー | ファイル.java | ファイル.java#メソッド]   JUnit 5 のテストを実行する（省略するとすべて）
   sql [--db 名前] "SELECT …"   |   sql -f ファイル.sql    SQL を実行する
   http [メソッド] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]   Tomcat に配備して要求を送る
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
@@ -279,6 +313,7 @@ sh .java-ide/ide.sh status                                # 状態と、main の
 sh .java-ide/ide.sh build                                 # コンパイルして、問題を出す
 sh .java-ide/ide.sh run HelloJava/src/intro/Hello.java 引数1    # main を実行する
 sh .java-ide/ide.sh run --stdin '山田\\n2\\n' HelloJava/src/intro/Greeting.java   # 標準入力を渡す
+sh .java-ide/ide.sh test                                  # JUnit 5 のテストをすべて。test ファイル.java#メソッド なら 1 つだけ
 sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"   # SQL。ファイルなら sql -f パス.sql
 sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ）
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
@@ -286,6 +321,7 @@ sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザ�
 \`\`\`
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
+- JUnit 5 は IDE に入っている。jar を置く必要はなく、テストを \`test\`（Maven の形なら \`src/test/java\`）フォルダーに書けば \`test\` で動く（\`.classpath\` には自動で足される）。Mockito・AssertJ などは入っていない
 - \`http\` は画面に出ない。画面のある変更は、確かめたあと、最後に \`open\` でできあがったページを見せること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと

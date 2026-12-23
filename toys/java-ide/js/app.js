@@ -12,6 +12,7 @@ import { consoleView } from './console.js';
 import { explorerView, outlineView, renderOutline, selectedPath, initExplorer, reveal } from './explorer.js';
 import { launch, start, runConfiguration, stopLatest, resume, debugView, variablesView, breakpointsView, isWebFile, running } from './launch.js';
 import * as launchState from './launch.js';
+import { launchTests, isTest, testFiles, addJUnit, junitView } from './junit.js';
 import { serversView, runOnServer, initServers, openBrowser } from './servers.js';
 import { mysql, startMySQL, askSetup, resetMySQL, databasesView, sqlResultView, execute } from './database.js';
 import { terminalView, openMySQLTerminal } from './terminal.js';
@@ -70,18 +71,25 @@ window.addEventListener('beforeunload', (e) => { if (textEditors().some((x) => x
 
 // ------------------------------------------------------------------ 操作の一覧
 
+const onlyTests = (dir) => {
+  const inside = (f) => f.startsWith(dir + '/');
+  const p = workspace.project(dir.split('/')[0]);
+  return testFiles(p.name).some(inside) && !(p.web && dir === p.name) && !launchState.mainFiles(p.name).some(inside);
+};
 function run(debug = false) {
   const t = target();
   if (text()?.path.endsWith('.sql') && t === text().path) { runSql(); return; }
   if (!t) { runLast(debug); return; }
-  if (isWebFile(t) || (!workspace.isFile(t) && workspace.project(t.split('/')[0]).web && !launchState.mainFiles(t.split('/')[0]).some((f) => f.startsWith(t)))) runOnServer(t, debug);
+  // テストと、テストだけのフォルダー
+  if (isTest(t) && !launchState.mainFiles(t.split('/')[0]).includes(t) || !workspace.isFile(t) && onlyTests(t)) launchTests(t, debug);
+  else if (isWebFile(t) || (!workspace.isFile(t) && workspace.project(t.split('/')[0]).web && !launchState.mainFiles(t.split('/')[0]).some((f) => f.startsWith(t)))) runOnServer(t, debug);
   else if (t.endsWith('.java') || !workspace.isFile(t)) launch(t, debug);
   else runLast(debug);
 }
 function runLast(debug) {
   const l = prefs.get('lastLaunch');
   if (!l || !workspace.exists(l.file)) { alertBox('実行', '実行する Java ファイルを開くか、エクスプローラーで選んでください。'); return; }
-  if (l.type === 'server') runOnServer(l.file, debug); else saveAll().then(() => start(l.file, debug));
+  if (l.type === 'server') runOnServer(l.file, debug); else if (l.type === 'junit') launchTests(l.file, debug); else saveAll().then(() => start(l.file, debug));
 }
 function runSql() {
   const e = text();
@@ -184,7 +192,7 @@ const KEYS = [['Ctrl+S', '保存'], ['Ctrl+Space', 'コンテンツ・アシス�
   ['Ctrl+F11 / F11', '実行 / デバッグ'], ['Ctrl+Shift+B', 'ブレークポイントの切り替え'], ['F5 / F6 / F7 / F8', 'ステップイン / オーバー / リターン / 再開'], ['Ctrl+F2', '終了'], ['Ctrl+Enter', 'SQL の実行（SQL エディタ）'], ['Alt+Shift+R / F2', '名前変更'], ['Ctrl+M', 'エディタ・ビューの最大化'], ['Alt+N', '新規'], ['Alt+W', 'エディタを閉じる'], ['Alt+← / →', '前 / 次のエディタ']];
 const showKeys = () => dialog({ title: 'キー・アシスト', width: 560, content: h('table.keys', {}, KEYS.map(([k, l]) => h('tr', {}, h('th', {}, k), h('td', {}, l)))), buttons: [{ label: '閉じる', value: true, primary: true }] });
 const about = () => dialog({ title: 'この IDE について', width: 640, content: h('div.about', {}, h('p', {}, h('b', {}, 'ブラウザー Java IDE'), ' — インストールなしで、Java・サーブレット/JSP・JDBC・MySQL の学習に使える、Eclipse 風の開発環境です。Eclipse Foundation とは関係ありません。'),
-  h('ul', {}, h('li', {}, 'Java: CheerpJ 5.0（Java 21）の上で、JDK の javac をそのまま使用。文法は Java 17 以降'), h('li', {}, 'サーバー: Apache Tomcat 11.0.30'), h('li', {}, 'データベース: MySQL 9.7.4 Community を WebAssembly にしたもの（benmerckx/mysql-wasm を改変）'), h('li', {}, 'JDBC ドライバー: MySQL Connector/J 9.7.0'), h('li', {}, 'エディタ: CodeMirror 6')),
+  h('ul', {}, h('li', {}, 'Java: CheerpJ 5.0（Java 21）の上で、JDK の javac をそのまま使用。文法は Java 17 以降'), h('li', {}, 'テスト: JUnit 5.14.5'), h('li', {}, 'サーバー: Apache Tomcat 11.0.30'), h('li', {}, 'データベース: MySQL 9.7.4 Community を WebAssembly にしたもの（benmerckx/mysql-wasm を改変）'), h('li', {}, 'JDBC ドライバー: MySQL Connector/J 9.7.0'), h('li', {}, 'エディタ: CodeMirror 6')),
   h('p', {}, 'プログラムもデータベースも、このブラウザーの中だけで動きます。ファイルはどこにも送信しません。'), h('p', {}, 'ファイルとデータベースは、このブラウザーのサイトデータに保存されます。ブラウザーのデータを消すと失われるので、大事なものは「ファイル → エクスポート」で zip に書き出してください。'),
   h('p', {}, h('a', { href: 'https://github.com/kouyaokamoto/useclaude/tree/main/toys/java-ide', target: '_blank', rel: 'noreferrer' }, 'ソースコードとライセンス'))), buttons: [{ label: '閉じる', value: true, primary: true }] });
 
@@ -193,7 +201,7 @@ function welcome() {
   const element = h('div.welcome', {}, h('div.welcome-in', {}, h('h1', {}, 'ようこそ'), h('p', {}, 'Java・Tomcat・MySQL がすべてこのタブの中で動きます。インストールは要りません。'),
     h('div.cards', {}, card('import', 'プロジェクトを取り込む', '配られた zip やフォルダーを、そのまま開きます', () => wizards.openProjects()), card('project', 'Java プロジェクトを作る', '空のプロジェクトから始めます', () => wizards.newProject(false)),
       card('java', 'Java を動かしてみる', 'Hello.java を開いて、上の ▶ を押すと実行できます', () => sample('HelloJava', 'src/intro/Hello.java')), card('debug', 'デバッガを使ってみる', 'Average.java の中の手順どおりに、バグを探します', () => sample('HelloJava', 'src/debug/Average.java')),
-      card('database', 'データベースを使ってみる', 'setup.sql を実行してから、main/Main.java を動かします', () => sample('JdbcSample', 'sql/setup.sql')), card('webproject', 'Web アプリを動かしてみる', 'サーブレットを開いて ▶ を押すと、Tomcat が始まります', () => sample('WebSample', 'src/main/java/servlet/HelloServlet.java'))),
+      card('junit', 'テストを書いてみる', 'PriceTest.java を ▶ で実行し、失敗を直してバーを緑にします', () => sample('JUnitSample', 'test/shop/PriceTest.java')), card('database', 'データベースを使ってみる', 'setup.sql を実行してから、main/Main.java を動かします', () => sample('JdbcSample', 'sql/setup.sql')), card('webproject', 'Web アプリを動かしてみる', 'サーブレットを開いて ▶ を押すと、Tomcat が始まります', () => sample('WebSample', 'src/main/java/servlet/HelloServlet.java'))),
     h('p.note', {}, 'ファイルとデータベースは、このブラウザーの中だけに保存されます。ブラウザーのデータを消すと失われるので、大事なものは「ファイル → エクスポート」で書き出してください。')));
   workbench.open({ id: 'welcome', title: 'ようこそ', icon: 'welcome', element, dirty: false });
 }
@@ -229,6 +237,9 @@ const C = {
   openDeclaration: ['宣言を開く(O)', '', 'F3', () => text() && openDeclaration(text()), isJava], goToLine: ['指定行へジャンプ(L)…', '', 'Ctrl+L', goToLine, () => Boolean(text())], openResource: ['リソースを開く…', '', 'Ctrl+Shift+R', openResource], back: ['戻る(B)', 'back', 'Alt+←', () => workbench.go(-1)], forward: ['進む(F)', 'forward', 'Alt+→', () => workbench.go(1)], search: ['ファイル(F)…', 'search', 'Ctrl+H', search],
   clean: ['クリーン(N)…', 'clean', '', clean, () => workspace.projects().length > 0], build: ['すべてビルド(A)', '', 'Ctrl+B', async () => { await saveAll(); builder.all(); }],
   run: ['実行(R)', 'run', 'Ctrl+F11', () => run(false)], debug: ['デバッグ(D)', 'debug', 'F11', () => run(true)], runJava: ['Java アプリケーション', 'run', 'Alt+Shift+X, J', () => launch(target(), false), has], debugJava: ['Java アプリケーション', 'debug', 'Alt+Shift+D, J', () => launch(target(), true), has], runServer: ['サーバーで実行', 'serverRun', 'Alt+Shift+X, R', () => runOnServer(target(), false), has], debugServer: ['サーバーでデバッグ', 'debug', '', () => runOnServer(target(), true), has], runConfig: ['実行構成(N)…', '', '', () => runConfiguration(target())], runSql: ['SQL の実行', 'run', 'Ctrl+Enter', runSql, () => Boolean(text()?.path.endsWith('.sql'))],
+  runTest: ['JUnit テスト', 'junit', 'Alt+Shift+X, T', () => launchTests(target(), false), has], debugTest: ['JUnit テスト', 'junit', 'Alt+Shift+D, T', () => launchTests(target(), true), has],
+  newTest: ['JUnit テスト・ケース', 'junit', '', () => wizards.newTest(target())],
+  addJUnit: ['JUnit 5 を追加', 'junit', '', async () => { await addJUnit(target().split('/')[0]); toast('JUnit 5 をビルド・パスに追加しました'); }, () => has() && !workspace.project(target().split('/')[0]).junit],
   stop: ['終了(T)', 'stop', 'Ctrl+F2', stopLatest, () => running.size > 0], resume: ['再開(M)', 'resume', 'F8', () => resume('r'), () => Boolean(launchState.suspended)], into: ['ステップイン(I)', 'into', 'F5', () => resume('i'), () => Boolean(launchState.suspended)], over: ['ステップオーバー(O)', 'over', 'F6', () => resume('o'), () => Boolean(launchState.suspended)], out: ['ステップリターン(U)', 'out', 'F7', () => resume('u'), () => Boolean(launchState.suspended)],
   breakpoint: ['ブレークポイントの切り替え(K)', 'breakpoint', 'Ctrl+Shift+B', () => { const e = text(); e.toggleBreakpoint(e.view.state.doc.lineAt(e.view.state.selection.main.head).from); }, isJava],
   mysqlTerminal: ['mysql コマンドライン', 'terminal', '', openMySQLTerminal], startMySQL: ['MySQL の開始', 'run', '', startMySQL, () => mysql.state !== 'running' && mysql.state !== 'starting'], resetMySQL: ['MySQL の再インストール…', '', '', resetMySQL], browser: ['Web ブラウザー', 'web', '', () => openBrowser()],
@@ -247,9 +258,9 @@ function properties() {
   return dialog({ title: `${baseName(t)} のプロパティー`, width: 560, content: h('table.keys', {}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))), buttons: [{ label: 'OK', value: true, primary: true }] });
 }
 
-const newItems = () => [item('newJavaProject'), item('newWebProject'), '-', item('newPackage'), item('newClass'), item('newInterface'), item('newEnum'), item('newRecord'), item('newAnnotation'), '-', item('newServlet'), item('newJsp'), item('newHtml'), item('newCss'), item('newWebXml'), item('newSql'), '-', item('newFolder'), item('newFile'), '-', item('samples')];
-const runItems = () => [item('runServer'), item('runJava'), '-', item('runConfig')];
-const debugItems = () => [item('debugServer'), item('debugJava')];
+const newItems = () => [item('newJavaProject'), item('newWebProject'), '-', item('newPackage'), item('newClass'), item('newInterface'), item('newEnum'), item('newRecord'), item('newAnnotation'), '-', item('newTest'), '-', item('newServlet'), item('newJsp'), item('newHtml'), item('newCss'), item('newWebXml'), item('newSql'), '-', item('newFolder'), item('newFile'), '-', item('samples')];
+const runItems = () => [item('runServer'), item('runJava'), item('runTest'), '-', item('runConfig')];
+const debugItems = () => [item('debugServer'), item('debugJava'), item('debugTest')];
 const perspectiveItems = () => Object.entries(PERSPECTIVES).map(([k, p]) => ({ label: p.label, icon: p.icon, checked: workbench.perspective === k, run: () => workbench.setPerspective(k) }));
 const viewItems = () => [...workbench.views.values()].map((v) => ({ label: v.title, icon: v.icon, run: () => workbench.show(v.id) }));
 const MENUS = [
@@ -273,7 +284,7 @@ hooks.menu = (ed) => {
   return [item('undo'), item('save'), '-', j && item('openDeclaration'), j && item('quickFix'), j && '-', { label: '切り取り(T)', key: 'Ctrl+X', enabled: !s.empty, run: () => copy(true) }, { label: 'コピー(C)', key: 'Ctrl+C', enabled: !s.empty, run: () => copy(false) }, { label: '貼り付け(P)', key: 'Ctrl+V', run: async () => { try { ed.view.dispatch(ed.view.state.replaceSelection(await navigator.clipboard.readText())); } catch { toast('ブラウザーが貼り付けを許可しませんでした。Ctrl+V を使ってください', 'warning'); } } }, '-',
     j && { label: 'ソース(S)', items: () => [item('comment'), item('format'), item('organizeImports')] }, j && { label: 'リファクタリング(T)', items: () => [item('rename')] }, j && '-', ed.path.endsWith('.sql') ? item('runSql') : { label: '実行(R)', icon: 'run', items: runItems }, !ed.path.endsWith('.sql') && { label: 'デバッグ(D)', icon: 'debug', items: debugItems }].filter(Boolean);
 };
-hooks.explorerMenu = (path) => (path ? [{ label: '新規(W)', items: newItems }, '-', workspace.isFile(path) && { label: '開く(O)', key: 'Enter', run: () => openFile(path) }, { label: 'コピー(C)（パス）', run: () => navigator.clipboard?.writeText('/' + path) }, item('delete'), '-', { label: 'リファクタリング(T)', items: () => [item('rename')] }, item('rename'), '-', item('importProjects'), item('exportProjects'), '-', { label: '実行(R)', icon: 'run', items: runItems }, { label: 'デバッグ(D)', icon: 'debug', items: debugItems }, '-', item('properties')].filter(Boolean)
+hooks.explorerMenu = (path) => (path ? [{ label: '新規(W)', items: newItems }, '-', workspace.isFile(path) && { label: '開く(O)', key: 'Enter', run: () => openFile(path) }, { label: 'コピー(C)（パス）', run: () => navigator.clipboard?.writeText('/' + path) }, item('delete'), '-', { label: 'リファクタリング(T)', items: () => [item('rename')] }, item('rename'), '-', item('importProjects'), item('exportProjects'), '-', { label: 'ビルド・パス(B)', items: () => [item('addJUnit')] }, '-', { label: '実行(R)', icon: 'run', items: runItems }, { label: 'デバッグ(D)', icon: 'debug', items: debugItems }, '-', item('properties')].filter(Boolean)
   : [{ label: '新規(W)', items: newItems }, '-', item('importProjects'), item('exportProjects')]);
 
 // ------------------------------------------------------------------ メニューバー・ツールバー・ステータスバー
@@ -373,7 +384,7 @@ window.addEventListener('keydown', (e) => {
   if (chord) {
     const c = chord + k.replace(/^(Alt\+)?(Shift\+)?/, '');
     if (!['Alt', 'Shift', 'Control'].includes(e.key)) chord = null;
-    const name = { 'X:J': 'runJava', 'D:J': 'debugJava', 'X:R': 'runServer', 'D:R': 'debugServer' }[c];
+    const name = { 'X:J': 'runJava', 'D:J': 'debugJava', 'X:R': 'runServer', 'D:R': 'debugServer', 'X:T': 'runTest', 'D:T': 'debugTest' }[c];
     if (name) { e.preventDefault(); e.stopPropagation(); hooks.commands[name](); return; }
   }
   if (k === 'Alt+Shift+X' || k === 'Alt+Shift+D') { chord = k.slice(-1) + ':'; e.preventDefault(); return; }
@@ -416,7 +427,7 @@ async function boot() {
   await workspace.open();
   navigator.storage?.persist?.();
   if (!prefs.get('welcomed') && !workspace.files.size) for (const name of Object.keys(SAMPLES)) await workspace.apply(sampleFiles(name));
-  for (const v of [explorerView, outlineView, problemsView, consoleView, serversView, terminalView, databasesView, sqlResultView, debugView, variablesView, breakpointsView, searchView]) workbench.register(v);
+  for (const v of [explorerView, outlineView, problemsView, consoleView, serversView, terminalView, databasesView, sqlResultView, debugView, variablesView, breakpointsView, searchView, junitView]) workbench.register(v);
   workbench.mount(document.querySelector('.workbench'));
   initExplorer();
   initServers();

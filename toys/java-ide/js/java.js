@@ -6,6 +6,8 @@ const LOADER = 'https://cjrtnc.leaningtech.com/5.0/loader.js';
 const jar = (n) => '/app' + new URL(`../vendor/jars/${n}.jar`, import.meta.url).pathname;
 const CORE = [jar('ide'), jar('mysql-connector-j-9.7.0')];
 const TOMCAT = ['tomcat-embed-core-11.0.30', 'tomcat-embed-jasper-11.0.30', 'tomcat-embed-el-11.0.30', 'tomcat-annotations-api-11.0.30', 'tomcat-dbcp-11.0.30'].map(jar);
+/** JUnit 5。プロジェクトのビルド・パスにあるときだけ使う（中身を読むのも、そのとき初めて） */
+const JUNIT = ['junit-jupiter-api-5.14.5', 'junit-jupiter-params-5.14.5', 'junit-jupiter-engine-5.14.5', 'junit-platform-commons-1.14.5', 'junit-platform-engine-1.14.5', 'junit-platform-launcher-1.14.5', 'opentest4j-1.3.0', 'apiguardian-api-1.1.2'].map((n) => jar('junit/' + n));
 export const CWD = '/files/ws';
 const enc = new TextEncoder();
 const signed = (u8) => new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength);
@@ -116,6 +118,8 @@ class Java extends EventTarget {
       this.#drop(e.console);
       this.consoles.get(e.console)?.exit(e.status);
       this.consoles.delete(e.console);
+    } else if (e.type === 'test') {
+      this.consoles.get(e.console)?.test?.(e);
     } else if (e.type === 'server') {
       this.#serverJobs.get(e.job)?.(e);
       this.#serverJobs.delete(e.job);
@@ -140,7 +144,7 @@ class Java extends EventTarget {
   // ---------------------------------------------------------------- コンパイル
 
   /** プロジェクトのコンパイルに渡すもの。overrides は保存していないエディタの内容 */
-  async #input(name, overrides = null) {
+  async #input(name, overrides = null, skip = []) {
     const p = workspace.project(name);
     const libs = [];
     for (const l of p.libs) {
@@ -153,8 +157,8 @@ class Java extends EventTarget {
       }
       libs.push(path);
     }
-    const files = workspace.javaFiles(name).map((k) => k + '\0' + (overrides?.get(k) ?? workspace.read(k)) + '\0').join('');
-    return { p, libs, files, classPath: [...CORE, ...(p.web ? TOMCAT : []), ...libs].join(':') };
+    const files = workspace.javaFiles(name).filter((k) => !skip.some((s) => k.startsWith(s + '/'))).map((k) => k + '\0' + (overrides?.get(k) ?? workspace.read(k)) + '\0').join('');
+    return { p, libs, files, classPath: [...CORE, ...(p.web ? TOMCAT : []), ...(p.junit ? JUNIT : []), ...libs].join(':') };
   }
 
   async check(name, overrides) {
@@ -169,7 +173,7 @@ class Java extends EventTarget {
     return r;
   }
 
-  async types() { return JSON.parse(String(await this.#call('types', [...CORE, ...TOMCAT].join(':')))); }
+  async types(junit = false) { return JSON.parse(String(await this.#call('types', [...CORE, ...TOMCAT, ...(junit ? JUNIT : [])].join(':')))); }
 
   // ---------------------------------------------------------------- 実行
 
@@ -210,7 +214,16 @@ class Java extends EventTarget {
   }
 
   /** console は { out, wait, exit }。breakpoints が文字列ならデバッグ実行。戻り値は番号 */
-  async run(name, mainClass, args, console, breakpoints = null) {
+  run(name, mainClass, args, console, breakpoints = null) {
+    return this.#launch(name, console, (id, classPath, path, files) => this.#call('run', id, classPath, path, files, mainClass, args, breakpoints));
+  }
+
+  /** JUnit のテストを動かす。selection は [クラス名、クラス名#メソッド名、@JUnit の番号]。経過は console.test に届く */
+  test(name, selection, console, breakpoints = null) {
+    return this.#launch(name, console, (id, classPath, path, files) => this.#call('test', id, classPath, path, JUNIT.join(':'), files, selection.join('\0'), breakpoints));
+  }
+
+  async #launch(name, console, call) {
     await this.start();
     const before = await this.#folder(name);
     const { p, libs, files, classPath } = await this.#input(name);
@@ -223,7 +236,7 @@ class Java extends EventTarget {
         this.#collect(name, before).catch((e) => globalThis.console.warn(e));
       },
     });
-    const error = String(await this.#call('run', id, classPath, run, files, mainClass, args, breakpoints));
+    const error = String(await call(id, classPath, run, files));
     if (error) {
       this.consoles.delete(id);
       throw new Error(error);
@@ -269,7 +282,8 @@ class Java extends EventTarget {
     const folder = `/files/tomcat/webapps/${p.context.replace(/\//g, '#') || 'ROOT'}`;
     const want = new Map();
     for (const k of workspace.under(p.webapp)) if (!k.endsWith('/') && !/\/WEB-INF\/lib\/mysql-connector[^/]*$/i.test(k)) want.set(k.slice(p.webapp.length + 1), workspace.read(k));
-    for (const s of p.sources) for (const k of workspace.under(s)) if (!k.endsWith('/') && !k.endsWith('.java') && !k.startsWith(p.webapp + '/')) want.set('WEB-INF/classes/' + k.slice(s.length + 1), workspace.read(k));
+    // テストは配備しない
+    for (const s of p.sources.filter((x) => !p.tests.includes(x))) for (const k of workspace.under(s)) if (!k.endsWith('/') && !k.endsWith('.java') && !k.startsWith(p.webapp + '/')) want.set('WEB-INF/classes/' + k.slice(s.length + 1), workspace.read(k));
     let changed = 0;
     for (const [k, data] of want) {
       const path = `${folder}/${k}`;
@@ -292,7 +306,7 @@ class Java extends EventTarget {
 
   async deploy(server, name, breakpoints = null) {
     const { folder } = await this.publish(name);
-    const { p, files, classPath } = await this.#input(name);
+    const { p, files, classPath } = await this.#input(name, null, workspace.project(name).tests);
     return this.#server('deploy', 'deploy', server, p.context ? '/' + p.context : '', folder, classPath, files, breakpoints);
   }
 

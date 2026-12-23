@@ -301,6 +301,9 @@ class Folder extends EventTarget {
       pull.set(p, { f, content, value });
     }
 
+    // 調べているあいだに連携を解除されたら、どちらにも書かない
+    if (this.state !== 'linked') return;
+
     // フォルダー → IDE
     const apply = new Map();
     for (const [p, { f, content, value }] of pull) {
