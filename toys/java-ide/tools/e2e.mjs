@@ -271,7 +271,7 @@ const SCENARIOS = {
     const top = '<%@ page contentType="text/html; charset=UTF-8" import="java.util.*"%><% request.setCharacterEncoding("UTF-8"); List<String[]> books = (List<String[]>) application.getAttribute("books"); if (books == null) { books = new ArrayList<>(); books.add(new String[] {"吾輩は猫である", "880"}); books.add(new String[] {"鼻", "400"}); application.setAttribute("books", books); } %>';
     await t.write(W + 'list.jsp', top + `<!DOCTYPE html><title>一覧</title><h1>本棚</h1><% if (request.getParameter("done") != null) { %><p>登録しました</p><script>alert("ようこそ");</script><% } %>
       <table><tbody><% for (int i = 0; i < books.size(); i++) { %><tr><td><%=books.get(i)[0]%><td><%=books.get(i)[1]%>円<td><a href="form.jsp">編集</a><td><form action="save.jsp" method="post" onsubmit="return confirm('削除しますか？')"><input type="hidden" name="del" value="<%=i%>"><button>削除</button></form></tr><% } %></table>
-      <a href="form.jsp" target="_blank">追加</a> <button disabled>一括</button> <button onclick="fetch('part.jsp').then(r=>r.text()).then(s=>document.querySelector('#p').textContent=s)">取得</button><p id="p"></p><p style="display:none">秘密</p>
+      <ul><li><a href="err.jsp">編集ガイド</a> <a href="err.jsp">編集履歴</a> <span><a href="form.jsp">編集</a></span></ul><a href="form.jsp" target="_blank">追加</a> <button disabled>一括</button> <button onclick="fetch('part.jsp').then(r=>r.text()).then(s=>document.querySelector('#p').textContent=s)">取得</button><p id="p"></p><p style="display:none">秘密</p>
       <div style="position:relative;width:200px;height:40px"><button style="width:100%;height:100%">下</button><div id="cover" style="position:absolute;inset:0;background:#ccc">幕</div></div><button onclick="fetch('nai')">裏で404</button><div id="d">自作ボタン</div><script>document.querySelector('#d').addEventListener('click',()=>{document.querySelector('#p').textContent='押された '+prompt('名前は？','無名')});</script><a href="err.jsp">例外</a> <a href="csv.jsp">CSV</a>`);
     await t.write(W + 'form.jsp', `<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>追加</title><form action="save.jsp" method="post"><table><tr><th>題名：<td><input name="title" required maxlength="10"></tr></table><label for="pr">値段 *</label><input id="pr" name="price" type="number"><br>著者: <input name="author" oninput="this.nextElementSibling.textContent=this.value.length+'文字'"><i></i><br>
       <label>分類 <select name="kind"><option value="a">小説<option value="b">詩集</select></label><label><input type="radio" name="st" value="1">読了</label><label><input type="radio" name="st" value="0">未読</label><input type="checkbox" name="c">確認した <input name="ro" value="x" readonly title="固定"><input type="file" name="f" title="添付"><button>登録</button></form>`);
@@ -286,7 +286,7 @@ const SCENARIOS = {
 
     await ok(['click', '登録'], /先にページを開いて/, 2);
     await ok(['open', '/WebSample/list.jsp'], /HTTP 200/);
-    const seen = await ok(['look'], /\[リンク\] 編集 ×2[\s\S]*\[ボタン\] 一括［無効］/);
+    const seen = await ok(['look'], /\[リンク\] 編集 ×3[\s\S]*\[ボタン\] 一括［無効］/);
     assert.doesNotMatch(seen, /秘密/);
     // 押す。新しいタブの指定でも続けられる
     await ok(['click', '追加'], /このタブで開きました[\s\S]*GET \/WebSample\/form\.jsp → 200[\s\S]*題名: 追加/);
@@ -307,6 +307,9 @@ const SCENARIOS = {
     await ok(['screenshot', '-o', 'WebSample/evidence/IT-02.png'], /done=1/);
     // 同じ名前がいくつもあるとき
     await ok(['click', '削除'], /3 個あります[\s\S]*1\. ボタン「削除」.*吾輩は猫である/, 2);
+    // 目印にした文字のほうに「編集」が入っていても、行の「編集」を押す
+    await ok(['click', '編集', '--in', '編集ガイド'], /form\.jsp → 200/);
+    await ok(['open', '/WebSample/list.jsp'], /HTTP 200/);
     await ok(['click', '削除', '--in', '鼻'], /confirm が出ました: 「削除しますか？」 → キャンセル/);
     await ok(['expect', '鼻'], /すべて/);
     await ok(['click', '削除', '--in', '鼻', '--accept'], /→ OK[\s\S]*save\.jsp → 302/);
