@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -395,6 +395,103 @@ const SCENARIOS = {
     await ok(['db', 'restore', 'start'], /book: 2 行/);
     await ok(['db', 'list'], /start .*KB[\s\S]*again/);
     await ok(['db', 'restore', 'nai'], /保存されていません。あるもの: .*start/, 2);
+  },
+
+  async cases(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    const top = `<%@ page contentType="text/html; charset=UTF-8" import="java.sql.*"%><% request.setCharacterEncoding("UTF-8"); Class.forName("com.mysql.cj.jdbc.Driver"); try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/cs", "root", ${JSON.stringify(PASSWORD)}); Statement s = c.createStatement()) { %>`;
+    await t.write(W + 'books.jsp', top + `<!DOCTYPE html><title>一覧</title><h1>本棚</h1><p><%= session.getAttribute("user") == null ? "ログインしていません" : session.getAttribute("user") + " さん" %></p><%= request.getParameter("done") != null ? "<p>追加しました</p>" : "" %>
+      <table><tbody><% try (ResultSet r = s.executeQuery("SELECT * FROM book ORDER BY id")) { while (r.next()) { %><tr><td><%=r.getInt("id")%><td><%=r.getString("title")%><td><form action="save.jsp" method="post" onsubmit="return confirm('削除しますか？')"><input type="hidden" name="del" value="<%=r.getInt("id")%>"><button>削除</button></form></tr><% } } %></table>
+      <form action="save.jsp" method="post"><label>題名 <input name="title" required></label><label>メモ <textarea name="memo"></textarea></label><button>追加</button></form><form action="login.jsp" method="post"><label>合言葉 <input type="password" name="pw"></label><button>ログイン</button></form><% } %>`);
+    await t.write(W + 'login.jsp', '<% if ("himitsu".equals(request.getParameter("pw"))) session.setAttribute("user", "yamada"); response.sendRedirect("books.jsp"); %>');
+    await t.write(W + 'save.jsp', top + `<% if (request.getParameter("del") != null) s.executeUpdate("DELETE FROM book WHERE id = " + request.getParameter("del")); else try (PreparedStatement p = c.prepareStatement("INSERT INTO book (title, memo) VALUES (?, ?)")) { p.setString(1, request.getParameter("title")); p.setString(2, request.getParameter("memo").replace("\\r", "")); p.executeUpdate(); } response.sendRedirect("books.jsp?done=1"); } %>`);
+    await t.write(W + 'none.jsp', '<%@ page contentType="application/json; charset=UTF-8"%><% response.setStatus(404); %>{"error":"見つかりません"}');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const F = 'WebSample/test/IT1.scenario';
+    const D = 'WebSample/evidence/IT1/';
+    const run = (more, want, code, text) => ok(['scenario', F, ...more], want, code, text === undefined ? {} : { edit: [F, text] });
+    const read = (name) => page.evaluate(async (path) => { let d = await (await navigator.storage.getDirectory()).getDirectoryHandle('work'); const parts = path.split('/'); for (const x of parts.slice(0, -1)) d = await d.getDirectoryHandle(x); return (await (await d.getFileHandle(parts.at(-1))).getFile()).text(); }, D + name).catch(() => null);
+    const files = () => page.evaluate((d) => window.ide.workspace.under(d).map((p) => p.slice(d.length)).sort(), D);
+
+    // 間違いは、動かす前にまとめて知らせる
+    await run([], /実行していません[\s\S]*2 行目: 知らない命令です: clik[\s\S]*3 行目: " が閉じて/, 2, 'case A-1\n  clik 追加\n  expect "x\n');
+    await run([], /base は保存されていません/, 2, 'set --db cs --restore base\ncase A-1\n  open /WebSample/books.jsp\n');
+    await ok(['sql', "CREATE DATABASE cs; USE cs; CREATE TABLE book (id INT PRIMARY KEY AUTO_INCREMENT, title VARCHAR(50), memo TEXT); INSERT INTO book (title) VALUES ('こころ'), ('鼻')"], /2 rows/);
+    await ok(['db', 'save', 'base', '--db', 'cs'], /2 行（次の番号 3）/);
+    // 始める前の状態は、ケースごとの復元で上書きされずに残る
+    await ok(['sql', '--db', 'cs', "INSERT INTO book (title) VALUES ('始める前')"], /1 row/);
+
+    const text = `# 本棚
+set --db cs --table book --restore base
+before
+  open /WebSample/books.jsp
+  expect ログインしていません
+  fill 合言葉 himitsu
+  click ログイン
+  expect "yamada さん"
+
+case ADD-1 追加できる
+  fill 題名 "新しい 本" メモ "1 行目\\n2 行目"
+  shot
+  click 追加
+  expect 追加しました "新しい 本"
+  shot 追加後
+  expect-db +1
+  expect-sql "SELECT id, title, memo FROM book WHERE id > 2" 3 "新しい 本" "1 行目\\n2 行目"
+case ADD-2 題名が空 --width 400
+  click 追加 --blocked
+  shot
+  expect-db 0
+case DEL-1 取り消し
+  click 削除 --in 鼻 --has 削除しますか
+  expect-db book 0
+  click 削除 --in 鼻 --accept
+  expect-db -1
+case BAD-1 期待と違う
+  fill 題名 x
+  click 追加
+  expect 登録しました --timeout 1
+  shot
+case BAD-2 押せない
+  click ない
+case API-1
+  http GET /WebSample/none.jsp --status 404 --has 見つかりません
+case API-2 番号の指定なし
+  http GET /WebSample/none.jsp
+`;
+    const out = await run([], /7 件: OK 4、NG 2、実行できなかったもの 1/, 1, text);
+    assert.match(out, /OK {4}ADD-1 追加できる（[\d.]+ 秒、画像 2、book \+1）/);
+    assert.match(out, /NG {4}BAD-1[^\n]*book \+1）\n +\d+ 行目: expect 登録しました[\s\S]*× 「登録しました」/);
+    assert.match(out, /ERROR BAD-2/);
+    assert.match(out, /HTTP 404 でした（それが正しいなら --status 404）/);
+    assert.match(out, /データベースは base の状態に戻しました/);
+    await ok(['sql', '--db', 'cs', 'SELECT COUNT(*) c FROM book'], /\| 2 \|/);
+    const made = await files();
+    for (const f of ['ADD-1_1.png', 'ADD-1_追加後.png', 'ADD-1_db_after.txt', 'ADD-1_db_before.txt', 'ADD-1_db_diff.txt', 'ADD-2_1.png', 'BAD-1_ng.png', 'BAD-2_error.png', 'API-1_http_1.txt', 'results.json']) assert.ok(made.includes(f), `${f}: ${made}`);
+    assert.ok(!made.includes('BAD-1_1.png') && !made.includes('API-2_ng.png'));
+    assert.match(await read('ADD-1_db_diff.txt'), /book: 追加 1、変更 0、削除 0\n\+ id=「3」、title=「新しい 本」/);
+    assert.match(await read('ADD-1_db_after.txt'), /ADD-1　操作のあとの book テーブル\n取得日時: .*\nSQL: SELECT \* FROM `book` ORDER BY `id`[\s\S]*3 rows in set/);
+    const json = await read('results.json');
+    const all = JSON.parse(json);
+    assert.deepEqual([all.scenario, all.total, all.ok, all.ng, all.error], [F, 7, 4, 2, 1]);
+    assert.deepEqual(all.cases[2].db.changes.book.deleted, [{ id: '2', title: '鼻', memo: null }]);
+    assert.doesNotMatch(json, /himitsu/);
+    const width = await page.evaluate(async (p) => (await createImageBitmap(new Blob([window.ide.workspace.read(p)]))).width, D + 'ADD-2_1.png');
+    assert.equal(width % 400, 0);
+
+    // 前の証跡は、黙って上書きしない。一部だけの撮り直しは、ほかのケースを残す
+    await run([], /前の証跡があります/, 2);
+    await run(['--no-evidence', 'ADD-*'], /2 件: OK 2/, 0);
+    assert.equal(await read('results.json'), json);
+    await run(['--force', 'bad-1'], /1 件: OK 1/, 0, text.replace('expect 登録しました --timeout 1', 'expect 追加しました'));
+    const now = JSON.parse(await read('results.json'));
+    assert.deepEqual([now.total, now.ok, now.cases.map((c) => c.id).join()], [7, 5, 'ADD-1,ADD-2,DEL-1,BAD-1,BAD-2,API-1,API-2']);
+    assert.ok((await files()).includes('BAD-1_1.png') && !(await files()).includes('BAD-1_ng.png'));
+    await run(['ZZ'], /そのケースはありません/, 2);
   },
 
   async recover(t) {

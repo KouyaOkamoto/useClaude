@@ -1,7 +1,7 @@
 // ワークスペース（C:\workspace_java にあたるもの）。ファイルは IndexedDB に置き、メモリにも同じものを持つ。
 // パスは "プロジェクト名/src/…"。テキストは文字列、それ以外は Uint8Array。空のフォルダーは末尾が / の項目で表す。
 
-const TEXT = /\.(java|jsp|jspf|tag|tld|html?|css|js|mjs|json|xml|xsd|dtd|sql|properties|txt|md|csv|tsv|log|yml|yaml|ini|conf|gradle|classpath|project|prefs|component|container|name|gitignore|MF)$/i;
+const TEXT = /\.(java|jsp|jspf|tag|tld|html?|css|js|mjs|json|xml|xsd|dtd|sql|scenario|properties|txt|md|csv|tsv|log|yml|yaml|ini|conf|gradle|classpath|project|prefs|component|container|name|gitignore|MF)$/i;
 
 export const isTextPath = (path) => TEXT.test(path) || /(^|\/)\.[^/.]+$/.test(path);
 export const baseName = (path) => path.replace(/\/$/, '').split('/').pop();
