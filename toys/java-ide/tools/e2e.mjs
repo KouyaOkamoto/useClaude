@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -66,6 +66,94 @@ const SCENARIOS = {
     await t.page.waitForTimeout(1500);
     await t.command('stop');
     await run;
+  },
+
+  async split(t) {
+    const { page } = t;
+    const [H, G, A] = ['HelloJava/src/intro/Hello.java', 'HelloJava/src/intro/Greeting.java', 'HelloJava/src/debug/Average.java'];
+    /** グループごとのタブ。* は表示中 */
+    const groups = () => page.evaluate(() => [...document.querySelectorAll('.stack.editors')].map((g) => [...g.querySelectorAll('.tab')].map((x) => x.querySelector(':scope > span:not([class])').innerText + (x.ariaSelected === 'true' ? '*' : '')).join(' ')));
+    const box = (sel) => page.locator(sel).boundingBox();
+    const tab = (path) => `[data-editor="file:${path}"]`;
+    const drag = async (path, x, y) => {
+      const b = await box(tab(path));
+      await page.mouse.move(b.x + 20, b.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(x - 10, y, { steps: 4 });
+      await page.mouse.move(x, y, { steps: 2 });
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+    };
+    await page.evaluate((list) => { for (const e of [...window.ide.workbench.editors]) window.ide.workbench.removeEditor(e); for (const f of list) window.ide.openFile(f); }, [H, G, A]);
+    // 並べ替え
+    let b = await box(tab(H));
+    await drag(A, b.x + 3, b.y + 10);
+    assert.deepEqual(await groups(), ['Average.java* Hello.java Greeting.java']);
+    // 右端へ → 分割。文字としては落ちない
+    const before = await t.text();
+    const area = await box('.editor-area');
+    await drag(A, area.x + area.width - 30, area.y + area.height / 2);
+    assert.equal((await groups()).length, 2);
+    assert.match((await groups())[1], /^Average\.java\*$/);
+    assert.equal(await t.text(), before);
+    assert.equal(await page.evaluate((f) => window.ide.openFile(f).dirty, A), false);
+    // 両方が見えていて、押したほうが操作の対象になる
+    assert.equal(await page.locator('.editor-layer > .editor:visible').count(), 2);
+    const [l, r] = await page.evaluate(() => [...document.querySelectorAll('.editor-layer > .editor')].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect()).sort((x, y) => x.left - y.left).map((x) => [x.left, x.right, x.width]));
+    assert.ok(l[1] <= r[0] && l[2] > 150 && r[2] > 150, `${l} / ${r}`);
+    await page.mouse.click(area.x + 150, area.y + area.height / 2);
+    assert.notEqual(await page.evaluate(() => window.ide.workbench.active.path), A);
+    await page.keyboard.type('zz');
+    assert.match(await t.text(), /zz/);
+    await page.keyboard.press('Control+z');
+    // 仕切りを動かす
+    const s = await box('.split > .splitter');
+    await page.mouse.move(s.x + 2, s.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(s.x + 82, s.y + 100, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert.ok(Math.abs((await box('.split > .splitter')).x - s.x - 80) < 4);
+    // 下にも分割、キーでも分割
+    b = await box('.stack.editors:last-child .body');
+    await drag(G, b.x + b.width / 2, b.y + b.height - 10);
+    assert.deepEqual(await groups(), ['Hello.java*', 'Average.java*', 'Greeting.java*']);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.split[data-dir=row] > .split[data-dir=col] > .stack').length), 2);
+    // 開き直しても同じ
+    await t.command('save');
+    await page.waitForTimeout(500);
+    await page.reload();
+    await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 20000 });
+    assert.deepEqual(await groups(), ['Hello.java*', 'Average.java*', 'Greeting.java*']);
+    assert.ok(Math.abs((await box('.split[data-dir=row] > .splitter')).x - s.x - 80) < 6);
+    // 空になったグループは消える。別のグループの真ん中へ落とすと移る
+    b = await box('.stack.editors .body >> nth=0');
+    await drag(G, b.x + b.width / 2, b.y + b.height / 2);
+    assert.deepEqual(await groups(), ['Hello.java Greeting.java*', 'Average.java*']);
+    await page.evaluate((f) => { const w = window.ide.workbench; w.removeEditor(w.editors.find((e) => e.path === f)); }, A);
+    assert.deepEqual(await groups(), ['Hello.java Greeting.java*']);
+    await page.keyboard.press('Control+\\');
+    assert.deepEqual(await groups(), ['Hello.java*', 'Greeting.java*']);
+    // 1 つしかないグループは分けられない。まとめると 1 つに戻る
+    await t.command('splitRight');
+    assert.equal((await groups()).length, 2);
+    // 内部ブラウザーは、動かしても読み込み直しにならない
+    await t.page.waitForFunction(() => window.ide.java.state === 'ready', null, { timeout: 60000 });
+    await t.command('run', 'WebSample/src/main/webapp/index.jsp');
+    await t.page.waitForFunction(() => document.querySelector('.browser iframe')?.contentDocument?.querySelector('a'), null, { timeout: 40000 });
+    await page.evaluate(() => { document.querySelector('.browser iframe').contentWindow.kept = 1; });
+    await t.command('joinEditors');
+    assert.equal((await groups()).length, 1);
+    await t.command('splitRight');
+    assert.equal((await groups()).length, 2);
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.querySelector('.browser iframe').contentWindow.kept), 1);
+    // ブラウザーの中を押すと、そのグループが選ばれる
+    await page.evaluate((f) => window.ide.openFile(f), H);
+    assert.equal(await page.evaluate(() => window.ide.workbench.active.id), 'file:' + H);
+    b = await box('.browser iframe');
+    await page.mouse.click(b.x + b.width - 20, b.y + b.height - 20);
+    await page.waitForFunction(() => window.ide.workbench.active.id === 'browser', null, { timeout: 3000 });
   },
 
   async junit(t) {

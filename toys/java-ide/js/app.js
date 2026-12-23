@@ -189,7 +189,7 @@ function applyLook() {
 prefs.addEventListener('change', ({ name }) => { if (name === 'theme' || name === 'fontSize') applyLook(); });
 
 const KEYS = [['Ctrl+S', '保存'], ['Ctrl+Space', 'コンテンツ・アシスト（sysout・main などのテンプレートも）'], ['Ctrl+1', 'クイック・フィックス'], ['Ctrl+Shift+O', 'インポートの編成'], ['Ctrl+Shift+F', 'フォーマット'], ['Ctrl+/', '行コメントの切り替え'], ['Ctrl+D', '行の削除'], ['Alt+↑ / ↓', '行の移動'], ['F3 / Ctrl+クリック', '宣言を開く'], ['Ctrl+L', '指定行へジャンプ'], ['Ctrl+F / Ctrl+H', '検索 / ファイル検索'], ['Ctrl+Shift+R', 'リソースを開く'],
-  ['Ctrl+F11 / F11', '実行 / デバッグ'], ['Ctrl+Shift+B', 'ブレークポイントの切り替え'], ['F5 / F6 / F7 / F8', 'ステップイン / オーバー / リターン / 再開'], ['Ctrl+F2', '終了'], ['Ctrl+Enter', 'SQL の実行（SQL エディタ）'], ['Alt+Shift+R / F2', '名前変更'], ['Ctrl+M', 'エディタ・ビューの最大化'], ['Alt+N', '新規'], ['Alt+W', 'エディタを閉じる'], ['Alt+← / →', '前 / 次のエディタ']];
+  ['Ctrl+F11 / F11', '実行 / デバッグ'], ['Ctrl+Shift+B', 'ブレークポイントの切り替え'], ['F5 / F6 / F7 / F8', 'ステップイン / オーバー / リターン / 再開'], ['Ctrl+F2', '終了'], ['Ctrl+Enter', 'SQL の実行（SQL エディタ）'], ['Alt+Shift+R / F2', '名前変更'], ['Ctrl+M', 'エディタ・ビューの最大化'], ['Ctrl+\\ / Ctrl+Shift+\\', 'エディタを右 / 下に分割（タブを端へドラッグしても分割）'], ['Alt+N', '新規'], ['Alt+W', 'エディタを閉じる'], ['Alt+← / →', '前 / 次のエディタ']];
 const showKeys = () => dialog({ title: 'キー・アシスト', width: 560, content: h('table.keys', {}, KEYS.map(([k, l]) => h('tr', {}, h('th', {}, k), h('td', {}, l)))), buttons: [{ label: '閉じる', value: true, primary: true }] });
 const about = () => dialog({ title: 'この IDE について', width: 640, content: h('div.about', {}, h('p', {}, h('b', {}, 'ブラウザー Java IDE'), ' — インストールなしで、Java・サーブレット/JSP・JDBC・MySQL の学習に使える、Eclipse 風の開発環境です。Eclipse Foundation とは関係ありません。'),
   h('ul', {}, h('li', {}, 'Java: CheerpJ 5.0（Java 21）の上で、JDK の javac をそのまま使用。文法は Java 17 以降'), h('li', {}, 'テスト: JUnit 5.14.5'), h('li', {}, 'サーバー: Apache Tomcat 11.0.30'), h('li', {}, 'データベース: MySQL 9.7.4 Community を WebAssembly にしたもの（benmerckx/mysql-wasm を改変）'), h('li', {}, 'JDBC ドライバー: MySQL Connector/J 9.7.0'), h('li', {}, 'エディタ: CodeMirror 6')),
@@ -225,6 +225,7 @@ const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen()
 // ------------------------------------------------------------------ コマンド（メニュー・ツールバー・キーで共通）
 
 const has = () => Boolean(target());
+const split = (side) => { if (!workbench.splitEditor(side)) toast('分割するには、ファイルをもう 1 つ開いてください'); };
 const C = {
   newJavaProject: ['Java プロジェクト', 'project', '', () => wizards.newProject(false)], newWebProject: ['動的 Web プロジェクト', 'webproject', '', () => wizards.newProject(true)],
   newPackage: ['パッケージ', 'package', '', () => wizards.newPackage(target())], newClass: ['クラス', 'class', '', () => wizards.newType(target(), 'class')], newInterface: ['インターフェース', 'interface', '', () => wizards.newType(target(), 'interface')], newEnum: ['列挙型', 'enum', '', () => wizards.newType(target(), 'enum')], newRecord: ['レコード', 'record', '', () => wizards.newType(target(), 'record')], newAnnotation: ['注釈', 'annotation', '', () => wizards.newType(target(), 'annotation')],
@@ -240,6 +241,8 @@ const C = {
   runTest: ['JUnit テスト', 'junit', 'Alt+Shift+X, T', () => launchTests(target(), false), has], debugTest: ['JUnit テスト', 'junit', 'Alt+Shift+D, T', () => launchTests(target(), true), has],
   newTest: ['JUnit テスト・ケース', 'junit', '', () => wizards.newTest(target())],
   addJUnit: ['JUnit 5 を追加', 'junit', '', async () => { await addJUnit(target().split('/')[0]); toast('JUnit 5 をビルド・パスに追加しました'); }, () => has() && !workspace.project(target().split('/')[0]).junit],
+  splitRight: ['右に分割(R)', 'splitRight', 'Ctrl+\\', () => split('right'), () => Boolean(editor())], splitDown: ['下に分割(D)', 'splitDown', 'Ctrl+Shift+\\', () => split('bottom'), () => Boolean(editor())],
+  nextGroup: ['次のグループへ移動(N)', '', '', () => workbench.moveToNextGroup(), () => workbench.groupCount > 1], joinEditors: ['分割をやめる(J)', '', '', () => workbench.joinEditors(), () => workbench.groupCount > 1],
   stop: ['終了(T)', 'stop', 'Ctrl+F2', stopLatest, () => running.size > 0], resume: ['再開(M)', 'resume', 'F8', () => resume('r'), () => Boolean(launchState.suspended)], into: ['ステップイン(I)', 'into', 'F5', () => resume('i'), () => Boolean(launchState.suspended)], over: ['ステップオーバー(O)', 'over', 'F6', () => resume('o'), () => Boolean(launchState.suspended)], out: ['ステップリターン(U)', 'out', 'F7', () => resume('u'), () => Boolean(launchState.suspended)],
   breakpoint: ['ブレークポイントの切り替え(K)', 'breakpoint', 'Ctrl+Shift+B', () => { const e = text(); e.toggleBreakpoint(e.view.state.doc.lineAt(e.view.state.selection.main.head).from); }, isJava],
   mysqlTerminal: ['mysql コマンドライン', 'terminal', '', openMySQLTerminal], startMySQL: ['MySQL の開始', 'run', '', startMySQL, () => mysql.state !== 'running' && mysql.state !== 'starting'], resetMySQL: ['MySQL の再インストール…', '', '', resetMySQL], browser: ['Web ブラウザー', 'web', '', () => openBrowser()],
@@ -273,7 +276,7 @@ const MENUS = [
   ['プロジェクト(P)', () => [item('build'), item('clean'), { label: '自動的にビルド(M)', checked: prefs.get('autoBuild'), run: () => { prefs.set('autoBuild', !prefs.get('autoBuild')); if (prefs.get('autoBuild')) builder.all(); } }, '-', item('properties')]],
   ['実行(R)', () => [item('run'), item('debug'), '-', { label: '実行(U)', icon: 'run', items: runItems }, { label: 'デバッグ(G)', icon: 'debug', items: debugItems }, item('runSql'), '-', item('breakpoint'), '-', item('resume'), item('into'), item('over'), item('out'), item('stop')]],
   ['データベース(B)', () => [item('mysqlTerminal'), { label: 'データベース・ビュー', icon: 'database', run: () => workbench.show('databases') }, item('newSql', '新規 SQL ファイル…'), '-', item('startMySQL'), item('resetMySQL')]],
-  ['ウィンドウ(W)', () => [{ label: 'パースペクティブ(R)', icon: 'perspective', items: () => [...perspectiveItems(), '-', item('resetPerspective')] }, { label: 'ビューの表示(V)', items: viewItems }, '-', item('maximize'), item('fullscreen'), item('browser'), item('claude'), '-', item('preferences')]],
+  ['ウィンドウ(W)', () => [{ label: 'パースペクティブ(R)', icon: 'perspective', items: () => [...perspectiveItems(), '-', item('resetPerspective')] }, { label: 'ビューの表示(V)', items: viewItems }, { label: 'エディター(E)', icon: 'splitRight', items: () => [item('splitRight'), item('splitDown'), '-', item('nextGroup'), item('joinEditors')] }, '-', item('maximize'), item('fullscreen'), item('browser'), item('claude'), '-', item('preferences')]],
   ['ヘルプ(H)', () => [item('welcome'), item('keys'), '-', item('about')]],
 ];
 
@@ -375,7 +378,7 @@ const button2 = (name, label) => h('button.tool.text', { title: `${C[name][0]} (
 // ------------------------------------------------------------------ キーボード
 
 const keyName = (e) => [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', { ArrowLeft: '←', ArrowRight: '→' }[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key)].filter(Boolean).join('+');
-const GLOBAL = { 'Ctrl+S': 'save', 'Ctrl+Shift+S': 'saveAll', 'Ctrl+F11': 'run', F11: 'debug', 'Ctrl+F2': 'stop', 'Ctrl+H': 'search', 'Ctrl+Shift+R': 'openResource', 'Ctrl+B': 'build', 'Ctrl+Shift+L': 'keys', 'Alt+W': 'close', 'Alt+←': 'back', 'Alt+→': 'forward', 'Alt+Enter': 'properties', 'Ctrl+M': 'maximize' };
+const GLOBAL = { 'Ctrl+S': 'save', 'Ctrl+Shift+S': 'saveAll', 'Ctrl+F11': 'run', F11: 'debug', 'Ctrl+F2': 'stop', 'Ctrl+H': 'search', 'Ctrl+Shift+R': 'openResource', 'Ctrl+B': 'build', 'Ctrl+Shift+L': 'keys', 'Alt+W': 'close', 'Alt+←': 'back', 'Alt+→': 'forward', 'Alt+Enter': 'properties', 'Ctrl+M': 'maximize', 'Ctrl+\\': 'splitRight', 'Ctrl+Shift+\\': 'splitDown', 'Ctrl+Shift+|': 'splitDown', 'Ctrl+Shift+_': 'splitDown' };
 const STEPS = { F5: 'into', F6: 'over', F7: 'out', F8: 'resume' };
 let chord = null;
 window.addEventListener('keydown', (e) => {
@@ -432,7 +435,9 @@ async function boot() {
   initExplorer();
   initServers();
   const active = prefs.get('active');
+  const arrangement = prefs.get('editorSplit');
   for (const p of [...prefs.get('open')]) if (workspace.isFile(p)) openFile(p);
+  if (arrangement) workbench.arrange(arrangement);
   if (active && workspace.isFile(active)) openFile(active);
   prefs.set('welcomed', true);
   if (!workbench.editors.length) welcome();
