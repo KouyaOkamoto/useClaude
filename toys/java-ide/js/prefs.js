@@ -2,7 +2,7 @@
 const KEY = 'java-ide-prefs';
 const DEFAULTS = {
   theme: 'light', fontSize: 14, autoBuild: true, formatOnSave: false, organizeOnSave: false, autoActivate: true,
-  layouts: {}, perspective: 'java', open: [], active: null, editorSplit: null, breakpoints: {}, launches: {}, lastLaunch: null,
+  layouts: {}, perspective: 'java', open: [], active: null, editorSplit: null, shotBar: true, breakpoints: {}, launches: {}, lastLaunch: null,
   dbUser: 'root', dbPassword: null, autoStartMySQL: true, deployed: [], welcomed: false, expanded: null,
 };
 

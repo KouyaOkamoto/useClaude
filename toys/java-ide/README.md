@@ -11,6 +11,7 @@ Eclipse Foundation とは関係ない。
 - 実行・標準入力・強制終了、ブレークポイント・ステップ実行・変数の表示。サーブレットもデバッグできる
 - JUnit 5 のテスト（パラメーター化テスト・`@Nested` も）。結果のビュー、失敗だけの再実行、テストのデバッグ、テスト・ケースの作成
 - サーブレット / JSP / EL を Tomcat 11 で実行。内部ブラウザーには `http://localhost:8080/…` と表示する
+- 内部ブラウザーのスクリーンショット（見えている範囲・ページ全体）。URL と日時を入れて、プロジェクトの `evidence` フォルダーに PNG で保存する
 - MySQL 9.7（ポート 3306、caching_sha2_password）。`mysql -u root -p`、SQL ファイルの実行、データベースのビュー、再インストール
 - JDBC は手を入れていない接続文字列のまま。複数の接続・トランザクション・ロックも効く
 - PC のフォルダーとの連携。PC の Claude Code などに書いてもらったコードを、そのままここで動かせる
@@ -37,6 +38,7 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"
   sh .java-ide/ide.sh http GET /WebSample/hello
   sh .java-ide/ide.sh open /WebSample/hello      # IDE のブラウザーに表示する
+  sh .java-ide/ide.sh screenshot /WebSample/hello -o WebSample/evidence/IT-01.png
   ```
   動くのはタブの中だけだが、データベースと連携中のフォルダーは書き換えられる。そのフォルダーに書き込めるほかのプログラムも、同じことを頼める
 - `.git`・`.claude`・`.vscode`・`node_modules`・`bin`・`target`・`build/classes` などは取り込まない。5000 ファイルまで
@@ -71,6 +73,7 @@ AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイ�
 
 ## 制限
 
+- スクリーンショットは、画面の画素ではなく、同じ HTML と CSS を同じブラウザーに描き直させたもの（`js/screenshot.js`）。`alert` などのダイアログ・開いた選択肢・ページのスクロールバー・マウスを載せたときの色・Shadow DOM・ほかのサイトの iframe は写らない
 - PC のブラウザー向け。シークレットウィンドウなど Service Worker を使えない画面では、MySQL が動かない
 - 最初に約 22 MB（MySQL）と CheerpJ の実行環境をダウンロードする。準備に十数秒かかる
 - Java のスレッドは協調型。実行も普通の JVM より遅い

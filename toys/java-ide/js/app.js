@@ -13,7 +13,7 @@ import { explorerView, outlineView, renderOutline, selectedPath, initExplorer, r
 import { launch, start, runConfiguration, stopLatest, resume, debugView, variablesView, breakpointsView, isWebFile, running } from './launch.js';
 import * as launchState from './launch.js';
 import { launchTests, isTest, testFiles, addJUnit, junitView } from './junit.js';
-import { serversView, runOnServer, initServers, openBrowser } from './servers.js';
+import { serversView, runOnServer, initServers, openBrowser, Browser } from './servers.js';
 import { mysql, startMySQL, askSetup, resetMySQL, databasesView, sqlResultView, execute } from './database.js';
 import { terminalView, openMySQLTerminal } from './terminal.js';
 import { organizeImports, format, quickFix, openDeclaration } from './assist.js';
@@ -243,6 +243,7 @@ const C = {
   addJUnit: ['JUnit 5 を追加', 'junit', '', async () => { await addJUnit(target().split('/')[0]); toast('JUnit 5 をビルド・パスに追加しました'); }, () => has() && !workspace.project(target().split('/')[0]).junit],
   splitRight: ['右に分割(R)', 'splitRight', 'Ctrl+\\', () => split('right'), () => Boolean(editor())], splitDown: ['下に分割(D)', 'splitDown', 'Ctrl+Shift+\\', () => split('bottom'), () => Boolean(editor())],
   nextGroup: ['次のグループへ移動(N)', '', '', () => workbench.moveToNextGroup(), () => workbench.groupCount > 1], joinEditors: ['分割をやめる(J)', '', '', () => workbench.joinEditors(), () => workbench.groupCount > 1],
+  screenshot: ['ブラウザーのスクリーンショット(H)', 'camera', '', () => editor().shoot(false), () => editor() instanceof Browser],
   stop: ['終了(T)', 'stop', 'Ctrl+F2', stopLatest, () => running.size > 0], resume: ['再開(M)', 'resume', 'F8', () => resume('r'), () => Boolean(launchState.suspended)], into: ['ステップイン(I)', 'into', 'F5', () => resume('i'), () => Boolean(launchState.suspended)], over: ['ステップオーバー(O)', 'over', 'F6', () => resume('o'), () => Boolean(launchState.suspended)], out: ['ステップリターン(U)', 'out', 'F7', () => resume('u'), () => Boolean(launchState.suspended)],
   breakpoint: ['ブレークポイントの切り替え(K)', 'breakpoint', 'Ctrl+Shift+B', () => { const e = text(); e.toggleBreakpoint(e.view.state.doc.lineAt(e.view.state.selection.main.head).from); }, isJava],
   mysqlTerminal: ['mysql コマンドライン', 'terminal', '', openMySQLTerminal], startMySQL: ['MySQL の開始', 'run', '', startMySQL, () => mysql.state !== 'running' && mysql.state !== 'starting'], resetMySQL: ['MySQL の再インストール…', '', '', resetMySQL], browser: ['Web ブラウザー', 'web', '', () => openBrowser()],
@@ -276,7 +277,7 @@ const MENUS = [
   ['プロジェクト(P)', () => [item('build'), item('clean'), { label: '自動的にビルド(M)', checked: prefs.get('autoBuild'), run: () => { prefs.set('autoBuild', !prefs.get('autoBuild')); if (prefs.get('autoBuild')) builder.all(); } }, '-', item('properties')]],
   ['実行(R)', () => [item('run'), item('debug'), '-', { label: '実行(U)', icon: 'run', items: runItems }, { label: 'デバッグ(G)', icon: 'debug', items: debugItems }, item('runSql'), '-', item('breakpoint'), '-', item('resume'), item('into'), item('over'), item('out'), item('stop')]],
   ['データベース(B)', () => [item('mysqlTerminal'), { label: 'データベース・ビュー', icon: 'database', run: () => workbench.show('databases') }, item('newSql', '新規 SQL ファイル…'), '-', item('startMySQL'), item('resetMySQL')]],
-  ['ウィンドウ(W)', () => [{ label: 'パースペクティブ(R)', icon: 'perspective', items: () => [...perspectiveItems(), '-', item('resetPerspective')] }, { label: 'ビューの表示(V)', items: viewItems }, { label: 'エディター(E)', icon: 'splitRight', items: () => [item('splitRight'), item('splitDown'), '-', item('nextGroup'), item('joinEditors')] }, '-', item('maximize'), item('fullscreen'), item('browser'), item('claude'), '-', item('preferences')]],
+  ['ウィンドウ(W)', () => [{ label: 'パースペクティブ(R)', icon: 'perspective', items: () => [...perspectiveItems(), '-', item('resetPerspective')] }, { label: 'ビューの表示(V)', items: viewItems }, { label: 'エディター(E)', icon: 'splitRight', items: () => [item('splitRight'), item('splitDown'), '-', item('nextGroup'), item('joinEditors')] }, '-', item('maximize'), item('fullscreen'), item('browser'), item('screenshot'), item('claude'), '-', item('preferences')]],
   ['ヘルプ(H)', () => [item('welcome'), item('keys'), '-', item('about')]],
 ];
 

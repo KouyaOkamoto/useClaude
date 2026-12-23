@@ -6,7 +6,7 @@ import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
 import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
-import { prepare, serverConsole, serverStatus, show } from './servers.js';
+import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, saveShot } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { java } from './java.js';
@@ -34,6 +34,16 @@ function resolve(path) {
   if (folder.single && p.split('/')[0] !== folder.single) p = p ? `${folder.single}/${p}` : folder.single;
   if (!workspace.exists(p)) throw new Refused(`見つかりません: ${path}（フォルダーの一番上からのパスで書いてください）`);
   if (!folder.includes(p)) throw new Refused(`連携していないプロジェクトです: ${path}`);
+  return p;
+}
+
+/** これから作る PNG のパス */
+function target(path, force) {
+  let p = path.replace(/\\/g, '/').replace(/^(\.?\/)+/, '');
+  if (folder.single && p.split('/')[0] !== folder.single) p = `${folder.single}/${p}`;
+  if (!/\.png$/i.test(p) || p.split('/').some((s) => !s || s === '..' || s === '.')) throw new Refused(`保存先は .png で終わるパスにしてください: ${path}`);
+  if (!p.includes('/') || !workspace.exists(p.split('/')[0]) || !folder.includes(p)) throw new Refused(`保存先は、連携しているプロジェクトの中にしてください（例: ${projects()[0] ?? 'プロジェクト名'}/evidence/01.png）: ${path}`);
+  if (workspace.exists(p) && !force) throw new Refused(`もうあります: ${path}（撮り直して上書きするなら --force）`);
   return p;
 }
 
@@ -90,9 +100,8 @@ function address(path) {
 /** URL の Web アプリを配備して、要求を送れるようにする。log() は、この依頼のあとに出た Tomcat のログ */
 async function deploy(url) {
   const apps = projects().filter((p) => workspace.project(p).web);
-  const context = (p) => workspace.project(p).context;
-  const project = apps.filter((p) => !context(p) || `${url.pathname}/`.startsWith(`/${context(p)}/`)).sort((a, b) => context(b).length - context(a).length)[0];
-  if (!project) throw new Refused(`このパスの Web アプリがありません。使えるもの: ${apps.map((p) => `/${context(p)}/`).join(' ') || 'なし'}`);
+  const project = projectOf(url, apps);
+  if (!project) throw new Refused(`このパスの Web アプリがありません。使えるもの: ${apps.map((p) => `/${workspace.project(p).context}/`).join(' ') || 'なし'}`);
   await java.start();
   const page = serverConsole();
   const before = page?.text.length ?? 0;
@@ -219,6 +228,38 @@ const COMMANDS = {
     return [`${notes(project)}IDE のブラウザーに表示しました。\nHTTP ${r.status}\nURL: ${r.url}\n題名: ${r.title}\n\n${r.text.trim().slice(0, 4000)}\n${r.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, r.status >= 400 ? 1 : 0, r.status];
   },
 
+  /** 内部ブラウザーのページを PNG にして、フォルダーに置く。パスを省くと、いま開いているページ */
+  async screenshot(args) {
+    const flags = new Set(args.filter((a) => /^--(visible|no-bar|force)$/.test(a)));
+    const [o, [path, ...more]] = options(args.filter((a) => !flags.has(a)), { '-o': 'out', '--out': 'out', '--width': 'width', '--wait': 'wait', '--timeout': 'timeout' }, true);
+    const usage = '使い方: screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png] [--visible] [--width 1280] [--wait 秒数] [--no-bar] [--force]';
+    const width = Number(o.width ?? 1280);
+    const pause = Number(o.wait ?? 0.3);
+    if (more.length || path?.startsWith('-') || !(width >= 200 && width <= 3000) || !(pause >= 0 && pause <= 60)) throw new Refused(usage);
+    const time = seconds(o.timeout, 60);
+    const out = o.out && target(o.out, flags.has('--force'));
+    let page = null;
+    let project = null;
+    let log = () => '';
+    if (path) {
+      const url = address(path);
+      const d = await deploy(url);
+      if (d.failed) return [d.failed, 1];
+      ({ project, log } = d);
+      page = await limit(show(url.href), time);
+    }
+    const browser = openBrowser();
+    try { browser.page(); } catch (e) { throw new Refused(e.message); }
+    if (pause) await new Promise((r) => { setTimeout(r, pause * 1000); });
+    const shot = await limit(browser.shootAt({ width, height: 800, full: !flags.has('--visible'), bar: !flags.has('--no-bar') }), time);
+    project ??= projectOf(shot.url, projects());
+    if (!project) throw new Refused(`連携していないプロジェクトのページです: ${shot.url}`);
+    const saved = await saveShot(shot, out);
+    await folder.sync();
+    const status = page?.status;
+    return [`${notes(project)}保存しました: ${short(saved)}（${shot.width}×${shot.height}）\n${status ? `HTTP ${status}\n` : ''}URL: ${shot.url}\n${shot.missing.length ? `注意: 画像に入れられなかったもの:\n${shot.missing.map((m) => `  ${m}`).join('\n')}\n` : ''}${status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, status >= 400 ? 1 : 0, status];
+  },
+
   async status() {
     const list = projects();
     return [`Java: ${java.state === 'ready' ? '準備完了' : '準備中'}\nMySQL: ${mysql.state === 'running' ? '実行中' : '停止'}\nTomcat: ${serverStatus()}\n\n${list.map((p) => {
@@ -236,6 +277,8 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   sql [--db 名前] "SELECT …"   |   sql -f ファイル.sql    SQL を実行する
   http [メソッド] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]   Tomcat に配備して要求を送る
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
+  screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
+    パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
 `;
 
 async function answer({ args, old }) {
@@ -318,11 +361,13 @@ sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"   # SQL。ファイル�
 sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ）
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
 sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザーに表示して、利用者に見せる
+sh .java-ide/ide.sh screenshot /WebSample/hello           # ページを PNG に。WebSample/evidence/ に入る（-o で名前を決められる）
 \`\`\`
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
 - JUnit 5 は IDE に入っている。jar を置く必要はなく、テストを \`test\`（Maven の形なら \`src/test/java\`）フォルダーに書けば \`test\` で動く（\`.classpath\` には自動で足される）。Mockito・AssertJ などは入っていない
 - \`http\` は画面に出ない。画面のある変更は、確かめたあと、最後に \`open\` でできあがったページを見せること
+- 見た目（崩れ・文字・配置）は、\`screenshot\` で撮った PNG を読んで確かめる。テストの証跡を頼まれたら \`-o プロジェクト名/evidence/IT-01.png\` のように名前を付けて残す。撮れるのは開いただけの画面と、利用者がいま開いている画面（パスを省く）。ボタンを押したり入力したりはできないので、必要なら利用者に操作してもらってから撮ること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと
 - \`sh\` がないときは、\`.java-ide/requests/好きな名前.req\` に \`{"args":["run","HelloJava/src/intro/Hello.java"]}\` と書く（UTF-8）。\`.java-ide/results/同じ名前.done\`（終了コード）ができたら、\`.txt\` が出力

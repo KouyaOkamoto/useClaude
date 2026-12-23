@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -45,6 +45,42 @@ async function open() {
 }
 
 const main = (body, head = '') => `package t;\n\n${head}\npublic class T {\n\tpublic static void main(String[] args) throws Exception {\n${body}\n\t}\n}\n`;
+
+/** フォルダーと連携し、AI の代わりに実行を頼めるようにする */
+async function link(t) {
+  const { page } = t;
+  await page.evaluate(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('work', { create: true }); });
+  await page.click('[data-command=claude]');
+  await page.click('.claude .main');
+  await page.click('dialog .primary');
+  await page.waitForSelector('.linked[data-state=linked]');
+  let n = 0;
+  const ask = (args, { edit = null, nul = false } = {}) => page.evaluate(async ([a, id, zero, before]) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('work');
+    const d = await root.getDirectoryHandle('.java-ide', { create: true });
+    const [q, r] = [await d.getDirectoryHandle('requests', { create: true }), await d.getDirectoryHandle('results', { create: true })];
+    if (before) { // 直前の編集も、実行に入る
+      const parts = before[0].split('/');
+      let x = root;
+      for (const s of parts.slice(0, -1)) x = await x.getDirectoryHandle(s, { create: true });
+      const w = await (await x.getFileHandle(parts.at(-1), { create: true })).createWritable();
+      await w.write(before[1]);
+      await w.close();
+    }
+    const w = await (await q.getFileHandle(id + '.req', { create: true })).createWritable();
+    await w.write(zero ? a.join('\0') + '\0' : JSON.stringify({ args: a }));
+    await w.close();
+    const read = async (name) => (await (await r.getFileHandle(id + name)).getFile()).text();
+    for (let i = 0; i < 600; i++) {
+      const code = await read('.done').catch(() => '');
+      if (code) return { code: Number(code), text: await read('.txt') };
+      await new Promise((f) => { setTimeout(f, 100); });
+    }
+    throw new Error('返事がない: ' + a.join(' '));
+  }, [args, String(++n).padStart(3, '0'), nul, edit]);
+  const ok = async (args, want, code = 0, o) => { const r = await ask(args, o); assert.equal(r.code, code, `${args.join(' ')}: ${r.text}`); assert.match(r.text, want); return r.text; };
+  return { ask, ok };
+}
 
 const SCENARIOS = {
   async java(t) {
@@ -154,6 +190,79 @@ const SCENARIOS = {
     b = await box('.browser iframe');
     await page.mouse.click(b.x + b.width - 20, b.y + b.height - 20);
     await page.waitForFunction(() => window.ide.workbench.active.id === 'browser', null, { timeout: 3000 });
+  },
+
+  async shot(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    await t.write(W + 'shot.css', ':root{--c:#246}body{margin:0;min-height:100vh;background:#eef url("dot.svg");color:var(--c)}header{position:sticky;top:0;background:#246;color:#fff;padding:12px}.hero{height:30vh;background:linear-gradient(90deg,#fc8,#f8c)}h2::before{content:"■";color:#c33}footer{position:fixed;bottom:0;right:0;background:#333;color:#fff}td{border:1px solid #999;padding:6px}a.n:link{color:#c33;background:#ff8}');
+    await t.write(W + 'dot.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="3" fill="#99c"/></svg>');
+    await t.write(W + 'shot.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><html><head><title>t</title><link rel="stylesheet" href="shot.css"></head><body><header>書籍 & 検索&nbsp;<!-- a --></header><div class="hero"></div><h2>入力</h2><a href="/WebSample/a">リンク</a> <a class="n" href="b">別</a> <a>違う</a><input id="t" value="old"><input type="checkbox" id="c"><select id="s"><option>一<option>二</select><img src="dot.svg" width="60" height="60"><canvas id="k" width="90" height="50"></canvas><iframe src="hello" width="400" height="150"></iframe><table><% for (int i = 0; i < 40; i++) { %><tr><td>行 <%=i%></tr><% } %></table><footer>固定</footer></body></html>');
+    await t.command('run', W + 'shot.jsp');
+    await page.waitForFunction(() => document.querySelector('.browser iframe')?.contentDocument?.querySelector('iframe')?.contentDocument?.querySelector('input'), null, { timeout: 40000 });
+    await page.evaluate(() => {
+      const d = document.querySelector('.browser iframe').contentDocument;
+      d.querySelector('#t').value = '新しい値';
+      d.querySelector('#c').checked = true;
+      d.querySelector('#s').selectedIndex = 1;
+      d.querySelector('#k').getContext('2d').fillRect(5, 5, 70, 30);
+    });
+    await page.waitForTimeout(500);
+    /** 本物の画面と違う画素の割合 */
+    const differs = async (y) => {
+      await page.evaluate((v) => document.querySelector('.browser iframe').contentWindow.scrollTo(0, v), y);
+      await page.waitForTimeout(150);
+      const real = (await page.locator('.browser iframe').screenshot()).toString('base64');
+      return page.evaluate(async (b) => {
+        const { capture } = await import('./js/screenshot.js');
+        const s = await capture(document.querySelector('.browser iframe').contentWindow, { bar: false, scale: 1 });
+        const pixels = async (blob) => { const i = await createImageBitmap(blob); const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height); };
+        const [p, q] = [await pixels(s.blob), await pixels(await (await fetch('data:image/png;base64,' + b)).blob())];
+        if (p.width !== q.width || p.height !== q.height) return `${p.width}×${p.height} / ${q.width}×${q.height}`;
+        let n = 0;
+        for (let i = 0; i < p.data.length; i += 4) if ([0, 1, 2].some((k) => Math.abs(p.data[i + k] - q.data[i + k]) > 24)) n++;
+        return n / (p.width * p.height);
+      }, real);
+    };
+    for (const y of [0, 330]) { const d = await differs(y); assert.ok(d < 0.002, `${y}: ${d}`); }
+
+    // ボタンから。evidence に入る。それだけでは配備し直さない（セッションが切れないように）
+    const log = await t.console();
+    const shots = () => page.evaluate(() => [...window.ide.workspace.files.keys()].filter((p) => p.includes('/evidence/')));
+    const size = (path) => page.evaluate(async (p) => { const i = await createImageBitmap(new Blob([window.ide.workspace.read(p)])); return [i.width, i.height]; }, path);
+    await page.click('.browser [title=スクリーンショット]');
+    await page.click('.menu >> text=ページ全体を保存');
+    await page.waitForFunction(() => [...window.ide.workspace.files.keys()].some((p) => p.includes('/evidence/')));
+    const [first] = await shots();
+    assert.match(first, /^WebSample\/evidence\/\d{8}-\d{6}_shot-jsp\.png$/);
+    assert.ok((await size(first))[1] > 1200);
+    await page.waitForTimeout(1500);
+    assert.equal(await t.console(), log);
+    // コピー
+    await t.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.click('.browser [title=スクリーンショット]');
+    await page.click('.menu >> text=見えている範囲をコピー');
+    await page.waitForSelector('.toast:has-text("コピーしました")');
+    assert.deepEqual(await page.evaluate(async () => (await navigator.clipboard.read())[0].types), ['image/png']);
+
+    // AI から
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    // いま開いているページ。入力した値はそのまま
+    await ok(['screenshot', '--visible', '-o', 'WebSample/evidence/IT-01.png'], /保存しました: WebSample\/evidence\/IT-01\.png（1280×836）[\s\S]*URL: http:\/\/localhost:8080\/WebSample\/shot\.jsp/);
+    assert.equal(await page.evaluate(() => document.querySelector('.browser iframe').contentDocument.querySelector('#t').value), '新しい値');
+    const bytes = await page.evaluate(async () => { let d = await (await navigator.storage.getDirectory()).getDirectoryHandle('work'); for (const s of ['WebSample', 'evidence']) d = await d.getDirectoryHandle(s); return (await (await d.getFileHandle('IT-01.png')).getFile()).size; });
+    assert.ok(bytes > 5000);
+    await ok(['screenshot', '-o', 'WebSample/evidence/IT-01.png'], /もうあります/, 2);
+    await ok(['screenshot', '/WebSample/hello', '--width', '800', '--no-bar', '--force', '-o', 'WebSample/evidence/IT-01.png'], /800×800[\s\S]*HTTP 200/);
+    assert.deepEqual(await size('WebSample/evidence/IT-01.png'), [800, 800]);
+    await ok(['screenshot', '/WebSample/none'], /evidence\/\d+-\d+_none\.png[\s\S]*HTTP 404/, 1);
+    await ok(['screenshot', '-o', '../x.png'], /保存先は/, 2);
+    await ok(['screenshot', '-o', 'WebSample/evidence/x.jpg'], /\.png/, 2);
+    await ok(['screenshot', '/Nai/x'], /Web アプリがありません/, 2);
+    assert.equal(await page.evaluate(() => document.querySelector('.browser iframe').style.width), '');
   },
 
   async junit(t) {
@@ -601,36 +710,7 @@ public class DbServlet extends HttpServlet {
   // AI からの実行の依頼（.java-ide/requests → results）。ide.sh と同じ 2 つの形式で置く
   async agent(t) {
     const { page } = t;
-    await page.evaluate(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('work', { create: true }); });
-    await page.click('[data-command=claude]');
-    await page.click('.claude .main');
-    await page.click('dialog .primary');
-    await page.waitForSelector('.linked[data-state=linked]');
-    let n = 0;
-    const ask = (args, { edit = null, nul = false } = {}) => page.evaluate(async ([a, id, zero, before]) => {
-      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('work');
-      const d = await root.getDirectoryHandle('.java-ide', { create: true });
-      const [q, r] = [await d.getDirectoryHandle('requests', { create: true }), await d.getDirectoryHandle('results', { create: true })];
-      if (before) { // 直前の編集も、実行に入る
-        const parts = before[0].split('/');
-        let x = root;
-        for (const s of parts.slice(0, -1)) x = await x.getDirectoryHandle(s, { create: true });
-        const w = await (await x.getFileHandle(parts.at(-1), { create: true })).createWritable();
-        await w.write(before[1]);
-        await w.close();
-      }
-      const w = await (await q.getFileHandle(id + '.req', { create: true })).createWritable();
-      await w.write(zero ? a.join('\0') + '\0' : JSON.stringify({ args: a }));
-      await w.close();
-      const read = async (name) => (await (await r.getFileHandle(id + name)).getFile()).text();
-      for (let i = 0; i < 600; i++) {
-        const code = await read('.done').catch(() => '');
-        if (code) return { code: Number(code), text: await read('.txt') };
-        await new Promise((f) => { setTimeout(f, 100); });
-      }
-      throw new Error('返事がない: ' + a.join(' '));
-    }, [args, String(++n).padStart(3, '0'), nul, edit]);
-    const ok = async (args, want, code = 0, o) => { const r = await ask(args, o); assert.equal(r.code, code, `${args.join(' ')}: ${r.text}`); assert.match(r.text, want); return r.text; };
+    const { ok, ask } = await link(t);
 
     // 許可するまでは動かない
     await ok(['run', 'HelloJava/src/intro/Hello.java'], /許可されていません/, 126);

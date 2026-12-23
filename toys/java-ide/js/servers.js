@@ -2,6 +2,7 @@
 import { h, icon, showMenu, dialog, alertBox, toast } from './ui.js';
 import { java } from './java.js';
 import { web, toInner, toOuter } from './web.js';
+import { capture, fileName } from './screenshot.js';
 import { workspace, baseName } from './workspace.js';
 import { workbench, Tree } from './workbench.js';
 import { hooks } from './editor.js';
@@ -11,6 +12,8 @@ import { breakpointText, refreshDebug } from './launch.js';
 import { blank } from './assist.js';
 import { prefs } from './prefs.js';
 
+/** スクリーンショットを入れるフォルダー */
+const EVIDENCE = 'evidence';
 export const SERVER = 'ローカル・ホスト の Tomcat v11.0 サーバー';
 const state = { status: 'stopped', debug: false, id: 0, page: null };
 /** 配備してあるもの: プロジェクト → 'ok'（同期済み）| 'dirty'（再公開が必要）| 'error' */
@@ -130,7 +133,8 @@ let timer = 0;
 workspace.addEventListener('change', ({ paths }) => {
   let touched = false;
   for (const p of modules()) {
-    const hit = paths.filter((x) => x.startsWith(p + '/'));
+    // スクリーンショットを撮るたびに配備し直すと、ログイン中のセッションなどに影響する
+    const hit = paths.filter((x) => x.startsWith(p + '/') && !x.startsWith(`${p}/${EVIDENCE}/`));
     if (!hit.length || !published.has(p)) continue;
     const { webapp } = workspace.project(p);
     const onlyStatic = hit.every((x) => x.startsWith(webapp + '/') && !x.startsWith(webapp + '/WEB-INF/lib/') && !x.endsWith('/WEB-INF/web.xml'));
@@ -239,6 +243,7 @@ export class Browser {
     });
     const b = (name, title, run) => h('button.tool', { title, onclick: run }, icon(name));
     this.element = h('div.browser', {}, h('div.address', {}, b('back', '戻る', () => this.frame.contentWindow.history.back()), b('forward', '進む', () => this.frame.contentWindow.history.forward()), b('refresh', '更新', () => this.reload()), this.address, b('run', '指定 URL に移動', () => this.go(this.address.value.trim())),
+      b('camera', 'スクリーンショット', (e) => this.menu(e.currentTarget)),
       b('web', '新しいタブで開く', () => window.open(toInner(this.address.value), '_blank'))), this.frame);
   }
 
@@ -253,6 +258,71 @@ export class Browser {
   }
 
   reload() { this.frame.contentWindow.location.reload(); }
+
+  menu(button) {
+    const r = button.getBoundingClientRect();
+    const bar = prefs.get('shotBar');
+    const shoot = (full, copy) => () => this.shoot(full, copy).catch((e) => { console.error(e); alertBox('スクリーンショット', String(e.message ?? e), 'error'); });
+    showMenu([{ label: '見えている範囲を保存', icon: 'camera', run: shoot(false) }, { label: 'ページ全体を保存', icon: 'camera', run: shoot(true) }, '-',
+      { label: '見えている範囲をコピー', run: shoot(false, true) }, { label: 'ページ全体をコピー', run: shoot(true, true) }, '-',
+      { label: 'URL と日時を入れる', checked: bar, run: () => prefs.set('shotBar', !bar) }], r.left, r.bottom);
+  }
+
+  async shoot(full, copy) {
+    const win = this.page();
+    const shot = capture(win, { full, bar: prefs.get('shotBar') });
+    if (copy) {
+      // クリップボードには、押した直後に頼まないと書けない
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot.then((s) => s.blob) })]);
+      toast('スクリーンショットをコピーしました');
+      return;
+    }
+    const path = await saveShot(await shot);
+    hooks.reveal?.(path);
+    toast(`${path} に保存しました`);
+  }
+
+  /** 開いているページの window */
+  page() {
+    const win = this.frame.contentWindow;
+    let href = 'about:blank';
+    try { href = win.location.href; } catch { /* ほかのサイトに移っている */ }
+    if (!toOuter(href).startsWith('http://localhost:8080/')) throw new Error('撮れるのは http://localhost:8080/ の下のページだけです。先にページを開いてください');
+    return win;
+  }
+
+  /** AI から撮る。画面の広さによらず同じ大きさになるように、そのあいだだけ枠の大きさをそろえる */
+  async shootAt({ width, height, full, bar }) {
+    const win = this.page();
+    const old = this.frame.style.cssText;
+    this.frame.style.cssText = `position:absolute;left:0;top:32px;flex:none;width:${width}px;height:${height}px`;
+    try {
+      await new Promise((r) => { setTimeout(r, 200); });
+      return await capture(win, { full, bar });
+    } finally { this.frame.style.cssText = old; }
+  }
+}
+
+/** URL の Web アプリのプロジェクト。コンテキストがいちばん長く合うもの */
+export function projectOf(url, projects = workspace.projects()) {
+  const context = (p) => workspace.project(p).context;
+  return projects.filter((p) => workspace.project(p).web && (!context(p) || `${new URL(url).pathname}/`.startsWith(`/${context(p)}/`))).sort((a, b) => context(b).length - context(a).length)[0];
+}
+
+/** プロジェクトの evidence フォルダーに保存する。path を省くと、日時とページの名前から決める */
+export async function saveShot(shot, path = null) {
+  if (!path) {
+    const project = projectOf(shot.url);
+    if (!project) throw new Error('このページのプロジェクトが見つからないので、保存先を決められません');
+    const base = `${project}/${EVIDENCE}/${fileName(shot.url, shot.time)}`;
+    path = base;
+    for (let i = 2; workspace.exists(path); i++) path = base.replace(/\.png$/, `-${i}.png`);
+  }
+  await workspace.write(path, new Uint8Array(await shot.blob.arrayBuffer()));
+  // 撮り直したときに、開いている画像が前のままにならないように
+  const old = workbench.editors.find((e) => e.path === path);
+  if (old) workbench.removeEditor(old);
+  return path;
 }
 
 export function openBrowser(url) {
