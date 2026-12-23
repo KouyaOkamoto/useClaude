@@ -27,19 +27,21 @@ export function words(line) {
   }
 }
 
-/** ファイルを読む。{ before: [手順], cases: [{ id, title, line, set, steps }] }。間違いは、まとめて投げる */
+/** ファイルを読む。{ before: [手順], states: Map(名前 → { id, line, set, steps }), cases: [{ id, title, line, set, steps }] }。
+ * state は、データベースの状態を作る手順。ケースの --restore で選ばれたときに、初めて動かす。間違いは、まとめて投げる */
 export function parse(text) {
   const errors = [];
   const common = {};
   const before = [];
   const cases = [];
+  const states = new Map();
   let into = null;
   text.replace(/^\ufeff/, '').split(/\r?\n/).forEach((raw, n) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     try {
       const [name, ...args] = words(line);
-      if (name === 'set' || name === 'case') {
+      if (['set', 'case', 'state'].includes(name)) {
         const own = {};
         const rest = [];
         while (args.length) {
@@ -51,6 +53,14 @@ export function parse(text) {
         if (name === 'set') {
           if (cases.length || rest.length) throw new Error('set は、最初の case より前に、オプションだけを書きます');
           Object.assign(common, own);
+          return;
+        }
+        if (name === 'state') {
+          into = [];
+          if (cases.length) throw new Error('state は、最初の case より前に書きます');
+          if (rest.length !== 1 || !NAME.test(rest[0]) || own.table || own.width) throw new Error('書き方: state 名前 [--restore 元の状態] [--db データベース名]');
+          if (states.has(rest[0])) throw new Error(`名前が重なっています: ${rest[0]}`);
+          states.set(rest[0], { id: rest[0], state: true, line: n + 1, set: own, steps: into });
           return;
         }
         const [id, ...title] = rest;
@@ -67,29 +77,39 @@ export function parse(text) {
         return;
       }
       if (!STEPS.has(name)) throw new Error(`知らない命令です: ${name}（使えるもの: ${[...STEPS].join(' ')}）`);
-      if (!into) throw new Error('手順は、case か before の後に書きます');
+      if (!into) throw new Error('手順は、case か state か before の後に書きます');
+      if ((name === 'shot' || name === 'expect-db') && [...states.values()].some((x) => x.steps === into)) throw new Error(`${name} は、state の中では使えません`);
       into.push({ line: n + 1, text: line, name, ...expectations(name, args) });
     } catch (e) { errors.push(`${n + 1} 行目: ${e.message}\n    ${line}`); }
   });
-  if (!errors.length) for (const c of cases) if (!c.steps.length) errors.push(`${c.line} 行目: 手順がありません: ${c.id ?? ''}`);
+  if (!errors.length) for (const c of [...states.values(), ...cases]) if (!c.steps.length) errors.push(`${c.line} 行目: 手順がありません: ${c.id ?? ''}`);
   if (!errors.length && !cases.length) errors.push('case の行がありません');
   if (errors.length) throw new Error(errors.join('\n'));
   for (const c of cases) c.set = { ...common, ...c.set };
-  return { before, cases };
+  for (const c of states.values()) {
+    c.set = { db: common.db, ...c.set };
+    if (!c.set.db) throw new Error(`${c.line} 行目: state には、set か state の行に --db が必要です`);
+    for (let x = c, n = 0; x; x = states.get(x.set.restore)) if (n++ > states.size) throw new Error(`${c.line} 行目: --restore が、自分自身に戻ってきます: ${c.id}`);
+  }
+  return { before, states, cases };
 }
 
-/** どの手順にも付けられる確かめ方を抜き出す。--status 番号、--has 文字、--blocked（入力チェックで止まる） */
+/** どの手順にも付けられる確かめ方を抜き出す。--status 番号、--has 文字、--blocked（入力チェックで止まる）、--exact 文字（改行と空白も区別）。
+ * http には、--empty（本文がない）と --json '…'（書き方や項目の順番によらず、中身が同じ）も */
 function expectations(name, args) {
   if (!['open', 'click', 'fill', 'http', 'sql'].includes(name)) return { args };
   const rest = [];
-  const want = { status: null, has: [], blocked: false };
+  const want = { status: null, has: [], exact: [], json: null, empty: false, blocked: false };
   while (args.length) {
     const a = args.shift();
     if (a === '--blocked') want.blocked = true;
-    else if (a === '--status' || a === '--has') {
+    else if (a === '--empty' && name === 'http') want.empty = true;
+    else if (['--status', '--has', '--exact'].includes(a) || (a === '--json' && name === 'http')) {
       if (!args.length) throw new Error(`${a} に値がありません`);
       const v = args.shift();
       if (a === '--has') want.has.push(v);
+      else if (a === '--exact') want.exact.push(v);
+      else if (a === '--json') { try { want.json = { value: JSON.parse(v) }; } catch (e) { throw new Error(`--json の値が JSON ではありません（'…' で囲んでください）: ${e.message}`); } }
       else if (/^[1-5]\d\d$/.test(v)) want.status = Number(v);
       else throw new Error('--status は HTTP の番号です（例: --status 404）');
     } else rest.push(a);
@@ -97,8 +117,28 @@ function expectations(name, args) {
   return { args: rest, want };
 }
 
+const same = (s) => s.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+/** 改行と空白も区別して、文字があるか。なければ理由。違いが改行と空白だけなら、実際の文字を見せる */
+export function exactly(text, want) {
+  const [t, w] = [same(text), same(want)];
+  if (t.includes(w)) return null;
+  const near = w.trim() && new RegExp(w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*')).exec(t);
+  return near ? `改行か空白が違います。実際は ${JSON.stringify(near[0])}` : '見つかりません';
+}
+
+/** JSON の中身の違い。[場所と違い] */
+export function jsonDiff(want, now, at = '全体') {
+  const kind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+  const inside = (k) => (at === '全体' ? '' : at) + k;
+  if (kind(want) !== kind(now) || (typeof want !== 'object' || want === null)) return want === now ? [] : [`${at}: ${JSON.stringify(want)} のはずが ${JSON.stringify(now)?.slice(0, 200)}`];
+  if (Array.isArray(want)) return [...(want.length === now.length ? [] : [`${at}: ${want.length} 個のはずが ${now.length} 個`]), ...want.slice(0, now.length).flatMap((v, i) => jsonDiff(v, now[i], inside(`[${i}]`)))];
+  return [...Object.keys(want).flatMap((k) => (Object.hasOwn(now, k) ? jsonDiff(want[k], now[k], inside(`.${k}`)) : [`${inside(`.${k}`)}: ありません`])), ...Object.keys(now).filter((k) => !Object.hasOwn(want, k)).map((k) => `${inside(`.${k}`)}: 余分です`)];
+}
+
 /** 手順の結果 [出力, 終了コード, HTTP の番号] が、期待どおりか。違えば理由を返す */
-export function judge(step, [text, code, status]) {
+export function judge(step, out) {
+  const [text, code, status] = out;
+  const body = out.body ?? text;
   const { want } = step;
   if (!want) return code ? 'この手順が失敗しました' : null;
   const missing = want.has.filter((x) => !text.replace(/\s+/g, '').includes(x.replace(/\s+/g, '')));
@@ -107,6 +147,14 @@ export function judge(step, [text, code, status]) {
   if (want.blocked && !blocked) return '入力チェックで止まるはずが、止まりませんでした';
   if (blocked && !want.blocked) return '入力チェックで止まりました（それが正しいなら --blocked）';
   if (missing.length) return `出力に「${missing.join('」「')}」がありません`;
+  for (const x of want.exact) { const why = exactly(body, x); if (why) return `${JSON.stringify(x)} と、改行と空白も含めて同じ文字: ${why}`; }
+  if (want.empty && body !== '') return `応答の本文は空のはずが、${body.length} 文字ありました`;
+  if (want.json) {
+    let now;
+    try { now = JSON.parse(body); } catch { return '応答の本文が JSON ではありません'; }
+    const diff = jsonDiff(want.json.value, now);
+    if (diff.length) return `JSON の中身が違います: ${diff.slice(0, 5).join('、')}${diff.length > 5 ? ` など ${diff.length} か所` : ''}`;
+  }
   if (want.status === null && status >= 400) return `HTTP ${status} でした（それが正しいなら --status ${status}）`;
   if (code && !(code === 1 && (want.blocked || (want.status !== null && status === want.status)))) return 'この手順が失敗しました';
   return null;
