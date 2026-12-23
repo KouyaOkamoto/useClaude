@@ -1,5 +1,6 @@
 // PC のフォルダーとの連携（File System Access API）。コードは PC に、実行環境はこのタブに置く。Docker のバインドマウントにあたる。
 // 前回そろえたときの状態（base）を覚えておき、フォルダーと IDE のどちらが変わったかを見て、変わったほうを写す。両方なら止めて選んでもらう。
+import { track } from './log.js';
 import { workspace, isTextPath, decodeText, toBytes, parentOf } from './workspace.js';
 
 const LIMIT = 5000;
@@ -122,7 +123,12 @@ class Folder extends EventTarget {
       const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000)'], { type: 'text/javascript' }));
       this.#ticker = new Worker(url);
       URL.revokeObjectURL(url);
-      this.#ticker.onmessage = () => { if (!this.#busy && this.state === 'linked') { this.sync(); this.dispatchEvent(new Event('tick')); } };
+      this.#ticker.onmessage = () => {
+        if (this.state !== 'linked') return;
+        if (!this.#busy) this.sync();
+        // 同期が止まっていても、記録の書き出しと再起動の依頼は受け付ける
+        this.dispatchEvent(new Event('tick'));
+      };
     }
     this.#changed();
   }
@@ -190,7 +196,7 @@ class Folder extends EventTarget {
       if (this.state !== 'linked') return;
       this.#busy = true;
       try {
-        await this.#pass(options);
+        await track('フォルダーとの同期', this.#pass(options));
         this.synced = new Date();
         this.#problem('');
       } catch (e) {
@@ -469,8 +475,11 @@ class Folder extends EventTarget {
 
   async #status(name) { return (await this.#handle.getDirectoryHandle(STATUS_DIR, { create: true })).getDirectoryHandle(name, { create: true }); }
 
-  /** 一番古い依頼を取り出す。{ id, args, old } か null */
-  async takeRequest() {
+  /** .java-ide のハンドル */
+  statusDirectory() { return this.#handle.getDirectoryHandle(STATUS_DIR, { create: true }); }
+
+  /** 一番古い依頼を取り出す。{ id, args, old } か null。want があれば、その命令だけ */
+  async takeRequest(want = null) {
     const dir = await this.#status('requests');
     const list = [];
     for await (const [name, handle] of dir.entries()) if (handle.kind === 'file' && name.endsWith('.req')) list.push([name, handle]);
@@ -482,6 +491,7 @@ class Folder extends EventTarget {
         const json = text.replace(/^\ufeff/, '').trim().startsWith('{');
         let args = [];
         if (json) { try { args = JSON.parse(text.replace(/^\ufeff/, '')).args; } catch { if (Date.now() - f.lastModified < 2000) continue; } } else args = text.replace(/\0$/, '').split('\0');
+        if (want && args[0] !== want) continue;
         await dir.removeEntry(name);
         return { id: name.slice(0, -4), args: Array.isArray(args) ? args.map(String) : [], old: Date.now() - f.lastModified > 60000 };
       } catch (e) { if (e.name === 'NotAllowedError') throw e; /* 取り消されたか、読めなかった */ }

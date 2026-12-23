@@ -1,6 +1,7 @@
 // ブラウザ内の Java（CheerpJ・Java 21）。中身は vendor/jars/ide.jar（java/src/ide）。
 // CheerpJ はページのメインスレッドで動く。利用者のプログラムはループのたびに制御を返すので、実行中も画面は動く。
 import { workspace, toBytes } from './workspace.js';
+import { note, track } from './log.js';
 
 const LOADER = 'https://cjrtnc.leaningtech.com/5.0/loader.js';
 const jar = (n) => '/app' + new URL(`../vendor/jars/${n}.jar`, import.meta.url).pathname;
@@ -35,6 +36,7 @@ class Java extends EventTarget {
   #set(state, message = '') {
     this.state = state;
     this.message = message;
+    note(`Java: ${state} ${message}`);
     this.dispatchEvent(new Event('change'));
   }
 
@@ -135,7 +137,7 @@ class Java extends EventTarget {
   #call(name, ...args) {
     const job = this.#queue.then(async () => {
       await this.start();
-      return this.#main[name](...args);
+      return track(`Java ${name}`, this.#main[name](...args));
     });
     this.#queue = job.catch(() => {});
     return job;
@@ -263,7 +265,7 @@ class Java extends EventTarget {
     const done = new Promise((r) => this.#serverJobs.set(job, r));
     const error = String(await this.#call(method, ...args));
     if (error) { this.#serverJobs.delete(job); throw new Error(error); }
-    const e = await done;
+    const e = await track(`Tomcat ${job}`, done);
     if (e.error) throw new Error(e.error);
     return e.ms;
   }
@@ -316,7 +318,7 @@ class Java extends EventTarget {
     // CheerpJ は同時に2つ呼び出すと失敗する（1ページの CSS と JS が同時に来る）ので、順番に渡す。
     // 渡すだけですぐ戻り、中身は Java のスレッドが処理するので、ブレークポイントで止まっていても詰まらない
     await this.#call('request', server, id, method, uri, query, headers.map(([k, v]) => `${k}\0${v}\0`).join(''), signed(body));
-    return done;
+    return track(`Tomcat への要求 ${method} ${uri}`, done);
   }
 
   async serverStop(id) {

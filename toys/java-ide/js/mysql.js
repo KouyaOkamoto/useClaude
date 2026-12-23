@@ -1,5 +1,6 @@
 // ページの中の MySQL サーバー（js/mysql-worker.js）の開始・停止と、接続（バイト列のパイプ）。
 // Java（Connector/J）からの接続も、画面の MySQL クライアント（js/mysql-client.js）も、同じ connect() を使う。
+import { note, track } from './log.js';
 
 class Pipe {
   chunks = [];
@@ -71,17 +72,18 @@ export class MySQLServer extends EventTarget {
   #exited = null;
 
   #set(state, message = '') {
+    if (state !== this.state) note(`MySQL: ${state} ${message}`);
     this.state = state;
     this.message = message;
     this.dispatchEvent(new Event('change'));
   }
 
   #call(type) {
-    return new Promise((resolve, reject) => {
+    return track(`MySQL ${type}`, new Promise((resolve, reject) => {
       const call = ++this.#sequence;
       this.#calls.set(call, { resolve, reject });
       this.worker.postMessage({ type, call });
-    });
+    }));
   }
 
   /** 起動する。戻り値の fresh は、まっさらなデータディレクトリーで始まったかどうか */

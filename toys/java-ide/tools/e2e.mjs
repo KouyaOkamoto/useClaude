@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -332,6 +332,58 @@ const SCENARIOS = {
     assert.equal(await page.evaluate(() => window.ideDialog), undefined);
     await ok(['open', '/WebSample/form.jsp'], /HTTP 200/);
     await ok(['fill', '題名', 'こころ', '--enter'], /Enter を押しました[\s\S]*save\.jsp → 302[\s\S]*こころ/);
+  },
+
+  async recover(t) {
+    const { page } = t;
+    await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const at = async (p, f, ...a) => p.evaluate(`(async (...a) => { const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('work'); const d = await root.getDirectoryHandle('.java-ide', { create: true }); return (${f})(d, ...a); })(${a.map((x) => JSON.stringify(x)).join(',')})`);
+    const send = (id, args) => at(page, async (d, i, a) => { const w = await (await (await d.getDirectoryHandle('requests', { create: true })).getFileHandle(i + '.req', { create: true })).createWritable(); await w.write(JSON.stringify({ args: a })); await w.close(); }, id, args);
+    const read = (p, name) => at(p, async (d, n) => { let x = d; const parts = n.split('/'); for (const s of parts.slice(0, -1)) x = await x.getDirectoryHandle(s); return (await (await x.getFileHandle(parts.at(-1))).getFile()).text(); }, name).catch(() => null);
+    const answer = async (id, s = 70) => { for (let i = 0; i < s * 5; i++) { const code = await read(page, `results/${id}.done`); if (code) return [Number(code), await read(page, `results/${id}.txt`)]; await page.waitForTimeout(200); } throw new Error('返事がない: ' + id); };
+
+    // 保存していない編集があれば断る
+    await page.evaluate(() => { const e = window.ide.openFile('HelloJava/src/intro/Hello.java'); e.view.dispatch({ changes: { from: 0, insert: '/' } }); });
+    await send('a1', ['restart']);
+    let r = await answer('a1');
+    assert.equal(r[0], 1, r[1]);
+    assert.match(r[1], /保存していない編集.*Hello\.java/);
+    await page.evaluate(() => { const e = window.ide.workbench.active; e.view.dispatch({ changes: { from: 0, to: 1, insert: '' } }); return window.ide.commands.save(); });
+    await page.waitForFunction(() => !window.ide.workbench.active.dirty);
+
+    // ビルドが終わらなくなっても、再起動の依頼は通る。待っていた依頼にも返事が来る
+    await page.evaluate(() => { window.before = true; window.ide.builder.build = () => new Promise(() => {}); });
+    await send('b1', ['run', 'HelloJava/src/intro/Hello.java']);
+    await page.waitForTimeout(3000);
+    await send('b2', ['restart']);
+    r = await answer('b1', 30);
+    assert.equal(r[0], 125);
+    assert.match(r[1], /再起動したので、中断/);
+    r = await answer('b2');
+    assert.equal(r[0], 0, r[1]);
+    assert.match(r[1], /IDE を再起動しました（\d+ 秒）/);
+    assert.equal(await page.evaluate(() => window.before), undefined);
+    await send('c1', ['run', 'HelloJava/src/intro/Hello.java']);
+    r = await answer('c1');
+    assert.match(r[1], /こんにちは！/);
+    // 記録は、読み込み直す前のものも残る
+    await page.waitForTimeout(1500);
+    const log = await read(page, 'log.txt');
+    assert.match(log, /依頼 restart: 終了コード 1[\s\S]*再起動します[\s\S]*IDE のページを読み込みました[\s\S]*依頼 run: 終了コード 0/);
+
+    // ページごと固まったら、見張りが知らせる。戻れば消える
+    const other = await t.context.newPage();
+    await other.goto(URL_ + 'style.css');
+    page.evaluate(() => { const end = Date.now() + 40000; while (Date.now() < end); }).catch(() => {});
+    let frozen = null;
+    for (let i = 0; i < 40 && !frozen; i++) { await other.waitForTimeout(1000); frozen = await read(other, 'frozen.txt'); }
+    assert.match(frozen ?? '', /固まっています/);
+    await page.waitForFunction(() => window.ide);
+    await page.waitForTimeout(4000);
+    assert.equal(await read(page, 'frozen.txt'), null);
   },
 
   async junit(t) {

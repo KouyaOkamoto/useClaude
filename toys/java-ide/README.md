@@ -38,6 +38,7 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"
   sh .java-ide/ide.sh http GET /WebSample/hello
   sh .java-ide/ide.sh open /WebSample/hello      # IDE のブラウザーに表示する
+  sh .java-ide/ide.sh restart                    # 固まったときに、IDE を読み込み直す。動きの記録は .java-ide/log.txt
   sh .java-ide/ide.sh screenshot /WebSample/hello -o WebSample/evidence/IT-01.png
   # 開いているページの操作と確認。対象は、画面に見えるラベルやボタンの文字で選ぶ
   sh .java-ide/ide.sh look
