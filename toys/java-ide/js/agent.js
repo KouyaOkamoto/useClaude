@@ -9,6 +9,7 @@ import { describe, prepareTests, runTests, selectTests, testFiles } from './juni
 import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, saveShot } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
+import { databaseOf, dump, load } from './snapshot.js';
 import { java } from './java.js';
 import { web, toOuter } from './web.js';
 import * as ui from './page.js';
@@ -153,6 +154,22 @@ async function act(o, accept, action, quiet) {
 
 // ------------------------------------------------------------------ 依頼ごとの処理。[出力, 終了コード, HTTP の番号] を返す
 
+async function connect(db = '') {
+  if (prefs.get('dbPassword') === null) throw new Refused('MySQL の初期設定（root のパスワード）が済んでいません。IDE の画面で決めてもらってください。');
+  if (mysql.state !== 'running' && !await step('MySQL の準備', startMySQL(), 100)) throw new Refused('MySQL を始められませんでした。');
+  return step('MySQL への接続', MySQLClient.connect(mysql, { user: prefs.get('dbUser'), password: prefs.get('dbPassword'), database: db }), 30);
+}
+
+/** 復元する前の状態を、自動で残しておく名前 */
+const BEFORE = 'before-restore';
+const rowsText = (summary) => summary.map(([t, n, next]) => `  ${t}: ${n} 行${next ? `（次の番号 ${next}）` : ''}\n`).join('') || '  （表はありません）\n';
+/** 接続を開いて job(query) を行う。1 つの文が終わらなければ、接続を切って止める */
+async function withDatabase(label, s, job) {
+  const c = await connect();
+  const query = async (sql) => (await limit(c.query(sql), s, () => c.close())).at(-1);
+  try { return await track(label, job(query)); } finally { if (!c.closed) c.close(); }
+}
+
 const COMMANDS = {
   async run(args) {
     const [o, [path, ...rest]] = options(args, { '--stdin': 'stdin', '--timeout': 'timeout' });
@@ -218,9 +235,7 @@ const COMMANDS = {
     const [o, rest] = options(args, { '--db': 'db', '-f': 'file', '--file': 'file', '--timeout': 'timeout' }, true);
     const text = o.file ? workspace.read(resolve(o.file)) : rest.join(' ');
     if (typeof text !== 'string' || !text.trim()) throw new Refused('使い方: sql [--db データベース名] "SQL"　または　sql -f ファイル.sql');
-    if (prefs.get('dbPassword') === null) throw new Refused('MySQL の初期設定（root のパスワード）が済んでいません。IDE の画面で決めてもらってください。');
-    if (mysql.state !== 'running' && !await step('MySQL の準備', startMySQL(), 100)) throw new Refused('MySQL を始められませんでした。');
-    const c = await step('MySQL への接続', MySQLClient.connect(mysql, { user: prefs.get('dbUser'), password: prefs.get('dbPassword'), database: o.db ?? '' }), 30);
+    const c = await connect(o.db);
     let out = '';
     try {
       const { list, rest: last } = splitSql(text);
@@ -239,6 +254,54 @@ const COMMANDS = {
       if (!c.closed) c.close();
       refreshDatabases();
     }
+  },
+
+  async db(args) {
+    const [flags, left] = flagsOf(args, ['--force']);
+    const [o, [action, name, ...more]] = options(left, { '--db': 'db', '--timeout': 'timeout' }, true);
+    const usage = '使い方: db save 名前 [--db データベース名] [--force]　|　db restore 名前　|　db list';
+    const s = seconds(o.timeout, 60);
+    if (action === 'list' && !name) {
+      const list = await folder.snapshots();
+      return [list.map((x) => `${x.name}  ${new Date(x.time).toLocaleString('ja-JP')}  ${Math.ceil(x.size / 1024)} KB\n`).join('') || '保存したものはありません。db save 名前 で保存できます。\n', 0];
+    }
+    if (!['save', 'restore'].includes(action) || !name || more.length) throw new Refused(usage);
+    if (/[\\/:*?"<>|\x00-\x1f]|^[.\s-]|[.\s]$/.test(name) || name.length > 80) throw new Refused(`名前に使えない文字があります: ${name}`);
+    const saved = await folder.readSnapshot(name);
+
+    if (action === 'save') {
+      if (name === BEFORE) throw new Refused(`${BEFORE} は、復元する前の状態を自動で残すための名前です。別の名前にしてください。`);
+      if (saved !== null && !flags.has('--force')) throw new Refused(`${name} は、もう保存してあります。上書きするなら --force を付けてください。`);
+      return withDatabase('DB の保存', s, async (query) => {
+        const all = (await query("SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') ORDER BY schema_name")).rows.map((r) => r[0]);
+        const db = o.db ?? (all.length === 1 ? all[0] : null);
+        if (!db || !all.includes(db)) throw new Refused(`${db ? `データベース ${db} はありません` : '--db でデータベースを選んでください'}: ${all.join('、') || '（データベースがありません）'}`);
+        const { text, summary, notes: missing } = await dump(query, db);
+        await folder.writeSnapshot(name, text);
+        return [`${db} を ${name} に保存しました（.java-ide/db/${name}.sql）\n${rowsText(summary)}${missing.map((x) => `注意: ${x}\n`).join('')}`, 0];
+      });
+    }
+
+    if (o.db || flags.size) throw new Refused(`${usage}\n復元する先は、保存したときのデータベースです。`);
+    if (saved === null) throw new Refused(`${name} は保存されていません。あるもの: ${(await folder.snapshots()).map((x) => x.name).join('、') || 'なし'}`);
+    const db = databaseOf(saved);
+    if (!db) throw new Refused(`.java-ide/db/${name}.sql は、db save で作ったファイルではありません。`);
+    let before = null;
+    let missing = [];
+    await withDatabase('DB の復元の前の保存', s, async (query) => {
+      if (!(await query('SELECT schema_name FROM information_schema.schemata')).rows.some((r) => r[0] === db)) return;
+      ({ text: before, notes: missing } = await dump(query, db));
+      await folder.writeSnapshot(BEFORE, before);
+    });
+    try {
+      const summary = await withDatabase('DB の復元', s, async (query) => { await load(query, db, saved); return (await dump(query, db)).summary; });
+      return [`${db} を ${name} の状態に戻しました\n${rowsText(summary)}${before === null ? '' : `戻す前の状態は ${BEFORE} に残しました（取り消すなら db restore ${BEFORE}）\n`}${missing.map((x) => `注意: 戻す前の状態のうち、${x}\n`).join('')}`, 0];
+    } catch (e) {
+      const why = e.code === 1205 ? 'ほかの接続が表を使っています。確定していないトランザクション（mysql コマンドラインや実行中のプログラム）を終わらせてください。' : e.message;
+      let after = '';
+      if (before !== null) after = await withDatabase('DB の復元の取り消し', s, (query) => load(query, db, before)).then(() => 'データは、復元する前の状態のままです。', (x) => `復元する前の状態にも戻せませんでした（${x.message}）。${BEFORE} に残してあります。`);
+      throw new Refused(`復元できませんでした: ${why}\n${after}`, 1);
+    } finally { refreshDatabases(); }
   },
 
   async http(args) {
@@ -427,6 +490,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   run [--stdin '1行目\\n2行目\\n'] ファイル.java [引数…]   main を実行する
   test [フォルダー | ファイル.java | ファイル.java#メソッド]   JUnit 5 のテストを実行する（省略するとすべて）
   sql [--db 名前] "SELECT …"   |   sql -f ファイル.sql    SQL を実行する
+  db save 名前 [--db データベース名]   |   db restore 名前   |   db list   データベースの状態を保存する・戻す（次に振られる番号も）
   http [メソッド] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]   Tomcat に配備して要求を送る
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
@@ -552,6 +616,8 @@ sh .java-ide/ide.sh run HelloJava/src/intro/Hello.java 引数1    # main を実�
 sh .java-ide/ide.sh run --stdin '山田\\n2\\n' HelloJava/src/intro/Greeting.java   # 標準入力を渡す
 sh .java-ide/ide.sh test                                  # JUnit 5 のテストをすべて。test ファイル.java#メソッド なら 1 つだけ
 sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"   # SQL。ファイルなら sql -f パス.sql
+sh .java-ide/ide.sh db save start --db shop               # データベースの状態を保存する（.java-ide/db/start.sql）。db list で一覧
+sh .java-ide/ide.sh db restore start                      # 保存した状態に戻す。次に振られる番号（AUTO_INCREMENT）も戻る
 sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ）
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
 sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザーに表示して、利用者に見せる
@@ -572,7 +638,8 @@ sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody
 - 対象の名前は、ちょうど合うものが優先。なければ名前の一部が合うものを選び、出力に「注意: …名前の一部が合う…」と出る。目当てのボタンが画面から消えていて別のものを押した可能性があるので、出たら必ず確かめること
 - 合うものがいくつもあるときは、何も押さずに候補を出して終了コード 2。\`--in 同じ行の文字\` か \`--nth 番号\`（1 から。\`--in\` と一緒なら、その中での番号）で 1 つに決める
 - \`confirm\` は、\`click\` に \`--accept\` を付けたときだけ OK になる。\`alert\` などの文字は出力に出るが、スクリーンショットには写らない
-- 画面からの登録・削除も DB を変える。テストで足したデータは、最後に消すか利用者に伝えること
+- 画面からの登録・削除も DB を変える。テストの前に \`db save\` し、ケースごとや最後に \`db restore\` すれば、データも番号も毎回同じになる。テストで足したデータを残すときは、利用者に伝えること
+- \`db restore\` は、そのデータベースの今の中身をすべて置き換える。戻す前の状態は \`before-restore\` に 1 つだけ残る（\`db restore before-restore\` で取り消せる）。自分で保存していない変更があるかもしれないときは、利用者に確かめること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
 - 124 の「…が終わりません」が続くときは、\`.java-ide/log.txt\`（IDE の動きの記録。止まっている処理と、そこまでに起きたこと）を読んでから \`restart\` する。終わったら、固まったことと記録の要点を利用者に伝えること。\`restart\` すると、開いていたページとログインの状態は消える（ファイルとデータベースは残る）
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと

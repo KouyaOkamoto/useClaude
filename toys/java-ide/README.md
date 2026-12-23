@@ -36,6 +36,8 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh run HelloJava/src/intro/Hello.java
   sh .java-ide/ide.sh test                       # JUnit 5 のテスト。全部通れば終了コード 0
   sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"
+  sh .java-ide/ide.sh db save start --db shop    # データベースの状態を .java-ide/db/start.sql に保存する
+  sh .java-ide/ide.sh db restore start           # その状態に戻す。次に振られる番号も戻る
   sh .java-ide/ide.sh http GET /WebSample/hello
   sh .java-ide/ide.sh open /WebSample/hello      # IDE のブラウザーに表示する
   sh .java-ide/ide.sh restart                    # 固まったときに、IDE を読み込み直す。動きの記録は .java-ide/log.txt
