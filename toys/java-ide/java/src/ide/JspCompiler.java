@@ -56,7 +56,7 @@ public final class JspCompiler extends Compiler {
         StringBuilder cp = new StringBuilder(Web.classPath);
         String classes = ctxt.getRealPath("/WEB-INF/classes");
         if (classes != null) cp.append(File.pathSeparator).append(classes);
-        Build.Result r = Build.compileForRun(cp.toString(), List.of(new Build.Source(name.replace('.', '/') + ".java", code)), Build.Mode.PLAIN);
+        Build.Result r = Build.compilePage(cp.toString(), new Build.Source(name.replace('.', '/') + ".java", code));
         List<JavacErrorDetail> errors = new ArrayList<>();
         for (Diagnostic<?> d : r.diagnostics) {
             if (d.getKind() == Diagnostic.Kind.ERROR) {

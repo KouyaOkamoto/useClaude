@@ -39,6 +39,22 @@ export function cover(projects) {
 }
 /** 次に配備するときは、ふつうのコンパイルに戻る */
 export const uncover = () => covered.clear();
+/** いまのテスト用の日付（scenario の --today。なければ ''）と、それぞれのアプリを始めたときの日付 */
+let day = '';
+const born = new Map();
+/** サーバーの中の日付を、ms だけずらす。始めるときに日付を覚えるアプリがあるので、日付が変わったら、次に使うときに読み込み直す */
+export async function setToday(name, ms) {
+  if (!name && !day) return;
+  day = name;
+  await java.today(ms);
+  for (const p of published.keys()) if ((born.get(p) ?? '') !== day) published.set(p, 'dirty');
+}
+/** 本当の日付に戻す */
+export async function endToday() {
+  if (!day) return;
+  await setToday('', 0);
+  await publish();
+}
 const LABEL = { stopped: '停止', starting: '始動中…', started: '始動済み', stopping: '停止中…' };
 
 const modules = () => prefs.get('deployed').filter((p) => workspace.exists(p) && workspace.project(p).web);
@@ -124,6 +140,7 @@ async function deploy(project) {
     // デバッガが覚えるファイルの表は1つなので、ブレークポイントは最後に配備したプロジェクトで効く
     const points = covered.has(project) ? '+' : state.debug ? breakpointText(project) : recorded.has(project) ? '-' : null;
     built.set(project, points);
+    born.set(project, day);
     const job = java.deploy(state.id, project, points);
     web.deploying = job.catch(() => {});
     await job;

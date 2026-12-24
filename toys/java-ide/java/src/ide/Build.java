@@ -149,27 +149,58 @@ final class Build {
      */
     static Result compileForRun(String classPath, List<Source> units, Mode mode) throws java.io.IOException {
         List<Source> rest = new ArrayList<>(units);
-        Result r = compile(classPath, mode == Mode.PLAIN ? rest : instrument(rest, mode));
+        for (Source s : units) Today.done(s.path, true);
+        Result r = compile(classPath, mode == Mode.PLAIN ? rest : instrument(rest, mode, Set.of()));
         if (r.ok) return r;
         for (int i = 0; i < 20; i++) {
             Result plain = compile(classPath, rest);
             if (plain.ok) {
                 for (Mode m : mode == Mode.DEBUG ? List.of(Mode.DEBUG, Mode.RUN) : mode == Mode.COVER ? List.of(Mode.COVER, Mode.RUN) : List.of(Mode.RUN)) {
                     if (mode == Mode.COVER && m == Mode.RUN) for (Source s : rest) Cov.drop(s.path);
-                    r = compile(classPath, instrument(rest, m));
+                    Set<String> skip = Set.of();
+                    r = compile(classPath, instrument(rest, m, skip));
                     if (r.ok) return r;
+                    // 日付の置き換えで型が合わなくなったのなら、そのファイルだけは置き換えない
+                    skip = errors(r);
+                    r = compile(classPath, instrument(rest, m, skip));
+                    if (r.ok) {
+                        undated(rest, skip);
+                        return r;
+                    }
                 }
+                undated(rest, null);
                 return plain;
             }
-            Set<String> bad = new HashSet<>();
-            for (Diagnostic<? extends JavaFileObject> d : plain.diagnostics) {
-                if (d.getKind() == Diagnostic.Kind.ERROR && d.getSource() instanceof JavaFileObject f) bad.add(pathOf(f));
-            }
+            Set<String> bad = errors(plain);
             int before = rest.size();
             if (mode == Mode.COVER) bad.forEach(Cov::drop);
             rest.removeIf(s -> bad.contains(s.path));
             if (rest.size() == before) return plain;
         }
+        return r;
+    }
+
+    private static Set<String> errors(Result r) {
+        Set<String> bad = new HashSet<>();
+        for (Diagnostic<? extends JavaFileObject> d : r.diagnostics) {
+            if (d.getKind() == Diagnostic.Kind.ERROR && d.getSource() instanceof JavaFileObject f) bad.add(pathOf(f));
+        }
+        return bad;
+    }
+
+    /** 日付をずらせないファイルを覚える。only が null なら全部 */
+    private static void undated(List<Source> units, Set<String> only) {
+        for (Source s : units) if ((only == null || only.contains(s.path)) && Dates.USED.matcher(s.code).find()) Today.done(s.path, false);
+    }
+
+    /** JSP から作られたソース。差し込むのは、日付の置き換えだけ */
+    static Result compilePage(String classPath, Source s) throws java.io.IOException {
+        Today.done(s.path, true);
+        if (!Dates.USED.matcher(s.code).find()) return compileForRun(classPath, List.of(s), Mode.PLAIN);
+        Result r = compile(classPath, instrument(List.of(s), Mode.PLAIN, Set.of()));
+        if (r.ok) return r;
+        r = compileForRun(classPath, List.of(s), Mode.PLAIN);
+        if (r.ok) Today.done(s.path, false);
         return r;
     }
 
@@ -193,17 +224,27 @@ final class Build {
 
     // ------------------------------------------------------------------ 差し込み
 
-    static List<Source> instrument(List<Source> units, Mode mode) throws java.io.IOException {
+    /** undated のファイルでは、日付の置き換えをしない。mode が PLAIN なら、日付の置き換えだけをする */
+    static List<Source> instrument(List<Source> units, Mode mode, Set<String> undated) throws java.io.IOException {
         if (units.isEmpty()) return units;
         return workshop("parse", "").run(List.of("-proc:none"), new DiagnosticCollector<>(), units, task -> {
             try {
-                Trees trees = Trees.instance(task);
-                List<Source> out = new ArrayList<>();
-                int i = 0;
+                SourcePositions positions = Trees.instance(task).getSourcePositions();
+                List<CompilationUnitTree> trees = new ArrayList<>();
+                /** パッケージ → その中のクラスの名前 */
+                Map<String, Set<String>> packages = new HashMap<>();
                 for (CompilationUnitTree cu : task.parse()) {
+                    trees.add(cu);
+                    for (Tree t : cu.getTypeDecls()) if (t instanceof ClassTree c) packages.computeIfAbsent(String.valueOf(cu.getPackageName()), k -> new HashSet<>()).add(c.getSimpleName().toString());
+                }
+                List<Source> out = new ArrayList<>();
+                for (int i = 0; i < trees.size(); i++) {
+                    CompilationUnitTree cu = trees.get(i);
                     Source s = units.get(i);
-                    out.add(new Source(s.path, new Inserter(cu, trees.getSourcePositions(), s.code, Dbg.fileId(s.path), mode, mode == Mode.COVER ? Cov.unit(s.path, s.code) : null).run()));
-                    i++;
+                    Set<String> near = undated.contains(s.path) ? null : packages.getOrDefault(String.valueOf(cu.getPackageName()), Set.of());
+                    Dates d = mode == Mode.PLAIN ? new Dates(cu, positions, s.code, near)
+                        : new Inserter(cu, positions, s.code, near, Dbg.fileId(s.path), mode, mode == Mode.COVER ? Cov.unit(s.path, s.code) : null);
+                    out.add(new Source(s.path, d.run()));
                 }
                 return out;
             } catch (java.io.IOException e) {
@@ -212,36 +253,43 @@ final class Build {
         });
     }
 
-    /** 改行を増やさずに差し込むので、スタックトレースの行番号は元のソースと同じになる */
-    private static final class Inserter extends TreeScanner<Void, Void> {
-        private record Edit(int from, int to, String text, boolean close, int order) { }
+    /** ソースへの差し込みの土台と、いまの日時を調べる呼び出しの置き換え（Today）。型は分からないので、名前と import で決める */
+    private static class Dates extends TreeScanner<Void, Void> {
+        record Edit(int from, int to, String text, boolean close, int order) { }
+
+        /** 置き換えるものがありそうか */
+        static final java.util.regex.Pattern USED = java.util.regex.Pattern.compile("\\bnow\\b|currentTimeMillis|\\bClock\\b|\\b(Gregorian)?Calendar\\b|\\bnew\\s+(java\\s*\\.\\s*util\\s*\\.\\s*)?Date\\b|\\bDate\\s*::");
+        private static final Map<String, String> PACKAGES = new HashMap<>();
+        static {
+            for (String n : List.of("LocalDate", "LocalTime", "LocalDateTime", "ZonedDateTime", "OffsetDateTime", "OffsetTime", "Instant", "Year", "YearMonth", "MonthDay", "Clock")) PACKAGES.put(n, "java.time");
+            for (String n : List.of("Date", "Calendar", "GregorianCalendar")) PACKAGES.put(n, "java.util");
+            PACKAGES.put("System", "java.lang");
+        }
 
         final CompilationUnitTree cu;
         final SourcePositions positions;
         final String code;
-        final int file;
-        final boolean debug;
-        /** カバレッジを記録するとき */
-        final Cov.Unit cover;
         final List<Edit> edits = new ArrayList<>();
-        /** いま使える変数（値が入っていることが分かっているもの）。ラムダ式とクラスの境目で空にする */
-        List<String> vars = new ArrayList<>();
-        /** 表示用のクラス名（Outer.Inner）と、いちばん外側のクラスの完全な名前 */
-        String className = "";
-        String outer = "";
-        final String fileName;
-        /** いまのメソッドの Frame を入れた変数。初期化子の中では null */
-        String frame;
-        int frames;
+        /** 同じパッケージのクラス。null なら、日付は置き換えない */
+        private final Set<String> near;
+        /** このファイルの中で宣言されたクラスと型変数 */
+        private final Set<String> own = new HashSet<>();
 
-        Inserter(CompilationUnitTree cu, SourcePositions positions, String code, int file, Mode mode, Cov.Unit cover) {
-            this.cover = cover;
+        Dates(CompilationUnitTree cu, SourcePositions positions, String code, Set<String> near) {
             this.cu = cu;
             this.positions = positions;
             this.code = code;
-            this.file = file;
-            this.debug = mode == Mode.DEBUG;
-            this.fileName = cu.getSourceFile().getName().replaceFirst(".*/", "");
+            this.near = near;
+            if (near != null) new TreeScanner<Void, Void>() {
+                @Override public Void visitClass(ClassTree n, Void p) {
+                    own.add(n.getSimpleName().toString());
+                    return super.visitClass(n, p);
+                }
+                @Override public Void visitTypeParameter(TypeParameterTree n, Void p) {
+                    own.add(n.getName().toString());
+                    return super.visitTypeParameter(n, p);
+                }
+            }.scan(cu, null);
         }
 
         String run() {
@@ -264,6 +312,95 @@ final class Build {
         int end(Tree t) { return (int) positions.getEndPosition(cu, t); }
         void open(int at, String text) { edits.add(new Edit(at, at, text, false, edits.size())); }
         void close(int at, String text) { edits.add(new Edit(at, at, text, true, edits.size())); }
+        void replace(Tree t, String text) { edits.add(new Edit(start(t), end(t), text, false, edits.size())); }
+
+        /** JDK のどのクラスを指しているか。PACKAGES にあるものの名前か、そうでなければ null */
+        private String known(Tree t) {
+            if (near == null || t == null) return null;
+            String text = t.toString();
+            String name = text.substring(text.lastIndexOf('.') + 1);
+            String home = PACKAGES.get(name);
+            if (home == null) return null;
+            if (!text.equals(name)) return text.equals(home + "." + name) ? name : null;
+            if (own.contains(name)) return null;
+            boolean wild = home.equals("java.lang");
+            for (ImportTree i : cu.getImports()) {
+                String q = i.getQualifiedIdentifier().toString();
+                if (!i.isStatic() && q.endsWith("." + name)) return q.equals(home + "." + name) ? name : null;
+                if (!i.isStatic() && q.equals(home + ".*")) wild = true;
+            }
+            return wild && !near.contains(name) ? name : null;
+        }
+
+        /** Today の中の、同じ働きのメソッド。なければ null */
+        private static String twin(String type, String method) {
+            if (type == null) return null;
+            return switch (type) {
+                case "System" -> method.equals("currentTimeMillis") ? method : null;
+                case "Clock" -> method.startsWith("system") || method.startsWith("tick") && !method.equals("tick") ? method : null;
+                case "Calendar", "GregorianCalendar" -> method.equals("getInstance") ? method : null;
+                case "Date" -> null;
+                default -> method.equals("now") ? "now" + type : null;
+            };
+        }
+
+        @Override public Void visitMethodInvocation(MethodInvocationTree n, Void p) {
+            String to = null;
+            if (n.getMethodSelect() instanceof MemberSelectTree m) to = twin(known(m.getExpression()), m.getIdentifier().toString());
+            else if (near != null && n.getMethodSelect() instanceof IdentifierTree i) {
+                // import static java.time.LocalDate.now;
+                for (ImportTree x : cu.getImports()) {
+                    if (to != null || !x.isStatic() || !(x.getQualifiedIdentifier() instanceof MemberSelectTree q)) continue;
+                    String type = q.getExpression().toString();
+                    String name = type.substring(type.lastIndexOf('.') + 1);
+                    if (q.getIdentifier().contentEquals(i.getName()) && type.equals(PACKAGES.get(name) + "." + name)) to = twin(name, i.getName().toString());
+                }
+            }
+            if (to == null || start(n.getMethodSelect()) < 0) return super.visitMethodInvocation(n, p);
+            replace(n.getMethodSelect(), "ide.Today." + to);
+            return scan(n.getArguments(), p);
+        }
+
+        @Override public Void visitNewClass(NewClassTree n, Void p) {
+            String type = n.getClassBody() == null && n.getEnclosingExpression() == null ? known(n.getIdentifier()) : null;
+            int count = n.getArguments().size();
+            if (start(n) < 0 || !("Date".equals(type) && count == 0 || "GregorianCalendar".equals(type) && count < 3)) return super.visitNewClass(n, p);
+            edits.add(new Edit(start(n), end(n.getIdentifier()), "ide.Today.new" + type, false, edits.size()));
+            return scan(n.getArguments(), p);
+        }
+
+        @Override public Void visitMemberReference(MemberReferenceTree n, Void p) {
+            String type = known(n.getQualifierExpression());
+            String to = n.getMode() == MemberReferenceTree.ReferenceMode.NEW ? "Date".equals(type) || "GregorianCalendar".equals(type) ? "new" + type : null : twin(type, n.getName().toString());
+            if (to == null || start(n) < 0) return super.visitMemberReference(n, p);
+            replace(n, "ide.Today::" + to);
+            return null;
+        }
+    }
+
+    /** 改行を増やさずに差し込むので、スタックトレースの行番号は元のソースと同じになる */
+    private static final class Inserter extends Dates {
+        final int file;
+        final boolean debug;
+        /** カバレッジを記録するとき */
+        final Cov.Unit cover;
+        /** いま使える変数（値が入っていることが分かっているもの）。ラムダ式とクラスの境目で空にする */
+        List<String> vars = new ArrayList<>();
+        /** 表示用のクラス名（Outer.Inner）と、いちばん外側のクラスの完全な名前 */
+        String className = "";
+        String outer = "";
+        final String fileName;
+        /** いまのメソッドの Frame を入れた変数。初期化子の中では null */
+        String frame;
+        int frames;
+
+        Inserter(CompilationUnitTree cu, SourcePositions positions, String code, Set<String> near, int file, Mode mode, Cov.Unit cover) {
+            super(cu, positions, code, near);
+            this.cover = cover;
+            this.file = file;
+            this.debug = mode == Mode.DEBUG;
+            this.fileName = cu.getSourceFile().getName().replaceFirst(".*/", "");
+        }
 
         /** 文の前に、いまの行を覚えるコード（デバッグ実行ではデバッガの確認）を入れる */
         void hook(StatementTree s) {

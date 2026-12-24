@@ -57,6 +57,7 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario --stale   # いまのコードと合わない証跡を調べる。--force も付けると撮り直す
   ```
   動くのはタブの中だけだが、データベースと連携中のフォルダーは書き換えられる。そのフォルダーに書き込めるほかのプログラムも、同じことを頼める
+- シナリオに `--today 2027-01-12` と書くと、サーバーの中の Java と JSP だけがその日付で動く（`java/src/ide/Today.java`）。MySQL の日付は変わらない
 - `.git`・`.claude`・`.vscode`・`node_modules`・`bin`・`target`・`build/classes` などは取り込まない。5000 ファイルまで
 - IDE から Claude にログインすることはない（サブスクリプションのログインを他のアプリに組み込むことは、Anthropic の規約で認められていない）。Anthropic とは関係のない、非公式の機能
 

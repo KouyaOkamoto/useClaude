@@ -290,6 +290,9 @@ class Java extends EventTarget {
   /** 止めずに記録する。places は "ファイル\t最初の行\t最後の行\tメソッド\n…"、limit は行の数。0 で終わる。戻り値は省いた数 */
   async record(places, limit) { return Number(await this.#call('record', places, limit)); }
 
+  /** サーバーの中の日付をずらす（scenario の --today）。ms が null なら変えない。日付をずらせないファイルを返す */
+  async today(ms = null) { return String(await this.#call('today', ms === null ? '' : String(ms))).split('\n').filter(Boolean); }
+
   /** カバレッジ。start で記録を始め、report で JSON を返す */
   async coverage(what) { return String(await this.#call('coverage', what)); }
 

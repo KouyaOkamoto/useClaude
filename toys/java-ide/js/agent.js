@@ -6,7 +6,7 @@ import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
 import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
-import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, cover, recordable, saveShot, uncover } from './servers.js';
+import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, cover, endToday, recordable, saveShot, setToday, uncover } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { databaseOf, dump, load, reset } from './snapshot.js';
@@ -203,6 +203,8 @@ async function restoreDatabase(name, saved, s, keep = true, memo = null) {
   } finally { refreshDatabases(); }
 }
 
+/** いまの日時を調べる SQL */
+const SQL_NOW = /\b(?:(?:NOW|SYSDATE|CURDATE|CURTIME|UTC_DATE|UTC_TIME|UTC_TIMESTAMP|UNIX_TIMESTAMP)\s*\(|CURRENT_(?:DATE|TIME|TIMESTAMP)\b|LOCALTIME(?:STAMP)?\b)/i;
 /** debug の途中なら { places, projects, limit }。places は java.record に渡す形 */
 let tracing = null;
 const beginTrace = async () => { recorder.start(); await java.record(tracing?.places ?? '', tracing?.limit ?? 200); };
@@ -638,6 +640,8 @@ const COMMANDS = {
       const { frame } = openBrowser();
       if (frame.src) { frame.src = 'about:blank'; for (let i = 0; i < 40 && frame.contentWindow.location.href !== 'about:blank'; i++) await ui.wait(50); }
     };
+    /** ケースか state の日付にする。指定がなければ、本当の日付 */
+    const dateOf = (c) => setToday(c.set.today ?? '', c.set.today ? script.shiftOf(c.set.today) : 0);
     /** state の結果。{ 名前: { result, restore, seconds, steps, failure } } */
     const states = {};
     /** 名前の状態にする。state なら、最初の 1 回だけ手順で作って覚えておく */
@@ -655,9 +659,12 @@ const COMMANDS = {
       const start = performance.now();
       const x = stage(state);
       const [trouble] = await attempt(async () => {
+        await dateOf(state);
         await protect(db);
         await fresh();
         for (const s of state.steps) if (!await x.play(s)) return [''];
+        await x.dated();
+        if (x.failure) return [''];
         restores.set(name, (await withDatabase('状態の保存', 60, (query) => dump(query, db))).text);
         return [''];
       });
@@ -736,13 +743,20 @@ const COMMANDS = {
         steps.push({ line: s.line, command: secret ? 'fill（パスワードを含むので省略。入れた欄は output）' : maskCommand(s), ok: !reason, ...(status ? { status } : {}), seconds: Math.round((performance.now() - start) / 100) / 10, output: text.trim() });
         if (s.name === 'http') {
           const name = `${c.id}_http_${replies.length + 1}.txt`;
-          files.set(name, `${c.id}　${steps.at(-1).command}\n実行日時: ${clock(new Date())}\n\n${text}`);
+          files.set(name, `${c.id}　${steps.at(-1).command}\n実行日時: ${clock(new Date())}\n${c.set.today ? `テスト用の日付: ${c.set.today}\n` : ''}\n${text}`);
           replies.push(name);
         }
         x.last = s.name;
         if (code === 124) late++;
         if (reason) x.failure = { kind: broken ? 'ERROR' : 'NG', name: s.name, line: s.line, command: steps.at(-1).command, reason, output: text.trim() };
         return !reason;
+      };
+      /** 日付を使っているのに、ずらせなかったファイルがあれば、結果を信じない */
+      const dated = async () => {
+        if (!c.set.today) return;
+        const others = projects().filter((p) => !involved.includes(p));
+        const bad = (await java.today()).filter((f) => !others.includes(f.split('/')[0]));
+        if (bad.length) x.failure = { kind: 'ERROR', name: 'http', line: c.line, command: `${c.state ? 'state' : 'case'} ${c.id}`, reason: '--today の日付にできないファイルがあります。本当の日付で動いたところがあるので、結果は使えません', output: bad.map(short).join('\n') };
       };
       /** 伏せる値を、記録から消す。合否を決めたあとに、まとめて行う（先に伏せると --has などの結果が変わる） */
       const tidy = () => {
@@ -752,7 +766,7 @@ const COMMANDS = {
         for (const f of replies) files.set(f, clean(files.get(f)));
         if (x.failure) Object.assign(x.failure, { command: clean(x.failure.command), reason: cleanReason(x.failure.reason), output: clean(x.failure.output) });
       };
-      return Object.assign(x, { read, shoot, play, tidy });
+      return Object.assign(x, { read, shoot, play, tidy, dated });
     };
     const marker = keep ? await stale.marker(true) : null;
     for (const c of cases) {
@@ -770,6 +784,7 @@ const COMMANDS = {
         const t0 = performance.now();
         if (c.set.restore) await restore(c.set.restore);
         const t1 = performance.now();
+        await dateOf(c);
         await fresh();
         Object.assign(times, { restore: sec(t1 - t0), fresh: sec(performance.now() - t1) });
         for (const s of plan.before) if (!await x.play(s)) { x.failure.kind = 'ERROR'; return ['']; }
@@ -777,6 +792,7 @@ const COMMANDS = {
         const from = clock(new Date());
         await beginTrace();
         try { for (const s of c.steps) if (!await x.play(s)) break; } finally { trace = await endTrace(); }
+        await x.dated();
         if (x.first) {
           last = await x.read(table);
           files.set(`${c.id}_db_before.txt`, script.tableText(`${c.id}　操作の前`, from, maskTables(x.first)));
@@ -793,11 +809,12 @@ const COMMANDS = {
       if (failure && !['http', 'sql', 'expect-sql'].includes(failure.name)) await x.shoot(failure.kind === 'NG' ? 'ng' : 'error').catch(() => {});
       const changes = last ? maskDiff(script.compare(x.first, last)) : null;
       if (changes) files.set(`${c.id}_db_diff.txt`, `${c.id}　操作の前とあとの違い\n\n${script.diffText(changes)}`);
+      const sqlNow = c.set.today && trace && recorder.list.some((e) => e.kind === 'sql' && SQL_NOW.test(e.sql));
       const traced = trace && (x.failure || tracing) ? `${c.id}_trace.txt` : null;
       if (traced) files.set(traced, `${c.id}　通った行と変数・例外・SQL（起きた順）\n\n${trace}\n`);
       times.dbRead = sec(x.dbRead);
       const time = (Date.now() - begun) / 1000;
-      const result = { id: c.id, title: c.title, ...(c.set.restore ? { restore: c.set.restore } : {}), result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, times, shots, http: replies, ...(traced ? { trace: traced } : {}), db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
+      const result = { id: c.id, title: c.title, ...(c.set.restore ? { restore: c.set.restore } : {}), ...(c.set.today ? { today: c.set.today } : {}), result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, times, shots, http: replies, ...(traced ? { trace: traced } : {}), db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
       if (marker) {
         // 撮っている間に変わったら、どのコードの証跡とも言えない
         const same = (await marker.code(involved)).id === code.id;
@@ -805,7 +822,7 @@ const COMMANDS = {
         result.made = { source: same ? code.id : null, ...recipe, key: marker.id, ...(marker.ide ? { ide: marker.ide } : {}) };
       }
       results.push(result);
-      lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
+      lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${sqlNow ? '\n      注意: SQL の NOW() などを使っています。--today で変わるのは Java の日付だけで、MySQL は本当の日付です' : ''}${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
       // 途中で止まっても残るように、ケースごとに書き出す
       if (keep) {
         const before = past.find((p) => p.id === c.id);
@@ -913,6 +930,10 @@ export async function restarted() {
   if (saved.was.length) text += `再起動の前に続いていた処理: ${saved.was.join('、')}\n`;
   await folder.answerRequest(saved.id, text, code);
 }
+
+// どう終わっても、テスト用の日付を残さない
+const scenario = COMMANDS.scenario;
+COMMANDS.scenario = async (args) => { try { return await scenario(args); } finally { await endToday().catch((e) => note(`日付を戻せませんでした: ${e.message}`)); } };
 
 const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   status                                         状態と、実行できるもの
@@ -1111,7 +1132,10 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - 画面を通さずに直接送る確認は、\`http … --session browser\` で、画面のログインのまま送れる（\`http\` でログアウトすると、画面もログアウトになる）。何人かの利用者を使い分けるなら \`--session sato\` のように名前を付ける。どれも、次のケースには残らない
 - \`expect\` と \`--has\` は、改行と空白の違いを無視する。改行が正しく表示されることは \`expect --exact "1 行目\\n2 行目"\` で確かめる
 - 「○○を行ったあと」のような前提は \`state\` で作る。途中で失敗したら、それを使うケースだけが \`ERROR\` になる。\`state\` の前には \`before\` の手順は動かない。\`--restore\` を付けない \`state\` は今のデータベースから始まるので、\`DROP\` から始まる SQL などで、いつも同じ状態になるようにする
-- \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈
+- \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\` \`--today\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈
+- 期限や延滞など、日付で変わるものは \`--today 2027-01-12\`（時刻も決めるなら \`--today "2027-01-12 23:59:58"\`）で確かめる。アプリにテスト用の日付の仕組みを入れなくてよい。\`set\`・\`state\`・\`case\` の行に書ける。日付だけなら時刻は今のままで、どちらも時計は進む
+  - 変わるのは、サーバーの中の Java と JSP の \`LocalDate.now()\`・\`new Date()\`・\`System.currentTimeMillis()\`・\`Calendar.getInstance()\`・\`Clock.system…()\` など。始めるときに日付を覚えるアプリのために、前のケースと日付が違えば読み込み直す
+  - 変わらないもの: MySQL の \`NOW()\` や \`DEFAULT CURRENT_TIMESTAMP\`、jar の中のコード、画面の JavaScript、セッションの期限と \`session.getLastAccessedTime()\`、証跡の「実行日時」（本当の時刻。指定した日付は \`results.json\` の \`today\` に残る）
 - ケースごとに、Cookie と画面は最初からになる。失敗したケースは、その画面を撮って次に進む
 - 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、失敗したケースの \`番号_trace.txt\`（SQL・例外）、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
 - \`OK\` は合格、\`NG\` は期待と違う、\`ERROR\` は手順を実行できなかった（ボタンが見つからないなど。手順の書き間違いかもしれない）
