@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -740,6 +740,72 @@ case W-5
     await ok(['click', '送る'], /confirm が出ました: 「よい？」 → キャンセル/);
   },
 
+  async crypto(t) {
+    // ブラウザーの暗号機能で計算しても、JDK と同じ結果になる
+    await t.write('HelloJava/src/Pb.java', `import java.util.*;
+import javax.crypto.*;
+import javax.crypto.spec.*;
+public class Pb {
+	static byte[] make(SecretKeyFactory f, String p, byte[] s, int n, int bits) throws Exception { return f.generateSecret(new PBEKeySpec(p.toCharArray(), s, n, bits)).getEncoded(); }
+	public static void main(String[] args) throws Exception {
+		int bad = 0;
+		for (String a : List.of("PBKDF2WithHmacSHA1", "PBKDF2WithHmacSHA256", "PBKDF2WithHmacSHA384", "PBKDF2WithHmacSHA512"))
+			for (String p : List.of("pass word", "パスワード𠮷", "", "x".repeat(200)))
+				for (int bits : new int[] {128, 256, 776}) {
+					byte[] salt = {1, -2, 3, 127, -128, 0, 7, 8};
+					if (!Arrays.equals(make(SecretKeyFactory.getInstance(a), p, salt, 3, bits), make(SecretKeyFactory.getInstance(a, "SunJCE"), p, salt, 3, bits))) { bad++; System.out.println(a + " " + p + " " + bits); }
+				}
+		System.out.println("違い " + bad);
+		System.out.println(HexFormat.of().formatHex(make(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256"), "password", "salt".getBytes(), 4096, 256)));
+		long t = System.currentTimeMillis();
+		make(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256"), "a", new byte[16], 600000, 256);
+		System.out.println(System.currentTimeMillis() - t < 5000 ? "速い" : "遅い " + (System.currentTimeMillis() - t));
+		SecretKeyFactory f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+		SecretKey k = f.generateSecret(new PBEKeySpec("ab".toCharArray(), new byte[8], 5, 128));
+		System.out.println(k.getAlgorithm() + " " + k.getFormat() + " " + ((PBEKeySpec) f.getKeySpec(k, PBEKeySpec.class)).getIterationCount() + " " + new SecretKeySpec(k.getEncoded(), "AES").getEncoded().length);
+		try { f.generateSecret(new PBEKeySpec("ab".toCharArray())); } catch (java.security.spec.InvalidKeySpecException e) { System.out.println("例外 " + e.getMessage()); }
+	}
+}
+`);
+    assert.match(await t.run('HelloJava/src/Pb.java'), /違い 0\nc5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a\n速い\nPBKDF2WithHmacSHA256 RAW 5 16\n例外 Salt not found/);
+  },
+
+  async reset(t) {
+    const r = await t.page.evaluate(async () => {
+      const { dump, load, reset } = await import('./js/snapshot.js');
+      const { MySQLClient } = await import('./js/mysql-client.js');
+      const c = await MySQLClient.connect(window.ide.mysql, { user: window.ide.prefs.get('dbUser'), password: window.ide.prefs.get('dbPassword'), database: '' });
+      const sent = [];
+      const q = async (sql) => { sent.push(sql); return (await c.query(sql)).at(-1); };
+      const all = async (text) => { for (const x of text.split(';').filter((y) => y.trim())) await q(x); };
+      const base = `CREATE DATABASE rs; USE rs; CREATE TABLE a (id INT PRIMARY KEY AUTO_INCREMENT, s VARCHAR(20) UNIQUE, b BLOB, at TIMESTAMP NULL, x INT AS (LENGTH(s))); CREATE TABLE c (id INT PRIMARY KEY AUTO_INCREMENT, a INT, FOREIGN KEY (a) REFERENCES a (id) ON DELETE CASCADE); CREATE TABLE n (v FLOAT, j JSON); CREATE TABLE z (id INT PRIMARY KEY AUTO_INCREMENT);
+        INSERT INTO a (id, s, b, at) VALUES (0, 'い''\\n', x'00ff', '2026-01-02 03:04:05'), (5, NULL, '', NULL); INSERT INTO c (a) VALUES (1), (5); INSERT INTO n VALUES (0.1, '{"a": [1]}'), (NULL, NULL); CREATE VIEW w AS SELECT * FROM a`;
+      await all(base);
+      const text = (await dump(q, 'rs')).text;
+      await load(q, 'rs', text);
+      const want = await dump(q, 'rs');
+      const out = [];
+      for (const [name, sql, quick] of [
+        ['何もしない', 'DO 0', true], ['追加・変更・削除', "INSERT INTO c (a) VALUES (5); UPDATE a SET s = 'ろ' WHERE id = 1; DELETE FROM a WHERE id = 5; DELETE FROM n", true],
+        ['番号だけ進む', "INSERT INTO z VALUES (); DELETE FROM z; INSERT IGNORE INTO a (s) VALUES ('い''\\n')", true], ['空にする', 'SET foreign_key_checks = 0; TRUNCATE a; TRUNCATE c; TRUNCATE n', true],
+        ['列を足す', 'ALTER TABLE n ADD COLUMN k INT', false], ['表を足す', 'CREATE TABLE extra (i INT)', false], ['表を消す', 'DROP TABLE z', false], ['ビューを変える', 'CREATE OR REPLACE VIEW w AS SELECT 1 AS one', false], ['トリガー', 'CREATE TRIGGER tr BEFORE INSERT ON z FOR EACH ROW SET @x = 1', false],
+      ]) {
+        await q('USE rs');
+        await q('SET foreign_key_checks = 1');
+        await all(sql);
+        sent.length = 0;
+        const made = await reset(q, 'rs', want, await dump(q, 'rs'));
+        const ddl = sent.some((x) => /^(DROP|CREATE)/.test(x));
+        if (Boolean(made) !== quick || ddl) out.push(`${name}: ${made ? '速い' : '戻せない'}${ddl ? ' 作り直した' : ''}`);
+        if (!made) await load(q, 'rs', text);
+        if ((await dump(q, 'rs')).text !== want.text) out.push(`${name}: 元と違う`);
+      }
+      c.close();
+      return out;
+    });
+    assert.deepEqual(r, []);
+  },
+
   async trace(t) {
     const { page } = t;
     const J = 'WebSample/src/main/java/tr/';
@@ -1289,7 +1355,19 @@ public class DbServlet extends HttpServlet {
     await page.waitForFunction(() => window.ide.folder.conflicts.size === 0, null, { timeout: 5000 });
 
     // プロジェクトが丸ごと消えても、IDE からは勝手に消さない
-    await disk('remove', 'FromDisk');
+    // エクスプローラーのように、1 つずつゆっくり消えていくとき
+    await page.evaluate(async () => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('work');
+      const watch = setInterval(() => window.ide.folder.sync(), 30);
+      try {
+        const d = await root.getDirectoryHandle('FromDisk');
+        const all = [];
+        const list = async (x) => { for (const [n, h] of await Array.fromAsync(x.entries())) { if (h.kind === 'directory') await list(h); all.push([x, n]); } };
+        await list(d);
+        for (const [x, n] of all) { await x.removeEntry(n); await new Promise((r) => { setTimeout(r, 120); }); }
+        await root.removeEntry('FromDisk');
+      } finally { clearInterval(watch); }
+    });
     await page.waitForFunction(() => window.ide.folder.missing.has('FromDisk'));
     assert.equal(await page.evaluate(() => window.ide.workspace.exists('FromDisk/src/e/D.java')), true);
     await t.command('claude');

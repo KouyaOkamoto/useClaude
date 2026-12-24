@@ -266,10 +266,21 @@ class Folder extends EventTarget {
 
   async #pass({ quiet = false, prefer = null }) {
     for (const p of this.excluded) if (!workspace.exists(p)) this.excluded.delete(p);
-    const disk = await this.#scan();
+    let disk = await this.#scan();
     const base = this.#base;
+    // フォルダーを丸ごと消している途中だと、ファイルを 1 つずつ消したように見える。減らなくなるまで待ってから見る
+    const living = () => new Set([...disk].filter(([, f]) => !f.dir).map(([p]) => p.split('/')[0]));
+    const gone = () => { const alive = living(); return [...base.keys()].some((p) => !disk.has(p) && workspace.files.has(p) && alive.has(p.split('/')[0])); };
+    const look = () => [...disk.keys()].sort().join('\n');
+    for (let i = 0; i < 30 && gone(); i++) {
+      const before = look();
+      await new Promise((r) => { setTimeout(r, 300); });
+      disk = await this.#scan();
+      if (look() === before) break;
+    }
     const mine = [...workspace.files.keys()].filter((p) => this.includes(p));
-    const alive = new Set([...disk.keys()].map((p) => p.split('/')[0]));
+    // 空のフォルダーだけが残っているのは、なくなったのと同じ。IDE からは消さずに聞く
+    const alive = living();
     const missing = new Set();
     const conflicts = new Set();
     const pull = new Map();
