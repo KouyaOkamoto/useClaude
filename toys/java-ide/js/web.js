@@ -21,13 +21,15 @@ class Web {
   /** Service Worker の応答では Set-Cookie が効かないので、localhost:8080 の Cookie は自分で持つ */
   cookies = [];
   #other = { cookies: [] };
+  /** 名前 → { cookies }。http --session 名前 */
+  #named = new Map();
   /** 画面のブラウザーからの要求の記録と、いま処理中の数・最後に終わった時刻（js/page.js が、画面が落ち着いたかを見る） */
   log = [];
   active = 0;
   last = 0;
 
   /** Cookie を全部捨てる。画面のブラウザーのものも、http 命令のものも */
-  forget() { this.cookies = []; this.#other.cookies = []; }
+  forget() { this.cookies = []; this.#other.cookies = []; this.#named.clear(); }
 
   listen() {
     navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
@@ -53,11 +55,12 @@ class Web {
     });
   }
 
-  /** AI からの要求。Cookie は画面のブラウザーと分け、応答は書き換えずに返す */
-  async ask(m) {
+  /** AI からの要求。応答は書き換えずに返す。Cookie は、session が browser なら画面のブラウザーのもの、名前ならその名前のもの、なければ画面と別の 1 組 */
+  async ask(m, session = null) {
     await this.deploying;
     if (!this.server) throw new Error('サーバーが動いていません');
-    return this.#serve(m, this.#other);
+    if (session && session !== 'browser' && !this.#named.has(session)) this.#named.set(session, { cookies: [] });
+    return this.#serve(m, session === 'browser' ? this : session ? this.#named.get(session) : this.#other);
   }
 
   /** other があれば、その Cookie を使う */

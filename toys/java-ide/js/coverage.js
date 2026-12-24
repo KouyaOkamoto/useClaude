@@ -4,7 +4,7 @@ import { java } from './java.js';
 import { workspace } from './workspace.js';
 import { hooks, textEditors } from './editor.js';
 
-/** 最後の結果。{ titles, files: [{ path, code, points, lines: Map(行 → { hit, miss, never, unknown }), hit, total }], failed: [パス], dropped: [パス] }。
+/** 最後の結果。{ titles, files: [{ path, code, points, lines: Map(行 → { hit, miss, never, unknown }), hit, total }], failed: [パス], dropped: [パス], diff: 前回との差か null }。
  * never は、else のない if がいつも成り立っていたこと。unknown は、条件の途中で例外が出て、どちらにもならなかったこと */
 export let last = null;
 
@@ -41,6 +41,45 @@ function sum({ path, code, points }) {
   return { path, code, points, lines: new Map([...lines].sort(([a], [b]) => a - b)), hit, total };
 }
 
+/** 前の結果との差。中身が同じファイルだけを比べる。{ was, now, total, same（動かしたものが同じか）, came, went: [[パス, [[行, 側]]]], changed: [パス] } */
+function compare(before, after, add) {
+  const d = { was: 0, now: 0, total: 0, same: add || before.titles.join('\n') === after.titles.join('\n'), came: [], went: [], changed: [] };
+  for (const f of after.files) {
+    const old = before.files.find((x) => x.path === f.path);
+    if (!old) continue;
+    if (old.code !== f.code) { d.changed.push(f.path); continue; }
+    d.was += old.hit;
+    d.now += f.hit;
+    d.total += f.total;
+    for (const [list, a, b] of [[d.came, old, f], [d.went, f, old]]) {
+      // 同じ中身からは、同じ並びの印ができる
+      const only = b.points.filter((p, i) => p[2] && p[1] !== 't' && !a.points[i][2]);
+      // 成り立つ側（t）は、中の文で分かる。成り立たない側だけが違う行には、そう付ける
+      const lines = new Map();
+      for (const [n, type] of only) if (type === 's' || !lines.has(n)) lines.set(n, type === 's' ? '' : '（if が成り立たない側）');
+      if (lines.size) list.push([f.path, [...lines].sort(([x], [y]) => x - y)]);
+    }
+  }
+  return d;
+}
+
+function difference(d, short) {
+  const n = d.now - d.was;
+  const lines = (list) => list.map(([path, all]) => {
+    const parts = [];
+    for (const [line, side] of all) {
+      const p = parts.at(-1);
+      if (p && !side && !p.side && p.to === line - 1) p.to = line; else parts.push({ from: line, to: line, side });
+    }
+    return `${short(path)}: ${parts.map((p) => (p.from === p.to ? p.from : `${p.from}-${p.to}`) + p.side).join(', ')}`;
+  }).join('、') || 'なし';
+  const moved = d.came.length || d.went.length;
+  const out = [moved ? `前回から: ${n < 0 ? '−' : n ? '＋' : '±'}${Math.abs(n)} 文（${d.was} → ${d.now} / ${d.total}）${d.same ? '' : '。動かしたものが違うので、行は出しません'}` : `前回から: 変わりなし（${d.now} / ${d.total} 文）`];
+  if (moved && d.same) out.push(`  新しく通った行: ${lines(d.came)}`, `  通らなくなった行: ${lines(d.went)}`);
+  if (d.changed.length) out.push(`  内容が変わったので、比べていないファイル: ${d.changed.map(short).join('、')}`);
+  return out;
+}
+
 /** 記録を読んで、結果にする。テストのソースは数えない。add なら、前の結果に足す（中身が変わったファイルの、前の記録は外す）。
  * 何も動いていなければ、前の結果を残して null を返す */
 export async function finish(projects, title, add = false) {
@@ -58,7 +97,9 @@ export async function finish(projects, title, add = false) {
     bad.delete(old.path);
   }
   if (add) for (const p of last.failed) if (!now.has(p)) bad.add(p);
-  last = { titles: [...(add ? last.titles : []), title], files: [...now.values()].map(sum), failed: [...bad], dropped };
+  const next = { titles: [...(add ? last.titles : []), title], files: [...now.values()].map(sum), failed: [...bad], dropped, diff: null };
+  if (last) next.diff = compare(last, next, add);
+  last = next;
   paint();
   return last;
 }
@@ -84,6 +125,7 @@ export function describe(result, { short = (p) => p, only = null, room = 60 } = 
   const files = result.files.filter((f) => !only || f.path === only).sort((a, b) => (b.total - b.hit) - (a.total - a.hit) || (a.path < b.path ? -1 : 1));
   const sum = (k) => files.reduce((n, f) => n + f[k], 0);
   const out = [];
+  if (!only && result.diff) out.push(...difference(result.diff, short));
   if (!only) out.push(`全体 ${percent(sum('hit'), sum('total'))}（文 ${sum('hit')} / ${sum('total')}、ファイル ${files.length} 個）`);
   const todo = [];
   for (const f of files) {

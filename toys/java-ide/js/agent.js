@@ -13,6 +13,7 @@ import { databaseOf, dump, load, reset } from './snapshot.js';
 import * as script from './scenario.js';
 import { candidates, place, recorder } from './trace.js';
 import { clean, cleanReason, learn, maskCommand, maskDiff, maskTables, setRules } from './mask.js';
+import * as stale from './stale.js';
 import * as coverage from './coverage.js';
 import { java } from './java.js';
 import { web, toOuter } from './web.js';
@@ -432,17 +433,19 @@ const COMMANDS = {
   },
 
   async http(args) {
-    const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout' }, true);
+    const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout', '--session': 'session' }, true);
     const method = (o.method ?? (/^[A-Za-z]+$/.test(rest[0] ?? '') ? rest.shift() : o.data === undefined ? 'GET' : 'POST')).toUpperCase();
-    if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]');
+    if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"] [--session browser|名前]');
+    if (o.session !== undefined && !/^[\w\u0080-\uffff-]{1,40}$/.test(o.session)) throw new Refused(`--session は、browser か、空白や記号のない名前です: ${o.session}`);
     const time = seconds(o.timeout, 60);
     const url = address(rest[0]);
     const { project, log, failed } = await deploy(url);
     if (failed) return [failed, 1];
+    if (o.session === 'browser' && !web.cookies.length) throw new Refused('画面でログインしていません（画面のブラウザーに Cookie が 1 つもありません）。先に open などでログインしてください。');
     const r = report([project]);
     const headers = (o.headers ?? []).map((x) => { const i = x.indexOf(':'); return [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]; });
     if (o.data !== undefined && !headers.some(([k]) => k === 'content-type')) headers.push(['content-type', /^\s*[[{]/.test(o.data) ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded']);
-    const x = await limit(web.ask({ method, path: url.pathname, query: url.search.slice(1), headers, body: o.data === undefined ? null : new TextEncoder().encode(o.data) }), time);
+    const x = await limit(web.ask({ method, path: url.pathname, query: url.search.slice(1), headers, body: o.data === undefined ? null : new TextEncoder().encode(o.data) }, o.session), time);
     const type = x.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
     const body = !x.body.length ? '' : /text|json|xml|javascript|urlencoded/i.test(type) || !type ? new TextDecoder(/charset=["']?([\w-]+)/i.exec(type)?.[1] ?? 'utf-8').decode(x.body) : `（${type}、${x.body.length} バイト）`;
     const out = [`${notes(project)}${r.errors ? `注意: コンパイルエラーのあるクラスは配備されていません。\n${r.text}\n` : ''}HTTP ${x.status}\n${x.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${body}\n${x.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, 0, x.status];
@@ -544,9 +547,10 @@ const COMMANDS = {
 
   /** 手順をまとめて実行し、証跡を残す。書き方は scenario.js */
   async scenario(args) {
-    const [on, left] = flagsOf(args, ['--force', '--no-evidence', '--coverage', '--coverage-add']);
+    const [on, left] = flagsOf(args, ['--force', '--no-evidence', '--coverage', '--coverage-add', '--stale']);
     const [path, ...only] = left;
-    if (!path || left.some((a) => a.startsWith('--'))) throw new Refused('使い方: scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence] [--coverage]');
+    if (!path || left.some((a) => a.startsWith('--'))) throw new Refused('使い方: scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence] [--coverage] [--stale]');
+    if (on.has('--stale') && (on.has('--no-evidence') || !on.has('--force') && on.size > 1)) throw new Refused('--stale に付けられるのは --force だけです（--stale --force で、古いケースを撮り直します）。--coverage は、--force と一緒のときだけ使えます。');
     const file = resolve(path);
     if (on.has('--coverage') || on.has('--coverage-add')) {
       return withCoverage(on.has('--coverage-add'), [file.split('/')[0]], `scenario ${short(file)}${only.length ? ` ${only.join(' ')}` : ''}`, () => COMMANDS.scenario(args.filter((a) => !a.startsWith('--coverage'))),
@@ -557,8 +561,39 @@ const COMMANDS = {
     let plan;
     try { plan = script.parse(typeof source === 'string' ? source : decodeText(source)); } catch (e) { throw new Refused(`${short(file)} に間違いがあるので、実行していません。\n${e.message}`); }
     const match = (id) => only.some((x) => new RegExp(`^${x.split('*').map((t) => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i').test(id));
-    const cases = only.length ? plan.cases.filter((c) => match(c.id)) : plan.cases;
+    let staleText = '';
+    let cases = only.length ? plan.cases.filter((c) => match(c.id)) : plan.cases;
     if (!cases.length) throw new Refused(`そのケースはありません: ${only.join(' ')}`);
+
+    const project = file.split('/')[0];
+    const dir = `${project}/evidence/${baseName(file).replace(/\.[^.]+$/, '')}`;
+    const keep = !on.has('--no-evidence');
+    let past = [];
+    let pastStates = {};
+    /** 証跡を撮ったときのコード。{ 番号: { パス: 印 } } */
+    let sources = {};
+    const old = workspace.read(`${dir}/results.json`);
+    if (keep && old) { try { ({ cases: past, states: pastStates = {}, sources = {} } = JSON.parse(typeof old === 'string' ? old : decodeText(old))); } catch { throw new Refused(`${short(dir)}/results.json を読めません。フォルダーを別の名前にしてから、やり直してください。`); } }
+    const involved = stale.projectsOf(plan, project, projects());
+    /** 手順の中で読むファイル（sql -f など） */
+    const find = (word) => { if (!/\.\w+$/.test(word) || word.startsWith('/')) return null; try { const p = resolve(word); return workspace.isFile(p) ? p : null; } catch { return null; } };
+    const saves = new Map();
+    const snapshot = async (name) => { if (!saves.has(name)) saves.set(name, await folder.readSnapshot(name).catch(() => null)); return saves.get(name); };
+    if (on.has('--stale')) {
+      const marker = await stale.marker(false);
+      const code = await marker?.code(involved);
+      const list = [];
+      for (const c of cases) {
+        const why = stale.reason(past.find((p) => p.id === c.id), sources, { id: marker?.id, code, recipe: marker && await marker.recipe(plan, c, snapshot, find) }, dir);
+        if (why) list.push([c, why]);
+      }
+      const gone = past.filter((p) => !plan.cases.some((c) => c.id === p.id)).map((p) => p.id);
+      const other = marker?.ide ? cases.filter((c) => { const v = past.find((p) => p.id === c.id)?.made?.ide; return v && v !== marker.ide; }).length : 0;
+      const said = `撮り直しが必要: ${list.length} 件（${cases.length} 件中）\n${list.map(([c, why]) => `  ${c.id}  ${why}\n`).join('')}${gone.length ? `シナリオにないケース: ${gone.join('、')}（results.json の件数には入っています）\n` : ''}${other ? `IDE の版が違います: ${other} 件（古いとは数えていません）\n` : ''}`;
+      if (!on.has('--force') || !list.length) return [said, list.length ? 1 : 0];
+      cases = list.map(([c]) => c);
+      staleText = said + '\n';
+    }
 
     // 途中で気づくと時間が無駄になるので、先に確かめる
     const restores = new Map();
@@ -569,18 +604,11 @@ const COMMANDS = {
       let name = set.restore;
       while (name && plan.states.has(name)) name = plan.states.get(name).set.restore;
       if (!name || restores.has(name)) continue;
-      const saved = await folder.readSnapshot(name).catch(() => null);
+      const saved = await snapshot(name);
       if (saved === null) throw new Refused(`${name} は保存されていません。先に db save ${name} で保存するか、ファイルに state ${name} を書いてください。`);
       if (!databaseOf(saved)) throw new Refused(`.java-ide/db/${name}.sql は、db save で作ったファイルではありません。`);
       restores.set(name, saved);
     }
-    const project = file.split('/')[0];
-    const dir = `${project}/evidence/${baseName(file).replace(/\.[^.]+$/, '')}`;
-    const keep = !on.has('--no-evidence');
-    let past = [];
-    let pastStates = {};
-    const old = workspace.read(`${dir}/results.json`);
-    if (keep && old) { try { ({ cases: past, states: pastStates = {} } = JSON.parse(typeof old === 'string' ? old : decodeText(old))); } catch { throw new Refused(`${short(dir)}/results.json を読めません。フォルダーを別の名前にしてから、やり直してください。`); } }
     if (keep && !on.has('--force')) {
       const taken = cases.filter((c) => past.some((p) => p.id === c.id) || workspace.under(dir).some((p) => baseName(p).startsWith(c.id + '_')));
       if (taken.length) throw new Refused(`${short(dir)} に、前の証跡があります（${taken.slice(0, 5).map((c) => c.id).join('、')}${taken.length > 5 ? ` など ${taken.length} 件` : ''}）。撮り直すなら --force、確かめるだけなら --no-evidence を付けてください。`);
@@ -726,8 +754,11 @@ const COMMANDS = {
       };
       return Object.assign(x, { read, shoot, play, tidy });
     };
+    const marker = keep ? await stale.marker(true) : null;
     for (const c of cases) {
       const { table } = c.set;
+      const code = await marker?.code(involved);
+      const recipe = await marker?.recipe(plan, c, snapshot, find);
       const begun = new Date();
       const x = stage(c);
       const { files, steps, shots, replies } = x;
@@ -767,6 +798,12 @@ const COMMANDS = {
       times.dbRead = sec(x.dbRead);
       const time = (Date.now() - begun) / 1000;
       const result = { id: c.id, title: c.title, ...(c.set.restore ? { restore: c.set.restore } : {}), result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, times, shots, http: replies, ...(traced ? { trace: traced } : {}), db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
+      if (marker) {
+        // 撮っている間に変わったら、どのコードの証跡とも言えない
+        const same = (await marker.code(involved)).id === code.id;
+        if (same) sources[code.id] = code.files;
+        result.made = { source: same ? code.id : null, ...recipe, key: marker.id, ...(marker.ide ? { ide: marker.ide } : {}) };
+      }
       results.push(result);
       lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
       // 途中で止まっても残るように、ケースごとに書き出す
@@ -776,10 +813,13 @@ const COMMANDS = {
         for (const f of [...(before?.shots ?? []), ...(before?.http ?? []), ...(before?.trace ? [before.trace] : []), ...(before?.db ? [before.db.before, before.db.after, before.db.diff] : [])]) if (workspace.isFile(`${dir}/${f}`)) change.set(`${dir}/${f}`, undefined);
         for (const [f, v] of files) change.set(`${dir}/${f}`, v);
         past = [...past.filter((p) => p.id !== c.id), result];
-        const order = plan.cases.map((x) => x.id);
-        past.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        // シナリオから消したケースは、最後に並べる
+        const order = (id) => { const i = plan.cases.findIndex((x) => x.id === id); return i < 0 ? Infinity : i; };
+        past.sort((a, b) => (order(a.id) === order(b.id) ? 0 : order(a.id) - order(b.id)));
+        const used = new Set(past.map((p) => p.made?.source));
+        sources = Object.fromEntries(Object.entries(sources).filter(([k]) => used.has(k)));
         const n = (k) => past.filter((p) => p.result === k).length;
-        change.set(`${dir}/results.json`, JSON.stringify({ scenario: short(file), updated: new Date().toISOString(), total: past.length, ok: n('OK'), ng: n('NG'), error: n('ERROR'), states: { ...pastStates, ...states }, cases: past }, null, 2) + '\n');
+        change.set(`${dir}/results.json`, JSON.stringify({ scenario: short(file), updated: new Date().toISOString(), total: past.length, ok: n('OK'), ng: n('NG'), error: n('ERROR'), states: { ...pastStates, ...states }, cases: past, sources }, null, 2) + '\n');
         // フォルダーへは、変更を見て裏で写される（js/folder.js）。待つのは最後に 1 回だけ
         await workspace.apply(change);
       }
@@ -798,7 +838,7 @@ const COMMANDS = {
     }
     const n = (k) => results.filter((x) => x.result === k).length;
     const bad = n('NG') + n('ERROR') + (cases.length - results.length);
-    return [`${notes(project)}${lines.join('\n')}\n\n${results.length} 件: OK ${n('OK')}、NG ${n('NG')}、実行できなかったもの ${n('ERROR')}${cases.length > results.length ? `、未実施 ${cases.length - results.length}` : ''}（${Math.round((Date.now() - started) / 1000)} 秒）\n${stopped ? stopped + '\n' : ''}${end}${keep ? `証跡: ${short(dir)}/（結果は results.json）\n` : ''}`, bad ? 1 : 0];
+    return [`${staleText}${notes(project)}${lines.join('\n')}\n\n${results.length} 件: OK ${n('OK')}、NG ${n('NG')}、実行できなかったもの ${n('ERROR')}${cases.length > results.length ? `、未実施 ${cases.length - results.length}` : ''}（${Math.round((Date.now() - started) / 1000)} 秒）\n${stopped ? stopped + '\n' : ''}${end}${keep ? `証跡: ${short(dir)}/（結果は results.json）\n` : ''}`, bad ? 1 : 0];
   },
 
   /** 内部ブラウザーのページを PNG にして、フォルダーに置く。パスを省くと、いま開いているページ */
@@ -882,14 +922,17 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   sql [--db 名前] "SELECT …"   |   sql -f ファイル.sql    SQL を実行する
   db save 名前 [--db データベース名]   |   db restore 名前   |   db list   データベースの状態を保存する・戻す（次に振られる番号も）
   http [メソッド] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]   Tomcat に配備して要求を送る
+    --session browser: 画面のブラウザーのログインで送る。--session 名前: 名前ごとに別のログインを使う。付けなければ、画面とは別の 1 組
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
   scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence] [--coverage]   手順をまとめて実行し、画像・表の前後・合否を プロジェクト/evidence/ファイル名/ に残す。番号は IT1-ADD-* でもよい
+    --stale: 何も動かさず、いまのコード・手順・データと合わない証跡を出す（あれば終了コード 1）。--stale --force で、それだけを撮り直す
     書き方は .java-ide/README.md の「手順をまとめて実行する」
   debug [場所 …] 命令 …                          run・test・http・open・fill・click・scenario を動かし、通った行と変数・例外・SQL を起きた順に出す
     場所: BookDao.java:42、BookDao.java:40-60、BookDao.java#insert、BookDao.java。省くと SQL と例外だけ
   run・test・scenario に --coverage を付けると        通った文の割合と、一度も通っていない行も出す（.jsp は対象外）
+    2 回目からは、前回との差（新しく通った行・通らなくなった行）も出る
     --coverage の代わりに --coverage-add で、前の記録に足す（test --coverage のあとに scenario … --coverage-add で、合わせた結果になる）
   coverage [ファイル.java | clear]               最後のカバレッジを、ファイルごとに全部見る。clear はエディターの色を消す
   restart                                        固まったときに、IDE のページを読み込み直す（保存していない編集があれば断る）。直前までの動きは .java-ide/log.txt
@@ -1065,6 +1108,7 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
   - \`wait 秒数\`: \`click\` と \`expect\` は自分で待つので、ふつうは要らない
 - \`open\`・\`click\`・\`fill\`・\`http\`・\`sql\` には、\`--status 番号\`（400 以上が正しいとき）、\`--has 文字\`（出力にあること。confirm の文章など）、\`--exact "1 行目\\n2 行目"\`（改行と空白も区別する）、\`--blocked\`（ブラウザーの入力チェックで止まること）を付けられる
 - \`http\` には、\`--json '…'\`（本文の JSON の中身が同じこと。項目の順番と空白は問わない。余分な項目があれば違いになる）と \`--empty\`（本文が空であること）も付けられる
+- 画面を通さずに直接送る確認は、\`http … --session browser\` で、画面のログインのまま送れる（\`http\` でログアウトすると、画面もログアウトになる）。何人かの利用者を使い分けるなら \`--session sato\` のように名前を付ける。どれも、次のケースには残らない
 - \`expect\` と \`--has\` は、改行と空白の違いを無視する。改行が正しく表示されることは \`expect --exact "1 行目\\n2 行目"\` で確かめる
 - 「○○を行ったあと」のような前提は \`state\` で作る。途中で失敗したら、それを使うケースだけが \`ERROR\` になる。\`state\` の前には \`before\` の手順は動かない。\`--restore\` を付けない \`state\` は今のデータベースから始まるので、\`DROP\` から始まる SQL などで、いつも同じ状態になるようにする
 - \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈
@@ -1072,9 +1116,11 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、失敗したケースの \`番号_trace.txt\`（SQL・例外）、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
 - \`OK\` は合格、\`NG\` は期待と違う、\`ERROR\` は手順を実行できなかった（ボタンが見つからないなど。手順の書き間違いかもしれない）
 - \`scenario ファイル IT1-ADD-02 IT1-EDT-*\` で一部だけ。前の証跡があると断るので、撮り直すなら \`--force\`（実行するケースの分だけ置き換える）、直したあとの確認だけなら \`--no-evidence\`
+- コードや手順を直したあとは、\`scenario ファイル --stale\` で、いまと合わない証跡を調べる（何も動かさない。あれば終了コード 1）。\`--stale --force\` で、それだけを撮り直す。コードは、配備するファイルが 1 つでも変われば全ケースが古くなる。**証跡を渡す前には、必ず 0 件にする**
+- 上の判定に使う \`results.json\` の \`made\` と \`sources\` は、\`.java-ide/evidence.key\` の鍵で作った印。値は読み取れない。鍵を消すと比べられなくなり、全ケースが古いものになる
 - パスワードは証跡に残らない。名前（\`password\` \`token\` \`csrf\` \`secret\` など）で見つけた \`http\` の値と応答、\`Cookie\` と \`Authorization\`、パスワード欄に入れた値は \`＊＊＊\` になる。ほかの名前は \`set --secret pin,memberNo\`、DB の列は \`set --hide-column employee.password_hash\`（変わったかどうかは数える）で足す。画像に写った文字と、\`sql\` に書いた \`列 = '値'\` 以外の値は伏せられない
 - \`.scenario\` ファイルと \`.java-ide/\`（\`db/*.sql\` など）には元の値が残るので、**納品物に入れない**
-- \`--coverage\` を付けると、このファイルのケースで一度も通っていない Java の行が分かる（\`coverage.txt\` にも残る）。テストの抜けを探すときに使う。割合を上げるのが目的ではない。通っていない行を見て、仕様から必要なケースだけを足す。起こせない例外の \`catch\` などは、無理に通さなくてよい。先に \`test --coverage\` を動かして、こちらを \`--coverage-add\` にすると、単体テストと合わせた結果になる
+- \`--coverage\` を付けると、このファイルのケースで一度も通っていない Java の行が分かる（\`coverage.txt\` にも残る）。テストの抜けを探すときに使う。割合を上げるのが目的ではない。通っていない行を見て、仕様から必要なケースだけを足す。起こせない例外の \`catch\` などは、無理に通さなくてよい。ケースを足したら、もう一度同じ命令を動かすと、新しく通った行が出る。先に \`test --coverage\` を動かして、こちらを \`--coverage-add\` にすると、単体テストと合わせた結果になる
 - 失敗したケースの原因は、\`debug BookDao.java#insert scenario ファイル IT1-ADD-02 --no-evidence\` のように、場所を付けて動かし直して調べる
 - 1 ケースに数秒かかる。ケースが多いときは、裏で実行するか、命令の時間切れを長くする。待つのをやめても IDE は続けていて、\`results.json\` はケースごとに更新される
 - 期待する値は、仕様から書くこと。動かした結果に合わせて書き換えない
@@ -1094,7 +1140,7 @@ sh .java-ide/ide.sh test                                  # JUnit 5 のテスト
 sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"   # SQL。ファイルなら sql -f パス.sql
 sh .java-ide/ide.sh db save start --db shop               # データベースの状態を保存する（.java-ide/db/start.sql）。db list で一覧
 sh .java-ide/ide.sh db restore start                      # 保存した状態に戻す。次に振られる番号（AUTO_INCREMENT）も戻る
-sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ）
+sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ。画面のログインとは別。画面のログインで送るなら --session browser）
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
 sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザーに表示して、利用者に見せる
 sh .java-ide/ide.sh screenshot /WebSample/hello           # ページを PNG に。WebSample/evidence/ に入る（-o で名前を決められる）
