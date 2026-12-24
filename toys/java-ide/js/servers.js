@@ -42,19 +42,22 @@ export const uncover = () => covered.clear();
 /** いまのテスト用の日付（scenario の --today。なければ ''）と、それぞれのアプリを始めたときの日付 */
 let day = '';
 const born = new Map();
-/** サーバーの中の日付を、ms だけずらす。始めるときに日付を覚えるアプリがあるので、日付が変わったら、次に使うときに読み込み直す */
+/** 始めるときに日付を覚えるアプリがあるので、始めたときと日付が違えば、次に使うときに読み込み直す */
+const outdated = (p) => published.get(p) === 'ok' && (born.get(p) ?? '') !== day;
+/** サーバーの中の日付を、ms だけずらす。name が '' なら本当の日付 */
 export async function setToday(name, ms) {
   if (!name && !day) return;
   day = name;
   await java.today(ms);
-  for (const p of published.keys()) if ((born.get(p) ?? '') !== day) published.set(p, 'dirty');
 }
-/** 本当の日付に戻す */
-export async function endToday() {
-  if (!day) return;
-  await setToday('', 0);
-  await publish();
-}
+/** 画面のブラウザーからの要求の前に呼ばれる。日付が変わっていれば、読み込み直してから渡す */
+web.before = async (path) => {
+  const list = modules().filter(outdated);
+  if (!list.length) return;
+  const inside = (p) => { const c = workspace.project(p).context; return !c || path === `/${c}` || path.startsWith(`/${c}/`); };
+  const p = list.sort((x, y) => workspace.project(y).context.length - workspace.project(x).context.length).find(inside);
+  if (p) await publish(p);
+};
 const LABEL = { stopped: '停止', starting: '始動中…', started: '始動済み', stopping: '停止中…' };
 
 const modules = () => prefs.get('deployed').filter((p) => workspace.exists(p) && workspace.project(p).web);
@@ -153,14 +156,15 @@ async function deploy(project) {
 }
 
 let publishing = Promise.resolve();
-/** 変更のあったものを配備し直す。JSP などだけなら置き直すだけで済ませる */
-export function publish() {
+/** 変更のあったものを配備し直す。JSP などだけなら置き直すだけで済ませる。used は、これから使うアプリ（日付が違えば、変更がなくても読み込み直す） */
+export function publish(used = null) {
   publishing = publishing.catch(() => {}).then(async () => {
     if (state.status !== 'started') return;
     for (const p of modules()) {
       const why = published.get(p);
-      if (why === 'ok') continue;
-      if (why === 'static') await java.publish(p);
+      const old = p === used && (born.get(p) ?? '') !== day;
+      if (why === 'ok' && !old) continue;
+      if (why === 'static' && !old) await java.publish(p);
       else await deploy(p);
       published.set(p, published.get(p) === 'static' ? 'ok' : published.get(p));
     }
@@ -217,7 +221,7 @@ export async function prepare(project, debug = state.debug) {
   else {
     if (!published.has(project)) published.set(project, 'dirty');
     clearTimeout(timer);
-    await publish();
+    await publish(project);
   }
   return published.get(project) !== 'error';
 }

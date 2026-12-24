@@ -26,6 +26,8 @@ class Web {
   /** 画面のブラウザーからの要求の記録と、いま処理中の数・最後に終わった時刻（js/page.js が、画面が落ち着いたかを見る） */
   log = [];
   active = 0;
+  /** js/servers.js が入れる */
+  before = async () => {};
   last = 0;
 
   /** Cookie を全部捨てる。画面のブラウザーのものも、http 命令のものも */
@@ -42,6 +44,7 @@ class Web {
       try {
         await this.deploying;
         if (!this.server) { ports[0].postMessage(null); return; }
+        await this.before(data.path);
         const r = await this.#serve(data);
         entry.status = r.status;
         ports[0].postMessage(r);

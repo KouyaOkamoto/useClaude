@@ -7,7 +7,7 @@
 | `jars/tomcat-*.jar` | 11.0.30 | Apache-2.0（`jars/LICENSE-tomcat.txt`、`jars/NOTICE-tomcat.txt`） | なし（同上） |
 | `jars/junit/junit-*.jar` | 5.14.5 / Platform 1.14.5 | EPL-2.0（`jars/junit/LICENSE-junit.md`）。ソースは https://github.com/junit-team/junit-framework の `r5.14.5` | なし（同上） |
 | `jars/junit/opentest4j-1.3.0.jar`、`apiguardian-api-1.1.2.jar` | 1.3.0、1.1.2 | Apache-2.0（`jars/junit/LICENSE-opentest4j-apiguardian.txt`） | なし（同上） |
-| `jars/ide.jar` | — | ソースは `../java`。Connector/J のクラスを 1 つ変更したもの（`../java/patched`、GPL-2.0）を含む | — |
+| `jars/ide.jar` | — | ソースは `../java`。Connector/J のクラスを 1 つ変更したもの（`../java/patched`、GPL-2.0）と、Tomcat のクラスを 2 つ変更したもの（`../java/src/org/apache/tomcat`、Apache-2.0）を含む | — |
 | `codemirror.js` | CodeMirror 6 / Lezer | MIT（先頭に表記） | なし（1 ファイルにまとめただけ） |
 
 ## MySQL のソース

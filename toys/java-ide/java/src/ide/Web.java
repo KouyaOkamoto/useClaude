@@ -31,6 +31,7 @@ final class Web {
     private static Tomcat tomcat;
     private static MemoryProtocol protocol;
     private static int worker;
+    private static org.apache.tomcat.util.digester.Digester contextDigester;
     static volatile String classPath = "";
 
     static synchronized int nextWorker() { return worker++ % 10 + 1; }
@@ -106,7 +107,14 @@ final class Web {
         ctx.addLifecycleListener(event -> {
             if (event.getType().equals(Lifecycle.CONFIGURE_START_EVENT)) useJavac(event.getLifecycle());
         });
-        org.apache.catalina.startup.ContextConfig config = new org.apache.catalina.startup.ContextConfig();
+        org.apache.catalina.startup.ContextConfig config = new org.apache.catalina.startup.ContextConfig() {
+            // 使い回す理由は、org/apache/tomcat/util/descriptor/web/WebXmlParser.java
+            @Override protected org.apache.tomcat.util.digester.Digester createContextDigester() {
+                if (contextDigester == null) contextDigester = super.createContextDigester();
+                contextDigester.reset();
+                return contextDigester;
+            }
+        };
         config.setDefaultWebXml(tomcat.noDefaultWebXmlPath());
         ctx.addLifecycleListener(config);
         ctx.setSessionTimeout(30);

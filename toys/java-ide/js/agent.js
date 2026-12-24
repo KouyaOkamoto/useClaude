@@ -6,7 +6,7 @@ import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
 import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
-import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, cover, endToday, recordable, saveShot, setToday, uncover } from './servers.js';
+import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, cover, recordable, saveShot, setToday, uncover } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { databaseOf, dump, load, reset } from './snapshot.js';
@@ -120,7 +120,7 @@ async function deploy(url) {
   const before = page?.text.length ?? 0;
   const log = () => { const now = serverConsole(); return now ? now.text.slice(now === page ? before : 0).trim() : ''; };
   const ok = await step(`Tomcat への ${project} の配備`, prepare(project), 100);
-  return { project, log, failed: ok ? '' : `配備できませんでした。\n${report([project]).text}\n${log()}\n` };
+  return { project, log, failed: ok ? '' : `配備できませんでした。\n${report([project]).text}\n${log()}\n\n同じコードで前は配備できていたなら、IDE の中の Java が壊れているかもしれません。sh .java-ide/ide.sh restart を試してください。\n` };
 }
 
 /** http の準備（配備まで）をして、送る関数を返す。parallel は、全部の準備が済んでから同時に送る */
@@ -971,7 +971,7 @@ export async function restarted() {
 
 // どう終わっても、テスト用の日付を残さない
 const scenario = COMMANDS.scenario;
-COMMANDS.scenario = async (args) => { try { return await scenario(args); } finally { for (const back of [() => mysql.setClock(0), endToday]) await back().catch((e) => note(`日付を戻せませんでした: ${e.message}`)); } };
+COMMANDS.scenario = async (args) => { try { return await scenario(args); } finally { for (const back of [() => mysql.setClock(0), () => setToday('', 0)]) await back().catch((e) => note(`日付を戻せませんでした: ${e.message}`)); } };
 
 const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   status                                         状態と、実行できるもの
