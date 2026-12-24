@@ -30,6 +30,8 @@ export async function dump(query, db) {
     const { tables, views, routines } = await schemaOf(rows, db);
     const notes = [];
     const summary = [];
+    /** 表ごとの { create, inserts }。reset が使う */
+    const parts = new Map();
     const out = [(await rows(`SHOW CREATE DATABASE ${id(db)}`))[0][1].replace(/^CREATE DATABASE (?!IF)/, 'CREATE DATABASE IF NOT EXISTS ') + ';', `USE ${id(db)};`, ...SESSION.map((s) => s + ';')];
     for (const t of tables) {
       const create = (await rows(`SHOW CREATE TABLE ${id(t)}`))[0][1];
@@ -45,7 +47,9 @@ export async function dump(query, db) {
       const head = `INSERT INTO ${id(t)} (${columns.map(([c]) => id(c)).join(', ')}) VALUES`;
       let part = [];
       let size = 0;
-      const flush = () => { if (part.length) out.push(`${head}\n${part.join(',\n')};`); part = []; size = 0; };
+      const inserts = [];
+      parts.set(t, { create, inserts });
+      const flush = () => { if (part.length) { inserts.push(`${head}\n${part.join(',\n')}`); out.push(inserts.at(-1) + ';'); } part = []; size = 0; };
       for (const row of r.rows) {
         const line = `  (${row.map(cell).join(', ')})`;
         if (size + line.length > CHUNK) flush();
@@ -82,7 +86,7 @@ export async function dump(query, db) {
     }
     const events = await rows(`SELECT event_name FROM information_schema.events WHERE event_schema = ${quote(db)}`);
     if (events.length) notes.push(`イベントは保存の対象外です（${events.map((r) => r[0]).join('、')}）`);
-    return { text: out.join('\n') + '\n', summary, notes };
+    return { text: out.join('\n') + '\n', summary, notes, parts };
   } finally { await query('ROLLBACK').catch(() => {}); }
 }
 
@@ -101,6 +105,36 @@ export async function load(query, db, text) {
     for (const [type, name] of routines) await query(`DROP ${type} ${id(name)}`);
   }
   for (const { sql } of list) await query(sql);
+}
+
+/** 前に復元した直後の状態 want に、変わった表の中身だけを入れ替えて戻す。now は、いまの状態（どちらも dump の戻り値）。
+ * 表を作り直さないので load より速い。戻せたことは、読み直して確かめる。できなければ null（load でやり直す） */
+export async function reset(query, db, want, now) {
+  if (now.text === want.text) return want;
+  const bare = (sql) => { const i = sql.lastIndexOf('\n'); return sql.slice(0, i) + sql.slice(i).replace(/ AUTO_INCREMENT=\d+/, ''); };
+  const [names, old] = [[...want.parts.keys()], [...now.parts.keys()]];
+  // トリガーがあると、中身を入れ替えるときに動いてしまう
+  if (/^DROP TRIGGER /m.test(want.text + now.text) || names.join('\0') !== old.join('\0') || names.some((t) => bare(want.parts.get(t).create) !== bare(now.parts.get(t).create))) return null;
+  const changed = names.filter((t) => want.parts.get(t).create !== now.parts.get(t).create || want.parts.get(t).inserts.join('\0') !== now.parts.get(t).inserts.join('\0'));
+  try {
+    for (const s of SESSION) await query(s);
+    await query('START TRANSACTION');
+    for (const t of changed) {
+      await query(`DELETE FROM ${id(t)}`);
+      for (const sql of want.parts.get(t).inserts) await query(sql);
+    }
+    await query('COMMIT');
+    for (const t of changed) {
+      const next = want.summary.find(([name]) => name === t)[2];
+      if (next !== null) await query(`ALTER TABLE ${id(t)} AUTO_INCREMENT = ${next}`);
+    }
+  } catch (e) {
+    if (!e.state) throw e;
+    await query('ROLLBACK');
+    return null;
+  }
+  const made = await dump(query, db);
+  return made.text === want.text ? made : null;
 }
 
 /** 保存したファイルの、どのデータベースのものか */

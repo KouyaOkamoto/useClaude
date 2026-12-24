@@ -9,7 +9,7 @@ import { describe, prepareTests, runTests, selectTests, testFiles } from './juni
 import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, recordable, saveShot } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
-import { databaseOf, dump, load } from './snapshot.js';
+import { databaseOf, dump, load, reset } from './snapshot.js';
 import * as script from './scenario.js';
 import { candidates, place, recorder } from './trace.js';
 import { clean, cleanReason, learn, maskCommand, maskDiff, maskTables, setRules } from './mask.js';
@@ -173,19 +173,24 @@ async function withDatabase(label, s, job) {
   try { return await track(label, job(query)); } finally { if (!c.closed) c.close(); }
 }
 
-/** saved（保存した SQL）の状態にする。keep なら、戻す前の状態を残す */
-async function restoreDatabase(name, saved, s, keep = true) {
+/** saved（保存した SQL）の状態にする。keep なら、戻す前の状態を残す。
+ * memo は saved → 復元した直後の状態。同じものに何度も戻すとき（scenario）に渡すと、2 回目からは変わった表だけを戻す */
+async function restoreDatabase(name, saved, s, keep = true, memo = null) {
   const db = databaseOf(saved);
   if (!db) throw new Refused(`.java-ide/db/${name}.sql は、db save で作ったファイルではありません。`);
   let before = null;
   let missing = [];
+  let quick = null;
   await withDatabase('DB の復元の前の保存', s, async (query) => {
     if (!(await query('SELECT schema_name FROM information_schema.schemata')).rows.some((r) => r[0] === db)) return;
-    ({ text: before, notes: missing } = await dump(query, db));
+    const now = await dump(query, db);
+    ({ text: before, notes: missing } = now);
     if (keep) await folder.writeSnapshot(BEFORE, before);
+    if (memo?.has(saved)) quick = await reset(query, db, memo.get(saved), now);
   });
+  if (quick) return { db, summary: quick.summary, before, missing };
   try {
-    const summary = await withDatabase('DB の復元', s, async (query) => { await load(query, db, saved); return (await dump(query, db)).summary; });
+    const { summary } = await withDatabase('DB の復元', s, async (query) => { await load(query, db, saved); const made = await dump(query, db); memo?.set(saved, made); return made; });
     return { db, summary, before, missing };
   } catch (e) {
     const why = e.code === 1205 ? 'ほかの接続が表を使っています。確定していないトランザクション（mysql コマンドラインや実行中のプログラム）を終わらせてください。' : e.message;
@@ -496,6 +501,7 @@ const COMMANDS = {
 
     // 途中で気づくと時間が無駄になるので、先に確かめる
     const restores = new Map();
+    const memo = new Map();
     for (const { set, id } of cases) {
       if (set.table && !set.db) throw new Refused(`${id}: --table には --db が必要です`);
       // state は、もとになる状態までさかのぼる
@@ -550,7 +556,7 @@ const COMMANDS = {
       if (restores.has(name)) {
         const text = restores.get(name);
         await protect(databaseOf(text));
-        await restoreDatabase(name, text, 60, false);
+        await restoreDatabase(name, text, 60, false, memo);
         return;
       }
       const state = plan.states.get(name);
@@ -703,7 +709,6 @@ const COMMANDS = {
       results.push(result);
       lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
       // 途中で止まっても残るように、ケースごとに書き出す
-      let kept = '';
       if (keep) {
         const before = past.find((p) => p.id === c.id);
         const change = new Map();
@@ -714,13 +719,10 @@ const COMMANDS = {
         past.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
         const n = (k) => past.filter((p) => p.result === k).length;
         change.set(`${dir}/results.json`, JSON.stringify({ scenario: short(file), updated: new Date().toISOString(), total: past.length, ok: n('OK'), ng: n('NG'), error: n('ERROR'), states: { ...pastStates, ...states }, cases: past }, null, 2) + '\n');
-        const w0 = performance.now();
+        // フォルダーへは、変更を見て裏で写される（js/folder.js）。待つのは最後に 1 回だけ
         await workspace.apply(change);
-        const w1 = performance.now();
-        await step('フォルダーとの同期', folder.sync(), 40);
-        kept = `、書き込み ${sec(w1 - w0)}、同期 ${sec(performance.now() - w1)}`;
       }
-      note(`scenario ${c.id}: ${result.result}（${sec(time * 1000)} 秒。復元 ${times.restore}、画面の初期化 ${times.fresh}、表の読み取り ${times.dbRead}${kept}）`);
+      note(`scenario ${c.id}: ${result.result}（${sec(time * 1000)} 秒。復元 ${times.restore}、画面の初期化 ${times.fresh}、表の読み取り ${times.dbRead}）`);
       if (late >= 2) { stopped = '時間切れや準備の失敗が続いたので、残りを中止しました。.java-ide/log.txt を確かめてください。'; break; }
     }
     let end = '';
@@ -728,6 +730,10 @@ const COMMANDS = {
       if (text === null) { end += `データベース ${db} は、始める前はなかったので、最後の状態のまま残しています。\n`; continue; }
       const [t, code] = await attempt(async () => { await restoreDatabase(name, text, 60, false); return ['', 0]; });
       end += code ? `注意: データベース ${db} を、始める前の状態に戻せませんでした。${t}始める前の状態は ${name} にあります（db restore ${name}）。\n` : `データベース ${db} は、始める前の状態に戻しました。\n`;
+    }
+    if (keep) {
+      const [trouble] = await attempt(async () => { await step('フォルダーとの同期', folder.sync(), 60); return ['']; });
+      if (trouble) end += `注意: 証跡を PC のフォルダーに写しきれていません。${trouble}`;
     }
     const n = (k) => results.filter((x) => x.result === k).length;
     const bad = n('NG') + n('ERROR') + (cases.length - results.length);
