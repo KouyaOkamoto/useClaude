@@ -84,7 +84,7 @@ public final class Main {
         try {
             List<Build.Source> units = sources(files);
             Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
-            if (breakpoints != null) Dbg.begin(units.stream().map(s -> s.path).toList(), breakpoints);
+            if (breakpoints != null) Dbg.begin(breakpoints);
             RunGroup g = new RunGroup(id);
             GROUPS.put(id, g);
             ClassLoader loader = new Loader(r.classes, runPath, Main.class.getClassLoader());
@@ -144,7 +144,7 @@ public final class Main {
         try {
             List<Build.Source> units = sources(files);
             Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
-            if (breakpoints != null) Dbg.begin(units.stream().map(s -> s.path).toList(), breakpoints);
+            if (breakpoints != null) Dbg.begin(breakpoints);
             if (junit == null) junit = new JUnitLoader(junitPath);
             RunGroup g = new RunGroup(id);
             GROUPS.put(id, g);
@@ -203,6 +203,8 @@ public final class Main {
     }
 
     public static void breakpoints(String points) { Dbg.setBreakpoints(points); }
+    /** 止めずに記録する（Dbg.record）。limit が 0 なら終わる。戻り値は、多すぎて省いた数 */
+    public static int record(String places, int limit) { return Dbg.record(places, limit); }
     public static void skipBreakpoints(boolean skip) { Dbg.skipAll(skip); }
 
     // ------------------------------------------------------------------ ファイル（作業フォルダー）
@@ -267,7 +269,7 @@ public final class Main {
         return background(g, "deploy", () -> {
             List<Build.Source> units = sources(files);
             Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
-            if (breakpoints != null) Dbg.begin(units.stream().map(s -> s.path).toList(), breakpoints);
+            if (breakpoints != null) Dbg.begin(breakpoints);
             File dir = new File(folder, "WEB-INF/classes");
             for (Map.Entry<String, byte[]> e : r.classes.entrySet()) {
                 String error = write(new File(dir, e.getKey().replace('.', '/') + ".class").getPath(), e.getValue());

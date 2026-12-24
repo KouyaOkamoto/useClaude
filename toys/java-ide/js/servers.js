@@ -18,6 +18,15 @@ export const SERVER = 'ローカル・ホスト の Tomcat v11.0 サーバー';
 const state = { status: 'stopped', debug: false, id: 0, page: null };
 /** 配備してあるもの: プロジェクト → 'ok'（同期済み）| 'dirty'（再公開が必要）| 'error' */
 const published = new Map();
+/** 行と変数を記録できるようにコンパイルするプロジェクト（js/trace.js）。配備してあれば、配備し直しになる（true） */
+const recorded = new Set();
+export function recordable(project) {
+  if (recorded.has(project) || state.debug && state.status === 'started') return false;
+  recorded.add(project);
+  if (!published.has(project)) return false;
+  published.set(project, 'dirty');
+  return true;
+}
 const LABEL = { stopped: '停止', starting: '始動中…', started: '始動済み', stopping: '停止中…' };
 
 const modules = () => prefs.get('deployed').filter((p) => workspace.exists(p) && workspace.project(p).web);
@@ -101,7 +110,7 @@ async function deploy(project) {
   if (errors.length) state.page?.write(`警告: プロジェクト ${project} にはコンパイル・エラーがあります。エラーのあるクラスは配備されません（${errors.length} 個）\n`, 'err');
   try {
     // デバッガが覚えるファイルの表は1つなので、ブレークポイントは最後に配備したプロジェクトで効く
-    const job = java.deploy(state.id, project, state.debug ? breakpointText(project) : null);
+    const job = java.deploy(state.id, project, state.debug ? breakpointText(project) : recorded.has(project) ? '-' : null);
     web.deploying = job.catch(() => {});
     await job;
     published.set(project, 'ok');

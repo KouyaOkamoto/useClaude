@@ -73,6 +73,8 @@ public final class Rt {
         return lastStack;
     }
 
+    private static int calls;
+
     public static Frame in(String info) {
         t();
         Stack s = stack();
@@ -84,6 +86,8 @@ public final class Rt {
         s.size++;
         f.info = info;
         f.l = 0;
+        f.call = ++calls;
+        f.after = false;
         return f;
     }
 
@@ -108,6 +112,7 @@ public final class Rt {
         } catch (RuntimeException x) {
             // 表示を整えられなかっただけなので、元のまま使う
         }
+        if (Dbg.recording) Dbg.thrown(e, s);
     }
 
     private static boolean written(StackTraceElement[] a) {

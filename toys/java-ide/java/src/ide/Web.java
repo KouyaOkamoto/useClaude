@@ -110,6 +110,13 @@ final class Web {
         config.setDefaultWebXml(tomcat.noDefaultWebXmlPath());
         ctx.addLifecycleListener(config);
         ctx.setSessionTimeout(30);
+        // 配備し直しても、セッションを引き継ぐ（Serializable でない値は、本物の再読み込みと同じく消える）。
+        // 置き場所が既定の作業フォルダーだと、古いほうを捨てるときに一緒に消えてしまう
+        File sessions = new File(tomcat.getServer().getCatalinaBase(), "sessions");
+        sessions.mkdirs();
+        org.apache.catalina.session.StandardManager manager = new org.apache.catalina.session.StandardManager();
+        manager.setPathname(new File(sessions, context.replace('/', '#') + ".ser").getPath());
+        ctx.setManager(manager);
         // 停止のときのメモリリークの検査は、ここでは調べられずに警告が出るだけなのでしない
         ctx.setClearReferencesRmiTargets(false);
         ctx.setClearReferencesThreadLocals(false);
