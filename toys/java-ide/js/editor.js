@@ -59,6 +59,24 @@ const currentLine = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+// ------------------------------------------------------------------ カバレッジの色
+
+const setCover = StateEffect.define();
+const coverLines = StateField.define({
+  create: () => Decoration.none,
+  update(set, tr) {
+    if (tr.docChanged) {
+      // 書き換えた行は、もう記録と合わない
+      const touched = [];
+      tr.changes.iterChanges((a, b) => { touched.push([tr.startState.doc.lineAt(a).from, b]); });
+      set = set.update({ filter: (from) => !touched.some(([a, b]) => from >= a && from <= b) }).map(tr.changes);
+    }
+    for (const e of tr.effects) if (e.is(setCover)) set = e.value ? Decoration.set([...e.value].filter(([n]) => n <= tr.newDoc.lines).map(([n, kind]) => Decoration.line({ class: `cm-cover-${kind}`, attributes: { title: { full: '実行された行', part: '一部だけ実行された行', none: '実行されていない行' }[kind] } }).range(tr.newDoc.line(n).from))) : Decoration.none;
+    return set;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 const WORDS = /\b(abstract|boolean|break|byte|case|catch|char|class|continue|default|do|double|else|extends|final|finally|float|for|if|implements|import|instanceof|int|interface|long|new|null|page|private|protected|public|return|short|static|super|switch|this|throw|throws|true|false|try|var|void|while)\b|"(?:[^"\\\n]|\\.)*"|\/\/[^\n%]*/g;
 function jspDecorations(doc) {
   const text = doc.toString();
@@ -129,7 +147,7 @@ export class TextEditor {
       ] : [],
       CM.lintGutter(), CM.lineNumbers({
         domEventHandlers: { dblclick: (view, line) => { if (isJava) this.toggleBreakpoint(line.from); return isJava; } },
-      }), CM.foldGutter(), currentLine, CM.highlightSpecialChars(), CM.history(), CM.drawSelection(), EditorState.allowMultipleSelections.of(true), CM.indentOnInput(), CM.bracketMatching(), CM.closeBrackets(), CM.rectangularSelection(), CM.highlightActiveLine(), CM.highlightActiveLineGutter(), CM.highlightSelectionMatches(), CM.search({ top: true }),
+      }), CM.foldGutter(), currentLine, coverLines, CM.highlightSpecialChars(), CM.history(), CM.drawSelection(), EditorState.allowMultipleSelections.of(true), CM.indentOnInput(), CM.bracketMatching(), CM.closeBrackets(), CM.rectangularSelection(), CM.highlightActiveLine(), CM.highlightActiveLineGutter(), CM.highlightSelectionMatches(), CM.search({ top: true }),
       EditorState.tabSize.of(4), CM.indentUnit.of('\t'), EditorState.phrases.of(PHRASES),
       CM.autocompletion({ activateOnTyping: prefs.get('autoActivate'), override: isJava ? [(c) => complete(this, c)] : undefined, maxRenderedOptions: 200, icons: false,
         addToOptions: isJava ? [{ render: (c) => icon({ method: 'method', field: 'field', variable: 'variable', class: 'class', keyword: 'frame', template: 'text' }[c.type] ?? 'text'), position: 20 }] : [] }),
@@ -176,12 +194,17 @@ export class TextEditor {
     const text = this.saved ?? '';
     this.view = new EditorView({ parent: this.element, state: EditorState.create({ doc: text, extensions }) });
     const lines = points.filter((n) => n <= this.view.state.doc.lines);
+    const covered = hooks.coverage?.(path);
+    if (covered) this.cover(covered);
     if (isJava && lines.length) this.view.dispatch({ effects: lines.map((n) => toggleBreakpoint.of(this.view.state.doc.line(n).from)) });
   }
 
   get title() { return baseName(this.path); }
   get icon() { return fileIcon(this.path); }
   get tooltip() { return this.path; }
+  /** 行 → full | part | none。null で消す（js/coverage.js） */
+  cover(lines) { this.view.dispatch({ effects: setCover.of(lines) }); }
+
   get text() { return this.view.state.doc.toString(); }
   get dirty() { return this.wasDirty === true; }
 

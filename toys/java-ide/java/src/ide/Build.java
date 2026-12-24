@@ -138,7 +138,10 @@ final class Build {
         return r;
     }
 
-    enum Mode { PLAIN, RUN, DEBUG }
+    enum Mode { PLAIN, RUN, DEBUG, COVER }
+
+    /** 画面からの指定。null: ふつう、"+": カバレッジ、そのほか: デバッグ（Dbg.begin） */
+    static Mode mode(String points) { return points == null ? Mode.RUN : points.equals("+") ? Mode.COVER : Mode.DEBUG; }
 
     /**
      * 実行用のクラスを作る。Eclipse と同じく、エラーのあるファイルを除いて残りを動かせるようにする。
@@ -151,7 +154,8 @@ final class Build {
         for (int i = 0; i < 20; i++) {
             Result plain = compile(classPath, rest);
             if (plain.ok) {
-                for (Mode m : mode == Mode.DEBUG ? List.of(Mode.DEBUG, Mode.RUN) : List.of(Mode.RUN)) {
+                for (Mode m : mode == Mode.DEBUG ? List.of(Mode.DEBUG, Mode.RUN) : mode == Mode.COVER ? List.of(Mode.COVER, Mode.RUN) : List.of(Mode.RUN)) {
+                    if (mode == Mode.COVER && m == Mode.RUN) for (Source s : rest) Cov.drop(s.path);
                     r = compile(classPath, instrument(rest, m));
                     if (r.ok) return r;
                 }
@@ -162,6 +166,7 @@ final class Build {
                 if (d.getKind() == Diagnostic.Kind.ERROR && d.getSource() instanceof JavaFileObject f) bad.add(pathOf(f));
             }
             int before = rest.size();
+            if (mode == Mode.COVER) bad.forEach(Cov::drop);
             rest.removeIf(s -> bad.contains(s.path));
             if (rest.size() == before) return plain;
         }
@@ -197,7 +202,7 @@ final class Build {
                 int i = 0;
                 for (CompilationUnitTree cu : task.parse()) {
                     Source s = units.get(i);
-                    out.add(new Source(s.path, new Inserter(cu, trees.getSourcePositions(), s.code, Dbg.fileId(s.path), mode).run()));
+                    out.add(new Source(s.path, new Inserter(cu, trees.getSourcePositions(), s.code, Dbg.fileId(s.path), mode, mode == Mode.COVER ? Cov.unit(s.path, s.code) : null).run()));
                     i++;
                 }
                 return out;
@@ -216,6 +221,8 @@ final class Build {
         final String code;
         final int file;
         final boolean debug;
+        /** カバレッジを記録するとき */
+        final Cov.Unit cover;
         final List<Edit> edits = new ArrayList<>();
         /** いま使える変数（値が入っていることが分かっているもの）。ラムダ式とクラスの境目で空にする */
         List<String> vars = new ArrayList<>();
@@ -227,7 +234,8 @@ final class Build {
         String frame;
         int frames;
 
-        Inserter(CompilationUnitTree cu, SourcePositions positions, String code, int file, Mode mode) {
+        Inserter(CompilationUnitTree cu, SourcePositions positions, String code, int file, Mode mode, Cov.Unit cover) {
+            this.cover = cover;
             this.cu = cu;
             this.positions = positions;
             this.code = code;
@@ -260,14 +268,17 @@ final class Build {
         /** 文の前に、いまの行を覚えるコード（デバッグ実行ではデバッガの確認）を入れる */
         void hook(StatementTree s) {
             if (s instanceof EmptyStatementTree || s instanceof ClassTree || s instanceof BlockTree || isConstructorCall(s)) return;
-            if (!debug && (frame == null || s instanceof TryTree t && t.getResources().isEmpty())) return;
+            boolean empty = s instanceof TryTree t && t.getResources().isEmpty();
+            if (!debug && (frame == null && cover == null || empty)) return;
             Tree at = s;
             while (at instanceof LabeledStatementTree l) at = l.getStatement();
             int p = start(s);
             if (p < 0 || start(at) < 0) return;
             long line = cu.getLineMap().getLineNumber(start(at));
             if (!debug) {
-                open(p, frame + ".l=" + line + ";");
+                // 値のない宣言（int x;）は、動くものがないので数えない
+                boolean counts = cover != null && !(s instanceof VariableTree v && v.getInitializer() == null);
+                open(p, (counts ? cover.point(line, "s") : "") + (frame == null ? "" : frame + ".l=" + line + ";"));
                 return;
             }
             open(p, "ide.Dbg.l(" + frame + "," + file + "," + line + ",\"" + String.join(",", vars) + "\""
@@ -316,7 +327,22 @@ final class Build {
         }
 
         @Override public Void visitCase(CaseTree c, Void p) {
-            if (c.getStatements() == null) return super.visitCase(c, p);
+            if (c.getStatements() == null) {
+                if (cover == null || !(c.getBody() instanceof ExpressionStatementTree || c.getBody() instanceof ThrowTree || c.getBody() instanceof ExpressionTree)) return super.visitCase(c, p);
+                scan(c.getLabels(), p);
+                scan(c.getGuard(), p);
+                if (c.getBody() instanceof StatementTree s) {
+                    body(s, false);
+                    return null;
+                }
+                // 値を返す switch の、case A -> 値;
+                int from = start(c.getBody());
+                int to = code.indexOf(';', end(c.getBody()));
+                open(from, "{" + cover.point(cu.getLineMap().getLineNumber(from), "s") + "yield ");
+                scan(c.getBody(), p);
+                close(to + 1, "}");
+                return null;
+            }
             scan(c.getLabels(), p);
             scoped(() -> statements(c.getStatements()));
             return null;
@@ -343,6 +369,7 @@ final class Build {
             scan(n.getCondition(), p);
             body(n.getThenStatement(), false);
             body(n.getElseStatement(), false);
+            if (cover != null && n.getElseStatement() == null) close(end(n), "else{" + cover.point(cu.getLineMap().getLineNumber(start(n)), "e") + "}");
             return null;
         }
 

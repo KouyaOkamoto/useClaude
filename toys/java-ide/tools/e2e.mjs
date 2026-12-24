@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -804,6 +804,144 @@ public class Pb {
       return out;
     });
     assert.deepEqual(r, []);
+  },
+
+  async coverage(t) {
+    const { page } = t;
+    const { ask, ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    // いろいろな書き方で、付けても付けなくても同じに動き、通った行だけが記録される。// の後ろが期待（n: 通らない、p: 一部、a: いつも成り立つ if）
+    const C = 'HelloJava/src/cv/Cv.java';
+    const code = `package cv;
+import java.util.*;
+import java.util.function.*;
+public class Cv {
+	enum K { A, B, C }
+	static final int BASE;
+	static { int x = 1; BASE = x + 1; }
+	int field = 3;
+	{ field++; }
+	Cv() { super(); field += BASE; }
+	static int arrow(K k) {
+		switch (k) {
+			case A -> System.out.println("A");
+			case B -> System.out.println("B"); // n
+			default -> throw new IllegalStateException("C"); // n
+		}
+		return switch (k) {
+			case A -> 1;
+			case B -> 2; // n
+			case C -> { int q = 3; yield q; } // n
+		};
+	}
+	static String old(int n) {
+		String s;
+		switch (n) {
+			case 1:
+				s = "一";
+				break;
+			case 2: // -
+				s = "二"; // n
+				break; // n
+			default: s = "他"; // n
+		}
+		return s;
+	}
+	static int early(int n) {
+		if (n < 0) return -1; // p
+		if (n > 0) // a
+			n++;
+		if (n == 2) { n = 5; } else { n = 6; } // p
+		for (int i = 0; i < 2; i++) if (i == 1) if (n == 5) n += 10; else n = 0; // p
+		return n;
+	}
+	static int late(Object o) { // -
+		if (o instanceof String s && !s.isEmpty()) return s.length(); // n
+		return 0; // n
+	}
+	public static void main(String[] args) {
+		System.out.println(new Cv().field + " " + arrow(K.A) + " " + old(1) + " " + early(1));
+		Supplier<Integer> f = () -> {
+			return 7;
+		};
+		Runnable never = () -> {
+			System.out.println("never"); // n
+		};
+		outer:
+		while (true) {
+			for (String x : List.of("a", "b")) {
+				if (x.equals("b")) break outer;
+			}
+		}
+		try {
+			Integer.parseInt("x");
+			System.out.println("ここには来ない"); // n
+		} catch (NumberFormatException e) {
+			System.out.println("例外 " + f.get());
+		} finally {
+			System.out.println("最後");
+		}
+	}
+}
+`;
+    await t.write(C, code);
+    const plain = await ok(['run', C], /6 1 一 15\n例外 7\n最後/);
+    const r = await ok(['run', '--coverage', C], /===== カバレッジ: run HelloJava\/src\/cv\/Cv\.java =====\n全体 \d+%/);
+    assert.ok(r.startsWith(plain.trimEnd()), r);
+    const lines = await page.evaluate(async (p) => { const c = await import('./js/coverage.js'); return [...c.last.files.find((f) => f.path === p).lines].map(([n, x]) => [n, !x.hit ? 'n' : x.miss ? 'p' : x.never ? 'a' : '']); }, C);
+    const got = new Map(lines);
+    code.split('\n').forEach((l, i) => { const want = /\/\/ (n|p|a|-)$/.exec(l)?.[1] ?? ''; if (want === '-') assert.ok(!got.has(i + 1), l); else assert.equal(got.get(i + 1) ?? '', want, `${i + 1}: ${l}`); });
+    for (const n of [7, 9, 10, 13, 18, 50, 57]) assert.equal(got.get(n), '', `${n} 行目が数えられていない`);
+    assert.match(r, /if \(n > 0\) \/\/ a　← この if は、いつも成り立っていた/);
+
+    // エディターの色。書き換えた行は消える
+    await page.evaluate((p) => { window.ide.openFile(p).reveal(38); }, C);
+    await page.waitForSelector('.cm-cover-none');
+    assert.ok(await page.locator('.cm-cover-full').count() > 3 && await page.locator('.cm-cover-part').count() > 0);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await ok(['coverage', 'Cv.java'], /never/);
+    await ok(['coverage', 'Nai.java'], /最後の記録にありません/, 2);
+    await ok(['coverage', 'clear'], /消しました/);
+    assert.equal(await page.locator('.cm-cover-full').count(), 0);
+    await ok(['coverage'], /記録がありません/, 2);
+    await ok(['debug', 'test', '--coverage'], /一緒には使えません/, 2);
+
+    // JUnit。テストのソースは数えない
+    const j = (await ask(['test', '--coverage', 'JUnitSample'])).text;
+    assert.match(j, /===== カバレッジ: test JUnitSample =====\n全体 \d+%/);
+    assert.doesNotMatch(j.split('===== カバレッジ')[1], /PriceTest\.java（/);
+
+    // scenario。サーブレットの初期化から記録し、証跡に残る。次の配備で、ふつうに戻る
+    await t.write('WebSample/src/main/java/cv/S.java', `package cv;
+import java.io.IOException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/cv")
+public class S extends HttpServlet {
+	@Override public void init() { getServletContext().setAttribute("a", 1); }
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		p.setContentType("text/plain; charset=UTF-8");
+		if (q.getParameter("x") != null) {
+			p.getWriter().print("あり");
+			return;
+		}
+		p.getWriter().print("なし");
+	}
+}
+`);
+    await t.write('WebSample/src/main/java/cv/Bad.java', 'package cv;\nclass Bad { int f() { return "x"; } }\n');
+    await ok(['http', '/WebSample/cv'], /なし/);
+    const F = 'WebSample/test/C.scenario';
+    const s = await ok(['scenario', F, '--coverage', '--force'], /2 件: OK 2/, 0, { edit: [F, 'case C-1\n  http GET /WebSample/cv --has なし\ncase C-2\n  open /WebSample/cv\n'] });
+    assert.match(s, /S\.java（\d+ \/ \d+）　通っていない行: 11-12/);
+    assert.match(s, /記録できなかったファイル[^\n]*Bad\.java/);
+    assert.match(s, /全部の行: WebSample\/evidence\/C\/coverage\.txt/);
+    assert.match(await page.evaluate(() => window.ide.workspace.read('WebSample/evidence/C/coverage.txt')), /scenario WebSample\/test\/C\.scenario\n実行日時[\s\S]*11\| p\.getWriter\(\)\.print\("あり"\);/);
+    await ok(['http', '/WebSample/cv?x=1'], /あり/);
+    const again = await ok(['scenario', F, '--coverage', '--no-evidence', 'C-1'], /1 件: OK 1/);
+    assert.match(again, /通っていない行: 11-12/, '前の要求が混ざった');
   },
 
   async trace(t) {

@@ -66,8 +66,8 @@ export async function begin(file, debug, args, tests = null, record = false) {
       exit: (status) => { page.status = status; page.finish(); running.delete(page); if (suspended?.console === page.id) resume('r'); changed(); finished(status); },
       test: tests?.take,
     };
-    // "-" は、行と変数を記録するためだけのコンパイル（js/trace.js）
-    const points = debug ? breakpointText(project) : record ? '-' : null;
+    // "-" は、行と変数を記録するためだけのコンパイル（js/trace.js）。"+" はカバレッジ（js/coverage.js）
+    const points = debug ? breakpointText(project) : record === 'cover' ? '+' : record ? '-' : null;
     page.id = await (tests ? java.test(project, tests.selection, target, points) : java.run(project, className(file), args.map((a) => a + '\0').join(''), target, points));
     if (page.stopping) await java.stop(page.id);
   } catch (e) {

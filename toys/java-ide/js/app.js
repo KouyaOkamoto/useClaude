@@ -1,4 +1,5 @@
 // 全体の組み立て: メニュー・ツールバー・ショートカット・設定・起動の順番
+import * as coverage from './coverage.js';
 import './timers.js';
 import { h, icon, showMenu, closeMenus, dialog, alertBox, confirmBox, formDialog, toast } from './ui.js';
 import { workspace, baseName, parentOf } from './workspace.js';
@@ -245,6 +246,7 @@ const C = {
   nextGroup: ['次のグループへ移動(N)', '', '', () => workbench.moveToNextGroup(), () => workbench.groupCount > 1], joinEditors: ['分割をやめる(J)', '', '', () => workbench.joinEditors(), () => workbench.groupCount > 1],
   screenshot: ['ブラウザーのスクリーンショット(H)', 'camera', '', () => editor().shoot(false), () => editor() instanceof Browser],
   stop: ['終了(T)', 'stop', 'Ctrl+F2', stopLatest, () => running.size > 0], resume: ['再開(M)', 'resume', 'F8', () => resume('r'), () => Boolean(launchState.suspended)], into: ['ステップイン(I)', 'into', 'F5', () => resume('i'), () => Boolean(launchState.suspended)], over: ['ステップオーバー(O)', 'over', 'F6', () => resume('o'), () => Boolean(launchState.suspended)], out: ['ステップリターン(U)', 'out', 'F7', () => resume('u'), () => Boolean(launchState.suspended)],
+  clearCoverage: ['カバレッジの色を消す(V)', '', '', () => coverage.clear(), () => Boolean(coverage.last)],
   breakpoint: ['ブレークポイントの切り替え(K)', 'breakpoint', 'Ctrl+Shift+B', () => { const e = text(); e.toggleBreakpoint(e.view.state.doc.lineAt(e.view.state.selection.main.head).from); }, isJava],
   mysqlTerminal: ['mysql コマンドライン', 'terminal', '', openMySQLTerminal], startMySQL: ['MySQL の開始', 'run', '', startMySQL, () => mysql.state !== 'running' && mysql.state !== 'starting'], resetMySQL: ['MySQL の再インストール…', '', '', resetMySQL], browser: ['Web ブラウザー', 'web', '', () => openBrowser()],
   preferences: ['設定(P)…', 'settings', '', () => preferences()], resetPerspective: ['パースペクティブのリセット(R)…', '', '', async () => { if (await confirmBox('パースペクティブのリセット', `現在の ${PERSPECTIVES[workbench.perspective].label} パースペクティブをデフォルトにリセットしますか？`, 'はい')) workbench.resetPerspective(); }], maximize: ['エディタの最大化', 'max', 'Ctrl+M', () => workbench.toggleMaximizeEditor()], fullscreen: ['全画面表示', '', '', fullscreen],
@@ -275,7 +277,7 @@ const MENUS = [
   ['ナビゲート(N)', () => [item('openDeclaration'), item('openResource'), '-', item('goToLine'), item('back'), item('forward')]],
   ['検索(A)', () => [item('search')]],
   ['プロジェクト(P)', () => [item('build'), item('clean'), { label: '自動的にビルド(M)', checked: prefs.get('autoBuild'), run: () => { prefs.set('autoBuild', !prefs.get('autoBuild')); if (prefs.get('autoBuild')) builder.all(); } }, '-', item('properties')]],
-  ['実行(R)', () => [item('run'), item('debug'), '-', { label: '実行(U)', icon: 'run', items: runItems }, { label: 'デバッグ(G)', icon: 'debug', items: debugItems }, item('runSql'), '-', item('breakpoint'), '-', item('resume'), item('into'), item('over'), item('out'), item('stop')]],
+  ['実行(R)', () => [item('run'), item('debug'), '-', { label: '実行(U)', icon: 'run', items: runItems }, { label: 'デバッグ(G)', icon: 'debug', items: debugItems }, item('runSql'), '-', item('breakpoint'), item('clearCoverage'), '-', item('resume'), item('into'), item('over'), item('out'), item('stop')]],
   ['データベース(B)', () => [item('mysqlTerminal'), { label: 'データベース・ビュー', icon: 'database', run: () => workbench.show('databases') }, item('newSql', '新規 SQL ファイル…'), '-', item('startMySQL'), item('resetMySQL')]],
   ['ウィンドウ(W)', () => [{ label: 'パースペクティブ(R)', icon: 'perspective', items: () => [...perspectiveItems(), '-', item('resetPerspective')] }, { label: 'ビューの表示(V)', items: viewItems }, { label: 'エディター(E)', icon: 'splitRight', items: () => [item('splitRight'), item('splitDown'), '-', item('nextGroup'), item('joinEditors')] }, '-', item('maximize'), item('fullscreen'), item('browser'), item('screenshot'), item('claude'), '-', item('preferences')]],
   ['ヘルプ(H)', () => [item('welcome'), item('keys'), '-', item('about')]],
