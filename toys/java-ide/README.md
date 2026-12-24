@@ -51,6 +51,7 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh debug BookDao.java#insert click 登録
   # テストで一度も通っていない行を調べる（エディターにも色が付く）
   sh .java-ide/ide.sh test --coverage
+  sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario --coverage-add   # 前の記録に足す
   # 手順をファイルに書いてまとめて実行し、画像・データベースの前後・合否を WebSample/evidence/IT1/ に残す
   sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario
   ```

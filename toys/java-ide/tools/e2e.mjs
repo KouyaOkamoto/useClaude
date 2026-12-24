@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -944,6 +944,114 @@ public class S extends HttpServlet {
     assert.match(again, /通っていない行: 11-12/, '前の要求が混ざった');
   },
 
+  /** カバレッジの判定の細かいところと、ケースの間の Cookie。全部確かめてから、だめだったものをまとめて出す */
+  async gaps(t) {
+    const { page } = t;
+    const { ask, ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const bad = [];
+    const soft = async (name, job) => { try { await job(); } catch (e) { bad.push(`■ ${name}\n${e.message.slice(0, 1500)}`); } };
+
+    // 条件の途中で例外が出た if は、成り立ったことにしない
+    const G = 'HelloJava/src/gp/G.java';
+    await t.write(G, `package gp;
+public class G {
+	static int boom(int n) { if (n > 0) throw new IllegalStateException(); return 0; }
+	static void a(int n) {
+		if (boom(n) == 0) {
+			System.out.println("a");
+		}
+	}
+	static void b(int n) {
+		if (n > 0) System.out.println("b");
+		if (n > 1) { }
+	}
+	public static void main(String[] args) {
+		int n = args.length;
+		if (n == 0) { b(5); try { a(1); } catch (IllegalStateException e) { System.out.println("x"); } }
+		else { a(0); b(0); }
+	}
+}
+`);
+    await soft('条件の例外', async () => {
+      const r = await ok(['run', '--coverage', G], /===== カバレッジ/);
+      assert.match(r, /5\| if \(boom\(n\) == 0\) \{　← この if は、条件の途中で例外が出て、成り立つかどうかが決まっていない/);
+      assert.match(r, /10\| if \(n > 0\) System\.out\.println\("b"\);　← この if は、いつも成り立っていた/);
+      assert.match(r, /11\| if \(n > 1\) \{ \}　← この if は、いつも成り立っていた/);
+    });
+    // 前の記録に足す
+    await soft('合算', async () => {
+      const r = await ok(['run', '--coverage-add', G, 'x'], /===== カバレッジ: run HelloJava\/src\/gp\/G\.java ＋ run HelloJava\/src\/gp\/G\.java =====\n[^]*100%  HelloJava\/src\/gp\/G\.java（15 \/ 15）\n/);
+      assert.deepEqual(r.match(/^ +\d+\|.*←.*$/gm).map((l) => l.trim().slice(0, 2)), ['5|']); // boom は 0 しか返さない
+    });
+    await soft('使い方の間違いで、前の記録は消えない', async () => {
+      await ok(['run', '--coverage', 'Nai.java'], /Nai/, 2);
+      await ok(['coverage'], /G\.java（15 \/ 15）/);
+    });
+    await soft('別のプロジェクトを足す', async () => {
+      const r = (await ask(['test', '--coverage-add', 'JUnitSample'])).text;
+      assert.match(r, /G\.java（/);
+      assert.match(r, /Price\.java（/);
+    });
+    await soft('変わったファイルは、足さない', async () => {
+      await t.write(G, (await page.evaluate((p) => window.ide.workspace.read(p), G)) + '\n');
+      const r = (await ask(['test', '--coverage-add', 'JUnitSample'])).text;
+      assert.doesNotMatch(r, /G\.java（/);
+      assert.match(r, /内容が変わったので、前の記録を外したファイル: HelloJava\/src\/gp\/G\.java/);
+    });
+    await soft('足す元がない', async () => {
+      await ok(['coverage', 'clear'], /消しました/);
+      await ok(['run', '--coverage-add', G], /足す元の記録がありません/, 2);
+    });
+
+    // http でログインしたケースの Cookie が、次のケースにも、次の実行にも残らない
+    await t.write('WebSample/src/main/java/gp/S.java', `package gp;
+import java.io.IOException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/gp")
+public class S extends HttpServlet {
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		p.setContentType("text/plain; charset=UTF-8");
+		String had = q.getSession(false) == null ? "new" : "old";
+		if (q.getParameter("in") != null) q.getSession();
+		p.getWriter().print(had);
+	}
+}
+`);
+    await t.write('WebSample/src/main/java/gp/F.java', `package gp;
+import java.io.IOException;
+import jakarta.servlet.*;
+import jakarta.servlet.annotation.WebFilter;
+import jakarta.servlet.http.*;
+@WebFilter("/gp")
+public class F extends HttpFilter {
+	@Override protected void doFilter(HttpServletRequest q, HttpServletResponse p, FilterChain c) throws IOException, ServletException {
+		String uri = q.getRequestURI();
+		c.doFilter(q, p);
+	}
+}
+`);
+    await soft('http の Cookie', async () => {
+      const S = 'WebSample/test/G.scenario';
+      await ok(['http', '/WebSample/gp?in=1'], /new/);
+      await ok(['http', '/WebSample/gp'], /old/);
+      const text = 'case G-1\n  http GET /WebSample/gp?in=1 --has new\n  http GET /WebSample/gp --has old\ncase G-2\n  http GET /WebSample/gp --has new\n';
+      await ok(['scenario', S, '--no-evidence'], /2 件: OK 2/, 0, { edit: [S, text] });
+    });
+    // カバレッジのあとでも、debug で記録できる
+    await soft('debug とカバレッジの行き来', async () => {
+      const see = /F\.doFilter[^\n]*\n\s+9\| String uri/;
+      await ok(['debug', 'F.java#doFilter', 'http', '/WebSample/gp'], see);
+      assert.match((await ask(['scenario', 'WebSample/test/G.scenario', '--no-evidence', '--coverage', 'G-1'])).text, /カバレッジ/);
+      await ok(['debug', 'F.java#doFilter', 'http', '/WebSample/gp'], see);
+      await ok(['debug', 'F.java#doFilter', 'open', '/WebSample/gp'], see);
+    });
+    assert.equal(bad.join('\n'), '');
+  },
+
   async trace(t) {
     const { page } = t;
     const J = 'WebSample/src/main/java/tr/';
@@ -1039,7 +1147,7 @@ public class ItemServlet extends HttpServlet {
 
     // scenario の失敗には、記録が付く。成功には付かない。パスワードは残らない
     const S = 'WebSample/test/T.scenario';
-    await ok(['scenario', S], /動きの記録（最後の 15 行）[\s\S]*INSERT INTO item[\s\S]*1 件?.*/, 1, { edit: [S, 'case T-1\n  open /WebSample/items\n  fill 名前 絵本 暗号 絵本\n  fill 名前 himitu1 暗号 himitu1\n  click 登録 --status 500\n  expect ない --timeout 0.1\ncase T-2\n  open /WebSample/items\n'] });
+    await ok(['scenario', S], /動きの記録（最後の 15 行）[\s\S]*INSERT INTO item[\s\S]*\n2 件: OK 1、NG 1、/, 1, { edit: [S, 'case T-1\n  open /WebSample/items\n  fill 名前 絵本 暗号 絵本\n  fill 名前 himitu1 暗号 himitu1\n  click 登録 --status 500\n  expect ない --timeout 0.1\ncase T-2\n  open /WebSample/items\n'] });
     const ev = await page.evaluate(() => window.ide.workspace.under('WebSample/evidence/T').map((p) => [p.split('/').pop(), p.endsWith('.png') ? '' : window.ide.workspace.read(p)]));
     assert.ok(ev.some(([n]) => n === 'T-1_trace.txt') && !ev.some(([n]) => n === 'T-2_trace.txt'), ev.map(([n]) => n).join());
     const kept = ev.find(([n]) => n === 'T-1_trace.txt')[1];
