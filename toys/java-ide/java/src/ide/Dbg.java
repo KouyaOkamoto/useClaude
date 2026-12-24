@@ -40,9 +40,9 @@ public final class Dbg {
         });
     }
 
-    /** points が "-" なら、記録のためだけのデバッグ実行。ブレークポイントは変えない */
+    /** points が "-"（変数の記録）か "+"（カバレッジ）なら、デバッグではない。ブレークポイントは変えない */
     static void begin(String points) {
-        if (points.equals("-")) return;
+        if (points.equals("-") || points.equals("+")) return;
         step = Step.NONE;
         ids = new IdentityHashMap<>();
         objects = new ArrayList<>();

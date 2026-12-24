@@ -28,6 +28,14 @@ export function recordable(project) {
   published.set(project, 'dirty');
   return true;
 }
+/** カバレッジを記録するプロジェクト（js/coverage.js）。始めるたびに配備し直して、初期化の処理から記録する */
+const covered = new Set();
+export function cover(projects) {
+  if (state.debug && state.status === 'started') throw new Error('Tomcat がデバッグで動いているので、カバレッジを記録できません。サーバーを止めるか、ふつうに始動し直してください。');
+  for (const p of projects) { covered.add(p); if (published.has(p)) published.set(p, 'dirty'); }
+}
+/** 次に配備するときは、ふつうのコンパイルに戻る */
+export const uncover = () => covered.clear();
 const LABEL = { stopped: '停止', starting: '始動中…', started: '始動済み', stopping: '停止中…' };
 
 const modules = () => prefs.get('deployed').filter((p) => workspace.exists(p) && workspace.project(p).web);
@@ -111,7 +119,7 @@ async function deploy(project) {
   if (errors.length) state.page?.write(`警告: プロジェクト ${project} にはコンパイル・エラーがあります。エラーのあるクラスは配備されません（${errors.length} 個）\n`, 'err');
   try {
     // デバッガが覚えるファイルの表は1つなので、ブレークポイントは最後に配備したプロジェクトで効く
-    const job = java.deploy(state.id, project, state.debug ? breakpointText(project) : recorded.has(project) ? '-' : null);
+    const job = java.deploy(state.id, project, covered.has(project) ? '+' : state.debug ? breakpointText(project) : recorded.has(project) ? '-' : null);
     web.deploying = job.catch(() => {});
     await job;
     published.set(project, 'ok');

@@ -290,6 +290,9 @@ class Java extends EventTarget {
   /** 止めずに記録する。places は "ファイル\t最初の行\t最後の行\tメソッド\n…"、limit は行の数。0 で終わる。戻り値は省いた数 */
   async record(places, limit) { return Number(await this.#call('record', places, limit)); }
 
+  /** カバレッジ。start で記録を始め、report で JSON を返す */
+  async coverage(what) { return String(await this.#call('coverage', what)); }
+
   breakpoints(text) { return this.state === 'ready' ? this.#main.breakpoints(text) : undefined; }
   skipBreakpoints(skip) { return this.state === 'ready' ? this.#main.skipBreakpoints(skip) : undefined; }
 

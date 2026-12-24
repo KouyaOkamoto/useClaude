@@ -84,7 +84,7 @@ public final class Main {
     public static String run(int id, String classPath, String runPath, String files, String mainClass, String args, String breakpoints) {
         try {
             List<Build.Source> units = sources(files);
-            Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
+            Build.Result r = Build.compileForRun(classPath, units, Build.mode(breakpoints));
             if (breakpoints != null) Dbg.begin(breakpoints);
             RunGroup g = new RunGroup(id);
             GROUPS.put(id, g);
@@ -144,7 +144,7 @@ public final class Main {
     public static String test(int id, String classPath, String runPath, String junitPath, String files, String selection, String breakpoints) {
         try {
             List<Build.Source> units = sources(files);
-            Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
+            Build.Result r = Build.compileForRun(classPath, units, Build.mode(breakpoints));
             if (breakpoints != null) Dbg.begin(breakpoints);
             if (junit == null) junit = new JUnitLoader(junitPath);
             RunGroup g = new RunGroup(id);
@@ -203,6 +203,12 @@ public final class Main {
         if (g != null) g.exit(143);
     }
 
+    /** カバレッジの記録を始める（start）か、いまの記録を返す */
+    public static String coverage(String what) {
+        if (!what.equals("start")) return Cov.report();
+        Cov.start();
+        return "";
+    }
     public static void breakpoints(String points) { Dbg.setBreakpoints(points); }
     /** 止めずに記録する（Dbg.record）。limit が 0 なら終わる。戻り値は、多すぎて省いた数 */
     public static int record(String places, int limit) { return Dbg.record(places, limit); }
@@ -275,7 +281,7 @@ public final class Main {
         if (g == null) return "サーバーが起動していません";
         return background(g, "deploy", () -> {
             List<Build.Source> units = sources(files);
-            Build.Result r = Build.compileForRun(classPath, units, breakpoints == null ? Build.Mode.RUN : Build.Mode.DEBUG);
+            Build.Result r = Build.compileForRun(classPath, units, Build.mode(breakpoints));
             if (breakpoints != null) Dbg.begin(breakpoints);
             File dir = new File(folder, "WEB-INF/classes");
             for (Map.Entry<String, byte[]> e : r.classes.entrySet()) {

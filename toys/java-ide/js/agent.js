@@ -6,13 +6,14 @@ import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
 import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
-import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, recordable, saveShot } from './servers.js';
+import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, cover, recordable, saveShot, uncover } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { databaseOf, dump, load, reset } from './snapshot.js';
 import * as script from './scenario.js';
 import { candidates, place, recorder } from './trace.js';
 import { clean, cleanReason, learn, maskCommand, maskDiff, maskTables, setRules } from './mask.js';
+import * as coverage from './coverage.js';
 import { java } from './java.js';
 import { web, toOuter } from './web.js';
 import * as ui from './page.js';
@@ -211,7 +212,51 @@ const endTrace = async () => {
   return recorder.text(short);
 };
 
+/** カバレッジを記録しているプロジェクト。ふだんは null */
+let covering = null;
+/** begin と runTests に渡す、コンパイルのしかた */
+const recording = (project) => (covering?.includes(project) ? 'cover' : tracing?.projects.has(project));
+/** job を動かし、通った文を付ける。save は、結果を残すファイル */
+async function withCoverage(names, title, job, save = null) {
+  if (tracing) throw new Refused('--coverage は、debug と一緒には使えません');
+  await startJava();
+  try { cover(names); } catch (e) { throw new Refused(e.message, 1); }
+  covering = names;
+  let out;
+  let result;
+  try {
+    await coverage.start();
+    out = await attempt(job);
+    result = await coverage.finish(names);
+  } finally {
+    covering = null;
+    uncover();
+  }
+  // 使い方の間違いなどで、何も動かなかった
+  if (!result.files.length || out[1] === 2) return out;
+  const text = coverage.describe(result, { short });
+  const [said, ...rest] = out;
+  let kept = '';
+  if (save) {
+    await workspace.write(save, `${title}\n実行日時: ${new Date().toLocaleString('ja-JP')}\n\n${clean(coverage.describe(result, { short, room: Infinity }))}`);
+    await step('フォルダーとの同期', folder.sync(), 60);
+    kept = `全部の行: ${short(save)}\n`;
+  }
+  return [`${said.trimEnd()}\n\n===== カバレッジ: ${title} =====\n${text}${kept}`, ...rest];
+}
+
 const COMMANDS = {
+  /** 最後のカバレッジを、ファイルを選んで見る。clear でエディターの色を消す */
+  async coverage(args) {
+    if (args[0] === 'clear' && args.length === 1) { coverage.clear(); return ['カバレッジの色を消しました。\n', 0]; }
+    if (!coverage.last) throw new Refused('カバレッジの記録がありません。run・test・scenario に --coverage を付けて動かしてください。');
+    if (args.length > 1) throw new Refused('使い方: coverage [ファイル.java | clear]');
+    if (!args.length) return [coverage.describe(coverage.last, { short }), 0];
+    const found = candidates(args[0].replace(/\\/g, '/').replace(/^(\.?\/)+/, ''), coverage.last.files.map((f) => f.path));
+    if (found.length !== 1) throw new Refused(found.length ? `${args[0]} がいくつもあります。パスで選んでください:\n${found.map(short).join('\n')}` : `最後の記録にありません: ${args[0]}`);
+    return [`${workspace.read(found[0]) === coverage.last.files.find((f) => f.path === found[0]).code ? '' : '注意: 記録したあとに、このファイルは変わっています。行は、記録したときのものです。\n'}${coverage.describe(coverage.last, { short, only: found[0] })}`, 0];
+  },
+
   /** 命令を動かし、通った行と変数・例外・SQL を付ける。コードは書き換えず、止めもしない */
   async debug(args) {
     const usage = '使い方: debug [場所 …] [--limit 回数] run・test・http・open・fill・click・scenario の命令\n場所: BookDao.java（全部）、BookDao.java:42、BookDao.java:40-60、BookDao.java#insert。省くと、SQL と例外だけ';
@@ -258,6 +303,11 @@ const COMMANDS = {
   },
 
   async run(args) {
+    if (args[0] === '--coverage') {
+      const [, [path]] = options(args.slice(1), { '--stdin': 'stdin', '--timeout': 'timeout' });
+      if (!path) throw new Refused('使い方: run --coverage [--stdin 文字列] ファイル.java [引数…]');
+      return withCoverage([resolve(path).split('/')[0]], `run ${path}`, () => COMMANDS.run(args.slice(1)));
+    }
     const [o, [path, ...rest]] = options(args, { '--stdin': 'stdin', '--timeout': 'timeout' });
     if (!path) throw new Refused('使い方: run [--stdin 文字列] [--timeout 秒数] ファイル.java [引数…]');
     const time = seconds(o.timeout, 60);
@@ -270,7 +320,7 @@ const COMMANDS = {
     await build(project);
     const r = report([project]);
     if (r.errors) return [`コンパイルエラーがあるので、実行していません。\n${r.text}\n`, 1];
-    const { page, done } = await step('プログラムの開始', begin(files[0], false, rest, null, tracing?.projects.has(project)));
+    const { page, done } = await step('プログラムの開始', begin(files[0], false, rest, null, recording(project)));
     page.feed((o.stdin ?? '').replace(/\\n/g, '\n'));
     let status;
     try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = page.text; throw e; }
@@ -286,6 +336,12 @@ const COMMANDS = {
   },
 
   async test(args) {
+    const [on, plain] = flagsOf(args, ['--coverage']);
+    if (on.size) {
+      const target = options([...plain], { '--timeout': 'timeout' }, true)[1][0];
+      const names = target ? [resolve(target.split('#')[0]).split('/')[0]] : projects().filter((n) => testFiles(n).length);
+      return withCoverage(names, `test ${plain.join(' ')}`.trim(), () => COMMANDS.test(plain));
+    }
     const [o, [target]] = options(args, { '--timeout': 'timeout' }, true);
     const time = seconds(o.timeout, 120);
     const [path, method] = (target ?? '').split('#');
@@ -305,7 +361,7 @@ const COMMANDS = {
       await build(project);
       const r = report([project]);
       if (r.errors) { out += `${project}: コンパイルエラーがあるので、テストしていません。\n${r.text}\n`; code = 1; continue; }
-      const { session, page, done } = await step('テストの開始', runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection, false, tracing?.projects.has(project)));
+      const { session, page, done } = await step('テストの開始', runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection, false, recording(project)));
       const text = () => `${notes(project)}${describe(session)}${page.text.trim() ? `\n===== 出力 =====\n${page.text.trimEnd()}\n` : ''}`;
       let status;
       try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = out + text(); throw e; }
@@ -487,10 +543,14 @@ const COMMANDS = {
 
   /** 手順をまとめて実行し、証跡を残す。書き方は scenario.js */
   async scenario(args) {
-    const [on, left] = flagsOf(args, ['--force', '--no-evidence']);
+    const [on, left] = flagsOf(args, ['--force', '--no-evidence', '--coverage']);
     const [path, ...only] = left;
-    if (!path || left.some((a) => a.startsWith('--'))) throw new Refused('使い方: scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence]');
+    if (!path || left.some((a) => a.startsWith('--'))) throw new Refused('使い方: scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence] [--coverage]');
     const file = resolve(path);
+    if (on.has('--coverage')) {
+      return withCoverage([file.split('/')[0]], `scenario ${short(file)}${only.length ? ` ${only.join(' ')}` : ''}`, () => COMMANDS.scenario(args.filter((a) => a !== '--coverage')),
+        on.has('--no-evidence') ? null : `${file.split('/')[0]}/evidence/${baseName(file).replace(/\.[^.]+$/, '')}/coverage.txt`);
+    }
     const source = workspace.read(file);
     if (source === undefined) throw new Refused(`ファイルではありません: ${path}`);
     let plan;
@@ -824,10 +884,12 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
-  scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence]   手順をまとめて実行し、画像・表の前後・合否を プロジェクト/evidence/ファイル名/ に残す。番号は IT1-ADD-* でもよい
+  scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence] [--coverage]   手順をまとめて実行し、画像・表の前後・合否を プロジェクト/evidence/ファイル名/ に残す。番号は IT1-ADD-* でもよい
     書き方は .java-ide/README.md の「手順をまとめて実行する」
   debug [場所 …] 命令 …                          run・test・http・open・fill・click・scenario を動かし、通った行と変数・例外・SQL を起きた順に出す
     場所: BookDao.java:42、BookDao.java:40-60、BookDao.java#insert、BookDao.java。省くと SQL と例外だけ
+  run・test・scenario に --coverage を付けると        通った文の割合と、一度も通っていない行も出す（.jsp は対象外）
+  coverage [ファイル.java | clear]               最後のカバレッジを、ファイルごとに全部見る。clear はエディターの色を消す
   restart                                        固まったときに、IDE のページを読み込み直す（保存していない編集があれば断る）。直前までの動きは .java-ide/log.txt
   look                                           いま開いているページの、入力欄・ボタン・リンクと文字
   fill 欄の名前 値 [欄の名前 値 …] [--enter]     入力する。選択は選択肢の文字、チェックとラジオは on / off、ファイルはパス
@@ -1010,6 +1072,7 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - \`scenario ファイル IT1-ADD-02 IT1-EDT-*\` で一部だけ。前の証跡があると断るので、撮り直すなら \`--force\`（実行するケースの分だけ置き換える）、直したあとの確認だけなら \`--no-evidence\`
 - パスワードは証跡に残らない。名前（\`password\` \`token\` \`csrf\` \`secret\` など）で見つけた \`http\` の値と応答、\`Cookie\` と \`Authorization\`、パスワード欄に入れた値は \`＊＊＊\` になる。ほかの名前は \`set --secret pin,memberNo\`、DB の列は \`set --hide-column employee.password_hash\`（変わったかどうかは数える）で足す。画像に写った文字と、\`sql\` に書いた \`列 = '値'\` 以外の値は伏せられない
 - \`.scenario\` ファイルと \`.java-ide/\`（\`db/*.sql\` など）には元の値が残るので、**納品物に入れない**
+- \`--coverage\` を付けると、このファイルのケースで一度も通っていない Java の行が分かる（\`coverage.txt\` にも残る）。テストの抜けを探すときに使う。割合を上げるのが目的ではない。通っていない行を見て、仕様から必要なケースだけを足す。起こせない例外の \`catch\` などは、無理に通さなくてよい
 - 失敗したケースの原因は、\`debug BookDao.java#insert scenario ファイル IT1-ADD-02 --no-evidence\` のように、場所を付けて動かし直して調べる
 - 1 ケースに数秒かかる。ケースが多いときは、裏で実行するか、命令の時間切れを長くする。待つのをやめても IDE は続けていて、\`results.json\` はケースごとに更新される
 - 期待する値は、仕様から書くこと。動かした結果に合わせて書き換えない
@@ -1057,6 +1120,7 @@ sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario  # 手順をまとめ�
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
 - 124 の「…が終わりません」が続くときは、\`.java-ide/log.txt\`（IDE の動きの記録。止まっている処理と、そこまでに起きたこと）を読んでから \`restart\` する。終わったら、固まったことと記録の要点を利用者に伝えること。\`restart\` すると、開いていたページとログインの状態は消える（ファイルとデータベースは残る）
 - 思ったとおりに動かないときは、\`System.out.println\` を足さずに \`debug\` を使う。まず場所なしで SQL と例外を見て、次に怪しいメソッドを指定する。止めずに記録するだけで、コードは変わらない。\`catch\` で握りつぶされた例外も出る
+- テストの抜けは \`test --coverage\` か \`scenario ファイル --coverage\` で調べる。通っていない行と、「いつも成り立っていた \`if\`」が出る。IDE のエディターにも色が付くので、利用者にも見える
 - \`debug\` の変数は、その行を**動かす前**の値で、2 回目からは変わったものだけ。値は長いと省略され、\`password\` などの名前の変数は隠れる。\`.jsp\` の中の行は記録できない（SQL は出る）
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと
 - \`sh\` がないときは、\`.java-ide/requests/好きな名前.req\` に \`{"args":["run","HelloJava/src/intro/Hello.java"]}\` と書く（UTF-8）。\`.java-ide/results/同じ名前.done\`（終了コード）ができたら、\`.txt\` が出力

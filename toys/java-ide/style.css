@@ -105,6 +105,9 @@ a { color: var(--accent); cursor: pointer; }
 .cm-editor .cm-activeLineGutter { background: #7aa7e02e; }
 .cm-breakpoints .cm-gutterElement { width: 16px; cursor: default; }
 .cm-breakpoints .icon svg { width: 13px; height: 13px; }
+.cm-editor .cm-cover-full { background: #3fa34d24; box-shadow: inset 3px 0 #3fa34d; }
+.cm-editor .cm-cover-part { background: #d9a40733; box-shadow: inset 3px 0 #d9a407; }
+.cm-editor .cm-cover-none { background: #d6454533; box-shadow: inset 3px 0 #d64545; }
 .cm-editor .cm-running { background: var(--running); }
 .cm-editor .cm-tooltip { background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--text); font-family: var(--ui); }
 .cm-editor .cm-tooltip-autocomplete > ul { font-family: var(--ui); max-height: 16em; min-width: 320px; }
