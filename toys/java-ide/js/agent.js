@@ -123,6 +123,31 @@ async function deploy(url) {
   return { project, log, failed: ok ? '' : `配備できませんでした。\n${report([project]).text}\n${log()}\n` };
 }
 
+/** http の準備（配備まで）をして、送る関数を返す。parallel は、全部の準備が済んでから同時に送る */
+async function request(args) {
+  const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout', '--session': 'session' }, true);
+  const method = (o.method ?? (/^[A-Za-z]+$/.test(rest[0] ?? '') ? rest.shift() : o.data === undefined ? 'GET' : 'POST')).toUpperCase();
+  if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"] [--session browser|名前]');
+  if (o.session !== undefined && !/^[\w\u0080-\uffff-]{1,40}$/.test(o.session)) throw new Refused(`--session は、browser か、空白や記号のない名前です: ${o.session}`);
+  const time = seconds(o.timeout, 60);
+  const url = address(rest[0]);
+  const { project, log, failed } = await deploy(url);
+  if (failed) return () => [failed, 1];
+  if (o.session === 'browser' && !web.cookies.length) throw new Refused('画面でログインしていません（画面のブラウザーに Cookie が 1 つもありません）。先に open などでログインしてください。');
+  const r = report([project]);
+  const headers = (o.headers ?? []).map((x) => { const i = x.indexOf(':'); return [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]; });
+  if (o.data !== undefined && !headers.some(([k]) => k === 'content-type')) headers.push(['content-type', /^\s*[[{]/.test(o.data) ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded']);
+  return async () => {
+    const x = await limit(web.ask({ method, path: url.pathname, query: url.search.slice(1), headers, body: o.data === undefined ? null : new TextEncoder().encode(o.data) }, o.session), time);
+    const type = x.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
+    const body = !x.body.length ? '' : /text|json|xml|javascript|urlencoded/i.test(type) || !type ? new TextDecoder(/charset=["']?([\w-]+)/i.exec(type)?.[1] ?? 'utf-8').decode(x.body) : `（${type}、${x.body.length} バイト）`;
+    const out = [`${notes(project)}${r.errors ? `注意: コンパイルエラーのあるクラスは配備されていません。\n${r.text}\n` : ''}HTTP ${x.status}\n${x.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${body}\n${x.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, 0, x.status];
+    // scenario の --empty や --json のために、本文だけも渡す
+    out.body = body;
+    return out;
+  };
+}
+
 /** いま開いているページの window */
 function current() {
   try { return openBrowser().page(); } catch (e) { throw new Refused(`${e.message}（open /プロジェクト名/パス）`); }
@@ -432,27 +457,7 @@ const COMMANDS = {
     return [`${db} を ${name} の状態に戻しました\n${rowsText(summary)}${before === null ? '' : `戻す前の状態は ${BEFORE} に残しました（取り消すなら db restore ${BEFORE}）\n`}${missing.map((x) => `注意: 戻す前の状態のうち、${x}\n`).join('')}`, 0];
   },
 
-  async http(args) {
-    const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout', '--session': 'session' }, true);
-    const method = (o.method ?? (/^[A-Za-z]+$/.test(rest[0] ?? '') ? rest.shift() : o.data === undefined ? 'GET' : 'POST')).toUpperCase();
-    if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"] [--session browser|名前]');
-    if (o.session !== undefined && !/^[\w\u0080-\uffff-]{1,40}$/.test(o.session)) throw new Refused(`--session は、browser か、空白や記号のない名前です: ${o.session}`);
-    const time = seconds(o.timeout, 60);
-    const url = address(rest[0]);
-    const { project, log, failed } = await deploy(url);
-    if (failed) return [failed, 1];
-    if (o.session === 'browser' && !web.cookies.length) throw new Refused('画面でログインしていません（画面のブラウザーに Cookie が 1 つもありません）。先に open などでログインしてください。');
-    const r = report([project]);
-    const headers = (o.headers ?? []).map((x) => { const i = x.indexOf(':'); return [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]; });
-    if (o.data !== undefined && !headers.some(([k]) => k === 'content-type')) headers.push(['content-type', /^\s*[[{]/.test(o.data) ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded']);
-    const x = await limit(web.ask({ method, path: url.pathname, query: url.search.slice(1), headers, body: o.data === undefined ? null : new TextEncoder().encode(o.data) }, o.session), time);
-    const type = x.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
-    const body = !x.body.length ? '' : /text|json|xml|javascript|urlencoded/i.test(type) || !type ? new TextDecoder(/charset=["']?([\w-]+)/i.exec(type)?.[1] ?? 'utf-8').decode(x.body) : `（${type}、${x.body.length} バイト）`;
-    const out = [`${notes(project)}${r.errors ? `注意: コンパイルエラーのあるクラスは配備されていません。\n${r.text}\n` : ''}HTTP ${x.status}\n${x.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${body}\n${x.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, 0, x.status];
-    // scenario の --empty や --json のために、本文だけも渡す
-    out.body = body;
-    return out;
-  },
+  async http(args) { return (await request(args))(); },
 
   /** 利用者に見せるため、IDE の中のブラウザーでページを開く */
   async open(args) {
@@ -733,7 +738,43 @@ const COMMANDS = {
           return COMMANDS.sql(db && !a.includes('--db') && await exists(db) ? ['--db', db, ...a] : a);
         },
       };
+      /** http の応答を、証跡のファイルにする */
+      const reply = (command, when, text) => {
+        const name = `${c.id}_http_${replies.length + 1}.txt`;
+        files.set(name, `${c.id}　${command}\n${when}\n${c.set.today ? `テスト用の日付: ${c.set.today}\n` : ''}\n${text}`);
+        replies.push(name);
+      };
+      /** 同時に送る。どれかが失敗しても、すべての応答を待って記録する */
+      const together = async (g) => {
+        const start = performance.now();
+        const sends = [];
+        const [trouble, code] = await attempt(async () => { for (const s of g.group) sends.push(await request([...s.args])); return ['', 0]; });
+        const time = (d) => `${clock(d)}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+        const done = trouble ? [] : await Promise.all(g.group.map(async (s, i) => {
+          const from = new Date();
+          const out = await attempt(sends[i]);
+          return { s, out, from, to: new Date() };
+        }));
+        let bad = trouble ? { kind: 'ERROR', step: g, reason: '手順を実行できませんでした', output: trouble } : null;
+        done.forEach(({ s, out, from, to }, i) => {
+          const [text, code, status, thrown] = out;
+          const broken = thrown || code > 0;
+          const reason = broken ? '手順を実行できませんでした' : script.judge(s, out);
+          const command = maskCommand(s);
+          steps.push({ line: s.line, command, parallel: g.line, ok: !reason, ...(status ? { status } : {}), seconds: Math.round((to - from) / 100) / 10, output: text.trim() });
+          reply(command, `実行日時: ${time(from)}（応答: ${time(to)}）\n同時の操作: ${g.group.length} つのうち ${i + 1} つ目`, text);
+          if (reason && !(bad?.kind === 'ERROR')) bad = broken || !bad ? { kind: broken ? 'ERROR' : 'NG', step: s, reason, output: text } : bad;
+        });
+        const said = done.map(({ s, out }) => `${s.line} 行目: ${out[2] ? `HTTP ${out[2]}` : '応答なし'}`).join('\n');
+        if (!bad && g.statuses) { const reason = script.judgeStatuses(g.statuses, done.map((x) => x.out[2])); if (reason) bad = { kind: 'NG', step: g, reason, output: '' }; }
+        steps.push({ line: g.line, command: g.text, ok: !bad, seconds: Math.round((performance.now() - start) / 100) / 10, output: said || trouble.trim() });
+        x.last = 'http';
+        if (code === 124 || done.some((d) => d.out[1] === 124)) late++;
+        if (bad) x.failure = { kind: bad.kind, name: 'http', line: bad.step.line, command: bad.step === g ? g.text : maskCommand(bad.step), reason: bad.reason, output: `${said}\n${bad.output.trim()}`.trim() };
+        return !bad;
+      };
       const play = async (s) => {
+        if (s.name === 'parallel') return together(s);
         const start = performance.now();
         const run = special[s.name] ?? COMMANDS[s.name];
         const out = await attempt(() => run([...s.args]));
@@ -743,11 +784,7 @@ const COMMANDS = {
         // パスワードの欄に入れた値は、証跡に残さない
         const secret = s.name === 'fill' && /「＊+」/.test(text);
         steps.push({ line: s.line, command: secret ? 'fill（パスワードを含むので省略。入れた欄は output）' : maskCommand(s), ok: !reason, ...(status ? { status } : {}), seconds: Math.round((performance.now() - start) / 100) / 10, output: text.trim() });
-        if (s.name === 'http') {
-          const name = `${c.id}_http_${replies.length + 1}.txt`;
-          files.set(name, `${c.id}　${steps.at(-1).command}\n実行日時: ${clock(new Date())}\n${c.set.today ? `テスト用の日付: ${c.set.today}\n` : ''}\n${text}`);
-          replies.push(name);
-        }
+        if (s.name === 'http') reply(steps.at(-1).command, `実行日時: ${clock(new Date())}`, text);
         x.last = s.name;
         if (code === 124) late++;
         if (reason) x.failure = { kind: broken ? 'ERROR' : 'NG', name: s.name, line: s.line, command: steps.at(-1).command, reason, output: text.trim() };
@@ -1131,6 +1168,17 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - \`open\`・\`click\`・\`fill\`・\`http\`・\`sql\` には、\`--status 番号\`（400 以上が正しいとき）、\`--has 文字\`（出力にあること。confirm の文章など）、\`--exact "1 行目\\n2 行目"\`（改行と空白も区別する）、\`--blocked\`（ブラウザーの入力チェックで止まること）を付けられる
 - \`http\` には、\`--json '…'\`（本文の JSON の中身が同じこと。項目の順番と空白は問わない。余分な項目があれば違いになる）と \`--empty\`（本文が空であること）も付けられる
 - 画面を通さずに直接送る確認は、\`http … --session browser\` で、画面のログインのまま送れる（\`http\` でログアウトすると、画面もログアウトになる）。何人かの利用者を使い分けるなら \`--session sato\` のように名前を付ける。どれも、次のケースには残らない
+- 「2 人が同時に予約したら 1 人だけ成功する」のような確認は、\`parallel\` と \`end\` の間に \`http\` を 2〜5 個書く。先に \`http … --session a\`・\`--session b\` でそれぞれログインしておく
+
+  \`\`\`
+  parallel --statuses 200,302
+    http POST /BookShelf/reserve -d "id=1" --session a
+    http POST /BookShelf/reserve -d "id=1" --session b
+  end
+  expect-db +1
+  \`\`\`
+  - \`--statuses\` は、応答の番号の組み合わせを、順番を問わずに比べる（どちらが先に成功するかは決まらない）。成功も失敗も同じ番号のアプリでは、\`expect-db\` や \`expect-sql\` で確かめる
+  - 処理が入れ替わるのは、データベースの待ちや \`sleep\` のところだけ。**合格しても、同時の問題がないことの証明にはならない**。ロックを外すと \`NG\` になることも、アプリの写しで一度確かめておく
 - \`expect\` と \`--has\` は、改行と空白の違いを無視する。改行が正しく表示されることは \`expect --exact "1 行目\\n2 行目"\` で確かめる
 - 「○○を行ったあと」のような前提は \`state\` で作る。途中で失敗したら、それを使うケースだけが \`ERROR\` になる。\`state\` の前には \`before\` の手順は動かない。\`--restore\` を付けない \`state\` は今のデータベースから始まるので、\`DROP\` から始まる SQL などで、いつも同じ状態になるようにする
 - \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\` \`--today\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈

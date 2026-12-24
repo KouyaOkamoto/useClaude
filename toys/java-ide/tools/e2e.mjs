@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -1189,6 +1189,121 @@ case E-3 --today 2027-05-01
     await page.reload();
     await page.waitForFunction(() => window.ide?.mysql.state === 'running', null, { timeout: 60000 });
     assert.deepEqual(await run("const a = await open(); return [await a.rows('USE k', 'SELECT COUNT(*) FROM t'), (await a.rows('CHECK TABLE t'))[0][3]]"), [[['40']], 'OK']);
+  },
+
+  /** 同時の操作（scenario の parallel） */
+  async parallel(t) {
+    const { page } = t;
+    const reserve = (name, lock) => `package pr;
+import java.io.*; import java.sql.*;
+import jakarta.servlet.annotation.WebServlet; import jakarta.servlet.http.*;
+@WebServlet("/${name.toLowerCase()}")
+public class ${name} extends HttpServlet {
+	@Override protected void doPost(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		try {
+			Class.forName("com.mysql.cj.jdbc.Driver");
+			try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/pr", "root", ${JSON.stringify(PASSWORD)}); Statement s = c.createStatement()) {
+				c.setAutoCommit(false);
+				${lock ? 's.executeQuery("SELECT id FROM item WHERE id = 1 FOR UPDATE").next();' : ''}
+				ResultSet r = s.executeQuery("SELECT COUNT(*) FROM reserve");
+				r.next();
+				boolean free = r.getInt(1) == 0;
+				if (free) s.executeUpdate("INSERT INTO reserve (who) VALUES ('" + q.getSession().getAttribute("u") + "')");
+				c.commit();
+				if (free) p.sendRedirect("done"); else p.setStatus(200);
+			}
+		} catch (Exception e) { throw new IOException(e); }
+	}
+}
+`;
+    const W = 'WebSample/src/main/java/pr/';
+    await t.write(W + 'Naive.java', reserve('Naive', false));
+    await t.write(W + 'Lock.java', reserve('Lock', true));
+    await t.write('WebSample/src/main/webapp/pr.jsp', '<%@ page contentType="text/plain; charset=UTF-8"%><% String u = request.getParameter("u"); if (u != null) session.setAttribute("u", u); String ms = request.getParameter("ms"); if (ms != null) Thread.sleep(Long.parseLong(ms)); if (request.getParameter("bad") != null) throw new RuntimeException("わざと"); String st = request.getParameter("st"); if (st != null) response.setStatus(Integer.parseInt(st)); %>u=<%=session.getAttribute("u")%>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const F = 'WebSample/test/P.scenario';
+    const run = (want, text, code = 0, more = ['--force']) => ok(['scenario', F, ...more], want, code, { edit: [F, text] });
+    const saved = (f) => page.evaluate((p) => window.ide.workspace.read(p), 'WebSample/evidence/P/' + f);
+
+    // L-5 書き方の間違いは、行番号を付けて、実行の前に止める
+    const G = '  http GET /WebSample/pr.jsp';
+    for (const [text, want] of [
+      [`case A\n  parallel\n${G}\n${G}\n`, /2 行目: parallel に、対応する end がありません/],
+      [`case A\n  parallel\n${G}\ncase B\n${G}\n`, /2 行目: parallel に、対応する end がありません/],
+      [`case A\n  parallel\n${G}\n  click 送信\n${G}\n  end\n`, /4 行目: parallel の中に書けるのは、http だけです/],
+      [`case A\n  parallel\n  parallel\n${G}\n  end\n`, /3 行目: parallel の中に書けるのは/],
+      [`case A\n  parallel\n${G}\n  end\n`, /4 行目: parallel の中の http は、2〜5 個です（いまは 1 個）/],
+      [`case A\n  parallel --statuses 200,200,200\n${G}\n${G}\n  end\n`, /5 行目: --statuses の番号は 3 個、中の http は 2 個/],
+      [`case A\n  parallel --statuses abc\n${G}\n${G}\n  end\n`, /2 行目: 書き方: parallel/],
+      [`case A\n${G}\n  end\n`, /3 行目: 対応する parallel がありません/],
+    ]) await run(want, text, 2);
+
+    await ok(['sql', 'CREATE DATABASE pr; USE pr; CREATE TABLE item (id INT PRIMARY KEY); INSERT INTO item VALUES (1); CREATE TABLE reserve (id INT PRIMARY KEY AUTO_INCREMENT, who VARCHAR(20))'], /OK|row/i);
+    await ok(['db', 'save', 'empty', '--db', 'pr'], /empty/);
+    const both = (path) => `  http GET /WebSample/pr.jsp?u=a --session a
+  http GET /WebSample/pr.jsp?u=b --session b
+  parallel --statuses 200,302
+    http POST /WebSample/${path} --session a
+    http POST /WebSample/${path} --session b
+  end
+  expect-db +1
+`;
+    // L-1 重なって動く。応答の順番は問わない（L-4）。セッションは混ざらない
+    await run(/2 件: OK 2/, `case L-1
+  http GET /WebSample/pr.jsp?u=a --session a
+  http GET /WebSample/pr.jsp?u=b --session b
+  parallel
+    http GET /WebSample/pr.jsp?ms=1500 --session a --has u=a
+    http GET /WebSample/pr.jsp?ms=1500 --session b --has u=b
+  end
+case L-4
+  parallel --statuses 200,404,500
+    http GET /WebSample/pr.jsp?st=404
+    http GET /WebSample/pr.jsp?bad=1
+    http GET /WebSample/pr.jsp?ms=300
+  end
+`);
+    const one = JSON.parse(await saved('results.json')).cases[0];
+    const g = one.steps.at(-1);
+    assert.ok(g.seconds >= 1.4 && g.seconds < 2.8, String(g.seconds));
+    assert.deepEqual(one.http, ['L-1_http_1.txt', 'L-1_http_2.txt', 'L-1_http_3.txt', 'L-1_http_4.txt']);
+    assert.deepEqual(one.steps.map((s) => s.parallel ?? 0), [0, 0, 4, 4, 0]);
+    assert.match(await saved('L-1_http_4.txt'), /実行日時: [^\n]+\.\d{3}（応答: [^\n]+\.\d{3}）\n同時の操作: 2 つのうち 2 つ目\n[^]*u=b/);
+    await ok(['scenario', F, '--stale'], /撮り直しが必要: 0 件/);
+
+    // L-6 片方が失敗しても、もう片方の記録が残る。時間切れも同じ
+    const r = await run(/3 件: OK 0、NG 2、実行できなかったもの 1/, `case L-6
+  parallel
+    http GET /WebSample/pr.jsp?bad=1
+    http GET /WebSample/pr.jsp?ms=500
+  end
+case L-7
+  parallel --statuses 200,302
+    http GET /WebSample/pr.jsp
+    http GET /WebSample/pr.jsp
+  end
+case L-8
+  parallel
+    http GET /WebSample/pr.jsp?ms=4000 --timeout 1
+    http GET /WebSample/pr.jsp?ms=100
+  end
+`, 1);
+    assert.match(r, /NG +L-6[^]*3 行目: http GET[^]*HTTP 500 でした[^]*3 行目: HTTP 500\n[^\n]*4 行目: HTTP 200/);
+    assert.match(r, /NG +L-7[^]*応答の番号は 200、302 の組み合わせのはずが、200、200 でした/);
+    assert.match(await saved('L-6_http_2.txt'), /HTTP 200/);
+    assert.match(await saved('L-8_http_2.txt'), /HTTP 200/);
+    await ok(['scenario', F, '--stale'], /撮り直しが必要: 0 件（3 件中）/);
+
+    // L-2 ロックがなければ二重に登録され、L-3 行ロックがあれば、いつも 1 件だけ
+    const ten = (path) => 'set --db pr --table reserve --restore empty\n' + Array.from({ length: 10 }, (_, i) => `case R-${i}\n${both(path)}`).join('');
+    const naive = await run(/10 件: /, ten('naive'), 1, ['--no-evidence']);
+    const double = (naive.match(/応答の番号は 200、302 の組み合わせのはずが、302、302 でした/g) ?? []).length;
+    console.log(`  ロックなし: 10 回中 ${double} 回、二重に登録`);
+    assert.ok(double >= 1);
+    await run(/10 件: OK 10/, ten('lock'), 0, ['--no-evidence']);
   },
 
   /** カバレッジの、前回との差 */
