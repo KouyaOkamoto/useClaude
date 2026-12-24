@@ -629,9 +629,22 @@ public class Count extends HttpServlet {
       await p.waitForFunction(() => window.ide.web.server && document.querySelector('.browser iframe')?.contentDocument?.title, null, { timeout: 40000 });
       await p.evaluate(async () => { const { toInner } = await import('./js/web.js'); document.querySelector('.browser iframe').contentWindow.location.href = toInner('http://localhost:8080/WebSample/count'); });
     };
+    // 実行している間に別のタブを開いても、作業フォルダーは自分のもの。消えると、ワークスペースのファイルまで消えてしまう
+    await t.write('HelloJava/src/Keep.java', 'import java.nio.file.*;\npublic class Keep {\n\tpublic static void main(String[] args) throws Exception {\n\t\tFiles.writeString(Path.of("keep.txt"), "A");\n\t\tSystem.out.println("書いた");\n\t\tSystem.in.read();\n\t\tSystem.out.println(Files.readString(Path.of("keep.txt")) + " を読んだ");\n\t}\n}\n');
+    const hello = () => page.evaluate(() => window.ide.workspace.under('HelloJava').filter((p) => !p.endsWith('/')).sort());
+    const had = await hello();
+    await t.command('run', 'HelloJava/src/Keep.java');
+    await page.waitForFunction(() => document.querySelector('.console-page')?.innerText.includes('書いた'), null, { timeout: 40000 });
     const B = await context.newPage();
     await B.goto(page.url());
     await B.waitForFunction(() => window.ide?.java.state === 'ready' && window.ide.mysql.state === 'running', null, { timeout: 60000 });
+    await page.bringToFront();
+    await page.click('.waiting .console-input');
+    await page.keyboard.type('x\n');
+    await page.waitForFunction(() => document.querySelector('.console-page')?.innerText.startsWith('<終了>'), null, { timeout: 20000 });
+    assert.match(await t.console(), /A を読んだ/);
+    await page.waitForTimeout(300);
+    assert.deepEqual(await hello(), [...had, 'HelloJava/keep.txt'].sort());
     const h1 = (p, x) => p.waitForFunction((v) => document.querySelector('.browser iframe')?.contentDocument?.querySelector('h1')?.textContent === v, x, { timeout: 40000 }).catch(async () => { throw new Error(`「${x}」にならない: ${await p.evaluate(() => document.querySelector('.browser iframe')?.contentDocument?.body?.innerText)}`); });
     const send = (p, u) => p.evaluate((v) => { const d = document.querySelector('.browser iframe').contentDocument; d.querySelector('input').value = v; d.querySelector('button').click(); }, u);
     await app(page);
@@ -658,7 +671,8 @@ public class Count extends HttpServlet {
     assert.notEqual(a, b);
     const [copy] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { window.open(location.href); })]);
     await copy.waitForFunction(() => window.ide?.java.state === 'ready', null, { timeout: 60000 });
-    assert.notEqual(await id(copy), a);
+    const copied = await id(copy);
+    assert.notEqual(copied, a);
     await copy.close();
     // T-4: A を止めたら、A では開けない
     await page.evaluate(async () => { const m = await import('./js/servers.js'); await m.stopServer(); });
@@ -668,6 +682,10 @@ public class Count extends HttpServlet {
     await page.reload();
     await page.waitForFunction(() => window.ide?.java.state === 'ready', null, { timeout: 60000 });
     assert.equal(await id(page), a);
+    // 閉じたタブの作業フォルダーは、次に始めたときに消える。開いているタブの分は残る
+    const { left, mine } = await page.evaluate(async () => { const { java } = await import('./js/java.js'); return { left: await java.folders(), mine: (await import('./js/web.js')).PREFIX }; });
+    const name = (p) => p.split('/').at(-2);
+    assert.ok(mine === a && left.includes(name(b)) && !left.includes(name(copied)), JSON.stringify({ left, a, b, copied }));
   },
 
   async trace(t) {

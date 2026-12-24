@@ -1,5 +1,6 @@
 // ブラウザ内の Java（CheerpJ・Java 21）。中身は vendor/jars/ide.jar（java/src/ide）。
 // CheerpJ はページのメインスレッドで動く。利用者のプログラムはループのたびに制御を返すので、実行中も画面は動く。
+import { TAB, whenClosed } from './tab.js';
 import { workspace, toBytes } from './workspace.js';
 import { note, track } from './log.js';
 import { Tap, recorder } from './trace.js';
@@ -10,7 +11,11 @@ const CORE = [jar('ide'), jar('mysql-connector-j-9.7.0')];
 const TOMCAT = ['tomcat-embed-core-11.0.30', 'tomcat-embed-jasper-11.0.30', 'tomcat-embed-el-11.0.30', 'tomcat-annotations-api-11.0.30', 'tomcat-dbcp-11.0.30'].map(jar);
 /** JUnit 5。プロジェクトのビルド・パスにあるときだけ使う（中身を読むのも、そのとき初めて） */
 const JUNIT = ['junit-jupiter-api-5.14.5', 'junit-jupiter-params-5.14.5', 'junit-jupiter-engine-5.14.5', 'junit-platform-commons-1.14.5', 'junit-platform-engine-1.14.5', 'junit-platform-launcher-1.14.5', 'opentest4j-1.3.0', 'apiguardian-api-1.1.2'].map((n) => jar('junit/' + n));
-export const CWD = '/files/ws';
+/** /files は、同じサイトのタブで共有される。分けないと、別のタブを開いたときに作業フォルダーが空になり、
+ * 「プログラムがファイルを消した」と見えて、ワークスペースからも消えてしまう */
+const TABS = '/files/tabs';
+const HOME = `${TABS}/${TAB}`;
+export const CWD = HOME + '/ws';
 const enc = new TextEncoder();
 const signed = (u8) => new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength);
 const unsigned = (b) => new Uint8Array(b);
@@ -70,8 +75,9 @@ class Java extends EventTarget {
     const error = String(await this.#main.init(CORE.join(':')));
     if (error) throw new Error(error);
     // 前回の実行の残り（作業フォルダー）を消しておく
-    await this.#main.clear(CWD);
-    await this.#main.clear('/files/tomcat');
+    await this.#main.clear(HOME);
+    // 閉じたタブの分も
+    for (const id of String(await this.#main.folders(TABS)).split('\n')) if (id && id !== TAB) await whenClosed(id, () => this.#main.remove(`${TABS}/${id}`));
     this.#set('ready');
   }
 
@@ -166,7 +172,7 @@ class Java extends EventTarget {
     const p = workspace.project(name);
     const libs = [];
     for (const l of p.libs) {
-      const path = '/files/libs/' + l;
+      const path = `${HOME}/libs/${l}`;
       const data = workspace.read(l);
       if (this.#written.get(path) !== data) {
         const error = String(await this.#call('write', path, signed(toBytes(data).slice())));
@@ -272,6 +278,9 @@ class Java extends EventTarget {
     setTimeout(() => { if (this.consoles.has(id)) this.#drop(id); }, 300);
   }
 
+  /** 作業フォルダーのあるタブの番号（検証用） */
+  async folders() { return String(await this.#call('folders', TABS)).split('\n').filter(Boolean); }
+
   /** 止めずに記録する。places は "ファイル\t最初の行\t最後の行\tメソッド\n…"、limit は行の数。0 で終わる。戻り値は省いた数 */
   async record(places, limit) { return Number(await this.#call('record', places, limit)); }
 
@@ -293,14 +302,14 @@ class Java extends EventTarget {
     await this.start();
     const id = ++this.#sequence;
     this.consoles.set(id, console);
-    const ms = await this.#server('start', 'serverStart', id, '/files/tomcat');
+    const ms = await this.#server('start', 'serverStart', id, HOME + '/tomcat');
     return { id, ms };
   }
 
   /** Web アプリの中身を置く。戻り値は { folder, changed } */
   async publish(name) {
     const p = workspace.project(name);
-    const folder = `/files/tomcat/webapps/${p.context.replace(/\//g, '#') || 'ROOT'}`;
+    const folder = `${HOME}/tomcat/webapps/${p.context.replace(/\//g, '#') || 'ROOT'}`;
     const want = new Map();
     for (const k of workspace.under(p.webapp)) if (!k.endsWith('/') && !/\/WEB-INF\/lib\/mysql-connector[^/]*$/i.test(k)) want.set(k.slice(p.webapp.length + 1), workspace.read(k));
     // テストは配備しない

@@ -235,6 +235,12 @@ public final class Main {
         if (self) f.delete();
     }
 
+    /** すぐ下のフォルダーの名前。改行で区切る */
+    public static String folders(String path) {
+        File[] list = new File(path).listFiles(File::isDirectory);
+        return list == null ? "" : java.util.Arrays.stream(list).map(File::getName).collect(java.util.stream.Collectors.joining("\n"));
+    }
+
     /** フォルダーの下のファイル一覧 {相対パス: [サイズ, 更新日時]} */
     public static String list(String path) {
         Map<String, Object> m = new LinkedHashMap<>();
