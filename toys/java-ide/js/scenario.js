@@ -3,7 +3,18 @@
 import { formatResult } from './mysql-client.js';
 
 const STEPS = new Set(['open', 'look', 'fill', 'click', 'expect', 'http', 'sql', 'shot', 'wait', 'expect-db', 'expect-sql']);
-const SETTINGS = { '--db': 'db', '--table': 'table', '--restore': 'restore', '--width': 'width', '--secret': 'secret', '--hide-column': 'hide' };
+const SETTINGS = { '--db': 'db', '--table': 'table', '--restore': 'restore', '--width': 'width', '--secret': 'secret', '--hide-column': 'hide', '--today': 'today' };
+const TOKYO = 9 * 3600000;
+const DAY = 86400000;
+/** --today の値 → ずらす幅（ミリ秒）。日付だけなら、時刻はいまのまま。日本の日付で数える。書き方が違えば null */
+export function shiftOf(text, now = Date.now()) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d))?)?$/.exec(text);
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map((x) => Number(x ?? 0));
+  const date = Date.UTC(y, mo - 1, d);
+  if (new Date(date).toISOString().slice(0, 10) !== text.slice(0, 10) || h > 23 || mi > 59 || s > 59) return null;
+  return m[4] === undefined ? date - Math.floor((now + TOKYO) / DAY) * DAY : date + ((h * 60 + mi) * 60 + s) * 1000 - TOKYO - now;
+}
 const NAME = /^[^\\/:*?"<>|\x00-\x1f\s.-][^\\/:*?"<>|\x00-\x1f\s]{0,79}$/;
 
 /** シェルと同じように、空白で分ける。" の中では \n \t \" \\ が使え、' の中はそのまま */
@@ -50,6 +61,7 @@ export function parse(text) {
         }
         if (own.table !== undefined) own.table = own.table.split(',').filter(Boolean);
         if (own.width !== undefined && !(Number(own.width) >= 200 && Number(own.width) <= 3000)) throw new Error('--width は 200〜3000 です');
+        if (own.today !== undefined && shiftOf(own.today) === null) throw new Error('--today は、2027-01-12 か "2027-01-12 09:00" のように書きます');
         for (const k of ['secret', 'hide']) if (own[k] !== undefined) { if (name !== 'set') throw new Error('--secret と --hide-column は、set の行にだけ書けます'); own[k] = [...(common[k] ?? []), ...own[k].split(',').filter(Boolean)]; }
         if (own.hide?.some((x) => !/^[^.]+\.[^.]+$/.test(x))) throw new Error('--hide-column は、表.列 で書きます（例: employee.password_hash）');
         if (name === 'set') {
@@ -89,7 +101,7 @@ export function parse(text) {
   if (errors.length) throw new Error(errors.join('\n'));
   for (const c of cases) c.set = { ...common, ...c.set };
   for (const c of states.values()) {
-    c.set = { db: common.db, ...c.set };
+    c.set = { db: common.db, ...(common.today === undefined ? {} : { today: common.today }), ...c.set };
     if (!c.set.db) throw new Error(`${c.line} 行目: state には、set か state の行に --db が必要です`);
     for (let x = c, n = 0; x; x = states.get(x.set.restore)) if (n++ > states.size) throw new Error(`${c.line} 行目: --restore が、自分自身に戻ってきます: ${c.id}`);
   }

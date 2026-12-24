@@ -11,6 +11,8 @@ final class RunGroup extends ThreadGroup {
     final int id;
     volatile boolean stopped;
     int status;
+    /** Tomcat か */
+    boolean server;
     private byte[] line = new byte[0];
     private int position;
     private boolean eof;

@@ -203,6 +203,11 @@ public final class Main {
         if (g != null) g.exit(143);
     }
 
+    /** サーバーの中の日付を、ms だけずらす（空なら変えない）。日付を使っているのに、ずらせないファイルを、改行で区切って返す */
+    public static String today(String ms) {
+        if (!ms.isEmpty()) Today.set(Long.parseLong(ms));
+        return Today.missed();
+    }
     /** カバレッジの記録を始める（start）か、いまの記録を返す */
     public static String coverage(String what) {
         if (!what.equals("start")) return Cov.report();
@@ -271,6 +276,7 @@ public final class Main {
 
     public static String serverStart(int id, String home) {
         RunGroup g = new RunGroup(id);
+        g.server = true;
         GROUPS.put(id, g);
         return background(g, "start", () -> Web.start(home));
     }

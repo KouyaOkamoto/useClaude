@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -12,7 +12,7 @@ const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypas
 const browser = await chromium.launch({ proxy });
 
 async function open() {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 860 }, locale: 'ja-JP' });
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 860 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -983,6 +983,152 @@ case H-3
     assert.match(kept, /--session browser/);
     assert.match(kept, /JSESSIONID=＊＊＊/i);
     assert.doesNotMatch(kept, /JSESSIONID=[0-9A-F]{8}/i);
+  },
+
+  /** テスト用の日付（scenario の --today） */
+  async today(t) {
+    const { page } = t;
+    const S = 'WebSample/src/main/java/td/';
+    const W = 'WebSample/src/main/webapp/';
+    await t.write(S + 'All.java', `package td;
+import static java.time.LocalTime.now;
+import java.io.*;
+import java.time.*;
+import java.util.*;
+import java.util.function.*;
+import java.util.stream.*;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/all")
+public class All extends HttpServlet {
+	static final ZoneId Z = ZoneId.of("Asia/Tokyo");
+	static final Clock CLOCK = Clock.systemDefaultZone();
+	static String day(Instant i) { return i.atZone(Z).toLocalDate().toString(); }
+	static String day(Calendar c) { return day(c.toInstant()); }
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("01", LocalDate.now());
+		m.put("02", LocalDate.now(Z));
+		m.put("03", LocalDateTime.now().toLocalDate());
+		m.put("04", ZonedDateTime.now(Z).toLocalDate());
+		m.put("05", OffsetDateTime.now().toLocalDate());
+		m.put("06", day(Instant.now()));
+		m.put("07", Year.now() + "-" + YearMonth.now().toString().substring(5) + "-" + MonthDay.now().toString().substring(5));
+		m.put("08", day(Instant.ofEpochMilli(System.currentTimeMillis())));
+		m.put("09", day(Calendar.getInstance()));
+		m.put("10", day(Calendar.getInstance(TimeZone.getTimeZone(Z), Locale.JAPAN)));
+		m.put("11", LocalDate.now(Clock.systemDefaultZone()));
+		m.put("12", LocalDate.now(CLOCK));
+		m.put("13", day(new Date().toInstant()));
+		m.put("14", day(new java.util.Date().toInstant()));
+		m.put("15", day(new GregorianCalendar()));
+		m.put("16", java.time.LocalDate.now());
+		Supplier<LocalDate> a = LocalDate::now;
+		m.put("17", a.get());
+		Supplier<Date> b = Date::new;
+		m.put("18", day(b.get().toInstant()));
+		m.put("19", Stream.generate(LocalDate::now).limit(1).findFirst().get());
+		m.put("20", new java.sql.Date(new Date().getTime()));
+		m.put("21", new SimpleDate().text());
+		LongFunction<Date> c = Date::new;
+		boolean kept = day(c.apply(0).toInstant()).equals("1970-01-01") && LocalDate.now(Clock.fixed(Instant.EPOCH, Z)).toString().equals("1970-01-01") && new Date(0).getTime() == 0;
+		p.setContentType("text/plain; charset=UTF-8");
+		p.getWriter().println(m.size() + "個 " + new TreeSet<>(m.values().stream().map(String::valueOf).toList()) + " そのまま=" + kept + " 時刻=" + now().withNano(0));
+	}
+	static class SimpleDate { String text() { return new java.text.SimpleDateFormat("yyyy-MM-dd").format(new Date()); } }
+}
+`);
+    // 自分で作った LocalDate。import java.time.* より、同じパッケージのものが勝つ
+    await t.write('WebSample/src/main/java/own/LocalDate.java', 'package own;\npublic class LocalDate { public static String now() { return "自作"; } }\n');
+    await t.write('WebSample/src/main/java/own/Own.java', `package own;
+import java.io.*;
+import java.time.*;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/own")
+public class Own extends HttpServlet {
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws IOException { p.setContentType("text/plain; charset=UTF-8"); p.getWriter().println(LocalDate.now() + " " + LocalDateTime.now().toLocalDate()); }
+}
+`);
+    await t.write(S + 'Boot.java', `package td;
+import java.time.LocalDate;
+import jakarta.servlet.*;
+import jakarta.servlet.annotation.WebListener;
+@WebListener
+public class Boot implements ServletContextListener {
+	@Override public void contextInitialized(ServletContextEvent e) { e.getServletContext().setAttribute("boot", LocalDate.now()); }
+}
+`);
+    await t.write(W + 'day.jsp', '<%@ page contentType="text/html; charset=UTF-8" import="java.util.*,java.text.*"%><!DOCTYPE html><title>day</title><% if (request.getParameter("in") != null) session.setAttribute("u", "yamada"); %><p>jsp=<%=new SimpleDateFormat("yyyy-MM-dd").format(new Date())%></p><p>boot=<%=application.getAttribute("boot")%></p><p>u=<%=session.getAttribute("u")%></p>');
+    const { ok, ask } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const real = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    const F = 'WebSample/test/T.scenario';
+    const run = (want, text, code = 0, more = ['--force']) => ok(['scenario', F, ...more], want, code, { edit: [F, text] });
+
+    await ok(['http', '/WebSample/all'], new RegExp(`21個 \\[${real()}\\] そのまま=true`)); // D-3
+    for (const bad of ['2027-02-30', '2027/01/12', '"2027-01-12 24:00"']) await run(/2 行目: --today は/, `set --db x\ncase A --today ${bad}\n  open /WebSample/day.jsp\n`, 2);
+
+    const out = await run(/6 件: OK 6/, `set --today 2027-01-12
+case D-1
+  http GET /WebSample/all --has "21個 [2027-01-12] そのまま=true"
+  open /WebSample/day.jsp?in=1 --has "jsp=2027-01-12 boot=2027-01-12 u=yamada"
+  open /WebSample/day.jsp --has u=yamada
+case D-2 --today 2027-01-13
+  open /WebSample/day.jsp --has "jsp=2027-01-13 boot=2027-01-13 u=null"
+  http GET /WebSample/all --has "21個 [2027-01-13] そのまま=true"
+case D-3 --today "2027-01-12 23:59:58"
+  http GET /WebSample/all --has "[2027-01-12]" --has 時刻=23:59:5
+  wait 3
+  http GET /WebSample/all --has "[2027-01-13]" --has 時刻=00:00:0
+case D-4 --today 2045-06-01
+  open /WebSample/day.jsp?in=1 --has jsp=2045-06-01
+  open /WebSample/day.jsp --has u=yamada
+case D-5
+  http GET /WebSample/own --has "自作 2027-01-12"
+case D-6 --today 1999-12-31
+  open /WebSample/day.jsp --has "jsp=1999-12-31 boot=1999-12-31"
+`);
+    if (process.env.SHOW) console.log(out);
+    const [json, http] = await page.evaluate(() => ['results.json', 'D-2_http_1.txt'].map((f) => window.ide.workspace.read('WebSample/evidence/T/' + f)));
+    assert.deepEqual(JSON.parse(json).cases.map((c) => c.today).slice(0, 3), ['2027-01-12', '2027-01-13', '2027-01-12 23:59:58']);
+    assert.ok(JSON.parse(json).cases.every((c) => Math.abs(new Date(c.started) - Date.now()) < 120000));
+    const [y, m, d] = real().split('-').map(Number);
+    assert.match(http, new RegExp(`実行日時: ${y}/${m}/${d} [^\\n]*\\nテスト用の日付: 2027-01-13\\n`));
+    // 終わったら、起動時に覚えた日付も戻る
+    await ok(['http', '/WebSample/day.jsp'], new RegExp(`jsp=${real()}[^]*boot=${real()}`));
+
+    // 指定のないケース、state の日付、失敗したあと
+    await ok(['sql', 'CREATE DATABASE td; USE td; CREATE TABLE a (d VARCHAR(20))'], /OK|row/i);
+    await t.write(W + 'put.jsp', `<%@ page import="java.sql.*"%><% Class.forName("com.mysql.cj.jdbc.Driver"); try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/td", "root", ${JSON.stringify(PASSWORD)}); PreparedStatement p = c.prepareStatement("INSERT INTO a VALUES (?)")) { p.setString(1, java.time.LocalDate.now().toString()); p.executeUpdate(); c.createStatement().executeQuery("SELECT NOW()"); } %>`);
+    const r = await run(/3 件: OK 2、NG 1/, `set --db td
+state 予約 --today 2027-03-01
+  sql "DELETE FROM a"
+  http GET /WebSample/put.jsp --status 200
+case E-1 --restore 予約 --today 2027-04-01
+  expect-sql "SELECT d FROM a" 2027-03-01
+  http GET /WebSample/put.jsp --status 200
+  expect-sql "SELECT d FROM a ORDER BY d" 2027-03-01 2027-04-01
+case E-2
+  open /WebSample/day.jsp --has "jsp=${real()}"
+case E-3 --today 2027-05-01
+  http GET /WebSample/all --has ない
+`, 1, ['--no-evidence']);
+    assert.match(r, /E-1[^\n]*\n +注意: SQL の NOW\(\)/);
+    await ok(['http', '/WebSample/all'], new RegExp(`\\[${real()}\\]`)); // D-11
+    // ▶ や run は、いつも本当の日付。ほかの書き方と組み合わせても動く
+    await ok(['scenario', F, '--no-evidence', '--coverage', 'E-1'], /1 件: OK 1[^]*カバレッジ/);
+    await ok(['debug', 'All.java', 'scenario', F, '--no-evidence', 'E-1'], /1 件: OK 1/);
+
+    // 置き換えると型が合わなくなるファイル（親から受け継いだ LocalDate）は、本当の日付で黙って動かさない
+    await t.write('WebSample/src/main/java/own/Base.java', 'package own;\npublic class Base { public static class LocalDate { public int mine() { return 7; } public static LocalDate now() { return new LocalDate(); } } }\n');
+    await t.write('WebSample/src/main/java/td/Odd.java', 'package td;\nimport java.time.*;\npublic class Odd extends own.Base { int x() { return LocalDate.now().mine(); } }\n');
+    const odd = (await ask(['scenario', F, '--no-evidence', 'E-1'])).text;
+    assert.match(odd, /ERROR 予約[^]*--today の日付にできないファイルがあります[^\n]*\n +\| WebSample\/src\/main\/java\/td\/Odd\.java\nERROR E-1/);
+    assert.doesNotMatch(odd, /All\.java|NOW\(\)/);
+    await ok(['http', '/WebSample/all'], /21個/);
   },
 
   /** カバレッジの、前回との差 */
