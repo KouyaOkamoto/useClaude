@@ -500,6 +500,19 @@ class Folder extends EventTarget {
 
   async writeSnapshot(name, text) { await put(await (await this.#status('db')).getFileHandle(name + '.sql', { create: true }), text); }
 
+  /** 証跡の印に混ぜる鍵（js/stale.js）。なければ、make のときだけ作る */
+  async evidenceKey(make) {
+    const dir = await this.statusDirectory();
+    try {
+      const old = (await (await (await dir.getFileHandle('evidence.key')).getFile()).text()).trim();
+      if (old) return old;
+    } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+    if (!make) return null;
+    const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    await put(await dir.getFileHandle('evidence.key', { create: true }), key + '\n');
+    return key;
+  }
+
   /** .java-ide のハンドル */
   statusDirectory() { return this.#handle.getDirectoryHandle(STATUS_DIR, { create: true }); }
 

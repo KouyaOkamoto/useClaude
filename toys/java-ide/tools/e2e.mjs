@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -942,6 +942,98 @@ public class S extends HttpServlet {
     await ok(['http', '/WebSample/cv?x=1'], /あり/);
     const again = await ok(['scenario', F, '--coverage', '--no-evidence', 'C-1'], /1 件: OK 1/);
     assert.match(again, /通っていない行: 11-12/, '前の要求が混ざった');
+  },
+
+  /** いまのコードと合わない証跡（scenario --stale） */
+  async stale(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    await t.write(W + 'p.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>p</title><p>はい</p><form action="p.jsp"><label>合言葉 <input type="password" name="q"></label><button>送る</button></form>');
+    await t.write('WebSample/test/make.sql', 'SELECT 1;');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const F = 'WebSample/test/S.scenario';
+    const E = 'WebSample/evidence/S/';
+    const read = (p) => page.evaluate((x) => window.ide.workspace.read(x), p);
+    const all = () => page.evaluate((d) => JSON.stringify(window.ide.workspace.under(d).map((p) => [p, String(window.ide.workspace.read(p))])), E);
+    await ok(['sql', 'CREATE DATABASE st; USE st; CREATE TABLE a (id INT PRIMARY KEY); INSERT INTO a VALUES (1)'], /1 row/);
+    await ok(['db', 'save', 'base', '--db', 'st'], /1 行/);
+    const text = `set --db st --restore base
+before
+  open /WebSample/p.jsp
+state 二 --restore base
+  sql -f WebSample/test/make.sql
+case A-1 一つめ
+  expect はい
+  fill 合言葉 kn8z
+case A-2
+  http GET /WebSample/p.jsp --has はい
+case A-3 --restore 二
+  expect はい
+`;
+    const stale = async (want, ids, edit) => {
+      const r = await ok(['scenario', F, '--stale'], want, ids.length ? 1 : 0, edit ? { edit } : {});
+      assert.deepEqual([...r.matchAll(/^ {2}(A-\d) {2}/gm)].map((m) => m[1]), ids, r);
+      return r;
+    };
+    const ALL = ['A-1', 'A-2', 'A-3'];
+    await stale(/撮り直しが必要: 3 件（3 件中）[\s\S]*証跡がない/, ALL, [F, text]);
+    assert.equal(await all(), '[]');
+    await ok(['scenario', F], /3 件: OK 3/);
+    const kept = await all();
+    await stale(/^撮り直しが必要: 0 件（3 件中）\n$/, []); // S-1
+    assert.equal(await all(), kept);
+
+    // S-2・S-3・S-4
+    const J = 'WebSample/src/main/java/servlet/HelloServlet.java';
+    const java = await read(J);
+    await stale(/コードが変わった: servlet\/HelloServlet\.java/, ALL, [J, java + '// x\n']);
+    await ok(['scenario', F, 'A-2', '--force'], /1 件: OK 1/);
+    assert.equal(Object.keys(JSON.parse(await read(E + 'results.json')).sources).length, 2);
+    await stale(/2 件（3 件中）/, ['A-1', 'A-3']);
+    await stale(/1 件（3 件中）/, ['A-2'], [J, java]);
+    // 出たものだけを撮り直す。使わなくなった一覧は消える
+    await ok(['scenario', F, '--stale', '--force'], /1 件（3 件中）[\s\S]*OK {4}A-2[\s\S]*1 件: OK 1/);
+    assert.equal(Object.keys(JSON.parse(await read(E + 'results.json')).sources).length, 1);
+    await ok(['scenario', F, '--stale', '--force'], /^撮り直しが必要: 0 件/);
+    await ok(['scenario', F, '--stale', '--no-evidence'], /--stale に付けられるのは/, 2);
+
+    // S-5。増えたとき、なくなったときも
+    for (const [f, body] of [[W + 'p.jsp', 'x'], [W + 'new.css', 'a{}'], [W + 'WEB-INF/web.xml', '<web-app/>'], [W + 'WEB-INF/lib/x.jar', 'PK']]) {
+      const before = await read(f);
+      await stale(new RegExp(`コードが変わった: ${f.slice(W.length)}`), ALL, [f, body]);
+      await page.evaluate(async ([p, b]) => { if (b === undefined) await window.ide.workspace.remove(p); else await window.ide.workspace.write(p, b); await window.ide.folder.sync(); }, [f, before]);
+    }
+    await stale(/0 件/, []);
+
+    // S-6・S-7
+    await stale(/手順が変わった/, ['A-1'], [F, text.replace('kn8z', 'kn8y')]); // パスワードだけの変更
+    await stale(/手順が変わった/, ALL, [F, text.replace('p.jsp\n', 'p.jsp?x=1\n')]);
+    await stale(/手順が変わった/, ['A-3'], [F, text.replace('  sql -f', '  sql "SELECT 2"\n  sql -f')]);
+    await stale(/0 件/, [], [F, '# 注釈\n\n' + text.replace('case A-2', '\n# 二つめ\ncase A-2')]);
+    await stale(/手順が変わった/, ['A-3'], ['WebSample/test/make.sql', 'SELECT 3;']);
+    await stale(/0 件/, [], ['WebSample/test/make.sql', 'SELECT 1;']);
+    await stale(/0 件/, [], ['WebSample/docs/a.md', 'x']);
+    await ok(['sql', '--db', 'st', 'INSERT INTO a VALUES (2)'], /1 row/);
+    await ok(['db', 'save', 'base', '--db', 'st', '--force'], /2 行/);
+    await stale(/データが変わった: base/, ALL);
+    await ok(['scenario', F, '--stale', '--force'], /3 件: OK 3/);
+
+    // S-8・S-9。証跡のファイルが欠けたときと、鍵がないとき
+    await ok(['scenario', F, '--stale'], /0 件（2 件中）\nシナリオにないケース: A-1/, 0, { edit: [F, text.replace(/case A-1[^]*?(?=case A-2)/, '')] });
+    const json = await read(E + 'results.json');
+    assert.doesNotMatch(json, /kn8z/);
+    const bare = await page.evaluate(async () => { const f = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 24); return [await f('kn8z')]; });
+    assert.ok(!json.includes(bare[0]));
+    await page.evaluate((p) => window.ide.workspace.remove(p), E + 'A-2_http_1.txt');
+    await stale(/証跡のファイルがない: A-2_http_1\.txt/, ['A-2'], [F, text]);
+    await page.evaluate(async () => { await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('work')).getDirectoryHandle('.java-ide')).removeEntry('evidence.key'); });
+    await stale(/evidence\.key/, ALL);
+    // 前の形の results.json
+    await page.evaluate(async (p) => { const w = window.ide.workspace; const o = JSON.parse(w.read(p)); for (const c of o.cases) delete c.made; delete o.sources; await w.write(p, JSON.stringify(o)); await window.ide.folder.sync(); }, E + 'results.json');
+    await stale(/印を付ける前の証跡/, ALL);
   },
 
   /** カバレッジの判定の細かいところと、ケースの間の Cookie。全部確かめてから、だめだったものをまとめて出す */
