@@ -203,8 +203,6 @@ async function restoreDatabase(name, saved, s, keep = true, memo = null) {
   } finally { refreshDatabases(); }
 }
 
-/** いまの日時を調べる SQL */
-const SQL_NOW = /\b(?:(?:NOW|SYSDATE|CURDATE|CURTIME|UTC_DATE|UTC_TIME|UTC_TIMESTAMP|UNIX_TIMESTAMP)\s*\(|CURRENT_(?:DATE|TIME|TIMESTAMP)\b|LOCALTIME(?:STAMP)?\b)/i;
 /** debug の途中なら { places, projects, limit }。places は java.record に渡す形 */
 let tracing = null;
 const beginTrace = async () => { recorder.start(); await java.record(tracing?.places ?? '', tracing?.limit ?? 200); };
@@ -641,7 +639,11 @@ const COMMANDS = {
       if (frame.src) { frame.src = 'about:blank'; for (let i = 0; i < 40 && frame.contentWindow.location.href !== 'about:blank'; i++) await ui.wait(50); }
     };
     /** ケースか state の日付にする。指定がなければ、本当の日付 */
-    const dateOf = (c) => setToday(c.set.today ?? '', c.set.today ? script.shiftOf(c.set.today) : 0);
+    const dateOf = async (c) => {
+      const ms = c.set.today ? script.shiftOf(c.set.today) : 0;
+      await setToday(c.set.today ?? '', ms);
+      await mysql.setClock(ms);
+    };
     /** state の結果。{ 名前: { result, restore, seconds, steps, failure } } */
     const states = {};
     /** 名前の状態にする。state なら、最初の 1 回だけ手順で作って覚えておく */
@@ -809,7 +811,6 @@ const COMMANDS = {
       if (failure && !['http', 'sql', 'expect-sql'].includes(failure.name)) await x.shoot(failure.kind === 'NG' ? 'ng' : 'error').catch(() => {});
       const changes = last ? maskDiff(script.compare(x.first, last)) : null;
       if (changes) files.set(`${c.id}_db_diff.txt`, `${c.id}　操作の前とあとの違い\n\n${script.diffText(changes)}`);
-      const sqlNow = c.set.today && trace && recorder.list.some((e) => e.kind === 'sql' && SQL_NOW.test(e.sql));
       const traced = trace && (x.failure || tracing) ? `${c.id}_trace.txt` : null;
       if (traced) files.set(traced, `${c.id}　通った行と変数・例外・SQL（起きた順）\n\n${trace}\n`);
       times.dbRead = sec(x.dbRead);
@@ -822,7 +823,7 @@ const COMMANDS = {
         result.made = { source: same ? code.id : null, ...recipe, key: marker.id, ...(marker.ide ? { ide: marker.ide } : {}) };
       }
       results.push(result);
-      lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${sqlNow ? '\n      注意: SQL の NOW() などを使っています。--today で変わるのは Java の日付だけで、MySQL は本当の日付です' : ''}${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
+      lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
       // 途中で止まっても残るように、ケースごとに書き出す
       if (keep) {
         const before = past.find((p) => p.id === c.id);
@@ -933,7 +934,7 @@ export async function restarted() {
 
 // どう終わっても、テスト用の日付を残さない
 const scenario = COMMANDS.scenario;
-COMMANDS.scenario = async (args) => { try { return await scenario(args); } finally { await endToday().catch((e) => note(`日付を戻せませんでした: ${e.message}`)); } };
+COMMANDS.scenario = async (args) => { try { return await scenario(args); } finally { for (const back of [() => mysql.setClock(0), endToday]) await back().catch((e) => note(`日付を戻せませんでした: ${e.message}`)); } };
 
 const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   status                                         状態と、実行できるもの
@@ -1134,8 +1135,9 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - 「○○を行ったあと」のような前提は \`state\` で作る。途中で失敗したら、それを使うケースだけが \`ERROR\` になる。\`state\` の前には \`before\` の手順は動かない。\`--restore\` を付けない \`state\` は今のデータベースから始まるので、\`DROP\` から始まる SQL などで、いつも同じ状態になるようにする
 - \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\` \`--today\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈
 - 期限や延滞など、日付で変わるものは \`--today 2027-01-12\`（時刻も決めるなら \`--today "2027-01-12 23:59:58"\`）で確かめる。アプリにテスト用の日付の仕組みを入れなくてよい。\`set\`・\`state\`・\`case\` の行に書ける。日付だけなら時刻は今のままで、どちらも時計は進む
-  - 変わるのは、サーバーの中の Java と JSP の \`LocalDate.now()\`・\`new Date()\`・\`System.currentTimeMillis()\`・\`Calendar.getInstance()\`・\`Clock.system…()\` など。始めるときに日付を覚えるアプリのために、前のケースと日付が違えば読み込み直す
-  - 変わらないもの: MySQL の \`NOW()\` や \`DEFAULT CURRENT_TIMESTAMP\`、jar の中のコード、画面の JavaScript、セッションの期限と \`session.getLastAccessedTime()\`、証跡の「実行日時」（本当の時刻。指定した日付は \`results.json\` の \`today\` に残る）
+  - MySQL の \`NOW()\`・\`CURDATE()\`・\`SYSDATE()\`・\`DEFAULT CURRENT_TIMESTAMP\` もそろって変わる。使えるのは 1971 年から 2037 年まで。シナリオの間は、mysql コマンドラインなどほかの接続からも、その日付に見える
+  - Java で変わるのは、サーバーの中の Java と JSP の \`LocalDate.now()\`・\`new Date()\`・\`System.currentTimeMillis()\`・\`Calendar.getInstance()\`・\`Clock.system…()\` など。始めるときに日付を覚えるアプリのために、前のケースと日付が違えば読み込み直す
+  - 変わらないもの: \`--restore\` で戻したデータの日時（保存したときのまま）、jar の中のコード、画面の JavaScript、セッションの期限と \`session.getLastAccessedTime()\`、証跡の「実行日時」（本当の時刻。指定した日付は \`results.json\` の \`today\` に残る）
 - ケースごとに、Cookie と画面は最初からになる。失敗したケースは、その画面を撮って次に進む
 - 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、失敗したケースの \`番号_trace.txt\`（SQL・例外）、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
 - \`OK\` は合格、\`NG\` は期待と違う、\`ERROR\` は手順を実行できなかった（ボタンが見つからないなど。手順の書き間違いかもしれない）

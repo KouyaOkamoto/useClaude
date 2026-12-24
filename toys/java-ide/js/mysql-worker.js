@@ -130,6 +130,8 @@ const HANDLERS = {
   start,
   connect: () => engine.ccall('mysql_wasm_connect', 'number', [], []),
   save: () => save(true),
+  /** 時計をずらす（scenario の --today）。tools/mysql/clock.mjs が足したもの */
+  clock: ({ value }) => engine.shiftClock(value),
   async stop() {
     clearTimeout(timer);
     engine.ccall('mysql_wasm_finish', null, [], []);

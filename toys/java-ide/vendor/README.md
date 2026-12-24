@@ -16,6 +16,6 @@
 
 - https://github.com/mysql/mysql-server の `780b506e8296a61f2a7067bf2087d32c78e0bb76`
 - https://github.com/benmerckx/mysql-wasm の `15e3a6fe5a539a48ad99a16252980f7c200106fd`
-- このリポジトリの `tools/mysql/mysql-wasm.patch`（接続をメモリの上で受ける・Performance Schema を入れる）と `tools/mysql/patches/`
+- このリポジトリの `tools/mysql/mysql-wasm.patch`（接続をメモリの上で受ける・Performance Schema を入れる）、`tools/mysql/patches/`、`tools/mysql/clock.mjs`（時計をずらす）
 
 `build.sh` は、段階ごとに行った作業を 1 本にまとめたもので、まっさらな環境から通しでは試していない。
