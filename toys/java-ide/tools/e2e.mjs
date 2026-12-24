@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -1364,6 +1364,65 @@ public class Boot implements ServletContextListener {
     });
     assert.equal(failed, '');
     await ok(['http', '/WebSample/rd.jsp'], /boot=/);
+  },
+
+  /** 証跡を Excel にまとめる。XLSX=パス を付けると、できたものを書き出す（openpyxl などで確かめるため） */
+  async excel(t) {
+    const { page } = t;
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    await t.write('WebSample/src/main/webapp/xl.jsp', `<%@ page contentType="text/html; charset=UTF-8" import="java.sql.*"%><!DOCTYPE html><title>xl</title><h1>備品 &lt;一覧&gt;</h1><%
+request.setCharacterEncoding("UTF-8");
+if (request.getMethod().equals("POST")) { Class.forName("com.mysql.cj.jdbc.Driver"); try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/xl", "root", ${JSON.stringify(PASSWORD)}); Statement s = c.createStatement()) { s.executeUpdate("INSERT INTO item (name, memo) VALUES ('追加', NULL)"); s.executeUpdate("UPDATE item SET memo = '変更後' WHERE id = 1"); s.executeUpdate("DELETE FROM item WHERE id = 2"); } out.print("<p>登録しました</p>"); } %><form method="post"><button>登録</button></form><div style="height:1500px">長い画面</div>`);
+    await ok(['sql', `CREATE DATABASE xl; USE xl; CREATE TABLE item (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50), memo VARCHAR(200)); INSERT INTO item (name, memo) VALUES ('=1+1', '1 行目\n2 行目 <&> _x0041_'), ('消える', 'もと')`], /OK|row/i);
+    await ok(['db', 'save', 'start', '--db', 'xl'], /start/);
+    const F = 'WebSample/test/XL.scenario';
+    const text = `set --db xl --table item --restore start
+case X-01 登録できる
+  open /WebSample/xl.jsp
+  shot
+  click 登録 --has 登録しました
+  shot 登録後 --visible
+  expect-db +1 ~1 -1
+case X-02 直接送る --today 2027-01-12
+  http GET /WebSample/xl.jsp --has 備品
+  http POST /WebSample/xl.jsp -d "password=himitsu999"
+case [X]-03-${'なが'.repeat(16)} 名前が長い
+  expect-db 0
+case [X]-03-${'なが'.repeat(16)}2 名前が重なる
+  expect-db 0
+`;
+    await ok(['excel', 'WebSample/test/XL.scenario'], /見つかりません/, 2);
+    await ok(['scenario', F, '--force'], /4 件: OK 4/, 0, { edit: [F, text] });
+    const said = await ok(['excel', F], /作りました: WebSample\/evidence\/XL\.xlsx[^]*4 件: OK 4、NG 0、実行できなかったもの 0。画像 2/);
+    assert.doesNotMatch(said, /写しきれていません/);
+    await ok(['excel', F], /もうあります[^]*--force/, 2);
+    const get = () => page.evaluate(async () => {
+      const b = window.ide.workspace.read('WebSample/evidence/XL.xlsx');
+      const { readZip } = await import('./js/zip.js');
+      const files = await readZip(b);
+      const all = [...files].filter(([k]) => k.endsWith('.xml')).map(([, v]) => new TextDecoder().decode(v)).join('\n');
+      let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+      return { names: [...files.keys()], all, sheet1: new TextDecoder().decode(files.get('xl/worksheets/sheet1.xml')), b64: btoa(s) };
+    });
+    const x = await get();
+    if (process.env.XLSX) (await import('node:fs')).writeFileSync(process.env.XLSX, Buffer.from(x.b64, 'base64'));
+    assert.equal(x.names.filter((f) => f.startsWith('xl/media/')).length, 2);
+    assert.equal(x.names.filter((f) => f.startsWith('xl/worksheets/sheet')).length, 5);
+    assert.ok(!x.all.includes('himitsu999'));
+    assert.match(x.all, /_x005F_x0041_/);
+    assert.match(x.sheet1, /追加 1、変更 1、削除 1/);
+    // PC のフォルダーにも出ている
+    await page.waitForFunction(() => !window.ide.folder.problem);
+
+    // コードを変えたら、作らない。失敗したケースも、理由を付けて入る
+    await t.write('WebSample/src/main/webapp/xl2.jsp', 'x');
+    await ok(['excel', F, '--force'], /合わない証跡があるので、作っていません[^]*撮り直しが必要: 4 件/, 1);
+    await ok(['scenario', F, '--force'], /4 件: OK 3、NG 1/, 1, { edit: [F, text.replace('--has 備品', '--has ない文字')] });
+    await ok(['excel', F, '--force'], /4 件: OK 3、NG 1[^]*合格していないケースも/);
+    assert.match((await get()).sheet1, /出力に「ない文字」がありません/);
   },
 
   /** カバレッジの、前回との差 */
