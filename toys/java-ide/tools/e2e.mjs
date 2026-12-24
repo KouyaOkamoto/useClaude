@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -537,6 +537,207 @@ case S-10 --restore 二冊
     assert.match(st, /S-7[\s\S]*前提の状態 だめ を作れていません/);
     assert.match(st, /cs は、始める前の状態に戻しました[\s\S]*cn は、始める前はなかった/);
     await ok(['sql', '--db', 'cs', 'SELECT title FROM book'], /始める前/);
+  },
+
+  async mask(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    await t.write(W + 'echo.jsp', `<%@ page contentType="application/json; charset=UTF-8" import="java.sql.*"%><% request.setCharacterEncoding("UTF-8");
+      String json = request.getContentType() != null && request.getContentType().contains("json") ? new String(request.getInputStream().readAllBytes(), "UTF-8") : null;
+      if (json != null) { out.print(json); return; }
+      Class.forName("com.mysql.cj.jdbc.Driver");
+      try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/mk", "root", ${JSON.stringify(PASSWORD)}); PreparedStatement p = c.prepareStatement("SELECT id FROM u WHERE hash = ?")) { p.setString(1, request.getParameter("password")); p.executeQuery(); }
+      if (request.getParameter("boom") != null) throw new IllegalStateException("だめ: " + request.getParameter("password"));
+      %>{"id": "<%=request.getParameter("id")%>", "password": "<%=String.valueOf(request.getParameter("password")).replace("\\"", "\\\\\\"")%>", "pin": "<%=request.getParameter("pin")%>", "n": 1}`);
+    await t.write(W + 'form.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><title>f</title><form><input type="hidden" name="_csrf" value="CANARY-csrf"><a href="<%=response.encodeURL("form.jsp")%>">次</a><label>ID <input name="id"></label><label>合言葉 <input type="password" name="pw"></label></form>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    await ok(['sql', "CREATE DATABASE mk; USE mk; CREATE TABLE u (id INT PRIMARY KEY, name VARCHAR(20), hash VARCHAR(40)); INSERT INTO u VALUES (1, 'a', 'CANARY-old')"], /1 row/);
+    const F = 'WebSample/test/M.scenario';
+    const E = '/WebSample/echo.jsp';
+    const out = await ok(['scenario', F], /NG {4}M-6[\s\S]*11 件: OK 9、NG 2/, 1, { edit: [F, `set --db mk --table u --secret pin,会員番号 --hide-column u.hash
+case M-1
+  http POST ${E} -d "id=a&password=CANARY-x9&pin=CANARY-pin&n=1"
+case M-2
+  http POST ${E} -d "id=a&password=CANARY y\\"9 z&n=1" -H "Authorization: Bearer CANARY-auth"
+case M-2b
+  http POST ${E} -d '{"id": "a", "user": {"password": "CANARY \\\\" j", "accessTokens": ["CANARY-t1", {"a": "CANARY-t2"}]}, "token": null}' -H 'Cookie: a=CANARY-cookie' -H 'X-CSRF-Token: CANARY-x'
+case M-3
+  http GET /WebSample/form.jsp --has CANARY-csrf
+case M-4
+  http POST ${E} -d "id=admin&password=admin"
+case M-5
+  http POST ${E} -d "id=a&password=CANARY-x9" --has CANARY-x9 --json '{"id":"a","password":"CANARY-x9","pin":"null","n":1}'
+case M-5b
+  http POST ${E} -d "id=a&password=CANARY-x9" --json '{"id":"a","password":"CANARY-zz","pin":"null","n":1}'
+case M-6
+  http POST ${E} -d "id=a&boom=1&password=CANARY-x9"
+case M-7
+  sql "UPDATE u SET hash = 'CANARY-new' WHERE id = 1"
+  expect-db ~1
+case M-8
+  open /WebSample/form.jsp
+  fill ID admin 合言葉 admin
+  look
+case M-9
+  open ${E}?id=a&password=CANARY-url
+`] });
+    const kept = await page.evaluate(() => window.ide.workspace.under('WebSample/evidence').filter((p) => !p.endsWith('.png')).map((p) => [p.split('/').pop(), window.ide.workspace.read(p)]));
+    assert.ok(kept.length > 30);
+    const leaks = [['返事', out], ...kept].flatMap(([n, x]) => x.split('\n').filter((l) => l.includes('CANARY')).map((l) => `${n}: ${l.slice(0, 300)}`));
+    assert.deepEqual(leaks, []);
+    const file = (name) => kept.find(([n]) => n === name)[1];
+    assert.match(file('M-1_http_1.txt'), /id=a&password=＊＊＊&pin=＊＊＊&n=1[\s\S]*"id": "a", "password": "＊＊＊", "pin": "＊＊＊", "n": 1/);
+    assert.match(file('M-2b_http_1.txt'), /"token": null/);
+    assert.match(file('M-1_http_1.txt'), /set-cookie: JSESSIONID=＊＊＊;[^\n]*HttpOnly/i);
+    assert.doesNotMatch(kept.map(([, x]) => x).join('\n'), /[0-9A-F]{32}/, 'セッション ID');
+    assert.match(file('M-4_http_1.txt'), /id=admin&password=＊＊＊[\s\S]*"id": "admin", "password": "＊＊＊"/);
+    assert.match(file('M-7_db_diff.txt'), /変更 1[\s\S]*hash 「＊＊＊」 → 「＊＊＊」/);
+    const json = JSON.parse(file('results.json'));
+    assert.deepEqual(json.cases.map((c) => [c.id, c.result]).filter(([, r]) => r !== 'OK').map(([i]) => i), ['M-5b', 'M-6']);
+    assert.match(json.cases.find((c) => c.id === 'M-8').steps[2].output, /「admin」/);
+  },
+
+  async tabs(t) {
+    const { page, context } = t;
+    const app = async (p) => {
+      await p.evaluate(([servlet]) => {
+        const w = window.ide.workspace;
+        w.write('WebSample/src/main/java/web/Count.java', servlet);
+        w.write('WebSample/src/main/webapp/a.css', 'h1 { color: rgb(1, 2, 3); }');
+      }, [`package web;
+import java.io.IOException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/count")
+public class Count extends HttpServlet {
+	static int n;
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		p.setContentType("text/html; charset=UTF-8");
+		p.getWriter().print("<title>c</title><link rel=stylesheet href=/WebSample/a.css><h1>" + n + " 回 " + q.getSession().getAttribute("u") + "</h1><form method=post action=/WebSample/count><input name=u><button>送る</button></form><a href=/WebSample/count target=_blank>別</a><i></i><script>fetch('/WebSample/a.css').then((r) => r.text()).then((x) => { document.querySelector('i').textContent = x.length; });</script>");
+	}
+	@Override protected void doPost(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		n++;
+		q.getSession().setAttribute("u", q.getParameter("u"));
+		p.sendRedirect("/WebSample/count");
+	}
+}
+`]);
+      await p.evaluate(async () => { await (await import('./js/servers.js')).runOnServer('WebSample/src/main/webapp/index.jsp'); });
+      await p.waitForFunction(() => window.ide.web.server && document.querySelector('.browser iframe')?.contentDocument?.title, null, { timeout: 40000 });
+      await p.evaluate(async () => { const { toInner } = await import('./js/web.js'); document.querySelector('.browser iframe').contentWindow.location.href = toInner('http://localhost:8080/WebSample/count'); });
+    };
+    // 実行している間に別のタブを開いても、作業フォルダーは自分のもの。消えると、ワークスペースのファイルまで消えてしまう
+    await t.write('HelloJava/src/Keep.java', 'import java.nio.file.*;\npublic class Keep {\n\tpublic static void main(String[] args) throws Exception {\n\t\tFiles.writeString(Path.of("keep.txt"), "A");\n\t\tSystem.out.println("書いた");\n\t\tSystem.in.read();\n\t\tSystem.out.println(Files.readString(Path.of("keep.txt")) + " を読んだ");\n\t}\n}\n');
+    const hello = () => page.evaluate(() => window.ide.workspace.under('HelloJava').filter((p) => !p.endsWith('/')).sort());
+    const had = await hello();
+    await t.command('run', 'HelloJava/src/Keep.java');
+    await page.waitForFunction(() => document.querySelector('.console-page')?.innerText.includes('書いた'), null, { timeout: 40000 });
+    const B = await context.newPage();
+    await B.goto(page.url());
+    await B.waitForFunction(() => window.ide?.java.state === 'ready' && window.ide.mysql.state === 'running', null, { timeout: 60000 });
+    await page.bringToFront();
+    await page.click('.waiting .console-input');
+    await page.keyboard.type('x\n');
+    await page.waitForFunction(() => document.querySelector('.console-page')?.innerText.startsWith('<終了>'), null, { timeout: 20000 });
+    assert.match(await t.console(), /A を読んだ/);
+    await page.waitForTimeout(300);
+    assert.deepEqual(await hello(), [...had, 'HelloJava/keep.txt'].sort());
+    const h1 = (p, x) => p.waitForFunction((v) => document.querySelector('.browser iframe')?.contentDocument?.querySelector('h1')?.textContent === v, x, { timeout: 40000 }).catch(async () => { throw new Error(`「${x}」にならない: ${await p.evaluate(() => document.querySelector('.browser iframe')?.contentDocument?.body?.innerText)}`); });
+    const send = (p, u) => p.evaluate((v) => { const d = document.querySelector('.browser iframe').contentDocument; d.querySelector('input').value = v; d.querySelector('button').click(); }, u);
+    await app(page);
+    await h1(page, '0 回 null');
+    await app(B);
+    await h1(B, '0 回 null');
+    // T-1・T-2・T-5: A の POST は A だけで動く。絶対パスの CSS・fetch・転送も自分のもの
+    await send(page, 'yamada');
+    await h1(page, '1 回 yamada');
+    await B.evaluate(() => document.querySelector('.browser iframe').contentWindow.location.reload());
+    await B.waitForTimeout(1500);
+    await h1(B, '0 回 null');
+    await Promise.all([send(page, 'yamada'), send(B, 'sato')]);
+    await h1(page, '2 回 yamada');
+    await h1(B, '1 回 sato');
+    for (const p of [page, B]) await p.waitForFunction(() => { const d = document.querySelector('.browser iframe').contentDocument; return d.querySelector('i')?.textContent === '27' && getComputedStyle(d.querySelector('h1')).color === 'rgb(1, 2, 3)'; });
+    assert.equal(await page.inputValue('.browser input'), 'http://localhost:8080/WebSample/count');
+    const [pop] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { document.querySelector('.browser iframe').contentDocument.querySelector('a').click(); })]);
+    await pop.waitForFunction(() => document.querySelector('h1')?.textContent === '2 回 yamada');
+    await pop.close();
+    // T-6: 読み込み直しても同じ ID。複製は別の ID
+    const id = (p) => p.evaluate(async () => (await import('./js/web.js')).PREFIX);
+    const [a, b] = [await id(page), await id(B)];
+    assert.notEqual(a, b);
+    const [copy] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { window.open(location.href); })]);
+    await copy.waitForFunction(() => window.ide?.java.state === 'ready', null, { timeout: 60000 });
+    const copied = await id(copy);
+    assert.notEqual(copied, a);
+    await copy.close();
+    // T-4: A を止めたら、A では開けない
+    await page.evaluate(async () => { const m = await import('./js/servers.js'); await m.stopServer(); });
+    const r = await page.evaluate(async () => { const { PREFIX } = await import('./js/web.js'); return (await fetch(PREFIX + '/WebSample/count')).status; });
+    assert.equal(r, 503);
+    await h1(B, '1 回 sato');
+    await page.reload();
+    await page.waitForFunction(() => window.ide?.java.state === 'ready', null, { timeout: 60000 });
+    assert.equal(await id(page), a);
+    // 閉じたタブの作業フォルダーは、次に始めたときに消える。開いているタブの分は残る
+    const { left, mine } = await page.evaluate(async () => { const { java } = await import('./js/java.js'); return { left: await java.folders(), mine: (await import('./js/web.js')).PREFIX }; });
+    const name = (p) => p.split('/').at(-2);
+    assert.ok(mine === a && left.includes(name(b)) && !left.includes(name(copied)), JSON.stringify({ left, a, b, copied }));
+  },
+
+  async quick(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    const jsp = (name, body) => t.write(W + name, `<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>${name}</title>${body}`);
+    await jsp('plain.jsp', '<h1>素の画面</h1><form><label>名前 <input name="n"></label><button>送る</button></form><a href="late.jsp">遅い画面へ</a>');
+    await jsp('late.jsp', '<h1>遅い画面</h1><button type="button">読む</button><p id="o">まだ</p><label>候補 <input id="q"></label><ul></ul><script>document.querySelector("button").onclick = () => setTimeout(async () => { await fetch("plain.jsp"); o.textContent = "済み"; }, 200); q.oninput = () => setTimeout(() => { document.querySelector("ul").innerHTML = "<li style=\'background:rgb(255,0,0);height:100px\'>候補</li>"; }, 250); setTimeout(() => { document.querySelector("h1").textContent = "準備できた"; }, 200);</script>');
+    await jsp('attr.jsp', '<form onsubmit="return confirm(\'よい？\')"><button>送る</button></form>');
+    await jsp('anim.jsp', '<style>input:checked ~ div { background: rgb(255,0,0); } div { height: 300px; background: rgb(0,0,255); transition: background .25s; }</style><input type="checkbox" id="c"><label for="c">動かす</label><div></div>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const F = 'WebSample/test/Q.scenario';
+    await ok(['scenario', F], /5 件: OK 5/, 0, { edit: [F, `case W-1
+  open /WebSample/late.jsp
+  click 読む
+  expect --not まだ --timeout 0.01
+case W-2
+  open /WebSample/late.jsp
+  fill 候補 x
+  shot --visible --no-bar
+case W-3
+  open /WebSample/plain.jsp
+  click 送る
+  fill 名前 a
+  click 送る
+case W-4
+  open /WebSample/plain.jsp
+  click 遅い画面へ
+  expect 準備できた --timeout 0.01
+case W-5
+  open /WebSample/anim.jsp
+  click 動かす
+  shot --visible --no-bar
+`] });
+    const D = 'WebSample/evidence/Q/';
+    const json = JSON.parse(await page.evaluate((p) => window.ide.workspace.read(p), D + 'results.json'));
+    const at = (id) => json.cases.find((c) => c.id === id);
+    const red = (name) => page.evaluate(async (p) => { const b = await createImageBitmap(new Blob([window.ide.workspace.read(p)])); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); const d = c.getImageData(0, 0, b.width, b.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 255 && !d[i + 1] && !d[i + 2]) n++; return n / (d.length / 4); }, D + name);
+    assert.ok(await red('W-2_1.png') > 0.05, '候補が写っていない');
+    assert.ok(await red('W-5_1.png') > 0.2, '動き終わりが写っていない');
+    assert.ok(Math.min(...at('W-3').steps.slice(1).map((s) => s.seconds)) <= 0.2, JSON.stringify(at('W-3').steps.map((s) => s.seconds)));
+    assert.ok('restore' in at('W-3').times && 'fresh' in at('W-3').times && 'dbRead' in at('W-3').times);
+    await ok(['open', '/WebSample/attr.jsp'], /200/);
+    assert.equal(await page.evaluate(async () => (await import('./js/page.js')).lively(document.querySelector('.browser iframe').contentDocument)), true);
+    await ok(['open', '/WebSample/plain.jsp'], /200/);
+    assert.equal(await page.evaluate(async () => (await import('./js/page.js')).lively(document.querySelector('.browser iframe').contentDocument)), false);
+    // confirm の答えも、これまでどおり
+    await ok(['open', '/WebSample/attr.jsp'], /200/);
+    await ok(['click', '送る'], /confirm が出ました: 「よい？」 → キャンセル/);
   },
 
   async trace(t) {

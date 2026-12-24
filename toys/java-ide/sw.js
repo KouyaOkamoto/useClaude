@@ -1,8 +1,9 @@
 // このページ専用の Service Worker。役割は2つ。
 // 1. MySQL（WebAssembly のスレッド）に必要な COOP / COEP ヘッダーを、GitHub Pages の応答に付け足す
-// 2. @http/8080/… へのリクエストを、ページの中の Tomcat へ届ける（js/web.js が答える）
+// 2. @http/タブの番号/8080/… へのリクエストを、ページの中の Tomcat へ届ける（js/web.js が答える）
 const BASE = new URL('./', self.location.href).pathname;
-const HTTP = BASE + '@http/8080';
+/** [Tomcat のページの中のパス, IDE のタブの番号]。番号がないのは、この仕組みになる前から開いている IDE */
+const inside = (path) => { const m = path.startsWith(BASE) && /^@http\/(?:([\w-]+)\/)?8080(\/.*)?$/.exec(path.slice(BASE.length)); return m ? [m[2] || '/', m[1] ?? null] : null; };
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
@@ -10,14 +11,16 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === HTTP || url.pathname.startsWith(HTTP + '/')) {
-    e.respondWith(toTomcat(e.request, url.pathname.slice(HTTP.length) || '/', url.search));
+  const to = inside(url.pathname);
+  if (to) {
+    e.respondWith(toTomcat(e.request, to[0], url.search, to[1]));
     return;
   }
   e.respondWith((async () => {
     // Tomcat のページからの、/アプリ名/… という絶対パスでの読み込み（画像・CSS・fetch）
     const from = e.request.mode === 'navigate' || !e.clientId ? null : await self.clients.get(e.clientId);
-    if (from && new URL(from.url).pathname.startsWith(HTTP)) return toTomcat(e.request, url.pathname, url.search);
+    const page = from && inside(new URL(from.url).pathname);
+    if (page) return toTomcat(e.request, url.pathname, url.search, page[1]);
     if (e.request.cache === 'only-if-cached' && e.request.mode !== 'same-origin') return Response.error();
     const r = await fetch(e.request);
     if (r.status === 0 || r.type === 'opaqueredirect') return r;
@@ -32,9 +35,9 @@ function isolate(h) {
   return h;
 }
 
-async function toTomcat(request, path, search) {
+async function toTomcat(request, path, search, tab) {
   const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
-  const message = { type: 'http', method: request.method, path, query: search.slice(1), headers: [...request.headers], referrer: request.referrer, destination: request.destination, body };
+  const message = { type: tab ? 'tomcat' : 'http', tab, method: request.method, path, query: search.slice(1), headers: [...request.headers], referrer: request.referrer, destination: request.destination, body };
   const pages = (await self.clients.matchAll({ type: 'window' })).filter((c) => new URL(c.url).pathname.replace(/index\.html$/, '') === BASE);
   const answer = await new Promise((resolve) => {
     let left = pages.length;

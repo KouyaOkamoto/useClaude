@@ -1,6 +1,7 @@
 // 動きの記録（Claude からの debug。js/agent.js）。通った行と変数・例外・SQL を、起きた順に並べる。
 // 行と例外は Java から届く（java/src/ide/Dbg.java）。SQL は、Java と MySQL の間の通信を読む。アプリのコードには手を入れない。
 import { workspace, baseName } from './workspace.js';
+import { STAR, isSecretColumn, maskAll, maskSql } from './mask.js';
 
 const dec = new TextDecoder();
 const DEPRECATE_EOF = 1 << 24;
@@ -135,7 +136,7 @@ export class Tap {
       for (let at = 0, i = 0; i < q.columns.length; i++) {
         const [n, p] = lenenc(b, at);
         const v = n === null ? null : dec.decode(b.subarray(p, p + n));
-        cells.push(`${q.columns[i]}=${v === null ? 'NULL' : v.length > 60 ? JSON.stringify(v.slice(0, 60)) + '…' : JSON.stringify(v)}`);
+        cells.push(`${q.columns[i]}=${v === null ? 'NULL' : isSecretColumn(q.columns[i]) ? STAR : v.length > 60 ? JSON.stringify(v.slice(0, 60)) + '…' : JSON.stringify(v)}`);
         at = p + (n ?? 0);
       }
       q.sample.push(cells.join(', '));
@@ -143,9 +144,6 @@ export class Tap {
   }
 }
 
-/** パスワードの欄に入れた値。記録には残さない（js/page.js が入れる） */
-export const secrets = new Set();
-export const mask = (text) => { for (const s of secrets) if (s.length > 2) text = text.replaceAll(s, '＊＊＊').replaceAll(encodeURIComponent(s), '＊＊＊'); return text; };
 
 class Recorder {
   on = false;
@@ -165,7 +163,7 @@ class Recorder {
     let sql = 0;
     for (const e of this.list) {
       if (e.kind === 'sql') {
-        out.push(`  ${e.bad ? '×' : '◆'} SQL ${++sql}${e.where ? `（${e.where}）` : ''}: ${e.sql.replace(/\s+/g, ' ').slice(0, 1000)}\n      → ${e.ms === null ? '応答なし' : `${e.result}（${Math.round(e.ms)} ms）${e.sample}`}`);
+        out.push(`  ${e.bad ? '×' : '◆'} SQL ${++sql}${e.where ? `（${e.where}）` : ''}: ${maskSql(e.sql).replace(/\s+/g, ' ').slice(0, 1000)}\n      → ${e.ms === null ? '応答なし' : `${e.result}（${Math.round(e.ms)} ms）${e.sample}`}`);
         head = e.where ? head : '';
         continue;
       }
@@ -185,7 +183,7 @@ class Recorder {
       if (e.kind === 'after') { if (vars.length) out.push(`    （${e.line} 行目の前まで進んだところ）${shown}`); } else out.push(`  ${String(e.line).padStart(4)}| ${code}${shown}`);
     }
     if (this.skipped) out.push(`（多すぎるので、残り ${this.skipped} 回は省きました。場所をしぼるか、--limit で増やせます）`);
-    return mask(out.join('\n'));
+    return maskAll(out.join('\n'));
   }
 }
 export const recorder = new Recorder();

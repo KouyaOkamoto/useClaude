@@ -417,8 +417,13 @@ window.addEventListener('drop', async (e) => {
 async function boot() {
   // MySQL には cross-origin isolation が要る。GitHub Pages はヘッダーを付けられないので Service Worker が付け、最初の一度だけ読み込み直す
   if ('serviceWorker' in navigator) {
-    await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    const sw = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
     await navigator.serviceWorker.ready;
+    // ページだけが新しくなると Tomcat の URL が通じないので、Service Worker も入れ替わるのを待つ。オフラインなら今のまま
+    await Promise.race([new Promise((r) => { setTimeout(r, 5000); }), sw.update().then(() => {
+      const next = sw.installing ?? sw.waiting;
+      return next && new Promise((r) => { next.addEventListener('statechange', () => { if (next.state === 'activated' || next.state === 'redundant') r(); }); if (next.state === 'activated') r(); });
+    }).catch(() => {})]);
     if ((!crossOriginIsolated || !navigator.serviceWorker.controller) && !sessionStorage.getItem('java-ide-reloaded')) {
       sessionStorage.setItem('java-ide-reloaded', '1');
       location.reload();

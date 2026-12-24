@@ -1,8 +1,10 @@
 // Service Worker から届いたリクエストを、ページの中の Tomcat に渡して応答を作る。
-// Tomcat からは http://localhost:8080/アプリ名/… に見え、ブラウザからは このページ/@http/8080/アプリ名/… に見える。
+// Tomcat からは http://localhost:8080/アプリ名/… に見え、ブラウザからは このページ/@http/タブの番号/8080/アプリ名/… に見える。
+// IDE のタブをいくつか開いていても、要求は、その画面を出しているタブの Tomcat だけに届く。
 import { java } from './java.js';
+import { TAB } from './tab.js';
 
-export const PREFIX = new URL('../@http/8080', import.meta.url).pathname;
+export const PREFIX = new URL(`../@http/${TAB}/8080`, import.meta.url).pathname;
 const ORIGIN = 'http://localhost:8080';
 
 /** http://localhost:8080/… ⇔ このページの中の URL */
@@ -26,7 +28,8 @@ class Web {
 
   listen() {
     navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
-      if (data?.type !== 'http') return;
+      if (data?.type !== 'tomcat') return;
+      if (data.tab !== TAB) { ports[0].postMessage(null); return; }
       const entry = { method: data.method, path: data.path + (data.query ? '?' + data.query : ''), destination: data.destination, status: 0 };
       if (this.log.length > 5000) this.log.splice(0, 4000);
       this.log.push(entry);
