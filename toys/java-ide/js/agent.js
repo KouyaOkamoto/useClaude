@@ -433,17 +433,19 @@ const COMMANDS = {
   },
 
   async http(args) {
-    const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout' }, true);
+    const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout', '--session': 'session' }, true);
     const method = (o.method ?? (/^[A-Za-z]+$/.test(rest[0] ?? '') ? rest.shift() : o.data === undefined ? 'GET' : 'POST')).toUpperCase();
-    if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]');
+    if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"] [--session browser|名前]');
+    if (o.session !== undefined && !/^[\w\u0080-\uffff-]{1,40}$/.test(o.session)) throw new Refused(`--session は、browser か、空白や記号のない名前です: ${o.session}`);
     const time = seconds(o.timeout, 60);
     const url = address(rest[0]);
     const { project, log, failed } = await deploy(url);
     if (failed) return [failed, 1];
+    if (o.session === 'browser' && !web.cookies.length) throw new Refused('画面でログインしていません（画面のブラウザーに Cookie が 1 つもありません）。先に open などでログインしてください。');
     const r = report([project]);
     const headers = (o.headers ?? []).map((x) => { const i = x.indexOf(':'); return [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]; });
     if (o.data !== undefined && !headers.some(([k]) => k === 'content-type')) headers.push(['content-type', /^\s*[[{]/.test(o.data) ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded']);
-    const x = await limit(web.ask({ method, path: url.pathname, query: url.search.slice(1), headers, body: o.data === undefined ? null : new TextEncoder().encode(o.data) }), time);
+    const x = await limit(web.ask({ method, path: url.pathname, query: url.search.slice(1), headers, body: o.data === undefined ? null : new TextEncoder().encode(o.data) }, o.session), time);
     const type = x.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
     const body = !x.body.length ? '' : /text|json|xml|javascript|urlencoded/i.test(type) || !type ? new TextDecoder(/charset=["']?([\w-]+)/i.exec(type)?.[1] ?? 'utf-8').decode(x.body) : `（${type}、${x.body.length} バイト）`;
     const out = [`${notes(project)}${r.errors ? `注意: コンパイルエラーのあるクラスは配備されていません。\n${r.text}\n` : ''}HTTP ${x.status}\n${x.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${body}\n${x.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, 0, x.status];
@@ -920,6 +922,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   sql [--db 名前] "SELECT …"   |   sql -f ファイル.sql    SQL を実行する
   db save 名前 [--db データベース名]   |   db restore 名前   |   db list   データベースの状態を保存する・戻す（次に振られる番号も）
   http [メソッド] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]   Tomcat に配備して要求を送る
+    --session browser: 画面のブラウザーのログインで送る。--session 名前: 名前ごとに別のログインを使う。付けなければ、画面とは別の 1 組
   open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
@@ -1104,6 +1107,7 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
   - \`wait 秒数\`: \`click\` と \`expect\` は自分で待つので、ふつうは要らない
 - \`open\`・\`click\`・\`fill\`・\`http\`・\`sql\` には、\`--status 番号\`（400 以上が正しいとき）、\`--has 文字\`（出力にあること。confirm の文章など）、\`--exact "1 行目\\n2 行目"\`（改行と空白も区別する）、\`--blocked\`（ブラウザーの入力チェックで止まること）を付けられる
 - \`http\` には、\`--json '…'\`（本文の JSON の中身が同じこと。項目の順番と空白は問わない。余分な項目があれば違いになる）と \`--empty\`（本文が空であること）も付けられる
+- 画面を通さずに直接送る確認は、\`http … --session browser\` で、画面のログインのまま送れる（\`http\` でログアウトすると、画面もログアウトになる）。何人かの利用者を使い分けるなら \`--session sato\` のように名前を付ける。どれも、次のケースには残らない
 - \`expect\` と \`--has\` は、改行と空白の違いを無視する。改行が正しく表示されることは \`expect --exact "1 行目\\n2 行目"\` で確かめる
 - 「○○を行ったあと」のような前提は \`state\` で作る。途中で失敗したら、それを使うケースだけが \`ERROR\` になる。\`state\` の前には \`before\` の手順は動かない。\`--restore\` を付けない \`state\` は今のデータベースから始まるので、\`DROP\` から始まる SQL などで、いつも同じ状態になるようにする
 - \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈
@@ -1135,7 +1139,7 @@ sh .java-ide/ide.sh test                                  # JUnit 5 のテスト
 sh .java-ide/ide.sh sql --db shop "SELECT * FROM items"   # SQL。ファイルなら sql -f パス.sql
 sh .java-ide/ide.sh db save start --db shop               # データベースの状態を保存する（.java-ide/db/start.sql）。db list で一覧
 sh .java-ide/ide.sh db restore start                      # 保存した状態に戻す。次に振られる番号（AUTO_INCREMENT）も戻る
-sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ）
+sh .java-ide/ide.sh http GET /WebSample/hello             # Tomcat に配備して要求を送る（Cookie は続きの要求に引き継ぐ。画面のログインとは別。画面のログインで送るなら --session browser）
 sh .java-ide/ide.sh http POST /WebSample/api/items -d '{"name":"本"}'
 sh .java-ide/ide.sh open /WebSample/hello                 # IDE のブラウザーに表示して、利用者に見せる
 sh .java-ide/ide.sh screenshot /WebSample/hello           # ページを PNG に。WebSample/evidence/ に入る（-o で名前を決められる）
