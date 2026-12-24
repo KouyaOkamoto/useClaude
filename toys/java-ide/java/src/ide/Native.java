@@ -23,4 +23,7 @@ final class Native {
     /** ★ 届いたデータ。長さ 0 なら切断、null なら時間切れ */
     static native byte[] dbReceive(int id, int timeoutMs);
     static native void dbClose(int id);
+
+    /** ★ PBKDF2（Crypto）。できなければ null */
+    static native byte[] pbkdf2(String hash, byte[] password, byte[] salt, int iterations, int bits);
 }

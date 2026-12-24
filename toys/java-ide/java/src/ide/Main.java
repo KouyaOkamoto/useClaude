@@ -26,6 +26,7 @@ public final class Main {
             java.util.Locale.setDefault(java.util.Locale.JAPAN);
             MySocket.install();
             RunGroup.installStreams();
+            Crypto.install();
         try {
             Pools.install();
         } catch (Throwable e) { // JDK の中身が変わっていたら、よけずに動かす

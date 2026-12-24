@@ -125,6 +125,12 @@ class Java extends EventTarget {
         if (b) tapped(() => p.tap.receive(b));
         return b && signed(b);
       },
+      Java_ide_Native_pbkdf2: async (lib, hash, password, salt, iterations, bits) => {
+        try {
+          const key = await crypto.subtle.importKey('raw', unsigned(password).slice(), 'PBKDF2', false, ['deriveBits']);
+          return signed(new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: String(hash), salt: unsigned(salt).slice(), iterations }, key, bits)));
+        } catch (e) { console.warn('PBKDF2 は Java で計算します', e); return null; }
+      },
       Java_ide_Native_dbClose: (lib, id) => {
         pipes.get(id)?.close();
         pipes.delete(id);
