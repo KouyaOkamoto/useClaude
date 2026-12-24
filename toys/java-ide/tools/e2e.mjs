@@ -1147,7 +1147,7 @@ public class ItemServlet extends HttpServlet {
 
     // scenario の失敗には、記録が付く。成功には付かない。パスワードは残らない
     const S = 'WebSample/test/T.scenario';
-    await ok(['scenario', S], /動きの記録（最後の 15 行）[\s\S]*INSERT INTO item[\s\S]*1 件?.*/, 1, { edit: [S, 'case T-1\n  open /WebSample/items\n  fill 名前 絵本 暗号 絵本\n  fill 名前 himitu1 暗号 himitu1\n  click 登録 --status 500\n  expect ない --timeout 0.1\ncase T-2\n  open /WebSample/items\n'] });
+    await ok(['scenario', S], /動きの記録（最後の 15 行）[\s\S]*INSERT INTO item[\s\S]*\n2 件: OK 1、NG 1、/, 1, { edit: [S, 'case T-1\n  open /WebSample/items\n  fill 名前 絵本 暗号 絵本\n  fill 名前 himitu1 暗号 himitu1\n  click 登録 --status 500\n  expect ない --timeout 0.1\ncase T-2\n  open /WebSample/items\n'] });
     const ev = await page.evaluate(() => window.ide.workspace.under('WebSample/evidence/T').map((p) => [p.split('/').pop(), p.endsWith('.png') ? '' : window.ide.workspace.read(p)]));
     assert.ok(ev.some(([n]) => n === 'T-1_trace.txt') && !ev.some(([n]) => n === 'T-2_trace.txt'), ev.map(([n]) => n).join());
     const kept = ev.find(([n]) => n === 'T-1_trace.txt')[1];
