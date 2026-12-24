@@ -2,6 +2,7 @@
 import { h, icon, showMenu, dialog, alertBox, toast } from './ui.js';
 import { java } from './java.js';
 import { web, toInner, toOuter } from './web.js';
+import { lively, moving, wait } from './page.js';
 import { capture, fileName } from './screenshot.js';
 import { workspace, baseName } from './workspace.js';
 import { workbench, Tree } from './workbench.js';
@@ -306,7 +307,9 @@ export class Browser {
     const old = this.frame.style.cssText;
     this.frame.style.cssText = `position:absolute;left:0;top:32px;flex:none;width:${width}px;height:${height}px`;
     try {
-      await new Promise((r) => { setTimeout(r, 200); });
+      // 幅が変わったあとの、並べ直しを待つ。動きのあるページは、スクリプトや CSS の動きが終わるまで
+      await wait(lively(win.document) ? 200 : 20);
+      if (moving(win.document)) await wait(180);
       return await capture(win, { full, bar });
     } finally { this.frame.style.cssText = old; }
   }

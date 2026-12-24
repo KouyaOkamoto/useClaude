@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -686,6 +686,58 @@ public class Count extends HttpServlet {
     const { left, mine } = await page.evaluate(async () => { const { java } = await import('./js/java.js'); return { left: await java.folders(), mine: (await import('./js/web.js')).PREFIX }; });
     const name = (p) => p.split('/').at(-2);
     assert.ok(mine === a && left.includes(name(b)) && !left.includes(name(copied)), JSON.stringify({ left, a, b, copied }));
+  },
+
+  async quick(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    const jsp = (name, body) => t.write(W + name, `<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>${name}</title>${body}`);
+    await jsp('plain.jsp', '<h1>素の画面</h1><form><label>名前 <input name="n"></label><button>送る</button></form><a href="late.jsp">遅い画面へ</a>');
+    await jsp('late.jsp', '<h1>遅い画面</h1><button type="button">読む</button><p id="o">まだ</p><label>候補 <input id="q"></label><ul></ul><script>document.querySelector("button").onclick = () => setTimeout(async () => { await fetch("plain.jsp"); o.textContent = "済み"; }, 200); q.oninput = () => setTimeout(() => { document.querySelector("ul").innerHTML = "<li style=\'background:rgb(255,0,0);height:100px\'>候補</li>"; }, 250); setTimeout(() => { document.querySelector("h1").textContent = "準備できた"; }, 200);</script>');
+    await jsp('attr.jsp', '<form onsubmit="return confirm(\'よい？\')"><button>送る</button></form>');
+    await jsp('anim.jsp', '<style>input:checked ~ div { background: rgb(255,0,0); } div { height: 300px; background: rgb(0,0,255); transition: background .25s; }</style><input type="checkbox" id="c"><label for="c">動かす</label><div></div>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const F = 'WebSample/test/Q.scenario';
+    await ok(['scenario', F], /5 件: OK 5/, 0, { edit: [F, `case W-1
+  open /WebSample/late.jsp
+  click 読む
+  expect --not まだ --timeout 0.01
+case W-2
+  open /WebSample/late.jsp
+  fill 候補 x
+  shot --visible --no-bar
+case W-3
+  open /WebSample/plain.jsp
+  click 送る
+  fill 名前 a
+  click 送る
+case W-4
+  open /WebSample/plain.jsp
+  click 遅い画面へ
+  expect 準備できた --timeout 0.01
+case W-5
+  open /WebSample/anim.jsp
+  click 動かす
+  shot --visible --no-bar
+`] });
+    const D = 'WebSample/evidence/Q/';
+    const json = JSON.parse(await page.evaluate((p) => window.ide.workspace.read(p), D + 'results.json'));
+    const at = (id) => json.cases.find((c) => c.id === id);
+    const red = (name) => page.evaluate(async (p) => { const b = await createImageBitmap(new Blob([window.ide.workspace.read(p)])); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); const d = c.getImageData(0, 0, b.width, b.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 255 && !d[i + 1] && !d[i + 2]) n++; return n / (d.length / 4); }, D + name);
+    assert.ok(await red('W-2_1.png') > 0.05, '候補が写っていない');
+    assert.ok(await red('W-5_1.png') > 0.2, '動き終わりが写っていない');
+    assert.ok(Math.min(...at('W-3').steps.slice(1).map((s) => s.seconds)) <= 0.2, JSON.stringify(at('W-3').steps.map((s) => s.seconds)));
+    assert.ok('restore' in at('W-3').times && 'fresh' in at('W-3').times && 'dbRead' in at('W-3').times);
+    await ok(['open', '/WebSample/attr.jsp'], /200/);
+    assert.equal(await page.evaluate(async () => (await import('./js/page.js')).lively(document.querySelector('.browser iframe').contentDocument)), true);
+    await ok(['open', '/WebSample/plain.jsp'], /200/);
+    assert.equal(await page.evaluate(async () => (await import('./js/page.js')).lively(document.querySelector('.browser iframe').contentDocument)), false);
+    // confirm の答えも、これまでどおり
+    await ok(['open', '/WebSample/attr.jsp'], /200/);
+    await ok(['click', '送る'], /confirm が出ました: 「よい？」 → キャンセル/);
   },
 
   async trace(t) {

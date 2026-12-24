@@ -581,16 +581,19 @@ const COMMANDS = {
       const steps = [];
       const shots = [];
       const replies = [];
-      const x = { files, steps, shots, replies, failure: null, first: null }; // failure は { kind: 'NG' か 'ERROR', line, command, reason, output }
+      const x = { files, steps, shots, replies, failure: null, first: null, dbRead: 0 }; // failure は { kind: 'NG' か 'ERROR', line, command, reason, output }
       const read = async (tables) => {
+        const start = performance.now();
         const now = await withDatabase('表の読み取り', 60, async (query) => { await query('USE `' + db.replace(/`/g, '``') + '`'); return script.snapshot(query, db, tables); });
+        x.dbRead += performance.now() - start;
         try { learn(now); } catch (e) { throw new Refused(e.message); }
         return now;
       };
       const shoot = async (name, o = {}) => {
         const browser = openBrowser();
         try { browser.page(); } catch (e) { throw new Refused(e.message); }
-        await ui.wait(300);
+        // click と fill は、画面が落ち着くまで待っている。CSS の動きが残っているときだけ、もう少し待つ
+        if (!['click', 'fill'].includes(x.last) || ui.moving(browser.page().document)) await ui.wait(300);
         const shot = await limit(browser.shootAt({ width: Number(o.width ?? width ?? 1280), height: 800, full: !o.visible, bar: !o.bare }), 60);
         const file = `${c.id}_${name}.png`;
         files.set(file, new Uint8Array(await shot.blob.arrayBuffer()));
@@ -641,6 +644,7 @@ const COMMANDS = {
           files.set(name, `${c.id}　${steps.at(-1).command}\n実行日時: ${clock(new Date())}\n\n${text}`);
           replies.push(name);
         }
+        x.last = s.name;
         if (code === 124) late++;
         if (reason) x.failure = { kind: broken ? 'ERROR' : 'NG', name: s.name, line: s.line, command: steps.at(-1).command, reason, output: text.trim() };
         return !reason;
@@ -661,10 +665,15 @@ const COMMANDS = {
       const x = stage(c);
       const { files, steps, shots, replies } = x;
       let last = null;
+      const sec = (ms) => Math.round(ms / 10) / 100;
+      const times = { restore: 0, fresh: 0, dbRead: 0 };
       let trace = '';
       const [trouble] = await attempt(async () => {
+        const t0 = performance.now();
         if (c.set.restore) await restore(c.set.restore);
+        const t1 = performance.now();
         await fresh();
+        Object.assign(times, { restore: sec(t1 - t0), fresh: sec(performance.now() - t1) });
         for (const s of plan.before) if (!await x.play(s)) { x.failure.kind = 'ERROR'; return ['']; }
         if (table) x.first = await x.read(table);
         const from = clock(new Date());
@@ -688,11 +697,13 @@ const COMMANDS = {
       if (changes) files.set(`${c.id}_db_diff.txt`, `${c.id}　操作の前とあとの違い\n\n${script.diffText(changes)}`);
       const traced = trace && (x.failure || tracing) ? `${c.id}_trace.txt` : null;
       if (traced) files.set(traced, `${c.id}　通った行と変数・例外・SQL（起きた順）\n\n${trace}\n`);
+      times.dbRead = sec(x.dbRead);
       const time = (Date.now() - begun) / 1000;
-      const result = { id: c.id, title: c.title, ...(c.set.restore ? { restore: c.set.restore } : {}), result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, shots, http: replies, ...(traced ? { trace: traced } : {}), db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
+      const result = { id: c.id, title: c.title, ...(c.set.restore ? { restore: c.set.restore } : {}), result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, times, shots, http: replies, ...(traced ? { trace: traced } : {}), db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
       results.push(result);
       lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
       // 途中で止まっても残るように、ケースごとに書き出す
+      let kept = '';
       if (keep) {
         const before = past.find((p) => p.id === c.id);
         const change = new Map();
@@ -703,10 +714,13 @@ const COMMANDS = {
         past.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
         const n = (k) => past.filter((p) => p.result === k).length;
         change.set(`${dir}/results.json`, JSON.stringify({ scenario: short(file), updated: new Date().toISOString(), total: past.length, ok: n('OK'), ng: n('NG'), error: n('ERROR'), states: { ...pastStates, ...states }, cases: past }, null, 2) + '\n');
+        const w0 = performance.now();
         await workspace.apply(change);
+        const w1 = performance.now();
         await step('フォルダーとの同期', folder.sync(), 40);
+        kept = `、書き込み ${sec(w1 - w0)}、同期 ${sec(performance.now() - w1)}`;
       }
-      note(`scenario ${c.id}: ${result.result}`);
+      note(`scenario ${c.id}: ${result.result}（${sec(time * 1000)} 秒。復元 ${times.restore}、画面の初期化 ${times.fresh}、表の読み取り ${times.dbRead}${kept}）`);
       if (late >= 2) { stopped = '時間切れや準備の失敗が続いたので、残りを中止しました。.java-ide/log.txt を確かめてください。'; break; }
     }
     let end = '';
