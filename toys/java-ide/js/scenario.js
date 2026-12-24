@@ -47,11 +47,40 @@ export function parse(text) {
   const cases = [];
   const states = new Map();
   let into = null;
+  /** 読んでいる途中の parallel */
+  let group = null;
+  const open = () => `${group.line} 行目: parallel に、対応する end がありません\n    ${group.text}`;
   text.replace(/^\ufeff/, '').split(/\r?\n/).forEach((raw, n) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     try {
       const [name, ...args] = words(line);
+      if (group && ['set', 'case', 'state', 'before'].includes(name)) { errors.push(open()); group = null; }
+      if (name === 'end') {
+        if (!group) throw new Error('対応する parallel がありません');
+        const g = group;
+        group = null;
+        if (args.length) throw new Error('end は、それだけで 1 行に書きます');
+        if (g.broken) return;
+        if (g.group.length < 2 || g.group.length > 5) throw new Error(`parallel の中の http は、2〜5 個です（いまは ${g.group.length} 個）`);
+        if (g.statuses && g.statuses.length !== g.group.length) throw new Error(`--statuses の番号は ${g.statuses.length} 個、中の http は ${g.group.length} 個です。同じ数にしてください`);
+        // 番号は組み合わせで比べるので、1 つずつでは 400 以上でも失敗にしない
+        if (g.statuses) for (const s of g.group) s.want.any = true;
+        return;
+      }
+      if (group && name !== 'http') {
+        group.broken = true;
+        throw new Error(`parallel の中に書けるのは、http だけです${name === 'parallel' ? '（parallel の中に parallel は書けません）' : ''}`);
+      }
+      if (group) {
+        const given = [...args];
+        const was = group.broken;
+        group.broken = true; // 書き方の間違いで抜けたら、数は確かめない
+        group.group.push({ line: n + 1, text: line, name, words: given, ...expectations(name, args) });
+        group.words.push(name, ...given); // 証跡が古いかどうか（js/stale.js）は、中の手順も合わせて見る
+        group.broken = was;
+        return;
+      }
       if (['set', 'case', 'state'].includes(name)) {
         const own = {};
         const rest = [];
@@ -93,12 +122,23 @@ export function parse(text) {
         into = before;
         return;
       }
-      if (!STEPS.has(name)) throw new Error(`知らない命令です: ${name}（使えるもの: ${[...STEPS].join(' ')}）`);
+      if (name === 'parallel') {
+        group = { line: n + 1, text: line, name, words: [...args], args: [], group: [], statuses: null };
+        if (!into) throw new Error('手順は、case か state か before の後に書きます');
+        into.push(group);
+        if (args.length) {
+          if (args.length !== 2 || args[0] !== '--statuses' || !/^[1-5]\d\d(,[1-5]\d\d)+$/.test(args[1])) { group.broken = true; throw new Error('書き方: parallel [--statuses 200,302]（応答の番号の組み合わせ。順番は問わない）'); }
+          group.statuses = args[1].split(',').map(Number);
+        }
+        return;
+      }
+      if (!STEPS.has(name)) throw new Error(`知らない命令です: ${name}（使えるもの: ${[...STEPS].join(' ')} parallel）`);
       if (!into) throw new Error('手順は、case か state か before の後に書きます');
       if ((name === 'shot' || name === 'expect-db') && [...states.values()].some((x) => x.steps === into)) throw new Error(`${name} は、state の中では使えません`);
       into.push({ line: n + 1, text: line, name, words: [...args], ...expectations(name, args) });
     } catch (e) { errors.push(`${n + 1} 行目: ${e.message}\n    ${line}`); }
   });
+  if (group) errors.push(open());
   if (!errors.length) for (const c of [...states.values(), ...cases]) if (!c.steps.length) errors.push(`${c.line} 行目: 手順がありません: ${c.id ?? ''}`);
   if (!errors.length && !cases.length) errors.push('case の行がありません');
   if (errors.length) throw new Error(errors.join('\n'));
@@ -152,6 +192,12 @@ export function jsonDiff(want, now, at = '全体') {
   return [...Object.keys(want).flatMap((k) => (Object.hasOwn(now, k) ? jsonDiff(want[k], now[k], inside(`.${k}`)) : [`${inside(`.${k}`)}: ありません`])), ...Object.keys(now).filter((k) => !Object.hasOwn(want, k)).map((k) => `${inside(`.${k}`)}: 余分です`)];
 }
 
+/** 同時に送った要求の、応答の番号の組み合わせ。順番は問わない。違えば理由を返す */
+export function judgeStatuses(want, now) {
+  const sorted = (list) => [...list].sort().join('、');
+  return sorted(want) === sorted(now.map((x) => x ?? '応答なし')) ? null : `応答の番号は ${sorted(want)} の組み合わせのはずが、${sorted(now.map((x) => x ?? '応答なし'))} でした`;
+}
+
 /** 手順の結果 [出力, 終了コード, HTTP の番号] が、期待どおりか。違えば理由を返す */
 export function judge(step, out) {
   const [text, code, status] = out;
@@ -172,7 +218,7 @@ export function judge(step, out) {
     const diff = jsonDiff(want.json.value, now);
     if (diff.length) return `JSON の中身が違います: ${diff.slice(0, 5).join('、')}${diff.length > 5 ? ` など ${diff.length} か所` : ''}`;
   }
-  if (want.status === null && status >= 400) return `HTTP ${status} でした（それが正しいなら --status ${status}）`;
+  if (want.status === null && !want.any && status >= 400) return `HTTP ${status} でした（それが正しいなら --status ${status}）`;
   if (code && !(code === 1 && (want.blocked || (want.status !== null && status === want.status)))) return 'この手順が失敗しました';
   return null;
 }
