@@ -1,8 +1,23 @@
 // Service Worker から届いたリクエストを、ページの中の Tomcat に渡して応答を作る。
-// Tomcat からは http://localhost:8080/アプリ名/… に見え、ブラウザからは このページ/@http/8080/アプリ名/… に見える。
+// Tomcat からは http://localhost:8080/アプリ名/… に見え、ブラウザからは このページ/@http/タブの番号/8080/アプリ名/… に見える。
+// IDE のタブをいくつか開いていても、要求は、その画面を出しているタブの Tomcat だけに届く。
 import { java } from './java.js';
 
-export const PREFIX = new URL('../@http/8080', import.meta.url).pathname;
+/** このタブの番号。読み込み直しても同じ。「タブを複製」では sessionStorage ごと写るので、使用中なら新しくする */
+export const TAB = await (async () => {
+  const KEY = 'java-ide-tab';
+  const hold = (id) => new Promise((resolve) => {
+    navigator.locks.request(`java-ide-tab-${id}`, { ifAvailable: true }, (l) => { resolve(Boolean(l)); return l ? new Promise(() => {}) : undefined; }).catch(() => resolve(false));
+  });
+  const old = sessionStorage.getItem(KEY);
+  // 読み込み直した直後は、前のページがまだ放していないことがある
+  if (old) for (let i = 0; i < 5; i++) { if (await hold(old)) return old; await new Promise((r) => { setTimeout(r, 100); }); }
+  const id = crypto.randomUUID().slice(0, 8);
+  await hold(id);
+  sessionStorage.setItem(KEY, id);
+  return id;
+})();
+export const PREFIX = new URL(`../@http/${TAB}/8080`, import.meta.url).pathname;
 const ORIGIN = 'http://localhost:8080';
 
 /** http://localhost:8080/… ⇔ このページの中の URL */
@@ -26,7 +41,8 @@ class Web {
 
   listen() {
     navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
-      if (data?.type !== 'http') return;
+      if (data?.type !== 'tomcat') return;
+      if (data.tab !== TAB) { ports[0].postMessage(null); return; }
       const entry = { method: data.method, path: data.path + (data.query ? '?' + data.query : ''), destination: data.destination, status: 0 };
       if (this.log.length > 5000) this.log.splice(0, 4000);
       this.log.push(entry);
