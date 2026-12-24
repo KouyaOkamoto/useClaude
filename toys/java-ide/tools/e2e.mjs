@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -942,6 +942,84 @@ public class S extends HttpServlet {
     await ok(['http', '/WebSample/cv?x=1'], /あり/);
     const again = await ok(['scenario', F, '--coverage', '--no-evidence', 'C-1'], /1 件: OK 1/);
     assert.match(again, /通っていない行: 11-12/, '前の要求が混ざった');
+  },
+
+  /** http で使うログインを選ぶ（http --session） */
+  async session(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    await t.write(W + 'in.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><% if (request.getParameter("u") != null) session.setAttribute("u", request.getParameter("u")); if (request.getParameter("out") != null) { session.invalidate(); out.print("出ました"); return; } if (session.getAttribute("u") == null) { response.sendRedirect("login.html"); return; } %><!DOCTYPE html><title>in</title><p><%=session.getAttribute("u")%> さん</p>');
+    await t.write(W + 'login.html', '<!DOCTYPE html><title>login</title><p>login</p>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const P = '/WebSample/in.jsp';
+    await ok(['http', P, '--session', 'browser'], /画面でログインしていません/, 2);
+    await ok(['http', P, '--session', 'だ め'], /--session/, 2);
+    await ok(['open', P + '?u=yamada'], /yamada さん/);
+    await ok(['http', P, '--session', 'browser'], /HTTP 200[\s\S]*yamada さん/);
+    await ok(['http', P], /HTTP 302/);
+    await ok(['http', P + '?u=sato', '--session', 'a'], /sato さん/);
+    await ok(['http', P + '?u=suzuki', '--session', 'b'], /suzuki さん/);
+    await ok(['http', P, '--session', 'a'], /sato さん/);
+    await ok(['http', P, '--session', 'b'], /suzuki さん/);
+    await ok(['http', P], /HTTP 302/);
+    await ok(['open', P], /yamada さん/);
+    const F = 'WebSample/test/H.scenario';
+    await ok(['scenario', F], /3 件: OK 3/, 0, { edit: [F, `case H-1
+  open ${P}?u=yamada
+  http GET ${P} --session browser --status 200 --has "yamada さん"
+  http GET ${P}?u=sato --session a --has "sato さん"
+case H-2
+  http GET ${P} --session a --status 302
+  http GET ${P} --status 302
+case H-3
+  open ${P}?u=yamada
+  http GET ${P}?out=1 --session browser --has 出ました
+  open ${P} --has login
+`] });
+    const kept = await page.evaluate(() => ['results.json', 'H-1_http_1.txt', 'H-1_http_2.txt'].map((f) => window.ide.workspace.read('WebSample/evidence/H/' + f)).join('\n'));
+    assert.match(kept, /--session browser/);
+    assert.match(kept, /JSESSIONID=＊＊＊/i);
+    assert.doesNotMatch(kept, /JSESSIONID=[0-9A-F]{8}/i);
+  },
+
+  /** カバレッジの、前回との差 */
+  async difference(t) {
+    const { page } = t;
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const D = 'HelloJava/src/df/D.java';
+    const code = `package df;
+public class D {
+	public static void main(String[] args) {
+		int n = args.length;
+		if (n == 0) {
+			System.out.println("0");
+		}
+		if (n == 2) {
+			System.out.println("2");
+			System.out.println("two");
+		}
+	}
+}
+`;
+    const run = (flag, want, more = [], edit) => ok(['run', flag, D, ...more], want, 0, edit ? { edit } : {});
+    assert.doesNotMatch(await run('--coverage', /カバレッジ/, [], [D, code]), /前回/); // C-5
+    await run('--coverage', /=====\n前回から: 変わりなし（4 \/ \d+ 文）\n全体/); // C-1
+    // C-2・C-3
+    const r = await run('--coverage-add', /前回から: ＋2 文（4 → 6 \/ \d+）\n/, ['x', 'y']);
+    assert.match(r, /  新しく通った行: HelloJava\/src\/df\/D\.java: 5（if が成り立たない側）, 9-10\n  通らなくなった行: なし\n/);
+    // 動かしたものが違えば、数だけ
+    assert.doesNotMatch(await run('--coverage', /前回から: −2 文（6 → 4 \/ \d+）[^\n]*動かしたものが違う/), /通らなくなった行/);
+    // 同じ動かし方で、通る行が減った（引数は題名に出ない）
+    await run('--coverage', /新しく通った行: [^\n]*9-10\n  通らなくなった行: HelloJava\/src\/df\/D\.java: 6, 8（if が成り立たない側）\n/, ['x', 'y']);
+    await run('--coverage', /前回から: 変わりなし[\s\S]*内容が変わったので、比べていないファイル: HelloJava\/src\/df\/D\.java/, [], [D, code + '\n']); // C-4
+    const one = await ok(['coverage', 'D.java'], /D\.java/);
+    assert.doesNotMatch(one, /前回/);
   },
 
   /** いまのコードと合わない証跡（scenario --stale） */

@@ -932,6 +932,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   debug [場所 …] 命令 …                          run・test・http・open・fill・click・scenario を動かし、通った行と変数・例外・SQL を起きた順に出す
     場所: BookDao.java:42、BookDao.java:40-60、BookDao.java#insert、BookDao.java。省くと SQL と例外だけ
   run・test・scenario に --coverage を付けると        通った文の割合と、一度も通っていない行も出す（.jsp は対象外）
+    2 回目からは、前回との差（新しく通った行・通らなくなった行）も出る
     --coverage の代わりに --coverage-add で、前の記録に足す（test --coverage のあとに scenario … --coverage-add で、合わせた結果になる）
   coverage [ファイル.java | clear]               最後のカバレッジを、ファイルごとに全部見る。clear はエディターの色を消す
   restart                                        固まったときに、IDE のページを読み込み直す（保存していない編集があれば断る）。直前までの動きは .java-ide/log.txt
@@ -1119,7 +1120,7 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - 上の判定に使う \`results.json\` の \`made\` と \`sources\` は、\`.java-ide/evidence.key\` の鍵で作った印。値は読み取れない。鍵を消すと比べられなくなり、全ケースが古いものになる
 - パスワードは証跡に残らない。名前（\`password\` \`token\` \`csrf\` \`secret\` など）で見つけた \`http\` の値と応答、\`Cookie\` と \`Authorization\`、パスワード欄に入れた値は \`＊＊＊\` になる。ほかの名前は \`set --secret pin,memberNo\`、DB の列は \`set --hide-column employee.password_hash\`（変わったかどうかは数える）で足す。画像に写った文字と、\`sql\` に書いた \`列 = '値'\` 以外の値は伏せられない
 - \`.scenario\` ファイルと \`.java-ide/\`（\`db/*.sql\` など）には元の値が残るので、**納品物に入れない**
-- \`--coverage\` を付けると、このファイルのケースで一度も通っていない Java の行が分かる（\`coverage.txt\` にも残る）。テストの抜けを探すときに使う。割合を上げるのが目的ではない。通っていない行を見て、仕様から必要なケースだけを足す。起こせない例外の \`catch\` などは、無理に通さなくてよい。先に \`test --coverage\` を動かして、こちらを \`--coverage-add\` にすると、単体テストと合わせた結果になる
+- \`--coverage\` を付けると、このファイルのケースで一度も通っていない Java の行が分かる（\`coverage.txt\` にも残る）。テストの抜けを探すときに使う。割合を上げるのが目的ではない。通っていない行を見て、仕様から必要なケースだけを足す。起こせない例外の \`catch\` などは、無理に通さなくてよい。ケースを足したら、もう一度同じ命令を動かすと、新しく通った行が出る。先に \`test --coverage\` を動かして、こちらを \`--coverage-add\` にすると、単体テストと合わせた結果になる
 - 失敗したケースの原因は、\`debug BookDao.java#insert scenario ファイル IT1-ADD-02 --no-evidence\` のように、場所を付けて動かし直して調べる
 - 1 ケースに数秒かかる。ケースが多いときは、裏で実行するか、命令の時間切れを長くする。待つのをやめても IDE は続けていて、\`results.json\` はケースごとに更新される
 - 期待する値は、仕様から書くこと。動かした結果に合わせて書き換えない
