@@ -26,6 +26,9 @@ class Web {
   active = 0;
   last = 0;
 
+  /** Cookie を全部捨てる。画面のブラウザーのものも、http 命令のものも */
+  forget() { this.cookies = []; this.#other.cookies = []; }
+
   listen() {
     navigator.serviceWorker?.addEventListener('message', async ({ data, ports }) => {
       if (data?.type !== 'tomcat') return;

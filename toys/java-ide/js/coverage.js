@@ -4,8 +4,8 @@ import { java } from './java.js';
 import { workspace } from './workspace.js';
 import { hooks, textEditors } from './editor.js';
 
-/** 最後の結果。{ files: [{ path, code, lines: Map(行 → { hit, miss, never }), hit, total }], failed: [パス] }。
- * never は、else のない if が、一度も偽になっていないこと */
+/** 最後の結果。{ titles, files: [{ path, code, points, lines: Map(行 → { hit, miss, never, unknown }), hit, total }], failed: [パス], dropped: [パス] }。
+ * never は、else のない if がいつも成り立っていたこと。unknown は、条件の途中で例外が出て、どちらにもならなかったこと */
 export let last = null;
 
 const paint = () => { for (const e of textEditors()) e.cover(e.dirty ? null : hooks.coverage(e.path)); };
@@ -14,38 +14,58 @@ hooks.coverage = (path) => {
   const f = last?.files.find((x) => x.path === path);
   return f && workspace.read(path) === f.code ? new Map([...f.lines].map(([n, x]) => [n, kind(x)])) : null;
 };
-const kind = (x) => (!x.hit ? 'none' : x.miss || x.never ? 'part' : 'full');
+const kind = (x) => (!x.hit ? 'none' : x.miss || x.never || x.unknown ? 'part' : 'full');
 
 export function clear() { last = null; paint(); }
 export const start = () => java.coverage('start');
 
-/** 記録を読んで、結果にする。テストのソースは数えない */
-export async function finish(projects) {
+/** 行ごとにまとめる */
+function sum({ path, code, points }) {
+  const lines = new Map();
+  const pairs = new Map();
+  let hit = 0;
+  let total = 0;
+  for (const [n, type, on, of] of points) {
+    if (!lines.has(n)) lines.set(n, { hit: 0, miss: 0, never: false, unknown: false });
+    const x = lines.get(n);
+    if (type !== 's') { pairs.set(of, { ...pairs.get(of), n, [type]: on }); continue; }
+    total++;
+    if (on) { hit++; x.hit++; } else x.miss++;
+  }
+  for (const { n, t, e } of pairs.values()) {
+    const x = lines.get(n);
+    // 動いていない if が、どちらにもなっていないのは当たり前なので言わない
+    if (!x.hit || e) continue;
+    if (t) x.never = true; else if (!x.miss) x.unknown = true;
+  }
+  return { path, code, points, lines: new Map([...lines].sort(([a], [b]) => a - b)), hit, total };
+}
+
+/** 記録を読んで、結果にする。テストのソースは数えない。add なら、前の結果に足す（中身が変わったファイルの、前の記録は外す）。
+ * 何も動いていなければ、前の結果を残して null を返す */
+export async function finish(projects, title, add = false) {
   const { files, failed } = JSON.parse(await java.coverage('report'));
   const wanted = (path) => projects.includes(path.split('/')[0]) && !workspace.project(path.split('/')[0]).tests.some((t) => path.startsWith(t + '/'));
-  last = {
-    failed: failed.filter(wanted),
-    files: files.filter((f) => wanted(f.path) && f.points.length).map(({ path, code, points }) => {
-      const lines = new Map();
-      let hit = 0;
-      let total = 0;
-      for (const [n, type, on] of points) {
-        if (!lines.has(n)) lines.set(n, { hit: 0, miss: 0, never: false });
-        const x = lines.get(n);
-        if (type === 'e') { if (!on) x.never = true; continue; }
-        total++;
-        if (on) { hit++; x.hit++; } else x.miss++;
-      }
-      // 動いていない if が偽になっていないのは、当たり前なので言わない
-      for (const x of lines.values()) if (!x.hit) x.never = false;
-      return { path, code, lines: new Map([...lines].sort(([a], [b]) => a - b)), hit, total };
-    }),
-  };
+  const now = new Map(files.filter((f) => wanted(f.path) && f.points.length).map((f) => [f.path, f]));
+  if (!now.size) return null;
+  const bad = new Set(failed.filter(wanted));
+  const dropped = [];
+  for (const old of add ? last.files : []) {
+    const f = now.get(old.path);
+    if ((f ? f.code : workspace.read(old.path)) !== old.code) { dropped.push(old.path); continue; }
+    // 同じ中身からは、同じ並びの印ができる
+    now.set(old.path, { ...old, points: old.points.map((p, i) => (f?.points[i][2] ? f.points[i] : p)) });
+    bad.delete(old.path);
+  }
+  if (add) for (const p of last.failed) if (!now.has(p)) bad.add(p);
+  last = { titles: [...(add ? last.titles : []), title], files: [...now.values()].map(sum), failed: [...bad], dropped };
   paint();
   return last;
 }
 
 const percent = (hit, total) => (total ? `${hit === total ? 100 : Math.min(99, Math.floor(hit / total * 100))}%` : '—');
+
+export const heading = (result) => `===== カバレッジ: ${result.titles.join(' ＋ ')} =====\n`;
 
 /** 通っていない行を、間に通った文がなければ 1 つの範囲にまとめる */
 function ranges(f) {
@@ -72,7 +92,7 @@ export function describe(result, { short = (p) => p, only = null, room = 60 } = 
     const code = f.code.split('\n');
     const lines = [];
     // 1 つも動いていないファイルは、行を並べても仕方がない
-    if (f.hit || only) for (const [n, x] of f.lines) if (kind(x) !== 'full') lines.push(`  ${String(n).padStart(4)}| ${code[n - 1].trim().slice(0, 120)}${!x.hit ? '' : x.miss ? '　← この行の一部は通っていない' : '　← この if は、いつも成り立っていた（成り立たない場合は試していない）'}`);
+    if (f.hit || only) for (const [n, x] of f.lines) if (kind(x) !== 'full') lines.push(`  ${String(n).padStart(4)}| ${code[n - 1].trim().slice(0, 120)}${!x.hit ? '' : x.miss ? '　← この行の一部は通っていない' : x.never ? '　← この if は、いつも成り立っていた（成り立たない場合は試していない）' : '　← この if は、条件の途中で例外が出て、成り立つかどうかが決まっていない'}`);
     if (lines.length) todo.push([f, lines]);
   }
   let left = only ? Infinity : room;
@@ -82,6 +102,7 @@ export function describe(result, { short = (p) => p, only = null, room = 60 } = 
     if (lines.length > left) out.push(`  （残り ${lines.length - left} 行は、coverage ファイル名 で見られます）`);
     left -= lines.length;
   }
+  if (result.dropped.length && !only) out.push('', `内容が変わったので、前の記録を外したファイル: ${result.dropped.map(short).join('、')}`);
   if (result.failed.length && !only) out.push('', `記録できなかったファイル（コンパイルエラーか、メソッドが大きすぎる）: ${result.failed.map(short).join('、')}`);
   return out.join('\n') + '\n';
 }

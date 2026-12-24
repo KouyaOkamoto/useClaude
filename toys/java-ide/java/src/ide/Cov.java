@@ -27,10 +27,13 @@ public final class Cov {
 
         Unit(String code) { this.code = code; }
 
-        /** kind は s（文）か e（else のない if が偽になったとき） */
-        String point(long line, String kind) {
+        /** kind は s（文）、t（else のない if が成り立ったとき）、e（成り立たなかったとき）。t と e は、of（t の番号）で組にする */
+        String point(long line, String kind) { return point(line, kind, at); }
+        int now() { return at; }
+
+        String point(long line, String kind, int of) {
             if (at == points.size()) {
-                points.add(List.of(line, kind));
+                points.add(List.of(line, kind, of));
                 next++;
                 if (next >= hits.length) hits = Arrays.copyOf(hits, hits.length * 2);
             }
@@ -58,12 +61,12 @@ public final class Cov {
         if (units.remove(path) != null) failed.add(path);
     }
 
-    /** {"files": [{path, points: [[行, 種類, 通ったか]]}], "failed": [パス]} */
+    /** {"files": [{path, points: [[行, 種類, 通ったか, 組の番号]]}], "failed": [パス]} */
     static String report() {
         List<Object> files = new ArrayList<>();
         units.forEach((path, u) -> {
             List<Object> points = new ArrayList<>();
-            for (int i = 0; i < u.points.size(); i++) points.add(List.of(u.points.get(i).get(0), u.points.get(i).get(1), hits[u.base + i]));
+            for (int i = 0; i < u.points.size(); i++) points.add(List.of(u.points.get(i).get(0), u.points.get(i).get(1), hits[u.base + i], u.points.get(i).get(2)));
             files.add(Json.map("path", path, "code", u.code, "points", points));
         });
         return Json.of(Json.map("files", files, "failed", new ArrayList<>(failed)));

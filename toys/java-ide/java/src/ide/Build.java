@@ -349,11 +349,14 @@ final class Build {
         }
 
         /** ブロックでもブロックでなくてもよい場所の文（if の中・ループの本体） */
-        void body(StatementTree s, boolean loop) {
+        void body(StatementTree s, boolean loop) { body(s, loop, ""); }
+
+        /** head は、本体の最初に入れるコード */
+        void body(StatementTree s, boolean loop, String head) {
             if (s == null) return;
-            String tick = loop ? "ide.Rt.t();" : "";
+            String tick = (loop ? "ide.Rt.t();" : "") + head;
             if (s instanceof BlockTree) {
-                if (loop) open(start(s) + 1, tick);
+                if (!tick.isEmpty()) open(start(s) + 1, tick);
                 scan(s, null);
             } else {
                 open(start(s), "{" + tick);
@@ -367,9 +370,13 @@ final class Build {
 
         @Override public Void visitIf(IfTree n, Void p) {
             scan(n.getCondition(), p);
-            body(n.getThenStatement(), false);
+            // 条件の途中で例外が出ると、成り立っても成り立たなくてもいない。両方に印を付けて見分ける
+            boolean pair = cover != null && n.getElseStatement() == null;
+            int of = pair ? cover.now() : 0;
+            long line = pair ? cu.getLineMap().getLineNumber(start(n)) : 0;
+            body(n.getThenStatement(), false, pair ? cover.point(line, "t") : "");
             body(n.getElseStatement(), false);
-            if (cover != null && n.getElseStatement() == null) close(end(n), "else{" + cover.point(cu.getLineMap().getLineNumber(start(n)), "e") + "}");
+            if (pair) close(end(n), "else{" + cover.point(line, "e", of) + "}");
             return null;
         }
 

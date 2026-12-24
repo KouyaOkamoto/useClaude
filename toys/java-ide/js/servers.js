@@ -21,10 +21,13 @@ const state = { status: 'stopped', debug: false, id: 0, page: null };
 const published = new Map();
 /** 行と変数を記録できるようにコンパイルするプロジェクト（js/trace.js）。配備してあれば、配備し直しになる（true） */
 const recorded = new Set();
+/** いま配備してあるものの、コンパイルのしかた（java.deploy に渡したもの） */
+const built = new Map();
 export function recordable(project) {
-  if (recorded.has(project) || state.debug && state.status === 'started') return false;
+  if (state.debug && state.status === 'started') return false;
   recorded.add(project);
-  if (!published.has(project)) return false;
+  // カバレッジのあとは、そのためのコンパイルになっている
+  if (!published.has(project) || built.get(project) === '-') return false;
   published.set(project, 'dirty');
   return true;
 }
@@ -107,7 +110,7 @@ export async function stopServer() {
     state.status = 'stopped';
     state.id = 0;
     state.debug = false;
-    web.cookies = [];
+    web.forget();
     state.page?.finish();
     render();
     refreshDebug();
@@ -119,7 +122,9 @@ async function deploy(project) {
   if (errors.length) state.page?.write(`警告: プロジェクト ${project} にはコンパイル・エラーがあります。エラーのあるクラスは配備されません（${errors.length} 個）\n`, 'err');
   try {
     // デバッガが覚えるファイルの表は1つなので、ブレークポイントは最後に配備したプロジェクトで効く
-    const job = java.deploy(state.id, project, covered.has(project) ? '+' : state.debug ? breakpointText(project) : recorded.has(project) ? '-' : null);
+    const points = covered.has(project) ? '+' : state.debug ? breakpointText(project) : recorded.has(project) ? '-' : null;
+    built.set(project, points);
+    const job = java.deploy(state.id, project, points);
     web.deploying = job.catch(() => {});
     await job;
     published.set(project, 'ok');
