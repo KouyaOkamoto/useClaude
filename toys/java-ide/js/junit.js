@@ -101,7 +101,7 @@ function look(n) {
 export let session = null;
 
 /** テストを動かす。戻り値は { session, page, done } */
-export async function runTests(project, title, selection, debug = false) {
+export async function runTests(project, title, selection, debug = false, record = false) {
   const s = new Session({ project, title, selection, debug });
   session = s;
   onlyBad = false;
@@ -109,7 +109,7 @@ export async function runTests(project, title, selection, debug = false) {
   tree.expanded.clear();
   workbench.show('junit');
   render();
-  const { page, done } = await begin(null, debug, null, { project, title, selection, take: (e) => { s.take(e); schedule(); } });
+  const { page, done } = await begin(null, debug, null, { project, title, selection, take: (e) => { s.take(e); schedule(); } }, record);
   s.page = page;
   return { session: s, page, done: done.then((status) => {
     s.running = false;

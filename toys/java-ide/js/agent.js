@@ -6,11 +6,12 @@ import { builder } from './problems.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
 import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
-import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, saveShot } from './servers.js';
+import { prepare, serverConsole, serverStatus, show, openBrowser, projectOf, recordable, saveShot } from './servers.js';
 import { mysql, startMySQL, refreshDatabases } from './database.js';
 import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { databaseOf, dump, load } from './snapshot.js';
 import * as script from './scenario.js';
+import { candidates, place, recorder } from './trace.js';
 import { java } from './java.js';
 import { web, toOuter } from './web.js';
 import * as ui from './page.js';
@@ -194,7 +195,62 @@ async function restoreDatabase(name, saved, s, keep = true) {
   } finally { refreshDatabases(); }
 }
 
+/** debug の途中なら { places, projects, limit }。places は java.record に渡す形 */
+let tracing = null;
+const beginTrace = async () => { recorder.start(); await java.record(tracing?.places ?? '', tracing?.limit ?? 200); };
+const endTrace = async () => {
+  const n = await java.record('', 0);
+  recorder.stop();
+  recorder.skipped += n;
+  return recorder.text(short);
+};
+
 const COMMANDS = {
+  /** 命令を動かし、通った行と変数・例外・SQL を付ける。コードは書き換えず、止めもしない */
+  async debug(args) {
+    const usage = '使い方: debug [場所 …] [--limit 回数] run・test・http・open・fill・click・scenario の命令\n場所: BookDao.java（全部）、BookDao.java:42、BookDao.java:40-60、BookDao.java#insert。省くと、SQL と例外だけ';
+    const files = projects().flatMap((p) => workspace.javaFiles(p));
+    const places = [];
+    let limit = 200;
+    while (args.length && !Object.hasOwn(COMMANDS, args[0])) {
+      const a = args.shift();
+      if (a === '--limit') { limit = Number(args.shift()); if (!(Number.isInteger(limit) && limit > 0 && limit <= 1000)) throw new Refused('--limit は 1〜1000 です'); continue; }
+      const p = place(a);
+      if (!p) throw new Refused(`場所の書き方が違います: ${a}\n${usage}`);
+      if (!p.path.endsWith('.java')) throw new Refused(`行と変数を記録できるのは .java だけです: ${a}`);
+      const found = candidates(p.path, files);
+      if (found.length !== 1) throw new Refused(found.length ? `${p.path} がいくつもあります。パスで選んでください:\n${found.map(short).join('\n')}` : `見つかりません: ${p.path}`);
+      const lines = workspace.read(found[0]).split('\n').length;
+      if (p.from < 1 || p.from > lines || p.to < p.from) throw new Refused(`行の番号が違います: ${a}（${lines} 行のファイルです）`);
+      places.push({ ...p, text: a, file: found[0] });
+    }
+    const [name, ...rest] = args;
+    if (!['run', 'test', 'http', 'open', 'fill', 'click', 'scenario'].includes(name)) throw new Refused(usage);
+    if (tracing) throw new Refused(usage);
+    await startJava();
+    tracing = { places: places.map((p) => `${p.file}\t${p.from}\t${p.to}\t${p.method}`).join('\n'), projects: new Set(places.map((p) => p.file.split('/')[0])), limit };
+    const web = [...tracing.projects].filter((p) => workspace.project(p).web);
+    const again = !['run', 'test'].includes(name) && web.map(recordable).some(Boolean);
+    let out;
+    let trace;
+    let missed = [];
+    try {
+      await beginTrace();
+      // scenario は、ケースごとに記録を分けて、自分で出す
+      out = await attempt(() => COMMANDS[name](rest));
+      trace = await endTrace();
+      missed = places.filter((p) => !recorder.list.some((e) => e.file === p.file && (p.method ? e.method === p.method || e.method?.startsWith(`lambda$${p.method}$`) : e.line >= p.from && e.line <= p.to)));
+    } finally {
+      tracing = null;
+      if (recorder.on) { recorder.stop(); await java.record('', 0).catch(() => {}); }
+    }
+    const [text, code, status] = out;
+    if (name === 'scenario') return [text, code, status];
+    const hint = missed.length ? `通らなかった場所: ${missed.map((p) => p.text).join('、')}${missed.some((p) => p.single) ? '\n（文の途中の行や、宣言だけの行は記録できません。範囲（:40-45）やメソッド（#名前）でも選べます）' : ''}\n` : '';
+    if (again) trace = `（変数を記録できるように、最初の 1 回だけ配備し直しました。セッションは引き継ぎましたが、Serializable でない値は消えています。ログインが切れていたら、やり直してください）\n${trace}`;
+    return [`${text.trimEnd()}\n\n===== 動きの記録 =====\n${trace || '記録するものはありませんでした（SQL も例外もなし）'}\n${hint}`, code, status];
+  },
+
   async run(args) {
     const [o, [path, ...rest]] = options(args, { '--stdin': 'stdin', '--timeout': 'timeout' });
     if (!path) throw new Refused('使い方: run [--stdin 文字列] [--timeout 秒数] ファイル.java [引数…]');
@@ -208,7 +264,7 @@ const COMMANDS = {
     await build(project);
     const r = report([project]);
     if (r.errors) return [`コンパイルエラーがあるので、実行していません。\n${r.text}\n`, 1];
-    const { page, done } = await step('プログラムの開始', begin(files[0], false, rest));
+    const { page, done } = await step('プログラムの開始', begin(files[0], false, rest, null, tracing?.projects.has(project)));
     page.feed((o.stdin ?? '').replace(/\\n/g, '\n'));
     let status;
     try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = page.text; throw e; }
@@ -243,7 +299,7 @@ const COMMANDS = {
       await build(project);
       const r = report([project]);
       if (r.errors) { out += `${project}: コンパイルエラーがあるので、テストしていません。\n${r.text}\n`; code = 1; continue; }
-      const { session, page, done } = await step('テストの開始', runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection));
+      const { session, page, done } = await step('テストの開始', runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection, false, tracing?.projects.has(project)));
       const text = () => `${notes(project)}${describe(session)}${page.text.trim() ? `\n===== 出力 =====\n${page.text.trimEnd()}\n` : ''}`;
       let status;
       try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = out + text(); throw e; }
@@ -468,6 +524,7 @@ const COMMANDS = {
     const lines = [];
     let late = 0;
     let stopped = '';
+    await startJava();
     const exists = (db) => withDatabase('データベースの確認', 60, async (query) => (await query('SELECT schema_name FROM information_schema.schemata')).rows.some((r) => r[0] === db));
     /** 始める前の状態。{ データベース: { name, text } }。text が null なら、なかった */
     const origin = new Map();
@@ -589,13 +646,15 @@ const COMMANDS = {
       const x = stage(c);
       const { files, steps, shots, replies } = x;
       let last = null;
+      let trace = '';
       const [trouble] = await attempt(async () => {
         if (c.set.restore) await restore(c.set.restore);
         await fresh();
         for (const s of plan.before) if (!await x.play(s)) { x.failure.kind = 'ERROR'; return ['']; }
         if (table) x.first = await x.read(table);
         const from = clock(new Date());
-        for (const s of c.steps) if (!await x.play(s)) break;
+        await beginTrace();
+        try { for (const s of c.steps) if (!await x.play(s)) break; } finally { trace = await endTrace(); }
         if (x.first) {
           last = await x.read(table);
           files.set(`${c.id}_db_before.txt`, script.tableText(`${c.id}　操作の前`, from, x.first));
@@ -610,15 +669,17 @@ const COMMANDS = {
       if (failure && !['http', 'sql', 'expect-sql'].includes(failure.name)) await x.shoot(failure.kind === 'NG' ? 'ng' : 'error').catch(() => {});
       const changes = last ? script.compare(x.first, last) : null;
       if (changes) files.set(`${c.id}_db_diff.txt`, `${c.id}　操作の前とあとの違い\n\n${script.diffText(changes)}`);
+      const traced = trace && (x.failure || tracing) ? `${c.id}_trace.txt` : null;
+      if (traced) files.set(traced, `${c.id}　通った行と変数・例外・SQL（起きた順）\n\n${trace}\n`);
       const time = (Date.now() - begun) / 1000;
-      const result = { id: c.id, title: c.title, ...(c.set.restore ? { restore: c.set.restore } : {}), result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, shots, http: replies, db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
+      const result = { id: c.id, title: c.title, ...(c.set.restore ? { restore: c.set.restore } : {}), result: failure?.kind ?? 'OK', ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}), started: begun.toISOString(), seconds: Math.round(time * 10) / 10, shots, http: replies, ...(traced ? { trace: traced } : {}), db: changes ? { before: `${c.id}_db_before.txt`, after: `${c.id}_db_after.txt`, diff: `${c.id}_db_diff.txt`, changes } : null, steps };
       results.push(result);
-      lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? explain(failure) : ''}`);
+      lines.push(`${result.result.padEnd(5)} ${c.id}${c.title ? ` ${c.title}` : ''}（${time.toFixed(1)} 秒${shots.length ? `、画像 ${shots.length}` : ''}${changes ? `、${script.summary(changes)}` : ''}）${failure ? explain(failure) : ''}${traced ? `\n      動きの記録${tracing ? '' : '（最後の 15 行）'}:\n${trace.split('\n').slice(tracing ? 0 : -15).map((t) => `      | ${t}`).join('\n')}` : ''}`);
       // 途中で止まっても残るように、ケースごとに書き出す
       if (keep) {
         const before = past.find((p) => p.id === c.id);
         const change = new Map();
-        for (const f of [...(before?.shots ?? []), ...(before?.http ?? []), ...(before?.db ? [before.db.before, before.db.after, before.db.diff] : [])]) if (workspace.isFile(`${dir}/${f}`)) change.set(`${dir}/${f}`, undefined);
+        for (const f of [...(before?.shots ?? []), ...(before?.http ?? []), ...(before?.trace ? [before.trace] : []), ...(before?.db ? [before.db.before, before.db.after, before.db.diff] : [])]) if (workspace.isFile(`${dir}/${f}`)) change.set(`${dir}/${f}`, undefined);
         for (const [f, v] of files) change.set(`${dir}/${f}`, v);
         past = [...past.filter((p) => p.id !== c.id), result];
         const order = plan.cases.map((x) => x.id);
@@ -728,6 +789,8 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
   scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence]   手順をまとめて実行し、画像・表の前後・合否を プロジェクト/evidence/ファイル名/ に残す。番号は IT1-ADD-* でもよい
     書き方は .java-ide/README.md の「手順をまとめて実行する」
+  debug [場所 …] 命令 …                          run・test・http・open・fill・click・scenario を動かし、通った行と変数・例外・SQL を起きた順に出す
+    場所: BookDao.java:42、BookDao.java:40-60、BookDao.java#insert、BookDao.java。省くと SQL と例外だけ
   restart                                        固まったときに、IDE のページを読み込み直す（保存していない編集があれば断る）。直前までの動きは .java-ide/log.txt
   look                                           いま開いているページの、入力欄・ボタン・リンクと文字
   fill 欄の名前 値 [欄の名前 値 …] [--enter]     入力する。選択は選択肢の文字、チェックとラジオは on / off、ファイルはパス
@@ -905,9 +968,10 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - 「○○を行ったあと」のような前提は \`state\` で作る。途中で失敗したら、それを使うケースだけが \`ERROR\` になる。\`state\` の前には \`before\` の手順は動かない。\`--restore\` を付けない \`state\` は今のデータベースから始まるので、\`DROP\` から始まる SQL などで、いつも同じ状態になるようにする
 - \`set\` の設定（\`--db\` \`--table 表,表\` \`--restore\` \`--width\`）は、\`case\` の行でも変えられる。空白を含む値は \`"…"\` で囲む。行の頭の \`#\` は注釈
 - ケースごとに、Cookie と画面は最初からになる。失敗したケースは、その画面を撮って次に進む
-- 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
+- 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、失敗したケースの \`番号_trace.txt\`（SQL・例外）、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
 - \`OK\` は合格、\`NG\` は期待と違う、\`ERROR\` は手順を実行できなかった（ボタンが見つからないなど。手順の書き間違いかもしれない）
 - \`scenario ファイル IT1-ADD-02 IT1-EDT-*\` で一部だけ。前の証跡があると断るので、撮り直すなら \`--force\`（実行するケースの分だけ置き換える）、直したあとの確認だけなら \`--no-evidence\`
+- 失敗したケースの原因は、\`debug BookDao.java#insert scenario ファイル IT1-ADD-02 --no-evidence\` のように、場所を付けて動かし直して調べる
 - 1 ケースに数秒かかる。ケースが多いときは、裏で実行するか、命令の時間切れを長くする。待つのをやめても IDE は続けていて、\`results.json\` はケースごとに更新される
 - 期待する値は、仕様から書くこと。動かした結果に合わせて書き換えない
 - \`--restore\` を使ったときは、最後に、始める前のデータベースに戻る（\`before-restore\` にも残る）
@@ -936,6 +1000,8 @@ sh .java-ide/ide.sh look                                  # 開いているペ�
 sh .java-ide/ide.sh fill 題名 "こころ" 値段 480            # 欄に入れる（--enter で最後に Enter）
 sh .java-ide/ide.sh click 登録                             # 押す。表の中なら click 編集 --in こころ、番号で選ぶなら click 編集 --nth 2
 sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody tr" 31   # 確かめる
+sh .java-ide/ide.sh debug click 登録                       # 流れた SQL（値・件数・時間）と、途中で起きた例外を見る
+sh .java-ide/ide.sh debug BookDao.java#insert click 登録    # メソッドの、通った行と変数の値も見る。:42 や :40-60 でもよい
 sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario  # 手順をまとめて実行し、証跡を残す（下の「手順をまとめて実行する」）
 \`\`\`
 
@@ -951,6 +1017,8 @@ sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario  # 手順をまとめ�
 - \`db restore\` は、そのデータベースの今の中身をすべて置き換える。戻す前の状態は \`before-restore\` に 1 つだけ残る（\`db restore before-restore\` で取り消せる）。自分で保存していない変更があるかもしれないときは、利用者に確かめること
 - 終了コード: 1 は失敗、2 は使い方の間違い、124 は時間切れ（\`--timeout 秒数\` で延ばせる。最大 600）、125 は IDE から返事がない、126 は許可されていない。125 と 126 は利用者に伝えること
 - 124 の「…が終わりません」が続くときは、\`.java-ide/log.txt\`（IDE の動きの記録。止まっている処理と、そこまでに起きたこと）を読んでから \`restart\` する。終わったら、固まったことと記録の要点を利用者に伝えること。\`restart\` すると、開いていたページとログインの状態は消える（ファイルとデータベースは残る）
+- 思ったとおりに動かないときは、\`System.out.println\` を足さずに \`debug\` を使う。まず場所なしで SQL と例外を見て、次に怪しいメソッドを指定する。止めずに記録するだけで、コードは変わらない。\`catch\` で握りつぶされた例外も出る
+- \`debug\` の変数は、その行を**動かす前**の値で、2 回目からは変わったものだけ。値は長いと省略され、\`password\` などの名前の変数は隠れる。\`.jsp\` の中の行は記録できない（SQL は出る）
 - DB は利用者の研修データ。\`DROP\` や、広い範囲の \`DELETE\`・\`UPDATE\` は、頼まれたとき以外は利用者に確かめてから行うこと
 - \`sh\` がないときは、\`.java-ide/requests/好きな名前.req\` に \`{"args":["run","HelloJava/src/intro/Hello.java"]}\` と書く（UTF-8）。\`.java-ide/results/同じ名前.done\`（終了コード）ができたら、\`.txt\` が出力
 ${SCENARIO_GUIDE}`;

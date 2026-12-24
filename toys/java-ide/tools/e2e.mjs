@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -537,6 +537,111 @@ case S-10 --restore 二冊
     assert.match(st, /S-7[\s\S]*前提の状態 だめ を作れていません/);
     assert.match(st, /cs は、始める前の状態に戻しました[\s\S]*cn は、始める前はなかった/);
     await ok(['sql', '--db', 'cs', 'SELECT title FROM book'], /始める前/);
+  },
+
+  async trace(t) {
+    const { page } = t;
+    const J = 'WebSample/src/main/java/tr/';
+    await t.write(J + 'Item.java', 'package tr;\npublic class Item {\n\tprivate String name;\n\tprivate int price;\n\tprivate String password = "himitsu";\n\tpublic Item(String name, int price) { this.name = name; this.price = price; }\n\tpublic String getName() { return name; }\n\tpublic int getPrice() { return price; }\n\t@Override public String toString() { throw new IllegalStateException("呼ばないで"); }\n}\n');
+    await t.write(J + 'ItemDao.java', `package tr;
+import java.sql.*;
+import java.util.*;
+public class ItemDao {
+	private Connection open() throws SQLException {
+		return DriverManager.getConnection("jdbc:mysql://localhost:3306/tr", "root", ${JSON.stringify(PASSWORD)});
+	}
+	public int insert(Item item) throws SQLException {
+		String sql = "INSERT INTO item (name, price) VALUES (?, ?)";
+		try (Connection c = open(); PreparedStatement p = c.prepareStatement(sql)) {
+			p.setString(1, item.getName());
+			p.setInt(2, item.getPrice());
+			int rows = p.executeUpdate();
+			return rows;
+		}
+	}
+	public List<Item> all() {
+		List<Item> list = new ArrayList<>();
+		try (Connection c = open(); Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT name, price FROM item ORDER BY id")) {
+			while (r.next()) {
+				list.add(new Item(r.getString(1), r.getInt(2)));
+			}
+			s.executeQuery("SELECT * FROM nai");
+		} catch (SQLException e) {
+			// 握りつぶす
+		}
+		return list;
+	}
+}
+`);
+    await t.write(J + 'ItemServlet.java', `package tr;
+import java.io.IOException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/items")
+public class ItemServlet extends HttpServlet {
+	private final ItemDao dao = new ItemDao();
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		if (q.getSession().getAttribute("n") == null) q.getSession().setAttribute("n", 0);
+		p.setContentType("text/html; charset=UTF-8");
+		p.getWriter().print("<title>i</title><h1>" + q.getSession().getAttribute("n") + " 回登録、" + dao.all().size() + " 件</h1><form method='post'><label>名前 <input name='name'></label><label>暗号 <input type='password' name='pw'></label><button>登録</button></form>");
+	}
+	@Override protected void doPost(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		q.setCharacterEncoding("UTF-8");
+		String name = q.getParameter("name");
+		int price = name.length() * 100;
+		try {
+			dao.insert(new Item(name, price));
+		} catch (java.sql.SQLException e) {
+			throw new RuntimeException("登録できません", e);
+		}
+		q.getSession().setAttribute("n", (Integer) q.getSession().getAttribute("n") + 1);
+		p.sendRedirect("items");
+	}
+}
+`);
+    await t.write('HelloJava/src/tr/Loop.java', 'package tr;\npublic class Loop {\n\tpublic static void main(String[] args) {\n\t\tint sum = 0;\n\t\tfor (int i = 1; i <= 3; i++) {\n\t\t\tsum += i;\n\t\t}\n\t\tint[] a = {1, 2};\n\t\tString s = null;\n\t\tSystem.out.println("合計 " + sum);\n\t\tSystem.out.println(s.length());\n\t}\n}\n');
+    const { ask, ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+
+    // main。行と変数、変わったものだけ、例外
+    let r = await ok(['debug', 'Loop.java:5-11', 'run', 'HelloJava/src/tr/Loop.java'], /合計 6/, 1);
+    assert.match(r, /===== 動きの記録 =====\nLoop\.main　HelloJava\/src\/tr\/Loop\.java\n +5\| for \(int i = 1; i <= 3; i\+\+\) \{\n +args = String\[0\]\n +sum = 0\n +6\| sum \+= i;\n +i = 1\n +6\| sum \+= i;\n +sum = 1\n +i = 2\n/);
+    assert.match(r, /s = null\n +11\| System\.out\.println\(s\.length\(\)\);\n +× 例外 java\.lang\.NullPointerException[^\n]*Loop\.java:11/);
+    await ok(['debug', 'Loop.java:6', '--limit', '1', 'run', 'HelloJava/src/tr/Loop.java'], /残り \d+ 回は省きました/, 1);
+    await ok(['debug', 'Loop.java:7', 'run', 'HelloJava/src/tr/Loop.java'], /通らなかった場所: Loop\.java:7/, 1);
+    for (const [a, want] of [[['Nai.java', 'run', 'x'], /見つかりません/], [['Loop.java:99', 'run', 'x'], /行の番号が違います/], [['status'], /使い方/], [['a.jsp:3', 'http', '/'], /\.java だけ/]]) await ok(['debug', ...a], want, 2);
+
+    r = (await ask(['debug', 'PriceTest.java', 'test', 'JUnitSample'])).text;
+    assert.match(r, /===== 動きの記録 =====\n(PriceTest|.*PriceTest)[\s\S]*\d+\| /);
+
+    // Web。SQL は値・件数・場所つき。ログイン中のセッションは残る
+    await ok(['sql', "CREATE DATABASE tr; USE tr; CREATE TABLE item (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(5) NOT NULL, price INT); INSERT INTO item (name, price) VALUES ('一', 1), (NULLIF('二','x'), NULL)"], /2 rows/);
+    await ok(['open', '/WebSample/items'], /0 回登録、2 件/);
+    await ok(['fill', '名前', '本'], /本/);
+    r = await ok(['debug', 'click', '登録'], /1 回登録、3 件/);
+    assert.match(r, /◆ SQL 1（ItemDao\.java:13）: INSERT INTO item \(name, price\) VALUES \('本', 100\)\n +→ 1 行（振られた番号 3）（\d+ ms）/);
+    assert.match(r, /SELECT name, price FROM item ORDER BY id\n +→ 3 件（\d+ ms）\n +name="一", price="1"\n +name="二", price=NULL\n/);
+    assert.match(r, /× SQL 3[^\n]*SELECT \* FROM nai\n +→ エラー 1146/);
+    assert.match(r, /× 例外 [\w.]*SQLSyntaxErrorException: Table 'tr\.nai' doesn't exist（ItemDao\.all、ItemDao\.java:23）/);
+    await ok(['fill', '名前', '雑誌', '暗号', 'zasshi-pw'], /＊/);
+    r = await ok(['debug', 'tr/ItemDao.java#insert', 'ItemServlet.java:16-19', 'click', '登録'], /4 件/);
+    assert.match(r, /2 回登録/, 'セッションが消えた');
+    assert.match(r, /16\| int price = name\.length\(\) \* 100;\n[\s\S]*name = "雑誌"[\s\S]*ItemDao\.insert[^\n]*\n[\s\S]*item = Item\{name="雑誌", price=200, password=＊＊＊\}[\s\S]*INSERT INTO[^\n]*'雑誌', 200\)[\s\S]*14\| return rows;\n +rows = 1/);
+    r = await ok(['debug', 'http', 'POST', '/WebSample/items', '-d', 'name=' + encodeURIComponent('長すぎる名前')], /HTTP 500/);
+    assert.match(r, /エラー 1406[\s\S]*× 例外 [\w.]*MysqlDataTruncation[\s\S]*× 例外 java\.lang\.RuntimeException: 登録できません（ItemServlet\.doPost、ItemServlet\.java:20）\n +原因: /);
+
+    // scenario の失敗には、記録が付く。成功には付かない。パスワードは残らない
+    const S = 'WebSample/test/T.scenario';
+    await ok(['scenario', S], /動きの記録（最後の 15 行）[\s\S]*INSERT INTO item[\s\S]*1 件?.*/, 1, { edit: [S, 'case T-1\n  open /WebSample/items\n  fill 名前 絵本 暗号 絵本\n  fill 名前 himitu1 暗号 himitu1\n  click 登録 --status 500\n  expect ない --timeout 0.1\ncase T-2\n  open /WebSample/items\n'] });
+    const ev = await page.evaluate(() => window.ide.workspace.under('WebSample/evidence/T').map((p) => [p.split('/').pop(), p.endsWith('.png') ? '' : window.ide.workspace.read(p)]));
+    assert.ok(ev.some(([n]) => n === 'T-1_trace.txt') && !ev.some(([n]) => n === 'T-2_trace.txt'), ev.map(([n]) => n).join());
+    const kept = ev.find(([n]) => n === 'T-1_trace.txt')[1];
+    assert.match(kept, /'＊＊＊', 700/);
+    assert.doesNotMatch(kept, /himitu1/);
+    r = await ok(['debug', 'tr/ItemDao.java#all', 'scenario', S, 'T-2', '--no-evidence'], /T-2[\s\S]*ItemDao\.all[\s\S]*list = ArrayList\(\d\)/);
+    assert.equal(await page.evaluate(async () => (await import('./js/trace.js')).recorder.on), false);
   },
 
   async recover(t) {

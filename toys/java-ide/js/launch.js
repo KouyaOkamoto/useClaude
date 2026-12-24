@@ -50,7 +50,7 @@ export async function start(file, debug) {
 }
 
 /** コンソールを出して動かす。done は、終わると終了コードになる。tests（{ project, title, selection, take }）があれば、main の代わりに JUnit のテストを動かす */
-export async function begin(file, debug, args, tests = null) {
+export async function begin(file, debug, args, tests = null, record = false) {
   const project = tests?.project ?? file.split('/')[0];
   let finished;
   const done = new Promise((r) => { finished = r; });
@@ -66,7 +66,8 @@ export async function begin(file, debug, args, tests = null) {
       exit: (status) => { page.status = status; page.finish(); running.delete(page); if (suspended?.console === page.id) resume('r'); changed(); finished(status); },
       test: tests?.take,
     };
-    const points = debug ? breakpointText(project) : null;
+    // "-" は、行と変数を記録するためだけのコンパイル（js/trace.js）
+    const points = debug ? breakpointText(project) : record ? '-' : null;
     page.id = await (tests ? java.test(project, tests.selection, target, points) : java.run(project, className(file), args.map((a) => a + '\0').join(''), target, points));
     if (page.stopping) await java.stop(page.id);
   } catch (e) {

@@ -56,6 +56,7 @@ final class MySocket extends SocketImpl {
         if (pending.size() == 0) return;
         byte[] b = pending.toByteArray();
         pending.reset();
+        if (Dbg.recording) Dbg.sql(id);
         Native.dbSend(id, b);
     }
 

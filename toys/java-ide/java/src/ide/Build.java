@@ -197,7 +197,7 @@ final class Build {
                 int i = 0;
                 for (CompilationUnitTree cu : task.parse()) {
                     Source s = units.get(i);
-                    out.add(new Source(s.path, new Inserter(cu, trees.getSourcePositions(), s.code, i, mode).run()));
+                    out.add(new Source(s.path, new Inserter(cu, trees.getSourcePositions(), s.code, Dbg.fileId(s.path), mode).run()));
                     i++;
                 }
                 return out;

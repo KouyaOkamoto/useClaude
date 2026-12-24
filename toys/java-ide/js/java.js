@@ -2,6 +2,7 @@
 // CheerpJ はページのメインスレッドで動く。利用者のプログラムはループのたびに制御を返すので、実行中も画面は動く。
 import { workspace, toBytes } from './workspace.js';
 import { note, track } from './log.js';
+import { Tap, recorder } from './trace.js';
 
 const LOADER = 'https://cjrtnc.leaningtech.com/5.0/loader.js';
 const jar = (n) => '/app' + new URL(`../vendor/jars/${n}.jar`, import.meta.url).pathname;
@@ -13,6 +14,9 @@ export const CWD = '/files/ws';
 const enc = new TextEncoder();
 const signed = (u8) => new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength);
 const unsigned = (b) => new Uint8Array(b);
+
+/** 記録のための読み取りで間違えても、本来の通信は止めない */
+const tapped = (f) => { try { f(); } catch (e) { console.warn('SQL を記録できませんでした', e); } };
 
 class Java extends EventTarget {
   state = 'idle'; // idle | loading | ready | error
@@ -98,14 +102,21 @@ class Java extends EventTarget {
         const p = await this.mysql?.connect();
         if (!p) return 0;
         p.console = console;
+        p.tap = new Tap();
         pipes.set(p.id, p);
         return p.id;
       },
-      Java_ide_Native_dbSend: (lib, id, b) => { pipes.get(id)?.send(unsigned(b)); },
+      Java_ide_Native_dbSend: (lib, id, b) => {
+        const p = pipes.get(id);
+        const bytes = unsigned(b);
+        tapped(() => p?.tap.send(bytes));
+        p?.send(bytes);
+      },
       Java_ide_Native_dbReceive: async (lib, id, timeout) => {
         const p = pipes.get(id);
         if (!p) return new Int8Array(0);
         const b = await p.receive(timeout);
+        if (b) tapped(() => p.tap.receive(b));
         return b && signed(b);
       },
       Java_ide_Native_dbClose: (lib, id) => {
@@ -120,6 +131,11 @@ class Java extends EventTarget {
       this.#drop(e.console);
       this.consoles.get(e.console)?.exit(e.status);
       this.consoles.delete(e.console);
+    } else if (e.type === 'trace') {
+      if (recorder.on) recorder.add(e);
+    } else if (e.type === 'db') {
+      const tap = this.#pipes.get(e.connection)?.tap;
+      if (tap) tap.where = `${e.source}:${e.line}`;
     } else if (e.type === 'test') {
       this.consoles.get(e.console)?.test?.(e);
     } else if (e.type === 'server') {
@@ -255,6 +271,9 @@ class Java extends EventTarget {
     // DB の応答を待っているなら、接続を切って戻らせる
     setTimeout(() => { if (this.consoles.has(id)) this.#drop(id); }, 300);
   }
+
+  /** 止めずに記録する。places は "ファイル\t最初の行\t最後の行\tメソッド\n…"、limit は行の数。0 で終わる。戻り値は省いた数 */
+  async record(places, limit) { return Number(await this.#call('record', places, limit)); }
 
   breakpoints(text) { return this.state === 'ready' ? this.#main.breakpoints(text) : undefined; }
   skipBreakpoints(skip) { return this.state === 'ready' ? this.#main.skipBreakpoints(skip) : undefined; }
