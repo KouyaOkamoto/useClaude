@@ -12,6 +12,7 @@ import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { databaseOf, dump, load } from './snapshot.js';
 import * as script from './scenario.js';
 import { candidates, place, recorder } from './trace.js';
+import { clean, cleanReason, learn, maskCommand, maskDiff, maskTables, setRules } from './mask.js';
 import { java } from './java.js';
 import { web, toOuter } from './web.js';
 import * as ui from './page.js';
@@ -522,6 +523,7 @@ const COMMANDS = {
     const started = new Date();
     const results = [];
     const lines = [];
+    setRules(cases[0].set);
     let late = 0;
     let stopped = '';
     await startJava();
@@ -564,6 +566,7 @@ const COMMANDS = {
         restores.set(name, (await withDatabase('状態の保存', 60, (query) => dump(query, db))).text);
         return [''];
       });
+      x.tidy();
       const failure = x.failure ?? (trouble ? { line: state.line, command: `state ${name}`, reason: '状態を保存できませんでした', output: trouble.trim() } : null);
       const time = Math.round((performance.now() - start) / 100) / 10;
       states[name] = { result: failure ? 'ERROR' : 'OK', restore: base ?? null, seconds: time, steps: x.steps, ...(failure ? { failure: { line: failure.line, command: failure.command, reason: failure.reason, output: failure.output.slice(0, 4000) } } : {}) };
@@ -579,7 +582,11 @@ const COMMANDS = {
       const shots = [];
       const replies = [];
       const x = { files, steps, shots, replies, failure: null, first: null }; // failure は { kind: 'NG' か 'ERROR', line, command, reason, output }
-      const read = (tables) => withDatabase('表の読み取り', 60, async (query) => { await query('USE `' + db.replace(/`/g, '``') + '`'); return script.snapshot(query, db, tables); });
+      const read = async (tables) => {
+        const now = await withDatabase('表の読み取り', 60, async (query) => { await query('USE `' + db.replace(/`/g, '``') + '`'); return script.snapshot(query, db, tables); });
+        try { learn(now); } catch (e) { throw new Refused(e.message); }
+        return now;
+      };
       const shoot = async (name, o = {}) => {
         const browser = openBrowser();
         try { browser.page(); } catch (e) { throw new Refused(e.message); }
@@ -605,7 +612,7 @@ const COMMANDS = {
         },
         async 'expect-db'(a) {
           if (!x.first) throw new Refused('expect-db を使うには、set か case に --db と --table が必要です');
-          try { return script.expectChanges(a, script.compare(x.first, await read(table))); } catch (e) { throw e.code === undefined ? new Refused(e.message) : e; }
+          try { const d = script.compare(x.first, await read(table)); return script.expectChanges(a, d, maskDiff(d)); } catch (e) { throw e.code === undefined ? new Refused(e.message) : e; }
         },
         async 'expect-sql'([sql, ...want]) {
           if (!sql || !want.length || !db) throw new Refused('使い方: expect-sql "SELECT …" 値 …（set か case に --db も必要です）');
@@ -628,17 +635,25 @@ const COMMANDS = {
         const reason = broken ? '手順を実行できませんでした' : script.judge(s, out);
         // パスワードの欄に入れた値は、証跡に残さない
         const secret = s.name === 'fill' && /「＊+」/.test(text);
-        steps.push({ line: s.line, command: secret ? 'fill（パスワードを含むので省略。入れた欄は output）' : s.text, ok: !reason, ...(status ? { status } : {}), seconds: Math.round((performance.now() - start) / 100) / 10, output: text.trim().slice(0, 4000) });
+        steps.push({ line: s.line, command: secret ? 'fill（パスワードを含むので省略。入れた欄は output）' : maskCommand(s), ok: !reason, ...(status ? { status } : {}), seconds: Math.round((performance.now() - start) / 100) / 10, output: text.trim() });
         if (s.name === 'http') {
           const name = `${c.id}_http_${replies.length + 1}.txt`;
-          files.set(name, `${c.id}　${s.text}\n実行日時: ${clock(new Date())}\n\n${text}`);
+          files.set(name, `${c.id}　${steps.at(-1).command}\n実行日時: ${clock(new Date())}\n\n${text}`);
           replies.push(name);
         }
         if (code === 124) late++;
         if (reason) x.failure = { kind: broken ? 'ERROR' : 'NG', name: s.name, line: s.line, command: steps.at(-1).command, reason, output: text.trim() };
         return !reason;
       };
-      return Object.assign(x, { read, shoot, play });
+      /** 伏せる値を、記録から消す。合否を決めたあとに、まとめて行う（先に伏せると --has などの結果が変わる） */
+      const tidy = () => {
+        // 応答で分かる値を先に覚えてから、命令も伏せる
+        for (const s of steps) s.output = clean(s.output);
+        for (const s of steps) { s.command = clean(s.command); s.output = clean(s.output).slice(0, 4000); }
+        for (const f of replies) files.set(f, clean(files.get(f)));
+        if (x.failure) Object.assign(x.failure, { command: clean(x.failure.command), reason: cleanReason(x.failure.reason), output: clean(x.failure.output) });
+      };
+      return Object.assign(x, { read, shoot, play, tidy });
     };
     for (const c of cases) {
       const { table } = c.set;
@@ -657,17 +672,19 @@ const COMMANDS = {
         try { for (const s of c.steps) if (!await x.play(s)) break; } finally { trace = await endTrace(); }
         if (x.first) {
           last = await x.read(table);
-          files.set(`${c.id}_db_before.txt`, script.tableText(`${c.id}　操作の前`, from, x.first));
-          files.set(`${c.id}_db_after.txt`, script.tableText(`${c.id}　操作のあと`, clock(new Date()), last));
+          files.set(`${c.id}_db_before.txt`, script.tableText(`${c.id}　操作の前`, from, maskTables(x.first)));
+          files.set(`${c.id}_db_after.txt`, script.tableText(`${c.id}　操作のあと`, clock(new Date()), maskTables(last)));
         }
         return [''];
       });
       // state の失敗は、それを使わないケースには関係がない
       if (trouble && !Object.values(states).some((s) => s.failure)) late++;
       if (trouble) x.failure ??= { kind: 'ERROR', line: c.line, command: `case ${c.id}`, reason: 'ケースの準備か後始末ができませんでした', output: trouble.trim() };
+      x.tidy();
+      trace = clean(trace);
       const { failure } = x;
       if (failure && !['http', 'sql', 'expect-sql'].includes(failure.name)) await x.shoot(failure.kind === 'NG' ? 'ng' : 'error').catch(() => {});
-      const changes = last ? script.compare(x.first, last) : null;
+      const changes = last ? maskDiff(script.compare(x.first, last)) : null;
       if (changes) files.set(`${c.id}_db_diff.txt`, `${c.id}　操作の前とあとの違い\n\n${script.diffText(changes)}`);
       const traced = trace && (x.failure || tracing) ? `${c.id}_trace.txt` : null;
       if (traced) files.set(traced, `${c.id}　通った行と変数・例外・SQL（起きた順）\n\n${trace}\n`);
@@ -971,6 +988,8 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、失敗したケースの \`番号_trace.txt\`（SQL・例外）、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
 - \`OK\` は合格、\`NG\` は期待と違う、\`ERROR\` は手順を実行できなかった（ボタンが見つからないなど。手順の書き間違いかもしれない）
 - \`scenario ファイル IT1-ADD-02 IT1-EDT-*\` で一部だけ。前の証跡があると断るので、撮り直すなら \`--force\`（実行するケースの分だけ置き換える）、直したあとの確認だけなら \`--no-evidence\`
+- パスワードは証跡に残らない。名前（\`password\` \`token\` \`csrf\` \`secret\` など）で見つけた \`http\` の値と応答、\`Cookie\` と \`Authorization\`、パスワード欄に入れた値は \`＊＊＊\` になる。ほかの名前は \`set --secret pin,memberNo\`、DB の列は \`set --hide-column employee.password_hash\`（変わったかどうかは数える）で足す。画像に写った文字と、\`sql\` に書いた \`列 = '値'\` 以外の値は伏せられない
+- \`.scenario\` ファイルと \`.java-ide/\`（\`db/*.sql\` など）には元の値が残るので、**納品物に入れない**
 - 失敗したケースの原因は、\`debug BookDao.java#insert scenario ファイル IT1-ADD-02 --no-evidence\` のように、場所を付けて動かし直して調べる
 - 1 ケースに数秒かかる。ケースが多いときは、裏で実行するか、命令の時間切れを長くする。待つのをやめても IDE は続けていて、\`results.json\` はケースごとに更新される
 - 期待する値は、仕様から書くこと。動かした結果に合わせて書き換えない

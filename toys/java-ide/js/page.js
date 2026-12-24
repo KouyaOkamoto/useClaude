@@ -1,6 +1,6 @@
 // 内部ブラウザーのページを、人の代わりに操作する。ラベルやボタンの文字など、画面に見えている名前で対象を選ぶ。
 // 人にできないこと（隠れたボタンを押す、maxlength を超えて打つ）は、ここでもできないようにしておく。そうしないとテストにならない。
-import { secrets } from './trace.js';
+import { isSecret, plain as shown, secrets } from './mask.js';
 import { web } from './web.js';
 
 /** できない理由を、そのまま AI に返す */
@@ -219,7 +219,7 @@ export function fill(e, value, file) {
   key('keyup');
   event('change');
   if (v && !e.value) throw new Unable(`${what}（type=${e.type}）には「${value}」を入れられません${{ date: '。2026-12-31 の形で書いてください', time: '。13:45 の形で書いてください', 'datetime-local': '。2026-12-31T13:45 の形で書いてください', month: '。2026-12 の形で書いてください', number: '。数値だけの欄です' }[e.type] ?? ''}`);
-  if (e.type === 'password') secrets.add(e.value);
+  if (e.type === 'password') secrets.add(e.value); else if (!isSecret(e.name || e.id || '')) shown.add(e.value);
   return { said: `${what}に「${e.type === 'password' ? '＊'.repeat(e.value.length) : e.value}」`, note };
 }
 

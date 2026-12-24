@@ -3,7 +3,7 @@
 import { formatResult } from './mysql-client.js';
 
 const STEPS = new Set(['open', 'look', 'fill', 'click', 'expect', 'http', 'sql', 'shot', 'wait', 'expect-db', 'expect-sql']);
-const SETTINGS = { '--db': 'db', '--table': 'table', '--restore': 'restore', '--width': 'width' };
+const SETTINGS = { '--db': 'db', '--table': 'table', '--restore': 'restore', '--width': 'width', '--secret': 'secret', '--hide-column': 'hide' };
 const NAME = /^[^\\/:*?"<>|\x00-\x1f\s.-][^\\/:*?"<>|\x00-\x1f\s]{0,79}$/;
 
 /** シェルと同じように、空白で分ける。" の中では \n \t \" \\ が使え、' の中はそのまま */
@@ -50,6 +50,8 @@ export function parse(text) {
         }
         if (own.table !== undefined) own.table = own.table.split(',').filter(Boolean);
         if (own.width !== undefined && !(Number(own.width) >= 200 && Number(own.width) <= 3000)) throw new Error('--width は 200〜3000 です');
+        for (const k of ['secret', 'hide']) if (own[k] !== undefined) { if (name !== 'set') throw new Error('--secret と --hide-column は、set の行にだけ書けます'); own[k] = [...(common[k] ?? []), ...own[k].split(',').filter(Boolean)]; }
+        if (own.hide?.some((x) => !/^[^.]+\.[^.]+$/.test(x))) throw new Error('--hide-column は、表.列 で書きます（例: employee.password_hash）');
         if (name === 'set') {
           if (cases.length || rest.length) throw new Error('set は、最初の case より前に、オプションだけを書きます');
           Object.assign(common, own);
@@ -79,7 +81,7 @@ export function parse(text) {
       if (!STEPS.has(name)) throw new Error(`知らない命令です: ${name}（使えるもの: ${[...STEPS].join(' ')}）`);
       if (!into) throw new Error('手順は、case か state か before の後に書きます');
       if ((name === 'shot' || name === 'expect-db') && [...states.values()].some((x) => x.steps === into)) throw new Error(`${name} は、state の中では使えません`);
-      into.push({ line: n + 1, text: line, name, ...expectations(name, args) });
+      into.push({ line: n + 1, text: line, name, words: [...args], ...expectations(name, args) });
     } catch (e) { errors.push(`${n + 1} 行目: ${e.message}\n    ${line}`); }
   });
   if (!errors.length) for (const c of [...states.values(), ...cases]) if (!c.steps.length) errors.push(`${c.line} 行目: 手順がありません: ${c.id ?? ''}`);
@@ -220,7 +222,7 @@ export function diffText(diff) {
 export const tableText = (title, time, tables) => Object.entries(tables).map(([t, x]) => `${title}の ${t} テーブル\n取得日時: ${time}\nSQL: ${x.sql}\n\n${formatResult(x.result, 0).replace(/ \(\d+\.\d+ sec\)/g, '')}`).join('\n');
 
 /** expect-db [表] +1 ~0 -0 …。書かなかった種類は 0。0 だけなら変化なし */
-export function expectChanges(args, diff) {
+export function expectChanges(args, diff, shown = diff) {
   const groups = [];
   for (const a of args) {
     const m = /^([+~-])(\d+)$/.exec(a);
@@ -239,5 +241,5 @@ export function expectChanges(args, diff) {
     return [ok, `${ok ? '○' : '×'} ${table ?? 'データベース'}: ${brief(want)}${ok ? '' : `　→ 実際は ${brief(now)}`}`];
   });
   const ok = lines.every(([x]) => x);
-  return [`${lines.map(([, s]) => s).join('\n')}\n${ok ? '' : `\n${diffText(diff)}`}`, ok ? 0 : 1];
+  return [`${lines.map(([, s]) => s).join('\n')}\n${ok ? '' : `\n${diffText(shown)}`}`, ok ? 0 : 1];
 }

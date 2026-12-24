@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -537,6 +537,137 @@ case S-10 --restore 二冊
     assert.match(st, /S-7[\s\S]*前提の状態 だめ を作れていません/);
     assert.match(st, /cs は、始める前の状態に戻しました[\s\S]*cn は、始める前はなかった/);
     await ok(['sql', '--db', 'cs', 'SELECT title FROM book'], /始める前/);
+  },
+
+  async mask(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    await t.write(W + 'echo.jsp', `<%@ page contentType="application/json; charset=UTF-8" import="java.sql.*"%><% request.setCharacterEncoding("UTF-8");
+      String json = request.getContentType() != null && request.getContentType().contains("json") ? new String(request.getInputStream().readAllBytes(), "UTF-8") : null;
+      if (json != null) { out.print(json); return; }
+      Class.forName("com.mysql.cj.jdbc.Driver");
+      try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/mk", "root", ${JSON.stringify(PASSWORD)}); PreparedStatement p = c.prepareStatement("SELECT id FROM u WHERE hash = ?")) { p.setString(1, request.getParameter("password")); p.executeQuery(); }
+      if (request.getParameter("boom") != null) throw new IllegalStateException("だめ: " + request.getParameter("password"));
+      %>{"id": "<%=request.getParameter("id")%>", "password": "<%=String.valueOf(request.getParameter("password")).replace("\\"", "\\\\\\"")%>", "pin": "<%=request.getParameter("pin")%>", "n": 1}`);
+    await t.write(W + 'form.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><title>f</title><form><input type="hidden" name="_csrf" value="CANARY-csrf"><a href="<%=response.encodeURL("form.jsp")%>">次</a><label>ID <input name="id"></label><label>合言葉 <input type="password" name="pw"></label></form>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    await ok(['sql', "CREATE DATABASE mk; USE mk; CREATE TABLE u (id INT PRIMARY KEY, name VARCHAR(20), hash VARCHAR(40)); INSERT INTO u VALUES (1, 'a', 'CANARY-old')"], /1 row/);
+    const F = 'WebSample/test/M.scenario';
+    const E = '/WebSample/echo.jsp';
+    const out = await ok(['scenario', F], /NG {4}M-6[\s\S]*11 件: OK 9、NG 2/, 1, { edit: [F, `set --db mk --table u --secret pin,会員番号 --hide-column u.hash
+case M-1
+  http POST ${E} -d "id=a&password=CANARY-x9&pin=CANARY-pin&n=1"
+case M-2
+  http POST ${E} -d "id=a&password=CANARY y\\"9 z&n=1" -H "Authorization: Bearer CANARY-auth"
+case M-2b
+  http POST ${E} -d '{"id": "a", "user": {"password": "CANARY \\\\" j", "accessTokens": ["CANARY-t1", {"a": "CANARY-t2"}]}, "token": null}' -H 'Cookie: a=CANARY-cookie' -H 'X-CSRF-Token: CANARY-x'
+case M-3
+  http GET /WebSample/form.jsp --has CANARY-csrf
+case M-4
+  http POST ${E} -d "id=admin&password=admin"
+case M-5
+  http POST ${E} -d "id=a&password=CANARY-x9" --has CANARY-x9 --json '{"id":"a","password":"CANARY-x9","pin":"null","n":1}'
+case M-5b
+  http POST ${E} -d "id=a&password=CANARY-x9" --json '{"id":"a","password":"CANARY-zz","pin":"null","n":1}'
+case M-6
+  http POST ${E} -d "id=a&boom=1&password=CANARY-x9"
+case M-7
+  sql "UPDATE u SET hash = 'CANARY-new' WHERE id = 1"
+  expect-db ~1
+case M-8
+  open /WebSample/form.jsp
+  fill ID admin 合言葉 admin
+  look
+case M-9
+  open ${E}?id=a&password=CANARY-url
+`] });
+    const kept = await page.evaluate(() => window.ide.workspace.under('WebSample/evidence').filter((p) => !p.endsWith('.png')).map((p) => [p.split('/').pop(), window.ide.workspace.read(p)]));
+    assert.ok(kept.length > 30);
+    const leaks = [['返事', out], ...kept].flatMap(([n, x]) => x.split('\n').filter((l) => l.includes('CANARY')).map((l) => `${n}: ${l.slice(0, 300)}`));
+    assert.deepEqual(leaks, []);
+    const file = (name) => kept.find(([n]) => n === name)[1];
+    assert.match(file('M-1_http_1.txt'), /id=a&password=＊＊＊&pin=＊＊＊&n=1[\s\S]*"id": "a", "password": "＊＊＊", "pin": "＊＊＊", "n": 1/);
+    assert.match(file('M-2b_http_1.txt'), /"token": null/);
+    assert.match(file('M-1_http_1.txt'), /set-cookie: JSESSIONID=＊＊＊;[^\n]*HttpOnly/i);
+    assert.doesNotMatch(kept.map(([, x]) => x).join('\n'), /[0-9A-F]{32}/, 'セッション ID');
+    assert.match(file('M-4_http_1.txt'), /id=admin&password=＊＊＊[\s\S]*"id": "admin", "password": "＊＊＊"/);
+    assert.match(file('M-7_db_diff.txt'), /変更 1[\s\S]*hash 「＊＊＊」 → 「＊＊＊」/);
+    const json = JSON.parse(file('results.json'));
+    assert.deepEqual(json.cases.map((c) => [c.id, c.result]).filter(([, r]) => r !== 'OK').map(([i]) => i), ['M-5b', 'M-6']);
+    assert.match(json.cases.find((c) => c.id === 'M-8').steps[2].output, /「admin」/);
+  },
+
+  async tabs(t) {
+    const { page, context } = t;
+    const app = async (p) => {
+      await p.evaluate(([servlet]) => {
+        const w = window.ide.workspace;
+        w.write('WebSample/src/main/java/web/Count.java', servlet);
+        w.write('WebSample/src/main/webapp/a.css', 'h1 { color: rgb(1, 2, 3); }');
+      }, [`package web;
+import java.io.IOException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/count")
+public class Count extends HttpServlet {
+	static int n;
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		p.setContentType("text/html; charset=UTF-8");
+		p.getWriter().print("<title>c</title><link rel=stylesheet href=/WebSample/a.css><h1>" + n + " 回 " + q.getSession().getAttribute("u") + "</h1><form method=post action=/WebSample/count><input name=u><button>送る</button></form><a href=/WebSample/count target=_blank>別</a><i></i><script>fetch('/WebSample/a.css').then((r) => r.text()).then((x) => { document.querySelector('i').textContent = x.length; });</script>");
+	}
+	@Override protected void doPost(HttpServletRequest q, HttpServletResponse p) throws IOException {
+		n++;
+		q.getSession().setAttribute("u", q.getParameter("u"));
+		p.sendRedirect("/WebSample/count");
+	}
+}
+`]);
+      await p.evaluate(async () => { await (await import('./js/servers.js')).runOnServer('WebSample/src/main/webapp/index.jsp'); });
+      await p.waitForFunction(() => window.ide.web.server && document.querySelector('.browser iframe')?.contentDocument?.title, null, { timeout: 40000 });
+      await p.evaluate(async () => { const { toInner } = await import('./js/web.js'); document.querySelector('.browser iframe').contentWindow.location.href = toInner('http://localhost:8080/WebSample/count'); });
+    };
+    const B = await context.newPage();
+    await B.goto(page.url());
+    await B.waitForFunction(() => window.ide?.java.state === 'ready' && window.ide.mysql.state === 'running', null, { timeout: 60000 });
+    const h1 = (p, x) => p.waitForFunction((v) => document.querySelector('.browser iframe')?.contentDocument?.querySelector('h1')?.textContent === v, x, { timeout: 40000 }).catch(async () => { throw new Error(`「${x}」にならない: ${await p.evaluate(() => document.querySelector('.browser iframe')?.contentDocument?.body?.innerText)}`); });
+    const send = (p, u) => p.evaluate((v) => { const d = document.querySelector('.browser iframe').contentDocument; d.querySelector('input').value = v; d.querySelector('button').click(); }, u);
+    await app(page);
+    await h1(page, '0 回 null');
+    await app(B);
+    await h1(B, '0 回 null');
+    // T-1・T-2・T-5: A の POST は A だけで動く。絶対パスの CSS・fetch・転送も自分のもの
+    await send(page, 'yamada');
+    await h1(page, '1 回 yamada');
+    await B.evaluate(() => document.querySelector('.browser iframe').contentWindow.location.reload());
+    await B.waitForTimeout(1500);
+    await h1(B, '0 回 null');
+    await Promise.all([send(page, 'yamada'), send(B, 'sato')]);
+    await h1(page, '2 回 yamada');
+    await h1(B, '1 回 sato');
+    for (const p of [page, B]) await p.waitForFunction(() => { const d = document.querySelector('.browser iframe').contentDocument; return d.querySelector('i')?.textContent === '27' && getComputedStyle(d.querySelector('h1')).color === 'rgb(1, 2, 3)'; });
+    assert.equal(await page.inputValue('.browser input'), 'http://localhost:8080/WebSample/count');
+    const [pop] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { document.querySelector('.browser iframe').contentDocument.querySelector('a').click(); })]);
+    await pop.waitForFunction(() => document.querySelector('h1')?.textContent === '2 回 yamada');
+    await pop.close();
+    // T-6: 読み込み直しても同じ ID。複製は別の ID
+    const id = (p) => p.evaluate(async () => (await import('./js/web.js')).PREFIX);
+    const [a, b] = [await id(page), await id(B)];
+    assert.notEqual(a, b);
+    const [copy] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { window.open(location.href); })]);
+    await copy.waitForFunction(() => window.ide?.java.state === 'ready', null, { timeout: 60000 });
+    assert.notEqual(await id(copy), a);
+    await copy.close();
+    // T-4: A を止めたら、A では開けない
+    await page.evaluate(async () => { const m = await import('./js/servers.js'); await m.stopServer(); });
+    const r = await page.evaluate(async () => { const { PREFIX } = await import('./js/web.js'); return (await fetch(PREFIX + '/WebSample/count')).status; });
+    assert.equal(r, 503);
+    await h1(B, '1 回 sato');
+    await page.reload();
+    await page.waitForFunction(() => window.ide?.java.state === 'ready', null, { timeout: 60000 });
+    assert.equal(await id(page), a);
   },
 
   async trace(t) {
