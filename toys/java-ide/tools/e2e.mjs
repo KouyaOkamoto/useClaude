@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -1304,6 +1304,66 @@ case L-8
     console.log(`  ロックなし: 10 回中 ${double} 回、二重に登録`);
     assert.ok(double >= 1);
     await run(/10 件: OK 10/, ten('lock'), 0, ['--no-evidence']);
+  },
+
+  /** 何度配備し直しても壊れないこと（CheerpJ。java/src/org/apache/tomcat/…/WebXmlParser.java）と、余分に配備しないこと */
+  async redeploy(t) {
+    const { page } = t;
+    const X = 'WebSample/src/main/webapp/WEB-INF/web.xml';
+    await t.write('WebSample/src/main/java/rd/Boot.java', `package rd;
+import java.time.LocalDate;
+import jakarta.servlet.*;
+import jakarta.servlet.annotation.WebListener;
+@WebListener
+public class Boot implements ServletContextListener {
+	@Override public void contextInitialized(ServletContextEvent e) { System.out.println("[配備]"); e.getServletContext().setAttribute("boot", LocalDate.now()); }
+}
+`);
+    await t.write('WebSample/src/main/webapp/rd.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><title>rd</title><p>boot=<%=application.getAttribute("boot")%></p>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    const count = () => page.evaluate(async () => (await import('./js/servers.js')).serverConsole().text.split('[配備]').length - 1);
+    const real = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    await ok(['http', '/WebSample/rd.jsp'], new RegExp(`boot=${real}`));
+
+    // 同じ日付で繰り返しても、配備は増えない
+    const F = 'WebSample/test/D.scenario';
+    const text = 'case A --today 2027-01-12\n  open /WebSample/rd.jsp --has boot=2027-01-12\n';
+    const n = await count();
+    for (let i = 0; i < 3; i++) await ok(['scenario', F, '--no-evidence'], /1 件: OK 1/, 0, i ? {} : { edit: [F, text] });
+    assert.equal(await count(), n + 1);
+    // 画面を使うときに、本当の日付で読み込み直す
+    await page.evaluate(() => { document.querySelector('.browser iframe, iframe').contentWindow.location.reload(); });
+    await page.waitForFunction((d) => [...document.querySelectorAll('iframe')].some((f) => f.contentDocument?.body?.textContent.includes(`boot=${d}`)), real, { timeout: 15000 });
+    assert.equal(await count(), n + 2);
+
+    // web.xml の間違いを直せば、また配備できる（読む部品を使い回しているので、前の間違いが残らないこと）
+    const xml = await page.evaluate((p) => window.ide.workspace.read(p), X);
+    const good = xml ?? '<?xml version="1.0" encoding="UTF-8"?>\n<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="6.1"></web-app>\n';
+    const put = (s) => page.evaluate(([p, v]) => window.ide.workspace.apply(new Map([[p, v]])), [X, s]);
+    for (let i = 0; i < 2; i++) {
+      await put(good.replace('</web-app>', '<context-param><param-name>a</web-app>'));
+      await ok(['http', '/WebSample/rd.jsp'], /配備できませんでした[^]*restart/, 1);
+      await put(good.replace('</web-app>', `<context-param><param-name>a</param-name><param-value>${i}</param-value></context-param></web-app>`));
+      await ok(['http', '/WebSample/rd.jsp'], /boot=/);
+    }
+
+    // 直す前は、35 回目で必ず壊れた
+    const failed = await page.evaluate(async () => {
+      const s = await import('./js/servers.js');
+      const ws = window.ide.workspace;
+      const f = 'WebSample/src/main/java/rd/Boot.java';
+      const code = ws.read(f);
+      for (let i = 1; i <= 60; i++) {
+        await ws.apply(new Map([[f, `${code}// ${i}\n`]]));
+        if (!await s.prepare('WebSample')) return `${i} 回目: ${s.serverConsole().text.slice(-1500)}`;
+      }
+      return '';
+    });
+    assert.equal(failed, '');
+    await ok(['http', '/WebSample/rd.jsp'], /boot=/);
   },
 
   /** カバレッジの、前回との差 */
