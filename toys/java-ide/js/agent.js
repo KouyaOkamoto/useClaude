@@ -15,6 +15,7 @@ import { candidates, place, recorder } from './trace.js';
 import { clean, cleanReason, learn, maskCommand, maskDiff, maskTables, setRules } from './mask.js';
 import * as stale from './stale.js';
 import * as coverage from './coverage.js';
+import { workbook } from './excel.js';
 import { java } from './java.js';
 import { web, toOuter } from './web.js';
 import * as ui from './page.js';
@@ -896,6 +897,31 @@ const COMMANDS = {
     return [`${staleText}${notes(project)}${lines.join('\n')}\n\n${results.length} 件: OK ${n('OK')}、NG ${n('NG')}、実行できなかったもの ${n('ERROR')}${cases.length > results.length ? `、未実施 ${cases.length - results.length}` : ''}（${Math.round((Date.now() - started) / 1000)} 秒）\n${stopped ? stopped + '\n' : ''}${end}${keep ? `証跡: ${short(dir)}/（結果は results.json）\n` : ''}`, bad ? 1 : 0];
   },
 
+  /** シナリオの証跡を、1 冊の Excel にまとめる */
+  async excel(args) {
+    const [on, [path, ...more]] = flagsOf(args, ['--force']);
+    if (!path || more.length || path.startsWith('-')) throw new Refused('使い方: excel ファイル.scenario [--force]');
+    const file = resolve(path);
+    const base = baseName(file).replace(/\.[^.]+$/, '');
+    const dir = `${file.split('/')[0]}/evidence/${base}`;
+    const out = `${dir}.xlsx`;
+    if (workspace.exists(out) && !on.has('--force')) throw new Refused(`もうあります: ${short(out)}（作り直して上書きするなら --force。Excel に書き足したものは消えます）`);
+    // いまのコードと合わない証跡は、渡すものに入れない
+    const [said, code] = await COMMANDS.scenario([path, '--stale']);
+    if (code) return [`いまのコードと合わない証跡があるので、作っていません。scenario ${short(file)} --stale --force で撮り直してください。\n\n${said}`, 1];
+    const text = (v) => (typeof v === 'string' ? v : decodeText(v));
+    const plan = script.parse(text(workspace.read(file)));
+    const saved = JSON.parse(text(workspace.read(`${dir}/results.json`))).cases;
+    const cases = plan.cases.map((c) => saved.find((x) => x.id === c.id));
+    const read = (f) => { const v = workspace.read(`${dir}/${f}`); return typeof v === 'string' ? new TextEncoder().encode(v) : toBytes(v); };
+    const { bytes, images } = await step('Excel の作成', workbook({ title: base, scenario: short(file), cases, read }), 100);
+    await workspace.apply(new Map([[out, bytes]]));
+    const [trouble] = await attempt(async () => { await step('フォルダーとの同期', folder.sync(), 60); return ['']; });
+    const n = (k) => cases.filter((c) => c.result === k).length;
+    const gone = saved.filter((x) => !plan.cases.some((c) => c.id === x.id)).map((x) => x.id);
+    return [`作りました: ${short(out)}（${(bytes.length / 1048576).toFixed(1)} MB）\n${cases.length} 件: OK ${n('OK')}、NG ${n('NG')}、実行できなかったもの ${n('ERROR')}。画像 ${images}\n${gone.length ? `シナリオにないので、入れていないケース: ${gone.join('、')}\n` : ''}${n('OK') < cases.length ? '注意: 合格していないケースも、そのまま入っています。\n' : ''}画像に写っている文字は伏せられないので、渡す前に目で確かめてください。\n${trouble ? `注意: PC のフォルダーに写しきれていません。Excel で開いたままなら、閉じてください。${trouble}` : ''}`, trouble ? 1 : 0];
+  },
+
   /** 内部ブラウザーのページを PNG にして、フォルダーに置く。パスを省くと、いま開いているページ */
   async screenshot(args) {
     const flags = new Set(args.filter((a) => /^--(visible|no-bar|force)$/.test(a)));
@@ -986,6 +1012,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
   scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence] [--coverage]   手順をまとめて実行し、画像・表の前後・合否を プロジェクト/evidence/ファイル名/ に残す。番号は IT1-ADD-* でもよい
+  excel ファイル.scenario [--force]                証跡を 1 冊の Excel（プロジェクト/evidence/ファイル名.xlsx）にまとめる。古い証跡があれば作らない
     --stale: 何も動かさず、いまのコード・手順・データと合わない証跡を出す（あれば終了コード 1）。--stale --force で、それだけを撮り直す
     書き方は .java-ide/README.md の「手順をまとめて実行する」
   debug [場所 …] 命令 …                          run・test・http・open・fill・click・scenario を動かし、通った行と変数・例外・SQL を起きた順に出す
@@ -1187,10 +1214,11 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
   - Java で変わるのは、サーバーの中の Java と JSP の \`LocalDate.now()\`・\`new Date()\`・\`System.currentTimeMillis()\`・\`Calendar.getInstance()\`・\`Clock.system…()\` など。始めるときに日付を覚えるアプリのために、前のケースと日付が違えば読み込み直す
   - 変わらないもの: \`--restore\` で戻したデータの日時（保存したときのまま）、jar の中のコード、画面の JavaScript、セッションの期限と \`session.getLastAccessedTime()\`、証跡の「実行日時」（本当の時刻。指定した日付は \`results.json\` の \`today\` に残る）
 - ケースごとに、Cookie と画面は最初からになる。失敗したケースは、その画面を撮って次に進む
-- 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、失敗したケースの \`番号_trace.txt\`（SQL・例外）、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。Excel などにまとめるときはこれを使う）
+- 結果は \`evidence/ファイル名/\` に入る: 画像、\`番号_db_before.txt\`・\`_db_after.txt\`・\`_db_diff.txt\`、\`番号_http_1.txt\`、失敗したケースの \`番号_trace.txt\`（SQL・例外）、\`results.json\`（全ケースの合否・手順ごとの出力・データの違い。ほかの形にまとめるときはこれを使う）
 - \`OK\` は合格、\`NG\` は期待と違う、\`ERROR\` は手順を実行できなかった（ボタンが見つからないなど。手順の書き間違いかもしれない）
 - \`scenario ファイル IT1-ADD-02 IT1-EDT-*\` で一部だけ。前の証跡があると断るので、撮り直すなら \`--force\`（実行するケースの分だけ置き換える）、直したあとの確認だけなら \`--no-evidence\`
 - コードや手順を直したあとは、\`scenario ファイル --stale\` で、いまと合わない証跡を調べる（何も動かさない。あれば終了コード 1）。\`--stale --force\` で、それだけを撮り直す。コードは、配備するファイルが 1 つでも変われば全ケースが古くなる。**証跡を渡す前には、必ず 0 件にする**
+- 証跡は \`excel ファイル\` で 1 冊の Excel（\`evidence/ファイル名.xlsx\`）にまとめられる。1 枚目が一覧、あとはケースごとに 1 枚で、手順・画像・DB の変化と前後・要求と応答が入る。古い証跡が 1 件でもあれば作らない。表紙や観点など、証跡にないものは入らない。作ったあとに書き足したファイルは、\`--force\` で上書きすると消えるので、別の名前にしてから書き足す
 - 上の判定に使う \`results.json\` の \`made\` と \`sources\` は、\`.java-ide/evidence.key\` の鍵で作った印。値は読み取れない。鍵を消すと比べられなくなり、全ケースが古いものになる
 - パスワードは証跡に残らない。名前（\`password\` \`token\` \`csrf\` \`secret\` など）で見つけた \`http\` の値と応答、\`Cookie\` と \`Authorization\`、パスワード欄に入れた値は \`＊＊＊\` になる。ほかの名前は \`set --secret pin,memberNo\`、DB の列は \`set --hide-column employee.password_hash\`（変わったかどうかは数える）で足す。画像に写った文字と、\`sql\` に書いた \`列 = '値'\` 以外の値は伏せられない
 - \`.scenario\` ファイルと \`.java-ide/\`（\`db/*.sql\` など）には元の値が残るので、**納品物に入れない**
@@ -1227,6 +1255,7 @@ sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody
 sh .java-ide/ide.sh debug click 登録                       # 流れた SQL（値・件数・時間）と、途中で起きた例外を見る
 sh .java-ide/ide.sh debug BookDao.java#insert click 登録    # メソッドの、通った行と変数の値も見る。:42 や :40-60 でもよい
 sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario  # 手順をまとめて実行し、証跡を残す（下の「手順をまとめて実行する」）
+sh .java-ide/ide.sh excel WebSample/test/IT1.scenario     # 証跡を 1 冊の Excel にまとめる
 \`\`\`
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
