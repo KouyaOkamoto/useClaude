@@ -19,4 +19,5 @@ scripts/build-emscripten
 out="$here/../../vendor/mysql"
 mkdir -p "$out"
 cp dist/browser/mysqld.js dist/mysqld.wasm dist/assets.data dist/datadir.data "$out/"
+node "$here/clock.mjs" "$out/mysqld.js"
 cp -R dist/licenses "$out/"

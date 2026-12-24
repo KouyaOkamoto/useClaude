@@ -70,6 +70,7 @@ export class MySQLServer extends EventTarget {
   #sequence = 0;
   #starting = null;
   #exited = null;
+  #shift = 0;
 
   #set(state, message = '') {
     if (state !== this.state) note(`MySQL: ${state} ${message}`);
@@ -78,11 +79,11 @@ export class MySQLServer extends EventTarget {
     this.dispatchEvent(new Event('change'));
   }
 
-  #call(type) {
+  #call(type, value) {
     return track(`MySQL ${type}`, new Promise((resolve, reject) => {
       const call = ++this.#sequence;
       this.#calls.set(call, { resolve, reject });
-      this.worker.postMessage({ type, call });
+      this.worker.postMessage({ type, call, value });
     }));
   }
 
@@ -107,6 +108,7 @@ export class MySQLServer extends EventTarget {
     };
     const result = await this.#call('start');
     this.persist = result.persist;
+    if (this.#shift) await this.#call('clock', this.#shift);
     this.#set('running');
     return result;
   }
@@ -159,6 +161,15 @@ export class MySQLServer extends EventTarget {
     const pipe = new Pipe(this, id);
     this.pipes.set(id, pipe);
     return pipe;
+  }
+
+  /** 時計を ms だけずらす。NOW() も SYSDATE() も DEFAULT CURRENT_TIMESTAMP も変わり、時計は進む。どの接続にも効く */
+  async setClock(ms) {
+    if (ms === this.#shift) return;
+    // 2038 年以降の時刻を見ると、MySQL は自分で終了する
+    if (ms && !(Date.now() + ms > 0 && Date.now() + ms < Date.UTC(2038, 0, 10))) throw new Error('MySQL が対応していない日付です（1970 年から 2037 年まで）');
+    this.#shift = ms;
+    if (this.state === 'running') await this.#call('clock', ms);
   }
 
   /** 書き込みを IndexedDB に写し終わるまで待つ */

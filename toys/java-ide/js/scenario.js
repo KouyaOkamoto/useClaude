@@ -61,7 +61,10 @@ export function parse(text) {
         }
         if (own.table !== undefined) own.table = own.table.split(',').filter(Boolean);
         if (own.width !== undefined && !(Number(own.width) >= 200 && Number(own.width) <= 3000)) throw new Error('--width は 200〜3000 です');
-        if (own.today !== undefined && shiftOf(own.today) === null) throw new Error('--today は、2027-01-12 か "2027-01-12 09:00" のように書きます');
+        if (own.today !== undefined) {
+          if (shiftOf(own.today) === null) throw new Error('--today は、2027-01-12 か "2027-01-12 09:00" のように書きます');
+          if (own.today < '1971' || own.today >= '2038') throw new Error('--today は、1971 年から 2037 年までです（MySQL が、2038 年以降の日付では動かないため）');
+        }
         for (const k of ['secret', 'hide']) if (own[k] !== undefined) { if (name !== 'set') throw new Error('--secret と --hide-column は、set の行にだけ書けます'); own[k] = [...(common[k] ?? []), ...own[k].split(',').filter(Boolean)]; }
         if (own.hide?.some((x) => !/^[^.]+\.[^.]+$/.test(x))) throw new Error('--hide-column は、表.列 で書きます（例: employee.password_hash）');
         if (name === 'set') {

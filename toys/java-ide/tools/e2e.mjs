@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -1071,6 +1071,10 @@ public class Boot implements ServletContextListener {
     await ok(['http', '/WebSample/all'], new RegExp(`21個 \\[${real()}\\] そのまま=true`)); // D-3
     for (const bad of ['2027-02-30', '2027/01/12', '"2027-01-12 24:00"']) await run(/2 行目: --today は/, `set --db x\ncase A --today ${bad}\n  open /WebSample/day.jsp\n`, 2);
 
+    for (const far of ['1970-12-31', '2038-01-01']) await run(/1971 年から 2037 年まで/, `case A --today ${far}
+  open /WebSample/day.jsp
+`, 2);
+
     const out = await run(/6 件: OK 6/, `set --today 2027-01-12
 case D-1
   http GET /WebSample/all --has "21個 [2027-01-12] そのまま=true"
@@ -1083,8 +1087,8 @@ case D-3 --today "2027-01-12 23:59:58"
   http GET /WebSample/all --has "[2027-01-12]" --has 時刻=23:59:5
   wait 3
   http GET /WebSample/all --has "[2027-01-13]" --has 時刻=00:00:0
-case D-4 --today 2045-06-01
-  open /WebSample/day.jsp?in=1 --has jsp=2045-06-01
+case D-4 --today 2037-06-01
+  open /WebSample/day.jsp?in=1 --has jsp=2037-06-01
   open /WebSample/day.jsp --has u=yamada
 case D-5
   http GET /WebSample/own --has "自作 2027-01-12"
@@ -1101,22 +1105,25 @@ case D-6 --today 1999-12-31
     await ok(['http', '/WebSample/day.jsp'], new RegExp(`jsp=${real()}[^]*boot=${real()}`));
 
     // 指定のないケース、state の日付、失敗したあと
-    await ok(['sql', 'CREATE DATABASE td; USE td; CREATE TABLE a (d VARCHAR(20))'], /OK|row/i);
-    await t.write(W + 'put.jsp', `<%@ page import="java.sql.*"%><% Class.forName("com.mysql.cj.jdbc.Driver"); try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/td", "root", ${JSON.stringify(PASSWORD)}); PreparedStatement p = c.prepareStatement("INSERT INTO a VALUES (?)")) { p.setString(1, java.time.LocalDate.now().toString()); p.executeUpdate(); c.createStatement().executeQuery("SELECT NOW()"); } %>`);
-    const r = await run(/3 件: OK 2、NG 1/, `set --db td
+    await ok(['sql', 'CREATE DATABASE td; USE td; CREATE TABLE a (d VARCHAR(20)); CREATE TABLE b (n INT, at DATETIME DEFAULT CURRENT_TIMESTAMP)'], /OK|row/i);
+    await t.write(W + 'put.jsp', `<%@ page import="java.sql.*"%><% Class.forName("com.mysql.cj.jdbc.Driver"); try (Connection c = DriverManager.getConnection("jdbc:mysql://localhost:3306/td", "root", ${JSON.stringify(PASSWORD)}); PreparedStatement p = c.prepareStatement("INSERT INTO a VALUES (?)")) { p.setString(1, java.time.LocalDate.now().toString()); p.executeUpdate(); c.createStatement().executeUpdate("INSERT INTO b (n) VALUES (1)"); } %>`);
+    await run(/3 件: OK 2、NG 1/, `set --db td
 state 予約 --today 2027-03-01
   sql "DELETE FROM a"
+  sql "DELETE FROM b"
   http GET /WebSample/put.jsp --status 200
 case E-1 --restore 予約 --today 2027-04-01
   expect-sql "SELECT d FROM a" 2027-03-01
   http GET /WebSample/put.jsp --status 200
   expect-sql "SELECT d FROM a ORDER BY d" 2027-03-01 2027-04-01
+  expect-sql "SELECT DATE(at) FROM b UNION ALL SELECT CURDATE() UNION ALL SELECT DATE(SYSDATE())" 2027-03-01 2027-04-01 2027-04-01 2027-04-01
 case E-2
+  expect-sql "SELECT CURDATE()" ${real()}
   open /WebSample/day.jsp --has "jsp=${real()}"
 case E-3 --today 2027-05-01
   http GET /WebSample/all --has ない
 `, 1, ['--no-evidence']);
-    assert.match(r, /E-1[^\n]*\n +注意: SQL の NOW\(\)/);
+    await ok(['sql', 'SELECT CURDATE()'], new RegExp(real()));
     await ok(['http', '/WebSample/all'], new RegExp(`\\[${real()}\\]`)); // D-11
     // ▶ や run は、いつも本当の日付。ほかの書き方と組み合わせても動く
     await ok(['scenario', F, '--no-evidence', '--coverage', 'E-1'], /1 件: OK 1[^]*カバレッジ/);
@@ -1127,8 +1134,61 @@ case E-3 --today 2027-05-01
     await t.write('WebSample/src/main/java/td/Odd.java', 'package td;\nimport java.time.*;\npublic class Odd extends own.Base { int x() { return LocalDate.now().mine(); } }\n');
     const odd = (await ask(['scenario', F, '--no-evidence', 'E-1'])).text;
     assert.match(odd, /ERROR 予約[^]*--today の日付にできないファイルがあります[^\n]*\n +\| WebSample\/src\/main\/java\/td\/Odd\.java\nERROR E-1/);
-    assert.doesNotMatch(odd, /All\.java|NOW\(\)/);
+    assert.doesNotMatch(odd, /All\.java/);
     await ok(['http', '/WebSample/all'], /21個/);
+  },
+
+  /** MySQL の時計をずらす（js/mysql.js の setClock）。待っている処理と、保存したデータに影響しないこと */
+  async clock(t) {
+    const { page } = t;
+    const run = (job) => page.evaluate(async ([password, body]) => {
+      const { MySQLClient } = await import('./js/mysql-client.js');
+      const m = window.ide.mysql;
+      const open = async () => { const c = await MySQLClient.connect(m, { user: 'root', password, database: '' }); return { rows: async (...list) => { let r; for (const s of list) r = (await c.query(s)).at(-1); return r.rows; }, close: () => c.close() }; };
+      const AsyncFunction = (async () => {}).constructor;
+      return new AsyncFunction('m', 'open', 'wait', 'day', body)(m, open, (ms) => new Promise((f) => { setTimeout(f, ms); }), 86400000);
+    }, [PASSWORD, job]);
+    const start = Date.now();
+    const r = await run(`
+      const [a, b] = [await open(), await open()];
+      await a.rows('CREATE DATABASE k', 'USE k', 'CREATE TABLE t (n INT, d DATETIME DEFAULT CURRENT_TIMESTAMP, u TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)');
+      await m.setClock(30 * day);
+      const now = 'SELECT UNIX_TIMESTAMP(), UNIX_TIMESTAMP(SYSDATE()), UNIX_TIMESTAMP(CURRENT_TIMESTAMP)';
+      const out = { a: await a.rows(now), b: await b.rows(now) };
+      // 待っている間に、進めて戻す
+      const t0 = performance.now();
+      const s = a.rows('SELECT SLEEP(1.5)');
+      await wait(300); await m.setClock(60 * day); await wait(300); await m.setClock(0);
+      await s;
+      out.waited = performance.now() - t0;
+      for (let i = 0; i < 20; i++) {
+        await m.setClock(30 * day);
+        const e = await open(); await e.rows('USE k', 'INSERT INTO t (n) VALUES (1)'); e.close();
+        await m.setClock(0);
+        await a.rows('INSERT INTO t (n) VALUES (0)');
+      }
+      out.days = await a.rows('SELECT n, ROUND(TIMESTAMPDIFF(HOUR, NOW(), d) / 24), ROUND(TIMESTAMPDIFF(HOUR, NOW(), u) / 24), COUNT(*) FROM t GROUP BY 1, 2, 3 ORDER BY 1');
+      // ロックを待っている間に、進めて戻しても、すぐには時間切れにならない
+      await a.rows('START TRANSACTION', 'UPDATE t SET n = n');
+      await b.rows('USE k', 'SET innodb_lock_wait_timeout = 20');
+      const lock = b.rows('UPDATE t SET n = n').then(() => 'ok', (e) => e.message);
+      await wait(500); await m.setClock(30 * day); await wait(1500); await m.setClock(0); await wait(1500);
+      await a.rows('COMMIT');
+      out.lock = await lock;
+      out.far = await m.setClock(5000 * day).then(() => 'x', (e) => e.message);
+      out.state = m.state;
+      await m.save();
+      return out;`);
+    for (const x of [...r.a[0], ...r.b[0]]) assert.ok(x * 1000 > start + 30 * 86400000 - 2000 && x * 1000 < Date.now() + 30 * 86400000, x);
+    assert.ok(r.waited > 1400 && r.waited < 4000, String(r.waited));
+    assert.deepEqual(r.days, [['0', '0', '0', '20'], ['1', '30', '30', '20']]);
+    assert.equal(r.lock, 'ok');
+    assert.match(r.far, /2037 年まで/);
+    assert.equal(r.state, 'running');
+    await page.waitForTimeout(1500);
+    await page.reload();
+    await page.waitForFunction(() => window.ide?.mysql.state === 'running', null, { timeout: 60000 });
+    assert.deepEqual(await run("const a = await open(); return [await a.rows('USE k', 'SELECT COUNT(*) FROM t'), (await a.rows('CHECK TABLE t'))[0][3]]"), [[['40']], 'OK']);
   },
 
   /** カバレッジの、前回との差 */
