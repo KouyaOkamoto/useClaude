@@ -1,7 +1,10 @@
 // ワークスペース（C:\workspace_java にあたるもの）。ファイルは IndexedDB に置き、メモリにも同じものを持つ。
 // パスは "プロジェクト名/src/…"。テキストは文字列、それ以外は Uint8Array。空のフォルダーは末尾が / の項目で表す。
 
-const TEXT = /\.(java|jsp|jspf|tag|tld|html?|css|js|mjs|json|xml|xsd|dtd|sql|scenario|properties|txt|md|csv|tsv|log|yml|yaml|ini|conf|gradle|classpath|project|prefs|component|container|name|gitignore|MF)$/i;
+const TEXT = /\.(java|jsp|jspf|tag|tld|html?|css|js|mjs|cjs|jsx|tsx?|mts|cts|json|xml|xsd|dtd|sql|scenario|properties|txt|md|csv|tsv|log|yml|yaml|ini|conf|gradle|classpath|project|prefs|component|container|name|gitignore|MF)$/i;
+
+/** 画面を esbuild でまとめる入り口（Vite の index.html）。相対か / で始まる src だけ */
+export const ENTRY = /<script\b(?=[^>]*\btype\s*=\s*["']?module\b)[^>]*\bsrc\s*=\s*["']([^"':]+)["'][^>]*>\s*<\/script>/i;
 
 export const isTextPath = (path) => TEXT.test(path) || /(^|\/)\.[^/.]+$/.test(path);
 export const baseName = (path) => path.replace(/\/$/, '').split('/').pop();
@@ -112,7 +115,7 @@ class Workspace extends EventTarget {
 
   /**
    * プロジェクトの構成。Eclipse の設定ファイル（.classpath など）があればそれに従い、なければフォルダーの形から決める。
-   * { name, web, sources: [ソースフォルダー], tests: [そのうちテスト用], junit: JUnit 5 を使うか, webapp, context, libs: [jar のパス] }
+   * { name, web, front: React などの画面のフォルダー（js/front.js）, sources: [ソースフォルダー], tests: [そのうちテスト用], junit: JUnit 5 を使うか, webapp, context, libs: [jar のパス] }
    */
   project(name) {
     const hit = this.#cache.get(name);
@@ -137,11 +140,14 @@ class Workspace extends EventTarget {
     const context = component?.querySelector('property[name="context-root"]')?.getAttribute('value') ?? name;
     const libs = files.filter((f) => f.endsWith('.jar') && (webapp ? f.startsWith(webapp + '/WEB-INF/lib/') : true))
       .concat([...(classpath?.querySelectorAll('classpathentry[kind="lib"]') ?? [])].map((x) => x.getAttribute('path')).filter((f) => files.includes(f)));
+    // Vite と同じ形の画面。プロジェクトの一番上ではなく、フォルダー（frontend など）に入れる
+    const front = webapp && files.filter((f) => /^(?!\.).+\/index\.html$/.test(f) && !f.startsWith(webapp + '/') && !sources.some((s) => f.startsWith(s + '/')) && ENTRY.test(String(this.files.get(p + f))))
+      .map((f) => f.slice(0, -'/index.html'.length)).filter((d) => !d.endsWith('/dist') && !d.endsWith('/build')).sort((a, b) => a.length - b.length)[0];
     // 設定ファイルのないプロジェクトでは、使っているかどうかをソースから決める
     const junit = classpath ? Boolean(classpath.querySelector('classpathentry[kind="con"][path^="org.eclipse.jdt.junit.JUNIT_CONTAINER"]:not([path$="/3"], [path$="/4"])'))
       : files.some((f) => f.endsWith('.java') && /^\s*import\s+(static\s+)?org\.junit\.jupiter\./m.test(this.files.get(p + f)));
     const info = {
-      name, web: Boolean(webapp), sources: sources.map((d) => p + d), tests: sources.filter((d) => marked.includes(d) || /^(src\/)?test(\/java)?$/.test(d)).map((d) => p + d), junit, webapp: webapp && p + webapp, context: context.replace(/^\//, ''),
+      name, web: Boolean(webapp), front: front ? p + front : null, sources: sources.map((d) => p + d), tests: sources.filter((d) => marked.includes(d) || /^(src\/)?test(\/java)?$/.test(d)).map((d) => p + d), junit, webapp: webapp && p + webapp, context: context.replace(/^\//, ''),
       // Connector/J は、認証に手を入れたものを常に使う（java/patched）
       libs: [...new Set(libs)].filter((f) => !/mysql-connector/i.test(f)).map((f) => p + f),
     };

@@ -20,6 +20,21 @@ Eclipse Foundation とは関係ない。
 ファイルは IndexedDB に入り、どこにも送らない。**ブラウザーのデータを消すと失われる**ので、大事なものは zip に書き出すこと。
 2 つ目のタブで開いたときの MySQL は、保存しない別のデータベースになる。
 
+## React の画面
+
+Web プロジェクトの中のフォルダーに、[Vite](https://vite.dev/) と同じ形で置くと、保存するたびにまとめて `/プロジェクト名/` で表示する。Node.js も npm も要らない。
+
+```
+WebSample/frontend/index.html        <script type="module" src="/src/main.jsx"></script>
+WebSample/frontend/src/main.jsx      createRoot(document.getElementById('root')).render(<App />)
+WebSample/frontend/public/           そのまま置くファイル
+```
+
+- まとめるのはブラウザーの中の esbuild（`js/front.js`）。JSX・TypeScript・CSS・CSS Modules・画像・JSON・`import.meta.env`（`.env` の `VITE_…` も）・`@/` に対応する
+- 画面だけを直したときは、Java を読み込み直さずに、開いているページを更新する。書き方の間違いは「問題」ビューに、動かしてから起きたエラーはページの下に出る
+- React は開発用の版。使える npm の部品は `react` と `react-dom` だけで、型の検査はしない。HMR（状態を残したままの更新）と、Vite のプラグインはない
+- まとめた結果はワークスペースに書かないので、本番用には PC で `npm run build` すること
+
 ## PC のフォルダーとの連携（右上の「Claude」）
 
 コードは PC に置き、Java・Tomcat・MySQL はタブの中に閉じ込める。Docker のバインドマウントと同じ使い方で、PC に実行環境は入らない。
@@ -73,6 +88,7 @@ Tomcat    組み込み Tomcat 11 に、ソケットを使わない ProtocolHandl
 JUnit     JUnit 5.14 を、テストを初めて動かすときに読む（ide/junit/Tests.java）
 Spring    WEB-INF/lib に spring-core があると、jar のクラスを配備のあいだで使い回し、jar の中の @WebServlet などは探さない
           （Libs.java）。jar が変わるか、サーバーを止めると読み直す
+React     esbuild の WebAssembly 版を Worker で動かす（front.js）。React は npm の .tgz のまま置き、使うときに開く（npm.js）
 MySQL     mysqld を Emscripten で WebAssembly にしたもの。Worker とスレッドで動く
 JDBC      Connector/J のソケットだけを差し替え、MySQL のプロトコルをメモリの上で直接やりとりする（MySocket.java）
 ```

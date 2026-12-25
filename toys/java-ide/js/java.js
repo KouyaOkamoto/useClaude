@@ -318,14 +318,15 @@ class Java extends EventTarget {
     return { id, ms };
   }
 
-  /** Web アプリの中身を置く。戻り値は { folder, changed } */
-  async publish(name) {
+  /** Web アプリの中身を置く。screen は、js/front.js がまとめた画面のファイル。戻り値は { folder, changed } */
+  async publish(name, screen = null) {
     const p = workspace.project(name);
     const folder = `${HOME}/tomcat/webapps/${p.context.replace(/\//g, '#') || 'ROOT'}`;
     const want = new Map();
     for (const k of workspace.under(p.webapp)) if (!k.endsWith('/') && !/\/WEB-INF\/lib\/mysql-connector[^/]*$/i.test(k)) want.set(k.slice(p.webapp.length + 1), workspace.read(k));
     // テストは配備しない
     for (const s of p.sources.filter((x) => !p.tests.includes(x))) for (const k of workspace.under(s)) if (!k.endsWith('/') && !k.endsWith('.java') && !k.startsWith(p.webapp + '/')) want.set('WEB-INF/classes/' + k.slice(s.length + 1), workspace.read(k));
+    for (const [k, data] of screen ?? []) want.set(k, data);
     let changed = 0;
     for (const [k, data] of want) {
       const path = `${folder}/${k}`;
@@ -346,8 +347,8 @@ class Java extends EventTarget {
     return { folder, changed };
   }
 
-  async deploy(server, name, breakpoints = null) {
-    const { folder } = await this.publish(name);
+  async deploy(server, name, breakpoints = null, screen = null) {
+    const { folder } = await this.publish(name, screen);
     const { p, files, classPath } = await this.#input(name, null, workspace.project(name).tests);
     return this.#server('deploy', 'deploy', server, p.context ? '/' + p.context : '', folder, classPath, files, breakpoints);
   }
