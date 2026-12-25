@@ -45,7 +45,9 @@ WebSample/frontend/public/           そのまま置くファイル
 
 - まとめるのはブラウザーの中の esbuild（`js/front.js`）。JSX・TypeScript・CSS・CSS Modules・画像・JSON・`import.meta.env`（`.env` の `VITE_…` も）・`@/` に対応する
 - 画面だけを直したときは、Java を読み込み直さずに、開いているページを更新する。書き方の間違いは「問題」ビューに、動かしてから起きたエラーはページの下に出る
-- React は開発用の版。使える npm の部品は `react` と `react-dom` だけで、型の検査はしない。HMR（状態を残したままの更新）と、Vite のプラグインはない
+- npm の部品は、`package.json` の `dependencies` に書けば、npm の配布サイト（registry.npmjs.org）から取る（`js/npm.js`）。送るのは部品の名前と版だけ。版と置き場所は `npm install` と同じ規則で決め（`js/npmtree.js`）、`package-lock.json` があればその版にする。取ったものはブラウザーのキャッシュに置き、ワークスペースには書かない。React 19 だけなら、ネットにはつながない
+- React Router の `BrowserRouter` には `basename={import.meta.env.BASE_URL}` を付ける。画面の URL を直接開けるようにするには、Java 側で `/index.html` に転送する
+- React は開発用の版。型の検査はしない。HMR（状態を残したままの更新）、Vite のプラグイン、Tailwind CSS、Sass には対応していない
 - まとめた結果はワークスペースに書かないので、本番用には PC で `npm run build` すること
 
 ## PC のフォルダーとの連携（右上の「Claude」）
@@ -101,7 +103,7 @@ Tomcat    組み込み Tomcat 11 に、ソケットを使わない ProtocolHandl
 JUnit     JUnit 5.14 を、テストを初めて動かすときに読む（ide/junit/Tests.java）
 Spring    WEB-INF/lib に spring-core があると、jar のクラスを配備のあいだで使い回し、jar の中の @WebServlet などは探さない
           （Libs.java）。pom.xml の jar は、WEB-INF/lib に写さず /str（メモリーの上）から直接読む。jar が変わるか、サーバーを止めると読み直す
-React     esbuild の WebAssembly 版を Worker で動かす（front.js）。React は npm の .tgz のまま置き、使うときに開く（npm.js）
+React     esbuild の WebAssembly 版を Worker で動かす（front.js）。npm の部品は .tgz のまま置き、使うときに開く（npm.js）
 MySQL     mysqld を Emscripten で WebAssembly にしたもの。Worker とスレッドで動く
 JDBC      Connector/J のソケットだけを差し替え、MySQL のプロトコルをメモリの上で直接やりとりする（MySocket.java）
 ```

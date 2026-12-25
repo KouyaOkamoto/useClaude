@@ -5,55 +5,20 @@ import { workspace, baseName } from './workspace.js';
 import { toast } from './ui.js';
 import { track } from './log.js';
 import { Resolver, readPom } from './pom.js';
+import { download, cached, each } from './download.js';
 
 const MIRROR = 'https://storage.googleapis.com/storage/v1/b/maven-central/o/';
 const CACHE = 'java-ide-maven';
 const LIMIT = 8;
-const STALL = 20000;
 
 /** IDE に入っているので、取らないもの。Tomcat・JUnit・Connector/J が 2 つになると動かない */
 const PROVIDED = [/^org\.junit\./, /^org\.opentest4j:/, /^org\.apiguardian:/, /^(com\.mysql:mysql-connector-j|mysql:mysql-connector-java)$/, /^org\.springframework\.boot:spring-boot-(devtools|docker-compose)$/];
 const TOMCAT = [/^org\.apache\.tomcat(\.embed)?:/, /^jakarta\.servlet:jakarta\.servlet-api$/, /^jakarta\.servlet\.jsp:jakarta\.servlet\.jsp-api$/, /^jakarta\.el:jakarta\.el-api$/, /^jakarta\.websocket:/];
 
-const cache = () => caches.open(CACHE).catch(() => null);
 const pathOf = ({ g, a, v, classifier = '' }, ext) => `maven2/${g.replaceAll('.', '/')}/${a}/${v}/${a}-${v}${classifier ? `-${classifier}` : ''}.${ext}`;
 
-/** 取る。キャッシュにあれば、ネットにはつながない */
-async function get(path) {
-  const url = `${MIRROR}${encodeURIComponent(path)}?alt=media`;
-  const store = await cache();
-  const hit = await store?.match(url);
-  if (hit) return hit;
-  let why;
-  for (let i = 0; i < 3; i++) {
-    if (i) await new Promise((r) => { setTimeout(r, 500 * i); });
-    // 何も届かないまま 20 秒たったら、あきらめて取り直す
-    const stop = new AbortController();
-    let timer = 0;
-    const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), STALL); };
-    wait();
-    let r;
-    try { r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: stop.signal }); } catch { clearTimeout(timer); why = stop.signal.aborted ? '返事がありません' : 'ネットにつながりません'; continue; }
-    if (!r.ok) clearTimeout(timer);
-    if (r.status === 404) throw new Error('Maven Central に見つかりません');
-    if (!r.ok) { why = `HTTP ${r.status}`; continue; }
-    // 途中で切れたものを残さないように、最後まで読んでから入れる
-    let data;
-    try {
-      const parts = [];
-      for (const reader = r.body.getReader(); ;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        parts.push(value);
-        wait();
-      }
-      data = await new Blob(parts).arrayBuffer();
-    } catch { why = '途中で切れました'; continue; } finally { clearTimeout(timer); }
-    await store?.put(url, new Response(data)).catch(() => { /* 容量切れ。取り直せばよい */ });
-    return new Response(data);
-  }
-  throw Object.assign(new Error(why), { again: true });
-}
+const urlOf = (path) => `${MIRROR}${encodeURIComponent(path)}?alt=media`;
+const get = (path) => download(CACHE, urlOf(path), 'Maven Central に見つかりません');
 
 /** jar 1 個。同じものは、いつも同じオブジェクトになる（js/java.js が、書いたかどうかを比べる） */
 class Jar {
@@ -126,25 +91,21 @@ class Maven extends EventTarget {
     if (lombok) add(lombok.at, 'Lombok のアノテーションは、この IDE では働きません。getter などは自分で書くか、record を使ってください');
 
     // jar を取る。あとで読むときは、キャッシュから
-    const store = await cache();
     const missing = [];
-    for (const d of list) if (!await store?.match(`${MIRROR}${encodeURIComponent(jarOf(d).path)}?alt=media`)) missing.push(d);
+    for (const d of list) if (!await cached(CACHE, urlOf(jarOf(d).path))) missing.push(d);
     const failed = new Set();
     if (missing.length) {
       toast(`pom.xml の jar を Maven Central から取っています（${missing.length} 個）`);
       let done = 0;
-      const rest = [...missing];
-      await Promise.all(Array.from({ length: LIMIT }, async () => {
-        for (let d; (d = rest.shift());) {
-          say(`jar を取っています ${done} / ${missing.length}`);
-          try { await get(jarOf(d).path); } catch (e) {
-            again = true;
-            failed.add(d);
-            add(d.at, `${d.g}:${d.a}:${d.v} の jar を取れません: ${e.message}`);
-          }
-          done++;
+      await each(missing, LIMIT, async (d) => {
+        say(`jar を取っています ${done} / ${missing.length}`);
+        try { await get(jarOf(d).path); } catch (e) {
+          again = true;
+          failed.add(d);
+          add(d.at, `${d.g}:${d.a}:${d.v} の jar を取れません: ${e.message}`);
         }
-      }));
+        done++;
+      });
       toast(failed.size ? `pom.xml の jar のうち ${failed.size} 個を取れませんでした。「問題」ビューを見てください` : 'pom.xml の jar がそろいました', failed.size ? 'error' : 'info');
     }
     return { jars: list.filter((d) => !failed.has(d)).map((d) => ({ jar: jarOf(d), scope: d.scope })), problems, again };

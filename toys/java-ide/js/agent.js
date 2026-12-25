@@ -4,6 +4,7 @@
 import { workspace, baseName, decodeText, toBytes } from './workspace.js';
 import { builder } from './problems.js';
 import { front } from './front.js';
+import { npm } from './npm.js';
 import { maven } from './maven.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
@@ -92,8 +93,8 @@ async function limit(job, s, onstop, message = `${s} 秒で終わらなかった
 /** 準備の処理を待つ。待つのをやめるだけで、処理は裏で続く */
 const step = (label, job, s = 60) => limit(job, s, null, `${label}が ${s} 秒たっても終わりません。\n裏では続いているので、少し待ってからもう一度試してください。それでも同じなら、sh .java-ide/ide.sh restart で IDE を再起動できます。`);
 const startJava = () => step('Java の準備', java.start(), 100);
-/** pom.xml の jar がそろうのを待つ。はじめは何十 MB も取るので、ビルドや配備とは別に数える */
-const libraries = (project) => step(`${project} の pom.xml の jar の用意`, maven.of(project), 300);
+/** pom.xml の jar と package.json の部品がそろうのを待つ。はじめは何十 MB も取るので、ビルドや配備とは別に数える */
+const libraries = (project) => step(`${project} の pom.xml の jar と package.json の部品の用意`, Promise.all([maven.of(project), npm.of(project)]), 300);
 const build = async (project) => { await libraries(project); return step(`${project} のビルド`, builder.build(project)); };
 
 function report(names, want = () => true) {
@@ -1315,7 +1316,9 @@ sh .java-ide/ide.sh excel WebSample/test/IT1.scenario --spec WebSample/docs   # 
 - React + Spring Boot で新しく作るときは、利用者に IDE の「新規 → React + Spring Boot プロジェクト」で作ってもらうと、\`pom.xml\`・画面・API・テーブル・テストがそろった動く形から始められる
 - Spring Boot は \`main\` からは起動できない。\`SpringBootServletInitializer\` を継承したクラスと \`src/main/webapp\` フォルダーのある Web プロジェクトにして、\`http\` や \`open\` で Tomcat に配備する。\`@WebMvcTest\` などのテストは \`test\` で動く
 - React の画面も作れる。Web プロジェクトの中のフォルダーに、Vite と同じ形（\`frontend/index.html\` に \`<script type="module" src="/src/main.jsx">\`、部品は \`frontend/src/\`、そのまま置くものは \`frontend/public/\`）で書くと、IDE がまとめて \`/プロジェクト名/\` で表示する。npm install も npm run build も要らない（\`node_modules\` は使われない）
-  - 使える npm の部品は \`react\` と \`react-dom\` だけ。TypeScript（\`.tsx\`）・CSS・CSS Modules・画像・JSON の import と、\`@/\`（\`src/\` のこと）も使える。型の検査はしないので、型の間違いは出ない
+  - npm の部品（React Router・axios・MUI など）は、\`frontend/package.json\` の \`dependencies\` に書けば、次の \`build\` や \`open\` で IDE が取る。取れなかったものは \`build\` の「警告」に出る。\`package-lock.json\` があれば、その版になる。Tailwind CSS・Sass と、Vite のプラグインは働かない
+  - React Router の \`BrowserRouter\` には \`basename={import.meta.env.BASE_URL}\` を付ける（\`/プロジェクト名\` と直接書くと、IDE の中では何も出ない）。画面の URL を直接開いたり読み込み直したりすると、Tomcat に届いて 404 になるので、Java 側で \`/index.html\` に転送する。Spring なら \`@Controller\` に \`@GetMapping("/items/{id}") String screen() { return "forward:/index.html"; }\`、サーブレットなら \`getRequestDispatcher("/index.html").forward(...)\`。\`HashRouter\` なら、どちらも要らない
+  - TypeScript（\`.tsx\`）・CSS・CSS Modules・画像・JSON の import と、\`@/\`（\`src/\` のこと）も使える。型の検査はしないので、型の間違いは出ない
   - API は \`fetch(import.meta.env.BASE_URL + 'api/items')\` のように呼ぶ。\`/api/items\` と書くと、プロジェクト名が付かないので 404 になる
   - 書き方の間違いは \`build\` に、動かしてから起きたエラーは \`open\`・\`look\`・\`click\` の「画面のエラー」に出る
 - \`http\` は画面に出ない。画面のある変更は、確かめたあと、最後に \`open\` でできあがったページを見せること

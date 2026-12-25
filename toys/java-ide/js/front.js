@@ -1,7 +1,8 @@
 // React などの画面（Vite と同じ形: index.html と src/main.jsx）を、esbuild で 1 つにまとめて Web アプリに入れる。
 // まとめたものはワークスペースには書かず、配備するとき（js/servers.js）に Tomcat のフォルダーに置く。
 import { workspace, baseName, parentOf, toBytes, isTextPath, decodeText, ENTRY } from './workspace.js';
-import * as npm from './npm.js';
+import { npm, gunzip, find, inside, read as readPart, optional, isBuiltin, split } from './npm.js';
+import { PREFIX } from './web.js';
 
 let tool = null;
 /** esbuild は大きい（約 4 MB）ので、使うときに初めて読む */
@@ -10,7 +11,7 @@ const esbuild = () => (tool ??= (async () => {
     import('../vendor/esbuild/browser.min.js'),
     fetch(new URL('../vendor/esbuild/esbuild.wasm.gz', import.meta.url)).then(async (r) => {
       if (!r.ok) throw new Error(`esbuild を読み込めません（HTTP ${r.status}）`);
-      return WebAssembly.compile(await npm.gunzip(r).arrayBuffer());
+      return WebAssembly.compile(await gunzip(r).arrayBuffer());
     }),
   ]);
   await m.initialize({ wasmModule, worker: true });
@@ -67,12 +68,13 @@ class Front {
 
   async #build(project, edited) {
     const { front: dir, context, webapp } = workspace.project(project);
+    const tree = await npm.of(project);
     const key = `${project}\n${edited ? 'edit' : 'saved'}`;
     let c = this.#contexts.get(key);
     // .jsx を画像などと同じバイト列で持っているワークスペースもある（文字として扱う前に取り込んだもの）
     const read = (f) => { const v = edited?.get(f) ?? workspace.read(f); return typeof v !== 'string' && isTextPath(f) ? decodeText(v) : v; };
     const inputs = new Map(this.files(project).map((f) => [f, read(f)]));
-    if (c && c.dir === dir && c.context === context && c.last && c.inputs.size === inputs.size && [...inputs].every(([f, v]) => c.inputs.get(f) === v)) return c.last;
+    if (c && c.tree === tree && c.dir === dir && c.context === context && c.last && c.inputs.size === inputs.size && [...inputs].every(([f, v]) => c.inputs.get(f) === v)) return c.last;
     const html = dir + '/index.html';
     const page = String(inputs.get(html) ?? '');
     const at = ENTRY.exec(page);
@@ -86,6 +88,7 @@ class Front {
       this.#contexts.set(key, c);
     }
     c.inputs = inputs;
+    c.tree = tree;
     c.last = null;
     let r;
     if (!inputs.has(entry)) r = { errors: [{ text: `${at[1]} がありません`, location: null, at: page.indexOf(at[1], at.index) }], warnings: [], outputFiles: [] };
@@ -94,8 +97,8 @@ class Front {
       c.esbuild ??= await m.context(this.#options(c, base));
       r = await c.esbuild.rebuild().catch((e) => { if (!e.errors) throw e; return e; });
     }
-    const problems = [...(r.errors ?? []).map((x) => this.#problem(x, true, c, html)), ...(r.warnings ?? []).map((x) => this.#problem(x, false, c, html))];
-    problems.push(...this.#versions(c));
+    const problems = [...(r.errors ?? []).map((x) => this.#problem(x, true, c, html)), ...(r.warnings ?? []).filter((x) => !x.location?.file.startsWith('npm:')).map((x) => this.#problem(x, false, c, html))];
+    problems.push(...this.#packages(c));
     const files = new Map();
     const failed = problems.filter((x) => x.error);
     if (failed.length) files.set('index.html', `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>ビルドのエラー</title></head><body style="font:14px/1.8 sans-serif;margin:2em"><h1 style="font-size:1.3em;color:#b3261e">画面をビルドできませんでした</h1>${failed.map((x) => `<p style="font-family:monospace;white-space:pre-wrap">${escape(`${x.file.slice(project.length + 1)}:${x.line}  ${x.message}`)}</p>`).join('')}</body></html>`);
@@ -118,9 +121,9 @@ class Front {
     return c.last;
   }
 
-  /** import.meta.env。.env の VITE_ で始まるものも入る */
+  /** import.meta.env。.env の VITE_ で始まるものも入る。BASE_URL は、React Router などが location と比べるので、この IDE の中での本当の場所にする */
   #env(text, base) {
-    const out = { MODE: 'development', DEV: true, PROD: false, SSR: false, BASE_URL: base };
+    const out = { MODE: 'development', DEV: true, PROD: false, SSR: false, BASE_URL: PREFIX + base };
     for (const line of text.split('\n')) { const m = /^\s*(VITE_\w+)\s*=\s*(.*?)\s*$/.exec(line); if (m) out[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2'); }
     return JSON.stringify(out);
   }
@@ -135,33 +138,27 @@ class Front {
         setup: (b) => {
           b.onResolve({ filter: /.*/ }, async (a) => {
             if (a.kind === 'entry-point') return { path: a.path.slice(6), namespace: 'front' };
-            if (a.namespace === 'npm') {
-              const [name, inner] = npm.split(a.importer);
-              const [to, sub] = a.path.startsWith('.') ? [name, a.path] : npm.split(a.path);
-              const f = await npm.find(to, sub, a.path.startsWith('.') ? inner.slice(1) : null);
-              return f ? { path: `${to}/${f}`, namespace: 'npm' } : { errors: [{ text: `${name} の中の "${a.path}" が見つかりません` }] };
-            }
-            if (/^(https?:|data:)/.test(a.path)) return { path: a.path, external: true };
+            if (/^(https?:|data:)/.test(a.path) || a.kind === 'url-token' && a.path.startsWith('#')) return { path: a.path, external: true };
+            if (a.namespace === 'npm') return this.#part(c.tree, a);
             const clean = a.path.replace(/\?(url|raw)$/, '');
             const how = a.path.slice(clean.length + 1);
             const local = clean.startsWith('.') || a.kind === 'url-token' || a.kind === 'import-rule' ? `${parentOf(a.importer)}/${clean}` : clean.startsWith('@/') ? `${c.dir}/src/${clean.slice(2)}` : clean.startsWith('/') ? c.dir + clean : null;
+            const css = a.kind === 'import-rule' && !/^[./]/.test(clean); // @import "部品/…"
             if (local !== null) {
               // CSS の url(/x.png) は public の中を指す
               if (clean.startsWith('/') && c.inputs.has(`${c.dir}/public${clean}`)) return a.kind === 'url-token' ? { path: base + clean.slice(1), external: true } : { path: `${c.dir}/public${clean}`, namespace: 'front', pluginData: how };
               const f = TRY.map((x) => normalize(clean.startsWith('/') ? c.dir + clean : local) + x).find((x) => c.inputs.has(x));
               if (f) return { path: f, namespace: 'front', pluginData: how };
+              const part = css ? await find(c.tree, '', clean, a.kind) : null;
+              if (part?.file) return this.#found(part, how);
               const wrong = [...c.inputs.keys()].find((x) => TRY.some((t) => x.toLowerCase() === (normalize(local) + t).toLowerCase()));
               return { errors: [{ text: `"${a.path}" が見つかりません${wrong ? `（大文字と小文字が違います: ${baseName(wrong)}）` : ''}` }] };
             }
-            const [name, sub] = npm.split(clean);
-            const f = npm.BUNDLED.includes(name) ? await npm.find(name, sub) : null;
-            if (f) return { path: `${name}/${f}`, namespace: 'npm' };
-            return { errors: [{ text: npm.BUNDLED.includes(name) ? `${name} に "${a.path}" はありません` : `"${a.path}" は、この IDE に入っていません（使える npm の部品: ${npm.BUNDLED.join('、')}）` }] };
+            const part = await find(c.tree, '', clean, a.kind);
+            return part.file || part.empty && part.why !== 'none' ? this.#found(part, how) : { errors: [{ text: this.#missing(c, a.path, part.why) }] };
           });
-          b.onLoad({ filter: /.*/, namespace: 'npm' }, async (a) => {
-            const [name, inner] = npm.split(a.path);
-            return { contents: (await npm.open(name)).get(inner.slice(1)), loader: inner.endsWith('.json') ? 'json' : 'js' };
-          });
+          b.onLoad({ filter: /.*/, namespace: 'npm' }, async ({ pluginData: d }) => ({ contents: await readPart(c.tree, d.node, d.file), loader: d.how === 'raw' ? 'text' : d.how === 'url' ? 'file' : /\.module\.css$/i.test(d.file) ? 'local-css' : LOADERS[d.file.split('.').pop().toLowerCase()] ?? 'file', pluginData: d }));
+          b.onLoad({ filter: /.*/, namespace: 'none' }, (a) => ({ contents: a.path ? `throw new Error(${JSON.stringify(`Cannot find module '${a.path}'`)});` : '' }));
           b.onLoad({ filter: /.*/, namespace: 'front' }, (a) => {
             const data = c.inputs.get(a.path);
             const ext = a.path.split('.').pop().toLowerCase();
@@ -170,6 +167,38 @@ class Front {
         },
       }],
     };
+  }
+
+  #found(p, how = '') {
+    if (p.empty) return { path: '', namespace: 'none' };
+    return { path: `${p.node}/${p.file}`, namespace: 'npm', sideEffects: !p.quiet, pluginData: { node: p.node, file: p.file, how } };
+  }
+
+  /** npm の部品の中からの import */
+  async #part(tree, a) {
+    const { node, file } = a.pluginData;
+    const path = a.kind === 'url-token' ? a.path.replace(/[?#].*$/, '') : a.path;
+    const near = /^(\.|#)/.test(path);
+    // CSS の url(x.png) と @import "x.css" は、./ がなくても、まず同じフォルダーを見る
+    const loose = !near && (a.kind === 'url-token' || a.kind === 'import-rule');
+    let p = near || loose ? await inside(tree, node, file, path, a.kind) : null;
+    if (!p || loose && !p.file) p = await find(tree, node, path, a.kind);
+    if (p.file || p.empty) return this.#found(p);
+    // なくてもよい部品は、本当に使ったときにだけエラーにする
+    if (a.kind.startsWith('require') || await optional(tree, node, split(path)[0])) return { path, namespace: 'none' };
+    return { errors: [{ text: `${node.replace(/^.*node_modules\//, '')} の中の "${a.path}" が見つかりません` }] };
+  }
+
+  /** 画面のソースからの import が見つからないとき */
+  #missing(c, path, why) {
+    const [name] = split(path);
+    if (why === 'sub') return `${name} に "${path}" はありません`;
+    if (isBuiltin(name)) return `"${path}" は Node.js の機能なので、ブラウザーで動く画面では使えません`;
+    let json = {};
+    try { json = JSON.parse(c.inputs.get(`${c.dir}/package.json`)); } catch { /* ない、または書きかけ */ }
+    const file = `${c.dir.slice(c.dir.indexOf('/') + 1)}/package.json`;
+    if (json.dependencies?.[name] ?? json.devDependencies?.[name]) return `"${name}" は ${file} にありますが、まだ用意できていません（取れなかったときは、${file} に警告が出ます）`;
+    return `"${name}" は ${file} の dependencies にありません。書き足すと、IDE が npm から取ります`;
   }
 
   /** 「問題」ビューの形にする */
@@ -187,19 +216,19 @@ class Front {
     return { file, error, line: l.line, start, end: start + Math.max(1, chars(l.column + l.length) - chars(l.column)), code: 'esbuild', message: japanese(x.text) };
   }
 
-  /** package.json に書いた版が、入っているものと違うとき */
-  #versions(c) {
+  /** package.json についての知らせ */
+  #packages(c) {
     const file = c.dir + '/package.json';
     const text = c.inputs.get(file);
     if (typeof text !== 'string') return [];
     let json;
     try { json = JSON.parse(text); } catch (e) { return [{ file, error: false, line: 1, start: 0, end: 1, code: 'ide.front', message: `package.json が JSON として読めません: ${e.message}` }]; }
-    return npm.BUNDLED.flatMap((name) => {
-      const want = /(\d+)/.exec(json.dependencies?.[name] ?? '')?.[1];
-      const has = npm.versionOf(name);
-      if (!want || want === has.split('.')[0]) return [];
-      const start = Math.max(0, text.indexOf(`"${name}"`));
-      return [{ file, error: false, line: text.slice(0, start).split('\n').length, start, end: start + name.length + 2, code: 'ide.front', message: `${name} は ${json.dependencies[name]} と書かれていますが、この IDE で使うのは ${has} です` }];
+    const list = [...c.tree.problems];
+    for (const name of ['tailwindcss', 'sass', 'less']) if (json.dependencies?.[name] ?? json.devDependencies?.[name]) list.push({ name, message: `${name} は、CSS を作る道具が別に要るので、この IDE では働きません。ふつうの CSS か CSS Modules を使ってください` });
+    return list.map(({ name, message }) => {
+      const at = text.indexOf(`"${name}"`);
+      const start = Math.max(0, at);
+      return { file, error: false, line: text.slice(0, start).split('\n').length, start, end: start + (at < 0 ? 1 : name.length + 2), code: 'ide.front', message };
     });
   }
 }
