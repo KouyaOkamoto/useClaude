@@ -10,9 +10,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** JavaScript から呼ぶ入口。どれもすぐに戻る。プログラムは別のスレッドで動かし、終わったら Native.event で知らせる */
 public final class Main {
@@ -282,6 +284,31 @@ public final class Main {
         return background(g, "start", () -> Web.start(home));
     }
 
+    /** WEB-INF/classes に置いたクラスの名前。フォルダーを毎回調べると、300 クラスで 0.5 秒かかるので、覚えておく */
+    private static final Map<String, Set<String>> PLACED = new HashMap<>();
+
+    /**
+     * コンパイルしたクラスを置く。消したクラスや名前を変えたクラスが動き続けないように、今回ないものは消す。
+     * 同じフォルダーには js/java.js の publish が置いた application.properties などもあるので、消すのは自分で置いたものだけ
+     */
+    private static synchronized void place(File dir, Map<String, byte[]> classes) throws IOException {
+        Set<String> placed = PLACED.computeIfAbsent(dir.getPath(), k -> new HashSet<>());
+        for (String name : List.copyOf(placed)) {
+            if (classes.containsKey(name)) continue;
+            // CheerpJ は、あるファイルを「ない」と答えることがある。消し残すと二度と消せないので、確かめ直す
+            Path file = classFile(dir, name);
+            for (int i = 0; i < 3 && !Files.deleteIfExists(file); i++) { }
+            placed.remove(name);
+        }
+        for (Map.Entry<String, byte[]> e : classes.entrySet()) {
+            placed.add(e.getKey()); // 途中で失敗しても、次の配備で消せるように、書く前に覚える
+            String error = write(classFile(dir, e.getKey()).toString(), e.getValue());
+            if (!error.isEmpty()) throw new IOException(error);
+        }
+    }
+
+    private static Path classFile(File dir, String name) { return new File(dir, name.replace('.', '/') + ".class").toPath(); }
+
     /** 配備（コンパイルしたクラスを WEB-INF/classes へ置いて、Web アプリケーションを読み込み直す） */
     public static String deploy(int id, String context, String folder, String classPath, String files, String breakpoints) {
         RunGroup g = GROUPS.get(id);
@@ -290,11 +317,8 @@ public final class Main {
             List<Build.Source> units = sources(files);
             Build.Result r = Build.compileForRun(classPath, units, Build.mode(breakpoints));
             if (breakpoints != null) Dbg.begin(breakpoints);
-            File dir = new File(folder, "WEB-INF/classes");
-            for (Map.Entry<String, byte[]> e : r.classes.entrySet()) {
-                String error = write(new File(dir, e.getKey().replace('.', '/') + ".class").getPath(), e.getValue());
-                if (!error.isEmpty()) throw new IOException(error);
-            }
+            place(new File(folder, "WEB-INF/classes"), r.classes);
+            Build.deploys++;
             Web.deploy(context, folder, classPath);
         });
     }

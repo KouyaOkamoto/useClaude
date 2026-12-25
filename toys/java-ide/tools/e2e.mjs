@@ -684,7 +684,7 @@ public class Count extends HttpServlet {
     await page.keyboard.type('x\n');
     await page.waitForFunction(() => document.querySelector('.console-page')?.innerText.startsWith('<終了>'), null, { timeout: 20000 });
     assert.match(await t.console(), /A を読んだ/);
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => window.ide.workspace.exists('HelloJava/keep.txt'), null, { timeout: 10000 });
     assert.deepEqual(await hello(), [...had, 'HelloJava/keep.txt'].sort());
     const h1 = (p, x) => p.waitForFunction((v) => document.querySelector('.browser iframe')?.contentDocument?.querySelector('h1')?.textContent === v, x, { timeout: 40000 }).catch(async () => { throw new Error(`「${x}」にならない: ${await p.evaluate(() => document.querySelector('.browser iframe')?.contentDocument?.body?.innerText)}`); });
     const send = (p, u) => p.evaluate((v) => { const d = document.querySelector('.browser iframe').contentDocument; d.querySelector('input').value = v; d.querySelector('button').click(); }, u);
@@ -1417,6 +1417,17 @@ public class Api {
     const b = await kept();
     assert.equal(b[0], a[0], 'jar のクラスを使い回していない');
     assert.notEqual(b[1], a[1]);
+    // 部品のクラスを消す・名前とパッケージを変える。前のクラスが残ると、消したはずの URL が動いたり、URL が重なって起動できなかったりする
+    const tmp = (pkg, name, text) => `package ${pkg};\nimport org.springframework.web.bind.annotation.*;\n@RestController\npublic class ${name} {\n\t@GetMapping("/api/tmp") public String tmp() { return "${text}"; }\n}\n`;
+    const swap = (files) => page.evaluate((list) => window.ide.workspace.apply(new Map(list.map(([k, v]) => [k, v ?? undefined]))), Object.entries(files).map(([k, v]) => [`${M}java/boot/${k}`, v]));
+    await swap({ 'Tmp.java': tmp('boot', 'Tmp', 'v1') });
+    await ok(['http', '/WebSample/api/tmp'], /HTTP 200[\s\S]*v1/);
+    await swap({ 'Tmp.java': null, 'sub/Moved.java': tmp('boot.sub', 'Moved', 'v2') });
+    await ok(['http', '/WebSample/api/tmp'], /HTTP 200[\s\S]*v2/);
+    await swap({ 'sub/Moved.java': null });
+    await ok(['http', '/WebSample/api/tmp'], /HTTP 404/);
+    await ok(['http', '/WebSample/api/items'], /HTTP 200[\s\S]*最初/);
+    assert.equal((await kept())[0], a[0], 'クラスを消しただけなのに、jar を読み直した');
     // React の画面と合わせて使う。画面だけを直しても、Spring は起動し直さない
     const html = '<!doctype html><html><head><title>r</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>';
     const main = (title) => `import { useEffect, useState } from 'react';\nimport { createRoot } from 'react-dom/client';\nfunction App() { const [x, set] = useState([]); useEffect(() => { fetch(import.meta.env.BASE_URL + 'api/items').then((r) => r.json()).then(set); }, []); return <><h1>${title}</h1>{x.map((i) => <p key={i.name}>{i.name}</p>)}</>; }\ncreateRoot(document.getElementById('root')).render(<App />);\n`;
@@ -1791,6 +1802,54 @@ public class Boot implements ServletContextListener {
     const count = () => page.evaluate(async () => (await import('./js/servers.js')).serverConsole().text.split('[配備]').length - 1);
     const real = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     await ok(['http', '/WebSample/rd.jsp'], new RegExp(`boot=${real}`));
+
+    // 消したクラスや、名前を変えたクラスが、配備先に残らない
+    const J = 'WebSample/src/main/java/rd/';
+    const servlet = (name, text) => `package rd;
+import java.io.IOException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/rdx")
+public class ${name} extends HttpServlet {
+	static class In { static String text() { return "${text}"; } }
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse res) throws IOException {
+		var p = new java.util.Properties();
+		try (var in = ${name}.class.getResourceAsStream("/rd/msg.properties")) { p.load(in); }
+		res.getWriter().print(In.text() + " msg=" + p.getProperty("a"));
+	}
+}
+`;
+    const change = (files) => page.evaluate((list) => window.ide.workspace.apply(new Map(list.map(([k, v]) => [k, v ?? undefined]))), Object.entries(files).map(([k, v]) => [J + k, v]));
+    const rdx = ['http', '/WebSample/rdx'];
+    const jsp = (n, code = 'rd.Util.NAME') => ({ edit: ['WebSample/src/main/webapp/rdu.jsp', `<%@ page contentType="text/plain"%><%=${code}%> ${n}`] });
+    await change({ 'msg.properties': 'a=1\n', 'First.java': servlet('First', 'first'), 'Util.java': 'package rd;\npublic class Util { public static final String NAME = "util"; }\n' });
+    await ok(rdx, /HTTP 200[^]*first msg=1/);
+    await ok(['http', '/WebSample/rdu.jsp'], /HTTP 200[^]*util 1/, 0, jsp(1));
+    await change({ 'First.java': null });
+    await ok(rdx, /HTTP 404/);
+    await change({ 'First.java': servlet('First', 'again') }); // 同じ名前で戻す。ほかのファイルは消えていない
+    await ok(rdx, /HTTP 200[^]*again msg=1/);
+    await change({ 'First.java': null, 'Second.java': servlet('Second', 'second') });
+    await ok(rdx, /HTTP 200[^]*second msg=1/);
+    // コンパイルエラーのあいだは、前に成功したクラスも動かない
+    await change({ 'Second.java': servlet('Second', 'broken').replace('In.text()', 'In.nothing()') });
+    await ok(rdx, /コンパイルエラーのあるクラスは配備されていません[^]*HTTP 404/);
+    await change({ 'Second.java': servlet('Second', 'fixed') });
+    await ok(rdx, /HTTP 200[^]*fixed msg=1/);
+    // JSP のコンパイラは使い回している。足したメソッド・クラス・パッケージが見え、消したクラスは見えない
+    await change({ 'Util.java': 'package rd;\npublic class Util { public static final String NAME = "util"; public static String more() { return "more"; } }\n' });
+    await ok(['http', '/WebSample/rdu.jsp'], /HTTP 200[^]*more 3/, 0, jsp(3, 'rd.Util.more()'));
+    await ok(['http', '/WebSample/rdu.jsp'], /HTTP 500[^]*rd\.sub/, 0, jsp(4, 'rd.sub.Late.text()'));
+    await change({ 'sub/Late.java': 'package rd.sub;\npublic class Late { public static String text() { return "late"; } }\n' });
+    await ok(['http', '/WebSample/rdu.jsp'], /HTTP 200[^]*late 5/, 0, jsp(5, 'rd.sub.Late.text()'));
+    await change({ 'sub/Late.java': null });
+    // JSP の書き間違いは、どこが悪いかまで画面に出る（日付を使う JSP でも）
+    for (const c of ['nothing.here()', 'java.time.LocalDate.now().nothing()']) await ok(['http', '/WebSample/rdu.jsp'], /HTTP 500[^]*Unable to compile class for JSP[^]*nothing/, 0, jsp(6, c));
+    await change({ 'Util.java': null });
+    await ok(['http', '/WebSample/rdu.jsp'], /HTTP 500[^]*シンボルを見つけられません/, 0, jsp(2));
+    await change({ 'Second.java': null, 'msg.properties': null });
+    await t.page.evaluate(() => window.ide.workspace.apply(new Map([['WebSample/src/main/webapp/rdu.jsp', undefined]])));
+    await ok(rdx, /HTTP 404/); // 片付けの分の配備を済ませてから、次を数える
 
     // 同じ日付で繰り返しても、配備は増えない
     const F = 'WebSample/test/D.scenario';
