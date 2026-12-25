@@ -83,18 +83,28 @@ final class Build {
     static final class Workshop {
         final JavacTaskPool pool = new JavacTaskPool(1);
         final MemoryFiles files;
+        /** クラスパスに、配備のたびに中身が変わる WEB-INF/classes があるか（JSP のコンパイル） */
+        final boolean deployed;
+        private int seen;
 
         Workshop(String classPath) throws java.io.IOException {
             StandardJavaFileManager std = ToolProvider.getSystemJavaCompiler().getStandardFileManager(null, Locale.JAPAN, StandardCharsets.UTF_8);
             List<File> cp = new ArrayList<>();
             for (String p : classPath.split(File.pathSeparator)) if (!p.isEmpty()) cp.add(new File(p));
             std.setLocation(StandardLocation.CLASS_PATH, cp);
+            deployed = cp.stream().anyMatch(f -> f.getPath().endsWith("WEB-INF/classes"));
+            seen = deploys;
             files = new MemoryFiles(std);
         }
 
         <Z> Z run(List<String> options, DiagnosticCollector<JavaFileObject> dc, List<Source> units, JavacTaskPool.Worker<Z> worker) {
             return pool.getTask(new java.io.StringWriter(), files, dc, options, null, units, task -> {
                 Context context = ((JavacTaskImpl) task).getContext(); // call() の後は取れなくなる
+                int now = deploys;
+                if (deployed && seen != now) {
+                    forget(context);
+                    seen = now;
+                }
                 try {
                     return worker.withTask(task);
                 } finally {
@@ -106,6 +116,32 @@ final class Build {
                     for (Symbol.ClassSymbol c : mine) syms.removeClass(c.packge().modle, c.flatname);
                 }
             });
+        }
+    }
+
+    /** 配備した回数。変わったら、WEB-INF/classes から読んだクラスを読み直す */
+    static volatile int deploys;
+
+    /** WEB-INF/classes から読んだクラスと、そのパッケージの一覧を忘れる。jar と JDK のクラスは残す */
+    private static void forget(Context context) {
+        Symtab syms = Symtab.instance(context);
+        Set<Symbol.PackageSymbol> packages = new HashSet<>();
+        List<Symbol.ClassSymbol> old = new ArrayList<>();
+        for (Symbol.ClassSymbol c : syms.getAllClasses()) {
+            if (c.classfile != null && "file".equals(c.classfile.toUri().getScheme())) old.add(c);
+        }
+        for (Symbol.ClassSymbol c : old) {
+            packages.add(c.packge());
+            syms.removeClass(c.packge().modle, c.flatname);
+        }
+        // 前はなかったパッケージが、できていることもある
+        for (Symbol.ModuleSymbol m : new Symbol.ModuleSymbol[] { syms.unnamedModule, syms.noModule }) {
+            for (Symbol s : m.enclosedPackages) if (s instanceof Symbol.PackageSymbol p && (p.members_field == null || p.members_field.isEmpty())) packages.add(p);
+        }
+        Symbol.Completer completer = com.sun.tools.javac.code.ClassFinder.instance(context).getCompleter();
+        for (Symbol.PackageSymbol p : packages) {
+            p.members_field = null;
+            p.completer = completer;
         }
     }
 
@@ -193,13 +229,13 @@ final class Build {
         for (Source s : units) if ((only == null || only.contains(s.path)) && Dates.USED.matcher(s.code).find()) Today.done(s.path, false);
     }
 
-    /** JSP から作られたソース。差し込むのは、日付の置き換えだけ */
+    /** JSP から作られたソース。差し込むのは、日付の置き換えだけ。エラーを画面に出すので、compileForRun（エラーのあるファイルを除く）は使わない */
     static Result compilePage(String classPath, Source s) throws java.io.IOException {
         Today.done(s.path, true);
-        if (!Dates.USED.matcher(s.code).find()) return compileForRun(classPath, List.of(s), Mode.PLAIN);
+        if (!Dates.USED.matcher(s.code).find()) return compile(classPath, List.of(s));
         Result r = compile(classPath, instrument(List.of(s), Mode.PLAIN, Set.of()));
         if (r.ok) return r;
-        r = compileForRun(classPath, List.of(s), Mode.PLAIN);
+        r = compile(classPath, List.of(s));
         if (r.ok) Today.done(s.path, false);
         return r;
     }
