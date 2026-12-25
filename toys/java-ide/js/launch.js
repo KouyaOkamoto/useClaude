@@ -8,6 +8,7 @@ import { builder } from './problems.js';
 import { ConsolePage } from './console.js';
 import { choose, blank, packageOf } from './assist.js';
 import { prefs } from './prefs.js';
+import { front } from './front.js';
 
 const hasMain = (code) => /\bstatic\s+(?:final\s+)?void\s+main\s*\(\s*(?:final\s+)?String\s*(?:\[\s*\]|\.\.\.)/.test(blank(code)) || /\bstatic\s+(?:final\s+)?void\s+main\s*\(\s*String\s+\w+\s*\[\s*\]/.test(blank(code));
 export const className = (path) => { const p = packageOf(path); return (p ? p + '.' : '') + baseName(path).slice(0, -5); };
@@ -17,6 +18,7 @@ export const isWebFile = (path) => {
   const p = workspace.project(path.split('/')[0]);
   if (!p.web) return false;
   if (path.endsWith('.java')) return /@WebServlet\b|extends\s+HttpServlet\b/.test(workspace.read(path) ?? '') && !hasMain(workspace.read(path));
+  if (front.owns(path)) return true;
   return path.startsWith(p.webapp + '/') && /\.(jsp|html?)$/i.test(path);
 };
 

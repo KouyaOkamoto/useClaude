@@ -11,7 +11,7 @@ const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : v);
 export function deployed(project) {
   const p = workspace.project(project);
   const inside = (dirs, f) => dirs.some((d) => f.startsWith(d + '/'));
-  return workspace.under(project).filter((f) => !f.endsWith('/') && (p.webapp && f.startsWith(p.webapp + '/') || inside(p.sources, f) && !inside(p.tests, f)
+  return workspace.under(project).filter((f) => !f.endsWith('/') && (p.webapp && f.startsWith(p.webapp + '/') || p.front && f.startsWith(p.front + '/') || inside(p.sources, f) && !inside(p.tests, f)
     || p.libs.includes(f) || f === `${project}/.classpath` || f === `${project}/.settings/org.eclipse.wst.common.component`)).sort();
 }
 
@@ -20,7 +20,7 @@ function brief(path) {
   const name = path.split('/')[0];
   if (!workspace.exists(name)) return path;
   const p = workspace.project(name);
-  const top = [...p.sources, p.webapp].filter((d) => d && path.startsWith(d + '/')).sort((a, b) => b.length - a.length)[0];
+  const top = [...p.sources, p.webapp, p.front].filter((d) => d && path.startsWith(d + '/')).sort((a, b) => b.length - a.length)[0];
   return path.slice((top ?? name).length + 1);
 }
 

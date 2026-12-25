@@ -6,6 +6,7 @@ import { workspace, baseName, parentOf } from './workspace.js';
 import { Tree } from './workbench.js';
 import { openFile, textEditors, overrides } from './editor.js';
 import { prefs } from './prefs.js';
+import { front } from './front.js';
 
 class Builder extends EventTarget {
   /** プロジェクト → [{ file, error, line, start, end, code, message }] */
@@ -49,6 +50,9 @@ class Builder extends EventTarget {
         list.push({ file: f, error: true, line: code.slice(0, start).split('\n').length, start, end: start + (m?.[1].length ?? 1), code: 'ide.package', message: `宣言されたパッケージ "${m?.[1] ?? ''}" は、期待されるパッケージ "${want}" と一致しません` });
       }
     }
+    const edited = new Map([...overrides()].filter(([f]) => front.owns(f)));
+    const screen = await front.build(project, edited.size ? edited : null);
+    if (screen) list = [...list, ...screen.problems];
     this.problems.set(project, list);
     this.#show();
     return list;
@@ -62,7 +66,7 @@ class Builder extends EventTarget {
     return list.some((p) => p.error) ? 'error' : list.length ? 'warning' : '';
   }
 
-  refreshEditors() { for (const e of textEditors()) if (e.path.endsWith('.java')) e.setProblems(this.of(e.path)); }
+  refreshEditors() { for (const e of textEditors()) if (e.path.endsWith('.java') || front.owns(e.path)) e.setProblems(this.of(e.path)); }
 
   #show() {
     this.refreshEditors();
@@ -106,6 +110,6 @@ render();
 
 workspace.addEventListener('change', ({ paths }) => {
   if (!prefs.get('autoBuild')) return;
-  for (const p of new Set(paths.filter((x) => /\.(java|jar)$|\/$|\.classpath$/.test(x)).map((x) => x.split('/')[0]))) builder.schedule(p, 30);
+  for (const p of new Set(paths.filter((x) => /\.(java|jar)$|\/$|\.classpath$/.test(x) || front.owns(x)).map((x) => x.split('/')[0]))) builder.schedule(p, 30);
 });
 

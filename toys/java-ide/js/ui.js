@@ -78,7 +78,7 @@ export function icon(name, extra = '') {
 export function fileIcon(path) {
   const name = path.split('/').pop();
   const ext = /\.([^.]+)$/.exec(name)?.[1].toLowerCase();
-  return { java: 'java', jsp: 'jsp', jspf: 'jsp', html: 'html', htm: 'html', css: 'css', js: 'js', mjs: 'js', xml: 'xml', tld: 'xml', xsd: 'xml', sql: 'sql', jar: 'jar', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', svg: 'image', webp: 'image', ico: 'image', txt: 'text', md: 'text', properties: 'text', csv: 'text', json: 'text', log: 'text', yml: 'text' }[ext] ?? 'file';
+  return { java: 'java', jsp: 'jsp', jspf: 'jsp', html: 'html', htm: 'html', css: 'css', js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'js', tsx: 'js', xml: 'xml', tld: 'xml', xsd: 'xml', sql: 'sql', jar: 'jar', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', svg: 'image', webp: 'image', ico: 'image', txt: 'text', md: 'text', properties: 'text', csv: 'text', json: 'text', log: 'text', yml: 'text' }[ext] ?? 'file';
 }
 
 // ------------------------------------------------------------------ メニュー

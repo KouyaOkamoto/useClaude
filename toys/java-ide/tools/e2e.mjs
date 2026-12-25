@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -1417,6 +1417,15 @@ public class Api {
     const b = await kept();
     assert.equal(b[0], a[0], 'jar のクラスを使い回していない');
     assert.notEqual(b[1], a[1]);
+    // React の画面と合わせて使う。画面だけを直しても、Spring は起動し直さない
+    const html = '<!doctype html><html><head><title>r</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>';
+    const main = (title) => `import { useEffect, useState } from 'react';\nimport { createRoot } from 'react-dom/client';\nfunction App() { const [x, set] = useState([]); useEffect(() => { fetch(import.meta.env.BASE_URL + 'api/items').then((r) => r.json()).then(set); }, []); return <><h1>${title}</h1>{x.map((i) => <p key={i.name}>{i.name}</p>)}</>; }\ncreateRoot(document.getElementById('root')).render(<App />);\n`;
+    await t.write('WebSample/frontend/src/main.jsx', main('画面'));
+    await t.write('WebSample/frontend/index.html', html);
+    await ok(['open', '/WebSample/'], /画面\s+最初\s+次/);
+    const own = (await kept())[1];
+    await ok(['open', '/WebSample/'], /直した\s+最初\s+次/, 0, { edit: ['WebSample/frontend/src/main.jsx', main('直した')] });
+    assert.equal((await kept())[1], own, '画面だけなのに、Spring が起動し直した');
     // jar が変わったら読み直す
     await page.evaluate(async (f) => { const m = new Map([[f, undefined]]); await window.ide.workspace.apply(m); }, M + 'webapp/WEB-INF/lib/jul-to-slf4j-2.0.17.jar');
     const c = await kept();
@@ -1483,6 +1492,122 @@ public class Json extends HttpServlet {
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     await ok(['http', '/WebSample/json'], want);
+  },
+
+  async react(t) {
+    const { page } = t;
+    const F = 'WebSample/frontend/';
+    await t.write('WebSample/src/main/java/servlet/Items.java', `package servlet;
+import java.io.IOException;
+import java.util.*;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/api/items")
+public class Items extends HttpServlet {
+	static final String ID = UUID.randomUUID().toString();
+	static final List<String> LIST = new ArrayList<>(List.of("最初"));
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse res) throws IOException {
+		res.setContentType("application/json; charset=UTF-8");
+		res.setHeader("X-Id", ID);
+		res.getWriter().print("[" + String.join(",", LIST.stream().map(x -> "\\"" + x + "\\"").toList()) + "]");
+	}
+	@Override protected void doPost(HttpServletRequest q, HttpServletResponse res) throws IOException { LIST.add(q.getReader().readLine()); }
+}
+`);
+    const svg = (c) => new Uint8Array(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="${c}"/></svg>`));
+    const app = (title, extra = '') => `import { useEffect, useState } from 'react';
+import { List } from '@/List';
+import logo from './logo.svg';
+import style from './app.module.css';
+import data from './data.json';
+
+const API = \`\${import.meta.env.BASE_URL}api/items\`;
+
+export default function App() {
+  const [items, setItems] = useState([]);
+  const [name, setName] = useState('');
+  const load = () => fetch(API).then((r) => r.json()).then(setItems);
+  useEffect(() => { load(); }, []);
+  const add = async (e) => {
+    e.preventDefault();
+    await fetch(API, { method: 'POST', body: name });
+    setName('');
+    await load();
+  };
+  ${extra}
+  return (
+    <main>
+      <h1 className={style.title}>${title}</h1>
+      <img src={logo} alt="印" /><img src={\`\${import.meta.env.BASE_URL}pub.svg\`} alt="公開" />
+      <p>{data.note} {import.meta.env.VITE_WORD}</p>
+      <List items={items} />
+      <form onSubmit={add}><label>名前<input value={name} onChange={(e) => setName(e.target.value)} /></label><button>追加</button></form>
+    </main>
+  );
+}
+`;
+    const main = `import { StrictMode } from 'react';\nimport { createRoot } from 'react-dom/client';\nimport './index.css';\nimport App from './App.jsx';\n\ncreateRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);\n`;
+    await page.evaluate((list) => window.ide.workspace.apply(new Map(list.map(([k, v]) => [k, typeof v === 'string' ? v : new Uint8Array(v)]))), Object.entries({
+      'index.html': '<!doctype html>\n<html lang="ja">\n  <head>\n    <meta charset="UTF-8" />\n    <link rel="icon" href="/pub.svg" />\n    <title>React</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.jsx"></script>\n  </body>\n</html>\n',
+      'package.json': '{\n  "name": "frontend",\n  "dependencies": {\n    "react": "^18.2.0",\n    "react-dom": "^19.0.0"\n  }\n}\n',
+      '.env': 'VITE_WORD="環境の値"\nSECRET=himitsu\n',
+      'public/pub.svg': [...svg('blue')],
+      'src/main.jsx': main,
+      'src/App.jsx': app('一覧'),
+      'src/List.tsx': `type Props = { items: string[] };\nexport function List({ items }: Props) { return <ul>{items.map((x) => <li key={x}>{x}</li>)}</ul>; }\n`,
+      'src/index.css': 'main { padding: 7px; }\n',
+      'src/app.module.css': '.title { color: rgb(1, 2, 3); }\n',
+      'src/data.json': '{ "note": "JSON の値" }\n',
+      'src/logo.svg': [...svg('red')],
+    }).map(([k, v]) => [F + k, v]));
+    const { ok, ask } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+
+    // まとめて、アプリの中に置く。ワークスペースには書かない
+    const files = () => page.evaluate(() => [...window.ide.workspace.files.keys()].filter((f) => f.startsWith('WebSample/')).sort().join());
+    const before = await files();
+    await ok(['http', '/WebSample/'], /HTTP 200[\s\S]*href="\/WebSample\/pub\.svg"[\s\S]*src="\/WebSample\/assets\/index\.js"/);
+    const text = await ok(['open', '/WebSample/'], /一覧[\s\S]*JSON の値 環境の値[\s\S]*最初[\s\S]*追加/);
+    assert.ok(!/画面のエラー|注意/.test(text), text);
+    await ok(['fill', '名前', 'React から'], /入力しました/);
+    await ok(['click', '追加'], /POST \/WebSample\/api\/items → 200[\s\S]*最初\s+React から/);
+    const look = await t.frame().evaluate(() => [getComputedStyle(document.querySelector('h1')).color, getComputedStyle(document.querySelector('main')).paddingTop, ...[...document.images].map((i) => i.naturalWidth)].join('|'));
+    assert.equal(look, 'rgb(1, 2, 3)|7px|20|20');
+    assert.equal(await files(), before);
+    assert.match(await ok(['build', 'WebSample'], /警告 +WebSample\/frontend\/package\.json:4 +react は \^18\.2\.0/), /19\./);
+    const js = await t.frame().evaluate(async () => (await fetch('assets/index.js')).text());
+    assert.ok(js.includes('環境の値') && !js.includes('himitsu'));
+
+    // 画面だけを直したときは、Java は読み込み直さない。開いているページは自動で変わる
+    const id = async () => /x-id: (\S+)/i.exec(await ok(['http', '/WebSample/api/items'], /HTTP 200/))[1];
+    const a = await id();
+    await t.write(F + 'src/App.jsx', app('直した一覧'));
+    await page.waitForFunction(() => document.querySelector('.browser iframe').contentDocument.body?.innerText.includes('直した一覧'), null, { timeout: 15000 });
+    await ok(['open', '/WebSample/'], /もう一度[\s\S]*React から/, 0, { edit: [F + 'src/App.jsx', app('もう一度')] });
+    assert.equal(await id(), a, '画面だけなのに、アプリを読み込み直した');
+
+    // 直してすぐに押しても、新しい画面を操作する
+    await ok(['click', '追加'], /すぐ押す/, 0, { edit: [F + 'src/App.jsx', app('すぐ押す')] });
+
+    // まとめられないとき
+    await ok(['build', 'WebSample'], /エラー +WebSample\/frontend\/src\/App\.jsx:\d+ +閉じタグ/, 1, { edit: [F + 'src/App.jsx', app('一覧').replace('</h1>', '</h2>')] });
+    await ok(['open', '/WebSample/'], /注意: 画面をビルドできなかった[\s\S]*画面をビルドできませんでした[\s\S]*frontend\/src\/App\.jsx:\d+/, 0);
+    await ok(['build', 'WebSample'], /"axios" は、この IDE に入っていません/, 1, { edit: [F + 'src/App.jsx', `import axios from 'axios';\n${app('一覧')}`] });
+    await ok(['build', 'WebSample'], /"\.\/list" が見つかりません（大文字と小文字が違います: List\.tsx）/, 1, { edit: [F + 'src/App.jsx', app('一覧').replace('@/List', './list')] });
+    // 動かしてから起きるエラー
+    await ok(['open', '/WebSample/'], /画面のエラー（JavaScript）: .*nothing is not defined/, 1, { edit: [F + 'src/App.jsx', app('一覧', 'nothing.here;')] });
+    const r = await ask(['open', '/WebSample/'], { edit: [F + 'src/App.jsx', app('戻した')] });
+    assert.match(r.text, /戻した/);
+    assert.equal(r.code, 0, r.text);
+    // 開いているエディターにも印が付く
+    await page.evaluate((f) => { window.ide.openFile(f); }, F + 'src/App.jsx');
+    await t.write(F + 'src/App.jsx', app('一覧').replace('</h1>', '</h2>'));
+    await page.waitForSelector('.cm-lintRange-error, .cm-lint-marker-error', { timeout: 15000 });
+    // わざと起こした画面のエラー
+    assert.ok(t.errors.every((e) => e.includes('nothing is not defined')), t.errors.join('\n'));
+    t.errors.length = 0;
   },
 
   async redeploy(t) {

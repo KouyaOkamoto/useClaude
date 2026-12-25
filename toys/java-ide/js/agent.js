@@ -3,6 +3,7 @@
 // 許可されるまでは断る。画面の確認ダイアログは出さず、できないときは理由を返す。
 import { workspace, baseName, decodeText, toBytes } from './workspace.js';
 import { builder } from './problems.js';
+import { front } from './front.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
 import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
@@ -92,8 +93,8 @@ const step = (label, job, s = 60) => limit(job, s, null, `${label}が ${s} 秒�
 const startJava = () => step('Java の準備', java.start(), 100);
 const build = (project) => step(`${project} のビルド`, builder.build(project));
 
-function report(names) {
-  const list = names.flatMap((p) => builder.problems.get(p) ?? []);
+function report(names, want = () => true) {
+  const list = names.flatMap((p) => builder.problems.get(p) ?? []).filter(want);
   return { errors: list.filter((p) => p.error).length, text: list.map((p) => `${p.error ? 'エラー' : '警告'}  ${short(p.file)}:${p.line}  ${p.message.trim().replace(/\s*\n\s*/g, ' / ')}`).join('\n') };
 }
 
@@ -103,8 +104,13 @@ function notes(project) {
   if ([...folder.conflicts].some((p) => p.startsWith(project + '/'))) out.push('注意: フォルダーと IDE の両方で変わったファイルがあり、IDE 側の内容で動かしました。IDE の「Claude」タブで、どちらを残すか選んでもらってください。');
   const dirty = textEditors().filter((e) => e.dirty && e.path.startsWith(project + '/'));
   if (dirty.length) out.push(`注意: IDE で保存していない編集は、実行には含まれていません（${dirty.map((e) => baseName(e.path)).join('、')}）。`);
+  const screen = report([project], (p) => p.error && front.owns(p.file));
+  if (screen.errors) out.push(`注意: 画面をビルドできなかったので、エラーを書いたページが出ます。\n${screen.text}`);
   return out.map((s) => s + '\n').join('');
 }
+
+/** React などの画面で起きたエラー（js/front.js が集めたもの）。since より後の分だけ */
+const pageErrors = (win, since = 0) => (win.ideErrors ?? []).slice(since).map((e) => `画面のエラー（${e.kind === 'error' ? 'JavaScript' : 'console.error'}）: ${e.text}\n`).join('');
 
 function address(path) {
   const url = new URL(/^https?:/.test(path) ? path : path.replace(/^\/?/, '/'), 'http://localhost:8080');
@@ -136,7 +142,7 @@ async function request(args) {
   const { project, log, failed } = await deploy(url);
   if (failed) return () => [failed, 1];
   if (o.session === 'browser' && !web.cookies.length) throw new Refused('画面でログインしていません（画面のブラウザーに Cookie が 1 つもありません）。先に open などでログインしてください。');
-  const r = report([project]);
+  const r = report([project], (p) => !front.owns(p.file));
   const headers = (o.headers ?? []).map((x) => { const i = x.indexOf(':'); return [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]; });
   if (o.data !== undefined && !headers.some(([k]) => k === 'content-type')) headers.push(['content-type', /^\s*[[{]/.test(o.data) ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded']);
   return async () => {
@@ -171,16 +177,18 @@ async function act(o, accept, action, quiet) {
   // 直前の編集を配備してから
   const { project, log, failed } = await deploy(here);
   if (failed) return [failed, 1];
+  const known = win.ideErrors;
+  const count = known?.length ?? 0;
   const r = await ui.operate(win, () => action(win), { accept, answer: o.answer ?? null, time, quiet });
   let now;
   try {
-    now = { url: toOuter(win.location.href), title: win.document.title, text: win.document.body?.innerText ?? '' };
+    now = { url: toOuter(win.location.href), title: win.document.title, text: win.document.body?.innerText ?? '', wrong: pageErrors(win, win.ideErrors === known ? count : 0) };
   } catch { return [`${r.value.join('\n')}\n${r.said.join('\n')}\nlocalhost の外のページに移りました。ここから先は操作できません。\n`, 1]; }
   // 画面の移動の結果。移動していなければ、裏の通信（fetch）の番号は画面の番号ではない
   const page = r.requests.findLast((x) => x.destination === undefined || x.destination === 'iframe' || x.destination === 'document');
   const status = page?.status || undefined;
   const bad = r.requests.some((x) => x.status >= 500);
-  return [`${notes(project)}${[...r.value, ...r.said, ...r.requests.map((x) => `${x.method} ${x.path} → ${x.status || '応答なし'}`)].join('\n')}\n${r.late ? `注意: ${time} 秒たっても読み込みが終わりません（--timeout 秒数 で延ばせます）\n` : ''}URL: ${now.url}\n題名: ${now.title}\n\n${now.text.trim().slice(0, 4000)}\n${bad && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`,
+  return [`${notes(project)}${[...r.value, ...r.said, ...r.requests.map((x) => `${x.method} ${x.path} → ${x.status || '応答なし'}`)].join('\n')}\n${r.late ? `注意: ${time} 秒たっても読み込みが終わりません（--timeout 秒数 で延ばせます）\n` : ''}URL: ${now.url}\n題名: ${now.title}\n${now.wrong}\n${now.text.trim().slice(0, 4000)}\n${bad && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`,
     r.late ? 124 : status >= 400 || r.said.some((x) => x.startsWith('入力チェック')) ? 1 : 0, status];
 }
 
@@ -468,8 +476,13 @@ const COMMANDS = {
     const url = address(path);
     const { project, log, failed } = await deploy(url);
     if (failed) return [failed, 1];
-    const { value: r, said } = await ui.operate(openBrowser().frame.contentWindow, () => limit(show(url.href), seconds(o.timeout, 60)), { quiet: 0 });
-    return [`${notes(project)}IDE のブラウザーに表示しました。\nHTTP ${r.status}\n${said.map((x) => x + '\n').join('')}URL: ${r.url}\n題名: ${r.title}\n\n${r.text.trim().slice(0, 4000)}\n${r.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, r.status >= 400 ? 1 : 0, r.status];
+    const screen = Boolean(workspace.project(project).front);
+    // React などの画面は、読み込みのあとに API を呼んで描くので、落ち着くまで待つ
+    const { value: r, said } = await ui.operate(openBrowser().frame.contentWindow, () => limit(show(url.href), seconds(o.timeout, 60)), screen ? {} : { quiet: 0 });
+    const win = openBrowser().frame.contentWindow;
+    if (screen) r.text = win.document.body?.innerText ?? '';
+    const wrong = pageErrors(win);
+    return [`${notes(project)}IDE のブラウザーに表示しました。\nHTTP ${r.status}\n${said.map((x) => x + '\n').join('')}URL: ${r.url}\n題名: ${r.title}\n${wrong}\n${r.text.trim().slice(0, 4000)}\n${r.status >= 500 && log() ? `\n===== Tomcat のログ =====\n${log()}\n` : ''}`, r.status >= 400 || win.ideErrors?.some((e) => e.kind === 'error') ? 1 : 0, r.status];
   },
 
   /** いま開いているページにあるもの */
@@ -477,7 +490,7 @@ const COMMANDS = {
     const win = current();
     const d = win.document;
     const list = ui.outline(d);
-    return [`URL: ${toOuter(win.location.href)}\n題名: ${d.title}\n\n操作できるもの:\n${list || '  なし'}\n\n文字:\n${ui.textOf(d).trim().slice(0, 8000)}\n`, 0];
+    return [`URL: ${toOuter(win.location.href)}\n題名: ${d.title}\n${pageErrors(win)}\n操作できるもの:\n${list || '  なし'}\n\n文字:\n${ui.textOf(d).trim().slice(0, 8000)}\n`, 0];
   },
 
   /** 欄に入れる。対象と値の組は、いくつでも */
@@ -1294,6 +1307,10 @@ sh .java-ide/ide.sh excel WebSample/test/IT1.scenario --spec WebSample/docs   # 
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
 - JUnit 5 は IDE に入っている。jar を置く必要はなく、テストを \`test\`（Maven の形なら \`src/test/java\`）フォルダーに書けば \`test\` で動く（\`.classpath\` には自動で足される）。Mockito・AssertJ などは入っていない
+- React の画面も作れる。Web プロジェクトの中のフォルダーに、Vite と同じ形（\`frontend/index.html\` に \`<script type="module" src="/src/main.jsx">\`、部品は \`frontend/src/\`、そのまま置くものは \`frontend/public/\`）で書くと、IDE がまとめて \`/プロジェクト名/\` で表示する。npm install も npm run build も要らない（\`node_modules\` は使われない）
+  - 使える npm の部品は \`react\` と \`react-dom\` だけ。TypeScript（\`.tsx\`）・CSS・CSS Modules・画像・JSON の import と、\`@/\`（\`src/\` のこと）も使える。型の検査はしないので、型の間違いは出ない
+  - API は \`fetch(import.meta.env.BASE_URL + 'api/items')\` のように呼ぶ。\`/api/items\` と書くと、プロジェクト名が付かないので 404 になる
+  - 書き方の間違いは \`build\` に、動かしてから起きたエラーは \`open\`・\`look\`・\`click\` の「画面のエラー」に出る
 - \`http\` は画面に出ない。画面のある変更は、確かめたあと、最後に \`open\` でできあがったページを見せること
 - 見た目（崩れ・文字・配置）は、\`screenshot\` で撮った PNG を読んで確かめる。テストの証跡を頼まれたら \`-o プロジェクト名/evidence/IT-01.png\` のように名前を付けて残す。パスを省くと、いま開いている画面をそのまま撮る
 - 画面のテストは、\`open\` → \`look\` で欄やボタンの名前を知る → \`fill\` \`click\` → \`expect\` → \`screenshot\`（パスなし）の順に進める。\`expect\` が失敗しても、期待する値のほうを結果に合わせて書き換えないこと。失敗した画面も撮り、結果をそのまま報告する

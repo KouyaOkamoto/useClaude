@@ -8,6 +8,7 @@ import { workspace, baseName } from './workspace.js';
 import { workbench, Tree } from './workbench.js';
 import { hooks } from './editor.js';
 import { builder } from './problems.js';
+import { front } from './front.js';
 import { ConsolePage } from './console.js';
 import { breakpointText, refreshDebug } from './launch.js';
 import { blank } from './assist.js';
@@ -136,15 +137,24 @@ export async function stopServer() {
   }
 }
 
+/** React などの画面をまとめる。画面がなければ null。まとめられないときは、エラーを書いたページが入る */
+async function screen(project) {
+  const r = await front.build(project);
+  const errors = r?.problems.filter((p) => p.error) ?? [];
+  if (errors.length) state.page?.write(`エラー: ${project} の画面をビルドできませんでした（${errors.length} 個）\n${errors.map((p) => `  ${p.file.slice(project.length + 1)}:${p.line}  ${p.message}\n`).join('')}`, 'err');
+  return r?.files ?? null;
+}
+
 async function deploy(project) {
-  const errors = (await builder.build(project)).filter((p) => p.error);
+  const errors = (await builder.build(project)).filter((p) => p.error && !front.owns(p.file));
   if (errors.length) state.page?.write(`警告: プロジェクト ${project} にはコンパイル・エラーがあります。エラーのあるクラスは配備されません（${errors.length} 個）\n`, 'err');
   try {
+    const files = await screen(project);
     // デバッガが覚えるファイルの表は1つなので、ブレークポイントは最後に配備したプロジェクトで効く
     const points = covered.has(project) ? '+' : state.debug ? breakpointText(project) : recorded.has(project) ? '-' : null;
     built.set(project, points);
     born.set(project, day);
-    const job = java.deploy(state.id, project, points);
+    const job = java.deploy(state.id, project, points, files);
     web.deploying = job.catch(() => {});
     await job;
     published.set(project, 'ok');
@@ -164,7 +174,7 @@ export function publish(used = null) {
       const why = published.get(p);
       const old = p === used && (born.get(p) ?? '') !== day;
       if (why === 'ok' && !old) continue;
-      if (why === 'static' && !old) await java.publish(p);
+      if (why === 'static' && !old) await java.publish(p, await screen(p));
       else await deploy(p);
       published.set(p, published.get(p) === 'static' ? 'ok' : published.get(p));
     }
@@ -174,21 +184,41 @@ export function publish(used = null) {
 }
 
 let timer = 0;
+/** 画面（React など）を直したプロジェクト。配備したら、開いているページを読み込み直して、終わるまで待つ */
+const redraw = new Set();
+async function refresh() {
+  const list = [...redraw].filter((p) => published.get(p) === 'ok');
+  for (const p of list) redraw.delete(p);
+  const e = workbench.editors.find((x) => x.id === 'browser');
+  let url = null;
+  try { url = e && toOuter(e.frame.contentWindow.location.href); } catch { /* 外のサイト */ }
+  if (!url?.startsWith('http://localhost:8080/') || !list.includes(projectOf(url))) return;
+  const loaded = new Promise((done) => { e.frame.addEventListener('load', done, { once: true }); setTimeout(done, 10000); });
+  e.reload();
+  await loaded;
+  // 描くのも、API を呼ぶのも、読み込みのあと
+  const start = performance.now();
+  for (let last = start; performance.now() - last < 200 && performance.now() - start < 5000;) {
+    if (web.active) last = performance.now();
+    await new Promise((r) => { setTimeout(r, 40); });
+  }
+}
 workspace.addEventListener('change', ({ paths }) => {
   let touched = false;
+  for (const x of paths) if (front.owns(x)) redraw.add(x.split('/')[0]);
   for (const p of modules()) {
     // スクリーンショットを撮るたびに配備し直すと、ログイン中のセッションなどに影響する
     const hit = paths.filter((x) => x.startsWith(p + '/') && !x.startsWith(`${p}/${EVIDENCE}/`));
     if (!hit.length || !published.has(p)) continue;
     const { webapp } = workspace.project(p);
-    const onlyStatic = hit.every((x) => x.startsWith(webapp + '/') && !x.startsWith(webapp + '/WEB-INF/lib/') && !x.endsWith('/WEB-INF/web.xml'));
+    const onlyStatic = hit.every((x) => front.owns(x) || x.startsWith(webapp + '/') && !x.startsWith(webapp + '/WEB-INF/lib/') && !x.endsWith('/WEB-INF/web.xml'));
     if (published.get(p) !== 'dirty') published.set(p, onlyStatic ? 'static' : 'dirty');
     touched = true;
   }
   if (!touched) { if (paths.some((x) => prefs.get('deployed').includes(x.split('/')[0]))) render(); return; }
   render();
   clearTimeout(timer);
-  timer = setTimeout(() => publish().catch(report), 700);
+  timer = setTimeout(() => publish().then(refresh).catch(report), 700);
 });
 
 export async function remove(project) {
@@ -222,6 +252,7 @@ export async function prepare(project, debug = state.debug) {
     if (!published.has(project)) published.set(project, 'dirty');
     clearTimeout(timer);
     await publish(project);
+    await refresh();
   }
   return published.get(project) !== 'error';
 }
@@ -244,6 +275,7 @@ export async function runOnServer(path, debug = false) {
 
 /** ファイルに対応する URL（コンテキストの下） */
 function urlOf(path, p) {
+  if (front.owns(path)) return '';
   if (p.webapp && path.startsWith(p.webapp + '/') && workspace.isFile(path)) {
     const rest = path.slice(p.webapp.length + 1);
     if (!rest.startsWith('WEB-INF/')) return rest.split('/').map(encodeURIComponent).join('/');

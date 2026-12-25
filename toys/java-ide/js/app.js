@@ -23,6 +23,7 @@ import { sampleFiles, SAMPLES } from './samples.js';
 import { prefs } from './prefs.js';
 import { openClaude, initClaude, claudeBadge } from './claude.js';
 import { folder } from './folder.js';
+import { front } from './front.js';
 
 const editor = () => workbench.active;
 const text = () => (editor()?.kind === 'text' ? editor() : null);
@@ -51,9 +52,9 @@ hooks.saveAll = saveAll;
 hooks.changed = (ed) => {
   renderOutline(300);
   refresh();
-  if (ed.path.endsWith('.java') && prefs.get('autoBuild')) builder.schedule(ed.path.split('/')[0]);
+  if ((ed.path.endsWith('.java') || front.owns(ed.path)) && prefs.get('autoBuild')) builder.schedule(ed.path.split('/')[0]);
 };
-hooks.opened = (ed) => { if (ed.path.endsWith('.java')) ed.setProblems(builder.of(ed.path)); };
+hooks.opened = (ed) => { if (ed.path.endsWith('.java') || front.owns(ed.path)) ed.setProblems(builder.of(ed.path)); };
 workspace.addEventListener('change', ({ paths }) => {
   // 実行したプログラムが書き換えたファイルなどを、開いているエディタに反映する
   for (const e of textEditors()) if (paths.includes(e.path) && !e.saving && !e.dirty && typeof workspace.read(e.path) === 'string') e.replace(workspace.read(e.path), true);

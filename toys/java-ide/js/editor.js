@@ -107,7 +107,10 @@ function language(path) {
     case 'jsp': case 'jspf': case 'tag': return [CM.html({ matchClosingTags: false }), jspField];
     case 'html': case 'htm': return CM.html();
     case 'css': return CM.css();
-    case 'js': case 'mjs': case 'json': return CM.javascript();
+    case 'js': case 'mjs': case 'cjs': case 'jsx': return CM.javascript({ jsx: true });
+    case 'ts': case 'mts': case 'cts': return CM.javascript({ typescript: true });
+    case 'tsx': return CM.javascript({ jsx: true, typescript: true });
+    case 'json': return CM.javascript();
     case 'xml': case 'tld': case 'xsd': case 'svg': case 'project': case 'classpath': case 'component': return CM.xml();
     case 'sql': return CM.sql({ dialect: CM.MySQL, upperCaseKeywords: true });
     default: return [];
