@@ -65,6 +65,7 @@ final class Web {
         } finally {
             tomcat = null;
             protocol = null;
+            Libs.clear();
         }
     }
 
@@ -95,6 +96,7 @@ final class Web {
             tomcat.getHost().removeChild(old);
             old.destroy();
         }
+        Libs libs = Libs.of(folder);
         // Tomcat.addWebapp は追加と同時に開始してしまうので、同じ準備を自分でして、設定してから追加する
         org.apache.catalina.core.StandardContext ctx = new org.apache.catalina.core.StandardContext() {
             @Override public org.apache.tomcat.InstanceManager createInstanceManager() { return keepAnnotations(super.createInstanceManager()); }
@@ -102,7 +104,7 @@ final class Web {
         ctx.setPath(context);
         ctx.setName(context);
         ctx.setDocBase(folder);
-        ctx.setParentClassLoader(Web.class.getClassLoader());
+        ctx.setParentClassLoader(libs == null ? Web.class.getClassLoader() : libs.loader);
         ctx.addLifecycleListener(new Tomcat.DefaultWebXmlListener());
         ctx.addLifecycleListener(event -> {
             if (event.getType().equals(Lifecycle.CONFIGURE_START_EVENT)) useJavac(event.getLifecycle());
@@ -113,6 +115,10 @@ final class Web {
                 if (contextDigester == null) contextDigester = super.createContextDigester();
                 contextDigester.reset();
                 return contextDigester;
+            }
+            // jar の全部のクラスから @WebServlet などを探すと、Spring では 20 秒かかる。Spring Boot を main から動かすときも、jar の中は探さない
+            @Override protected void processAnnotationsJar(java.net.URL url, org.apache.tomcat.util.descriptor.web.WebXml fragment, boolean handlesTypesOnly, java.util.Map<String, JavaClassCacheEntry> cache) {
+                if (libs == null) super.processAnnotationsJar(url, fragment, handlesTypesOnly, cache);
             }
         };
         config.setDefaultWebXml(tomcat.noDefaultWebXmlPath());
@@ -137,6 +143,10 @@ final class Web {
                 for (int i = 0; i < 2 && !r.exists(); i++) r = super.getResource(path, validate, useClassLoaderResources);
                 return r;
             }
+            // 使い回すときは、親のクラスローダーが読む
+            @Override protected void processWebInfLib() throws org.apache.catalina.LifecycleException {
+                if (libs == null) super.processWebInfLib();
+            }
         };
         resources.setCachingAllowed(false);
         ctx.setResources(resources);
@@ -146,6 +156,7 @@ final class Web {
         org.apache.tomcat.util.scan.StandardJarScanner scanner = new org.apache.tomcat.util.scan.StandardJarScanner();
         scanner.setScanClassPath(false);
         scanner.setScanManifest(false);
+        if (libs != null) scanner.setJarScanFilter((type, jar) -> libs.scans(type, jar));
         ctx.setJarScanner(scanner);
         File xml = new File(folder, "META-INF/context.xml");
         if (xml.isFile()) ctx.setConfigFile(xml.toURI().toURL());
