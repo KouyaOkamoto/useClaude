@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|maven|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -1492,6 +1492,124 @@ public class Json extends HttpServlet {
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     await ok(['http', '/WebSample/json'], want);
+  },
+
+  async maven(t) {
+    const { page } = t;
+    const M = 'WebSample/src/main/';
+    const dep = (g, a, more = '') => `\t\t<dependency>\n\t\t\t<groupId>${g}</groupId>\n\t\t\t<artifactId>${a}</artifactId>${more}\n\t\t</dependency>\n`;
+    const boot = 'org.springframework.boot';
+    const pom = (extra = '') => `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>${boot}</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.0.0</version>
+	</parent>
+	<groupId>com.example</groupId>
+	<artifactId>demo</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
+	<packaging>war</packaging>
+	<dependencies>
+${dep(boot, 'spring-boot-starter-webmvc')}${dep(boot, 'spring-boot-starter-jdbc')}${dep(boot, 'spring-boot-starter-validation')}${dep('com.mysql', 'mysql-connector-j', '<scope>runtime</scope>')}${dep(boot, 'spring-boot-starter-webmvc-test', '<scope>test</scope>')}${extra}	</dependencies>
+</project>
+`;
+    await t.write(M + 'resources/application.properties', `spring.datasource.url=jdbc:mysql://localhost:3306/mvn\nspring.datasource.username=root\nspring.datasource.password=${PASSWORD}\n`);
+    await t.write(M + 'java/boot/App.java', `package boot;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.servlet.support.SpringBootServletInitializer;
+@SpringBootApplication
+public class App extends SpringBootServletInitializer {
+	@Override protected SpringApplicationBuilder configure(SpringApplicationBuilder b) { return b.sources(App.class); }
+}
+`);
+    await t.write(M + 'java/boot/Api.java', `package boot;
+import java.util.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.*;
+@RestController
+public class Api {
+	public record Item(@NotBlank String name) { }
+	public static class Tags { @NotBlank private String title; private List<@NotBlank String> tags; public String getTitle() { return title; } public void setTitle(String x) { title = x; } public List<String> getTags() { return tags; } public void setTags(List<String> x) { tags = x; } }
+	@PostMapping("/api/tags") public Tags tags(@Valid @RequestBody Tags x) { return x; }
+	private final JdbcTemplate db;
+	public Api(JdbcTemplate db) { this.db = db; }
+	@GetMapping("/api/items") public List<Item> list() { return db.query("SELECT name FROM item ORDER BY id", (r, n) -> new Item(r.getString(1))); }
+	@PostMapping("/api/items") public Item add(@Valid @RequestBody Item x) { db.update("INSERT INTO item (name) VALUES (?)", x.name()); return x; }
+}
+`);
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    await ok(['build', 'WebSample'], /org\.springframework/, 1);
+    const files = () => page.evaluate(() => [...window.ide.workspace.files.keys()].filter((f) => /\.jar$/.test(f)).join());
+    const before = await files();
+
+    // 書いただけで、依存の依存までそろう
+    await ok(['build', 'WebSample'], /エラーはありません/, 0, { edit: ['WebSample/pom.xml', pom()] });
+    const jars = await page.evaluate(async () => (await (await import('./js/maven.js')).maven.of('WebSample')).jars.map((x) => `${x.scope} ${x.jar.name}`));
+    assert.ok(jars.includes('compile spring-webmvc-7.0.1.jar') && jars.includes('test spring-test-7.0.1.jar'), jars.join('\n'));
+    assert.ok(!jars.some((x) => /tomcat-embed|mysql-connector| junit-/.test(x)), jars.join('\n'));
+    assert.equal(await files(), before, 'ワークスペースに jar を書いている');
+    await ok(['sql', "CREATE DATABASE mvn; USE mvn; CREATE TABLE item (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50)); INSERT INTO item (name) VALUES ('最初')"], /Query OK/);
+    await ok(['http', '/WebSample/api/items'], /HTTP 200[\s\S]*\[\{"name":"最初"\}\]/);
+    const post = (name) => ['http', 'POST', '/WebSample/api/items', '-H', 'Content-Type: application/json', '-d', JSON.stringify({ name })];
+    await ok(post(''), /HTTP 400/, 0);
+    await ok(post('次'), /HTTP 200/);
+    // 型に付けた注釈（CheerpJ のリフレクションにないものを Reflect.java で補う）
+    const tags = (title, list) => ['http', 'POST', '/WebSample/api/tags', '-H', 'Content-Type: application/json', '-d', JSON.stringify({ title, tags: list })];
+    await ok(tags('題', ['a']), /HTTP 200[\s\S]*"tags":\["a"\]/);
+    await ok(tags('', ['a']), /HTTP 400/, 0);
+    await ok(tags('題', ['a', '']), /HTTP 400/, 0);
+
+    // test の jar は、テストでだけ使える
+    await t.write('WebSample/src/test/java/boot/ApiTest.java', `package boot;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+class ApiTest {
+	@Test void list() { List<String> l = mock(); when(l.get(0)).thenReturn("a"); assertThat(l.get(0)).isEqualTo("a"); }
+}
+`);
+    await ok(['test', 'WebSample'], /成功 1、失敗 0/);
+    await t.write('WebSample/src/test/java/boot/WebTest.java', `package boot;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.jdbc.core.*;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+@WebMvcTest
+class WebTest {
+	@Autowired MockMvc mvc;
+	@MockitoBean JdbcTemplate db;
+	@Test void items() throws Exception {
+		Mockito.when(db.query(Mockito.anyString(), Mockito.<RowMapper<Object>>any())).thenReturn(List.of(new Api.Item("偽物")));
+		mvc.perform(get("/api/items")).andExpect(status().isOk()).andExpect(jsonPath("$[0].name").value("偽物"));
+	}
+}
+`);
+    await ok(['test', 'WebSample/src/test/java/boot/WebTest.java'], /成功 1、失敗 0/);
+
+    // 取れないもの・書き方の間違い
+    await ok(['build', 'WebSample'], /警告 +WebSample\/pom\.xml:\d+ +com\.example:nothing:1\.0 を取れません: Maven Central に見つかりません/, 0, { edit: ['WebSample/pom.xml', pom(dep('com.example', 'nothing', '<version>1.0</version>'))] });
+    await ok(['build', 'WebSample'], /警告 +WebSample\/pom\.xml:\d+ +com\.example:none の version が分かりません/, 0, { edit: ['WebSample/pom.xml', pom(dep('com.example', 'none'))] });
+    await ok(['build', 'WebSample'], /エラー +WebSample\/pom\.xml:\d+ +pom\.xml を読めません: 閉じタグ/, 1, { edit: ['WebSample/pom.xml', pom('<dependency><a></dependency>')] });
+    // 2 回目からは、ネットにつながらなくても動く
+    await page.context().route('https://storage.googleapis.com/**', (r) => r.abort());
+    await ok(['build', 'WebSample'], /エラーはありません/, 0, { edit: ['WebSample/pom.xml', pom()] });
+    await page.context().unroute('https://storage.googleapis.com/**');
+    t.errors.splice(0, t.errors.length, ...t.errors.filter((e) => !/Failed to load resource/.test(e)));
   },
 
   async react(t) {

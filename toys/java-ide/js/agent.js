@@ -4,6 +4,7 @@
 import { workspace, baseName, decodeText, toBytes } from './workspace.js';
 import { builder } from './problems.js';
 import { front } from './front.js';
+import { maven } from './maven.js';
 import { textEditors } from './editor.js';
 import { begin, mainFiles, stop } from './launch.js';
 import { describe, prepareTests, runTests, selectTests, testFiles } from './junit.js';
@@ -91,7 +92,9 @@ async function limit(job, s, onstop, message = `${s} 秒で終わらなかった
 /** 準備の処理を待つ。待つのをやめるだけで、処理は裏で続く */
 const step = (label, job, s = 60) => limit(job, s, null, `${label}が ${s} 秒たっても終わりません。\n裏では続いているので、少し待ってからもう一度試してください。それでも同じなら、sh .java-ide/ide.sh restart で IDE を再起動できます。`);
 const startJava = () => step('Java の準備', java.start(), 100);
-const build = (project) => step(`${project} のビルド`, builder.build(project));
+/** pom.xml の jar がそろうのを待つ。はじめは何十 MB も取るので、ビルドや配備とは別に数える */
+const libraries = (project) => step(`${project} の pom.xml の jar の用意`, maven.of(project), 300);
+const build = async (project) => { await libraries(project); return step(`${project} のビルド`, builder.build(project)); };
 
 function report(names, want = () => true) {
   const list = names.flatMap((p) => builder.problems.get(p) ?? []).filter(want);
@@ -127,6 +130,7 @@ async function deploy(url) {
   const page = serverConsole();
   const before = page?.text.length ?? 0;
   const log = () => { const now = serverConsole(); return now ? now.text.slice(now === page ? before : 0).trim() : ''; };
+  await libraries(project);
   const ok = await step(`Tomcat への ${project} の配備`, prepare(project), 100);
   return { project, log, failed: ok ? '' : `配備できませんでした。\n${report([project]).text}\n${log()}\n\n同じコードで前は配備できていたなら、IDE の中の Java が壊れているかもしれません。sh .java-ide/ide.sh restart を試してください。\n` };
 }
@@ -1306,7 +1310,9 @@ sh .java-ide/ide.sh excel WebSample/test/IT1.scenario --spec WebSample/docs   # 
 \`\`\`
 
 - 変更したら、ここまでの方法で実際に動かして確かめること
-- JUnit 5 は IDE に入っている。jar を置く必要はなく、テストを \`test\`（Maven の形なら \`src/test/java\`）フォルダーに書けば \`test\` で動く（\`.classpath\` には自動で足される）。Mockito・AssertJ などは入っていない
+- JUnit 5 は IDE に入っている。jar を置く必要はなく、テストを \`test\`（Maven の形なら \`src/test/java\`）フォルダーに書けば \`test\` で動く（\`.classpath\` には自動で足される）。Mockito・AssertJ などは \`pom.xml\` に書けば使える（final なクラスと static メソッドはモックにできない）
+- \`pom.xml\` を書き換えると、次の \`build\` や \`http\` で jar がそろう（はじめは時間がかかる）。取れなかったものは \`build\` の「警告」に出る。jar は PC のフォルダーには書かれない。プラグイン・プロファイル・複数モジュール・Lombok には対応していない
+- Spring Boot は \`main\` からは起動できない。\`SpringBootServletInitializer\` を継承したクラスと \`src/main/webapp\` フォルダーのある Web プロジェクトにして、\`http\` や \`open\` で Tomcat に配備する。\`@WebMvcTest\` などのテストは \`test\` で動く
 - React の画面も作れる。Web プロジェクトの中のフォルダーに、Vite と同じ形（\`frontend/index.html\` に \`<script type="module" src="/src/main.jsx">\`、部品は \`frontend/src/\`、そのまま置くものは \`frontend/public/\`）で書くと、IDE がまとめて \`/プロジェクト名/\` で表示する。npm install も npm run build も要らない（\`node_modules\` は使われない）
   - 使える npm の部品は \`react\` と \`react-dom\` だけ。TypeScript（\`.tsx\`）・CSS・CSS Modules・画像・JSON の import と、\`@/\`（\`src/\` のこと）も使える。型の検査はしないので、型の間違いは出ない
   - API は \`fetch(import.meta.env.BASE_URL + 'api/items')\` のように呼ぶ。\`/api/items\` と書くと、プロジェクト名が付かないので 404 になる

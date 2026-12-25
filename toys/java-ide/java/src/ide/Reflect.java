@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
+import java.lang.reflect.AnnotatedType;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
@@ -21,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import jdk.internal.access.SharedSecrets;
 import jdk.internal.org.objectweb.asm.ClassReader;
 import jdk.internal.org.objectweb.asm.ClassVisitor;
 import jdk.internal.org.objectweb.asm.ClassWriter;
@@ -31,9 +33,11 @@ import jdk.internal.org.objectweb.asm.RecordComponentVisitor;
 import jdk.internal.org.objectweb.asm.Type;
 
 import sun.misc.Unsafe;
+import sun.reflect.annotation.TypeAnnotation;
+import sun.reflect.annotation.TypeAnnotationParser;
 
 /**
- * CheerpJ のリフレクションに欠けているものを補う。Class.isRecord はいつも false、getRecordComponents は null、Parameter の名前は arg0 になるので、
+ * CheerpJ のリフレクションに欠けているものを補う。Class.isRecord はいつも false、getRecordComponents は null、Parameter の名前は arg0 になり、Field.getAnnotatedType は失敗するので、
  * JSON の変換（Jackson）が record を空にし、Spring が引数の名前を見つけられない。JDK のクラスは替えられないので、
  * 利用者のクラスと jar のクラスを読むときに、これらの呼び出しを同じ形の static メソッドに置き換える（adapt）。正しい答えは .class から読む。
  */
@@ -41,8 +45,10 @@ public final class Reflect {
     private Reflect() { }
 
     private static final int API = Opcodes.ASM8;
-    private static final String ME = "ide/Reflect", CLASS = "java/lang/Class", PARAMETER = "java/lang/reflect/Parameter", METHOD = "java/lang/reflect/Method";
-    private static final byte[][] WORDS = { bytes("isRecord"), bytes("getRecordComponents"), bytes(PARAMETER) };
+    private static final String ME = "ide/Reflect", CLASS = "java/lang/Class", PARAMETER = "java/lang/reflect/Parameter", METHOD = "java/lang/reflect/Method", FIELD = "java/lang/reflect/Field";
+    /** Spring 7 のテストは JUnit 6 の computeIfAbsent を呼ぶ。IDE の JUnit 5 では、同じものが getOrComputeIfAbsent という名前になっている */
+    private static final String STORE = "org/junit/jupiter/api/extension/ExtensionContext$Store";
+    private static final byte[][] WORDS = { bytes("isRecord"), bytes("getRecordComponents"), bytes(PARAMETER), bytes("getAnnotatedType"), bytes("org/junit/jupiter/api/extension/ExtensionContext$Store") };
 
     private static byte[] bytes(String s) { return s.getBytes(StandardCharsets.ISO_8859_1); }
 
@@ -67,8 +73,10 @@ public final class Reflect {
     private static boolean uses(byte[] code) {
         for (int i = 0, n = code.length - 8; i < n; i++) {
             byte b = code[i];
-            // R（ecord）か P（arameter）を探す。ほとんどのクラスはここで終わる
-            if (b == 'R' && code[i + 1] == 'e' && code[i + 2] == 'c' && code[i + 3] == 'o' || b == 'P' && code[i + 1] == 'a' && code[i + 2] == 'r' && code[i + 3] == 'a') {
+            // R（ecord）か P（arameter）か Annotated か Extension を探す。ほとんどのクラスはここで終わる
+            if (b == 'R' && code[i + 1] == 'e' && code[i + 2] == 'c' && code[i + 3] == 'o' || b == 'P' && code[i + 1] == 'a' && code[i + 2] == 'r' && code[i + 3] == 'a'
+                    || b == 'A' && code[i + 1] == 'n' && code[i + 8] == 'd' && code[i + 7] == 'e'
+                    || b == 'E' && code[i + 1] == 'x' && code[i + 2] == 't' && code[i + 3] == 'e' && code[i + 8] == 'n') {
                 for (byte[] w : WORDS) if (contains(code, w)) return true;
                 return false;
             }
@@ -107,6 +115,7 @@ public final class Reflect {
             String to = switch (owner) {
                 case CLASS -> name.equals("isRecord") || name.equals("getRecordComponents") ? "(Ljava/lang/Class;" : null;
                 case PARAMETER -> name.equals("isNamePresent") || name.equals("getName") ? "(Ljava/lang/reflect/Parameter;" : null;
+                case FIELD -> name.equals("getAnnotatedType") ? "(Ljava/lang/reflect/Field;" : null;
                 case METHOD -> reflective && name.equals("invoke") ? "(Ljava/lang/reflect/Method;" : null;
                 default -> null;
             };
@@ -124,6 +133,10 @@ public final class Reflect {
         @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
             return new MethodVisitor(API, super.visitMethod(access, name, descriptor, signature, exceptions)) {
                 @Override public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+                    if (opcode == Opcodes.INVOKEINTERFACE && owner.equals(STORE) && name.equals("computeIfAbsent")) {
+                        changed = true;
+                        name = "getOrComputeIfAbsent";
+                    }
                     String d = opcode == Opcodes.INVOKEVIRTUAL ? replaced(owner, name, descriptor) : null;
                     if (d == null) super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
                     else super.visitMethodInsn(Opcodes.INVOKESTATIC, ME, name, d, false);
@@ -179,6 +192,44 @@ public final class Reflect {
             }
         }
         return m;
+    }
+
+    /** 型に付けた注釈（List<@NotBlank String> など）。Bean Validation が使う。CheerpJ には、フィールドの分を読むネイティブだけがない */
+    public static AnnotatedType getAnnotatedType(Field f) {
+        Class<?> c = f.getDeclaringClass();
+        byte[] raw = null;
+        try {
+            byte[] code = code(c);
+            if (code != null) raw = typeAnnotations(new ClassReader(code), f.getName(), Type.getDescriptor(f.getType()));
+        } catch (RuntimeException e) {
+            // 読めなければ、注釈なしとして扱う
+        }
+        return TypeAnnotationParser.buildAnnotatedType(raw, SharedSecrets.getJavaLangAccess().getConstantPool(c), f, c, f.getGenericType(), TypeAnnotation.TypeAnnotationTarget.FIELD);
+    }
+
+    /** フィールドの RuntimeVisibleTypeAnnotations の中身。定数の番号は、adapt のあとも変わらない */
+    private static byte[] typeAnnotations(ClassReader in, String field, String descriptor) {
+        char[] buffer = new char[in.getMaxStringLength()];
+        int at = in.header + 6;
+        at += 2 + 2 * in.readUnsignedShort(at);
+        int fields = in.readUnsignedShort(at);
+        at += 2;
+        for (int i = 0; i < fields; i++) {
+            boolean hit = field.equals(in.readUTF8(at + 2, buffer)) && descriptor.equals(in.readUTF8(at + 4, buffer));
+            int attributes = in.readUnsignedShort(at + 6);
+            at += 8;
+            for (int j = 0; j < attributes; j++) {
+                int size = in.readInt(at + 2);
+                if (hit && "RuntimeVisibleTypeAnnotations".equals(in.readUTF8(at, buffer))) {
+                    byte[] b = new byte[size];
+                    for (int k = 0; k < size; k++) b[k] = (byte) in.readByte(at + 6 + k);
+                    return b;
+                }
+                at += 6 + size;
+            }
+            if (hit) return null;
+        }
+        return null;
     }
 
     public static boolean isNamePresent(Parameter p) { return p.isNamePresent() || name(p) != null; }
