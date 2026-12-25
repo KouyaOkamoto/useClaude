@@ -1399,23 +1399,84 @@ case [X]-03-${'なが'.repeat(16)}2 名前が重なる
     const said = await ok(['excel', F], /作りました: WebSample\/evidence\/XL\.xlsx[^]*4 件: OK 4、NG 0、実行できなかったもの 0。画像 2/);
     assert.doesNotMatch(said, /写しきれていません/);
     await ok(['excel', F], /もうあります[^]*--force/, 2);
-    const get = () => page.evaluate(async () => {
-      const b = window.ide.workspace.read('WebSample/evidence/XL.xlsx');
+    const get = (path = 'WebSample/evidence/XL.xlsx') => page.evaluate(async (file) => {
+      const b = window.ide.workspace.read(file);
       const { readZip } = await import('./js/zip.js');
       const files = await readZip(b);
       const all = [...files].filter(([k]) => k.endsWith('.xml')).map(([, v]) => new TextDecoder().decode(v)).join('\n');
       let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
-      return { names: [...files.keys()], all, sheet1: new TextDecoder().decode(files.get('xl/worksheets/sheet1.xml')), b64: btoa(s) };
-    });
+      return { names: [...files.keys()], all, sheet1: new TextDecoder().decode(files.get('xl/worksheets/sheet1.xml')), files: Object.fromEntries([...files].filter(([k]) => k.endsWith('.xml')).map(([k, v]) => [k, new TextDecoder().decode(v)])), b64: btoa(s) };
+    }, path);
     const x = await get();
     if (process.env.XLSX) (await import('node:fs')).writeFileSync(process.env.XLSX, Buffer.from(x.b64, 'base64'));
     assert.equal(x.names.filter((f) => f.startsWith('xl/media/')).length, 2);
     assert.equal(x.names.filter((f) => f.startsWith('xl/worksheets/sheet')).length, 5);
     assert.ok(!x.all.includes('himitsu999'));
     assert.match(x.all, /_x005F_x0041_/);
-    assert.match(x.sheet1, /追加 1、変更 1、削除 1/);
+    assert.match(x.sheet1, /item：追加 1 件（id 3）\nitem：書き換え 1 件（id 1）\nitem：削除 1 件（id 2）/);
+    // 仕様書がなければ、そこから来る列はない
+    assert.ok(!x.sheet1.includes('観点'));
+    // 値の中の改行も 1 つのセルに入り、変わったところに色が付く
+    const sheet2 = x.files['xl/worksheets/sheet2.xml'];
+    assert.match(sheet2, /1 行目\n2 行目 &lt;&amp;&gt; _x005F_x0041_</);
+    assert.match(sheet2, /1\. \/WebSample\/xl\.jsp を開く\n2\. 「登録」を押す/);
+    assert.match(sheet2, /2\. 「登録」を押したあと　（X-01_登録後\.png）/);
+    assert.match(x.files['xl/worksheets/sheet3.xml'], /本文: password=＊＊＊/);
     // PC のフォルダーにも出ている
     await page.waitForFunction(() => !window.ide.folder.problem);
+
+    // 仕様書の表と合わせて、2 冊にする
+    await t.write('WebSample/docs/01.md', '# 01 画面　見本（WebSample）\n\n## 5. メッセージ\n\n| 番号 | 文 |\n|---|---|\n| I-01 | 登録しました |\n\n## 6. item（備品）\n\n## 7. 対象機能\n\n| 機能 | URL | 部品 |\n|---|---|---|\n| 登録 | /xl.jsp | xl.jsp |\n');
+    await ok(['excel', F, '--spec', 'WebSample/docs'], /仕様書に、このシナリオのケースがありません/, 2);
+    await t.write('WebSample/docs/02.md', `# 02 テスト
+
+## 1. 表紙
+
+| 項目 | 内容 |
+|---|---|
+| 目的 | つないで動くことを<br>確かめる |
+
+## 2. テストデータ
+
+**社員**
+
+| ID | パスワード | 役割 |
+|---|---|---|
+| yamada | himitsu999 | 社員 |
+
+## 3. ケース
+
+### 登録（ADD）　admin で行う
+
+| No | 観点 | テスト項目 | 操作 | 期待結果 | 根拠 |
+|---|---|---|---|---|---|
+| X-01 | 正常 | 登録 | 登録する | I-01。\`a|b\` が（1。2）出る | R-01、R-02 |
+| X-09 | 異常 | まだ | あとでする | E-99 | R-03 |
+
+### 直接
+
+| No | 観点 | テスト項目 | 操作 | 期待結果 | 根拠 |
+|---|---|---|---|---|---|
+| X-02 | 異常 | 直接送る | 送る | 200 | R-03 |
+
+| No | 期待結果 |
+|---|---|
+| UT-01 | 別の段階 |
+`);
+    const two = await ok(['excel', F, '--spec', 'WebSample/docs', '--by', '確認 太郎'], /作りました: WebSample\/evidence\/XLエビデンス_WebSample\.xlsx[^]*作りました: WebSample\/evidence\/XL仕様書_WebSample\.xlsx/);
+    assert.match(two, /シナリオにないケース（未実施として入れました）: X-09/);
+    assert.match(two, /仕様書にないケース（期待結果が空です）: \[X\]-03/);
+    const e = await get('WebSample/evidence/XLエビデンス_WebSample.xlsx');
+    assert.match(e.files['xl/worksheets/sheet2.xml'], /・「登録しました」（I-01）\n・a\|b が（1。2）出る</);
+    assert.match(e.sheet1, /備品：追加 1 件（id 3）/);
+    const p = await get('WebSample/evidence/XL仕様書_WebSample.xlsx');
+    if (process.env.XLSX) for (const [b, k] of [[e, 'e'], [p, 's']]) (await import('node:fs')).writeFileSync(process.env.XLSX.replace(/\.xlsx$/, `-${k}.xlsx`), Buffer.from(b.b64, 'base64'));
+    assert.match(p.files['xl/workbook.xml'], /表紙.*対象機能.*テストケース.*テストデータ.*本データ.*確認事項/);
+    assert.match(p.sheet1, /WebSample（見本）[^]*つないで動くことを\n確かめる/);
+    assert.match(p.files['xl/worksheets/sheet2.xml'], /\/xl\.jsp[^]*COUNTIFS/);
+    assert.match(p.files['xl/worksheets/sheet3.xml'], /X-09[^]*あとでする/);
+    assert.match(p.files['xl/worksheets/sheet5.xml'], /yamada/);
+    assert.ok(!p.all.includes('UT-01') && !p.all.includes('himitsu999'));
 
     // コードを変えたら、作らない。失敗したケースも、理由を付けて入る
     await t.write('WebSample/src/main/webapp/xl2.jsp', 'x');
