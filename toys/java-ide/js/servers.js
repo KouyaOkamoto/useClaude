@@ -315,12 +315,22 @@ export class Browser {
         this.address.value = toOuter(l.href);
         this.title = d.title || 'ブラウザー';
         workbench.renderEditors();
+        this.#follow(this.frame.contentWindow);
       } catch { /* 外のサイト */ }
     });
     const b = (name, title, run) => h('button.tool', { title, onclick: run }, icon(name));
     this.element = h('div.browser', {}, h('div.address', {}, b('back', '戻る', () => this.frame.contentWindow.history.back()), b('forward', '進む', () => this.frame.contentWindow.history.forward()), b('refresh', '更新', () => this.reload()), this.address, b('run', '指定 URL に移動', () => this.go(this.address.value.trim())),
       b('camera', 'スクリーンショット', (e) => this.menu(e.currentTarget)),
       b('web', '新しいタブで開く', () => window.open(toInner(this.address.value), '_blank'))), this.frame);
+  }
+
+  /** React Router などは、読み込まずに URL だけを変える */
+  #follow(win) {
+    const show = () => { if (document.activeElement !== this.address) this.address.value = toOuter(win.location.href); };
+    const { history } = win;
+    for (const k of ['pushState', 'replaceState']) { const old = history[k]; history[k] = function (...a) { old.apply(this, a); show(); }; }
+    win.addEventListener('popstate', show);
+    win.addEventListener('hashchange', show);
   }
 
   go(url) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|maven|template|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|npm|maven|template|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -1505,6 +1505,102 @@ public class Json extends HttpServlet {
     await ok(['http', '/WebSample/json'], want);
   },
 
+  async npm(t) {
+    const { page } = t;
+    const F = 'WebSample/frontend/';
+    const pkg = (deps, dev) => JSON.stringify({ name: 'x', dependencies: { react: '^19.0.0', 'react-dom': '^19.0.0', ...deps }, devDependencies: dev }, null, 2) + '\n';
+    const put = (files) => page.evaluate((l) => window.ide.workspace.apply(new Map(l.map(([k, v]) => [k, v ?? undefined]))), Object.entries(files).map(([k, v]) => [F + k, v]));
+    const main = (code) => `import { createRoot } from 'react-dom/client';\n${code}\ncreateRoot(document.getElementById('root')).render(<App />);\n`;
+    let requests = [];
+    let broken = null;
+    await page.context().route(/^https:\/\/registry\.npmjs\.org\//, async (r) => {
+      requests.push(r.request().url());
+      if (broken === 'offline') return r.abort();
+      if (broken === 'changed' && r.request().url().endsWith('.tgz')) return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, body: 'x' });
+      return r.continue();
+    });
+    // React Router の URL を直接開いたときのために、Java 側で index.html を返す
+    await t.write('WebSample/src/main/java/servlet/Screen.java', `package servlet;
+import java.io.IOException;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet({"/items/*"})
+public class Screen extends HttpServlet {
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse res) throws ServletException, IOException { q.getRequestDispatcher("/index.html").forward(q, res); }
+}
+`);
+    const app = (title) => main(`import { BrowserRouter, Routes, Route, Link, useParams } from 'react-router';
+import axios from 'axios';
+import { useEffect, useState } from 'react';
+const Item = () => <p>${title} {useParams().id}</p>;
+function Top() {
+  const [n, set] = useState(0);
+  useEffect(() => { axios.get(import.meta.env.BASE_URL + 'data.json').then((r) => set(r.data.n)); }, []);
+  return <p>はじめの画面 {n}</p>;
+}
+const App = () => <BrowserRouter basename={import.meta.env.BASE_URL}><Link to="/items/5">詳しく</Link><Routes><Route path="/" element={<Top />} /><Route path="/items/:id" element={<Item />} /></Routes></BrowserRouter>;`);
+    await put({ 'index.html': '<!doctype html>\n<html><head><title>npm</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n', 'package.json': pkg(), 'src/main.jsx': app('品物'), 'public/data.json': '{ "n": 41 }\n' });
+    const { ok } = await link(t);
+    await page.click('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+
+    // 書いていない部品は、何をすればよいかを出す
+    await ok(['build', 'WebSample'], /エラー +WebSample\/frontend\/src\/main\.jsx:2 +"react-router" は frontend\/package\.json の dependencies にありません/, 1);
+    assert.deepEqual(requests, []);
+    // ネットにつながらないときと、中身が違うとき
+    broken = 'offline';
+    const deps = { 'react-router': '^7.0.0', axios: '^1.7.0' };
+    await ok(['build', 'WebSample'], /警告 +WebSample\/frontend\/package\.json:6 +react-router \^7\.0\.0 を取れません: ネットにつながりません/, 1, { edit: [F + 'package.json', pkg(deps)] });
+    broken = 'changed';
+    await put({ 'package.json': pkg({ ...deps, clsx: '^2.0.0' }) });
+    await ok(['build', 'WebSample'], /clsx 2\.[\d.]+ を取れません: 届いた内容が、npm に登録されたものと違います/, 1);
+    broken = null;
+    await put({ 'package.json': pkg(deps) });
+    await ok(['build', 'WebSample'], /^エラーはありません/);
+    assert.equal(await page.evaluate(() => [...window.ide.workspace.files.keys()].some((f) => f.includes('node_modules') || f.endsWith('package-lock.json'))), false);
+
+    // 画面を移る。IDE のアドレスも変わり、直接開いても、直したあとも、同じ画面になる
+    await ok(['open', '/WebSample/'], /はじめの画面 41/);
+    await ok(['click', '詳しく'], /品物 5/);
+    assert.equal(await page.inputValue('.browser input'), 'http://localhost:8080/WebSample/items/5');
+    await ok(['look'], /品物 5/, 0, { edit: [F + 'src/main.jsx', app('直した品物')] });
+    await t.frame().locator('text=直した品物 5').waitFor();
+    await ok(['open', '/WebSample/items/7'], /直した品物 7/);
+
+    // 取ったものは、開き直しても、ネットにつながらなくても使える
+    requests = [];
+    broken = 'offline';
+    const again = await page.evaluate(async () => { const { npm } = await import('./js/npm.js?again'); const r = await npm.of('WebSample'); return [r.nodes.size, r.problems.length]; });
+    assert.ok(again[0] > 5 && again[1] === 0 && requests.length === 0, `${again} ${requests}`);
+    // 部品を減らすのも、つながらなくてよい
+    await put({ 'package.json': pkg({ axios: '^1.7.0' }), 'src/main.jsx': main("import axios from 'axios';\nconst App = () => <p>{typeof axios.get}</p>;") });
+    await ok(['build', 'WebSample'], /^エラーはありません/);
+    broken = null;
+
+    // package-lock.json があれば、その版にする。CSS と画像の入った部品、画面で使う devDependencies
+    const lock = (v) => JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: JSON.parse(pkg({ clsx: v })).dependencies, devDependencies: { 'bootstrap-icons': '^1.11.0' } }, 'node_modules/react': { version: '19.3.1' }, 'node_modules/react-dom': { version: '19.3.1' }, 'node_modules/scheduler': { version: '0.28.0' }, 'node_modules/clsx': { version: '2.0.0' }, 'node_modules/bootstrap-icons': { version: '1.11.3', dev: true } } });
+    await put({ 'package.json': pkg({ clsx: '^2.0.0' }, { 'bootstrap-icons': '^1.11.0' }), 'package-lock.json': lock('^2.0.0'), 'src/main.jsx': main("import clsx from 'clsx';\nimport 'bootstrap-icons/font/bootstrap-icons.css';\nconst App = () => <i className={clsx('bi', { 'bi-alarm': true })}>印</i>;") });
+    await ok(['open', '/WebSample/'], /印/);
+    const node = (name) => page.evaluate(async (n) => (await (await import('./js/npm.js')).npm.of('WebSample')).nodes.get('node_modules/' + n)?.version, name);
+    assert.equal(await node('clsx'), '2.0.0');
+    assert.match(await t.frame().evaluate(async () => { await document.fonts.load('16px bootstrap-icons'); return getComputedStyle(document.querySelector('i'), '::before').fontFamily + [...document.fonts].map((f) => f.status); }), /bootstrap-icons.*loaded/);
+    await put({ 'package-lock.json': lock('^2.1.0') });
+    await ok(['build', 'WebSample'], /package-lock\.json が package\.json と合っていない/);
+    await put({ 'package-lock.json': null });
+
+    // React 18 も使える。組み合わせの間違いは知らせる
+    const version = main("import { version } from 'react';\nconst App = () => <p>React {version}</p>;");
+    await put({ 'package.json': pkg({ react: '^18.2.0', 'react-dom': '^18.2.0' }), 'src/main.jsx': version });
+    await ok(['open', '/WebSample/'], /React 18\.3\.1/);
+    await ok(['build', 'WebSample'], /package\.json:5 +react-dom 19\.[\d.]+ には react \^19\.[\d.]+ が要りますが、入るのは 18/, 0, { edit: [F + 'package.json', pkg({ react: '^18.2.0' })] });
+    await put({ 'src/main.jsx': "import 'fs';\n" + version });
+    await put({ 'package.json': pkg({}, { tailwindcss: '^4.0.0' }) });
+    await ok(['build', 'WebSample'], /tailwindcss は、CSS を作る道具が別に要る/, 1);
+    await ok(['build', 'WebSample'], /"fs" は Node\.js の機能/, 1);
+  },
+
   async template(t) {
     const { page } = t;
     // ようこそ画面から作る。パスワードは、初期設定のものが入っている
@@ -1721,7 +1817,7 @@ export default function App() {
     const main = `import { StrictMode } from 'react';\nimport { createRoot } from 'react-dom/client';\nimport './index.css';\nimport App from './App.jsx';\n\ncreateRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);\n`;
     await page.evaluate((list) => window.ide.workspace.apply(new Map(list.map(([k, v]) => [k, typeof v === 'string' ? v : new Uint8Array(v)]))), Object.entries({
       'index.html': '<!doctype html>\n<html lang="ja">\n  <head>\n    <meta charset="UTF-8" />\n    <link rel="icon" href="/pub.svg" />\n    <title>React</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.jsx"></script>\n  </body>\n</html>\n',
-      'package.json': '{\n  "name": "frontend",\n  "dependencies": {\n    "react": "^18.2.0",\n    "react-dom": "^19.0.0"\n  }\n}\n',
+      'package.json': '{\n  "name": "frontend",\n  "dependencies": {\n    "react": "^19.0.0",\n    "react-dom": "^19.0.0"\n  },\n  "devDependencies": {\n    "vite": "^7.0.0"\n  }\n}\n',
       '.env': 'VITE_WORD="環境の値"\nSECRET=himitsu\n',
       'public/pub.svg': [...svg('blue')],
       'src/main.jsx': main,
@@ -1736,6 +1832,8 @@ export default function App() {
     await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
+    const asked = [];
+    page.on('request', (r) => { if (r.url().includes('registry.npmjs.org')) asked.push(r.url()); });
 
     // まとめて、アプリの中に置く。ワークスペースには書かない
     const files = () => page.evaluate(() => [...window.ide.workspace.files.keys()].filter((f) => f.startsWith('WebSample/')).sort().join());
@@ -1748,7 +1846,8 @@ export default function App() {
     const look = await t.frame().evaluate(() => [getComputedStyle(document.querySelector('h1')).color, getComputedStyle(document.querySelector('main')).paddingTop, ...[...document.images].map((i) => i.naturalWidth)].join('|'));
     assert.equal(look, 'rgb(1, 2, 3)|7px|20|20');
     assert.equal(await files(), before);
-    assert.match(await ok(['build', 'WebSample'], /警告 +WebSample\/frontend\/package\.json:4 +react は \^18\.2\.0/), /19\./);
+    await ok(['build', 'WebSample'], /^エラーはありません/);
+    assert.deepEqual(asked, [], 'React だけなのに、ネットにつないだ');
     const js = await t.frame().evaluate(async () => (await fetch('assets/index.js')).text());
     assert.ok(js.includes('環境の値') && !js.includes('himitsu'));
 
@@ -1766,7 +1865,7 @@ export default function App() {
     // まとめられないとき
     await ok(['build', 'WebSample'], /エラー +WebSample\/frontend\/src\/App\.jsx:\d+ +閉じタグ/, 1, { edit: [F + 'src/App.jsx', app('一覧').replace('</h1>', '</h2>')] });
     await ok(['open', '/WebSample/'], /注意: 画面をビルドできなかった[\s\S]*画面をビルドできませんでした[\s\S]*frontend\/src\/App\.jsx:\d+/, 0);
-    await ok(['build', 'WebSample'], /"axios" は、この IDE に入っていません/, 1, { edit: [F + 'src/App.jsx', `import axios from 'axios';\n${app('一覧')}`] });
+    await ok(['build', 'WebSample'], /"axios" は frontend\/package\.json の dependencies にありません/, 1, { edit: [F + 'src/App.jsx', `import axios from 'axios';\n${app('一覧')}`] });
     await ok(['build', 'WebSample'], /"\.\/list" が見つかりません（大文字と小文字が違います: List\.tsx）/, 1, { edit: [F + 'src/App.jsx', app('一覧').replace('@/List', './list')] });
     // 動かしてから起きるエラー
     await ok(['open', '/WebSample/'], /画面のエラー（JavaScript）: .*nothing is not defined/, 1, { edit: [F + 'src/App.jsx', app('一覧', 'nothing.here;')] });
