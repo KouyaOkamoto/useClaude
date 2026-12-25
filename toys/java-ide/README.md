@@ -57,7 +57,7 @@ Eclipse Foundation とは関係ない。
   sh .java-ide/ide.sh scenario WebSample/test/IT1.scenario --stale   # いまのコードと合わない証跡を調べる。--force も付けると撮り直す
   ```
   動くのはタブの中だけだが、データベースと連携中のフォルダーは書き換えられる。そのフォルダーに書き込めるほかのプログラムも、同じことを頼める
-- `excel ファイル.scenario` で、証跡（一覧・画像・DB の前後・要求と応答）を 1 冊の Excel にまとめる（`js/excel.js`）
+- `excel ファイル.scenario` で、証跡（一覧・画像・DB の前後・要求と応答）を 1 冊の Excel にまとめる（`js/excel.js`）。`--spec 仕様書のフォルダー` を付けると、Markdown の表と番号でつないで、エビデンスとテスト仕様書の 2 冊にする（`js/testspec.js`）
 - シナリオの `parallel`〜`end` で、2〜5 個の要求を同時に送り、二重の予約などを確かめる
 - シナリオに `--today 2027-01-12` と書くと、サーバーの中の Java と JSP（`java/src/ide/Today.java`）と、MySQL（`tools/mysql/clock.mjs`）がその日付で動く
 - `.git`・`.claude`・`.vscode`・`node_modules`・`bin`・`target`・`build/classes` などは取り込まない。5000 ファイルまで
