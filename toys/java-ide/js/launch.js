@@ -17,7 +17,7 @@ export const isWebFile = (path) => {
   if (!path) return false;
   const p = workspace.project(path.split('/')[0]);
   if (!p.web) return false;
-  if (path.endsWith('.java')) return /@WebServlet\b|extends\s+HttpServlet\b/.test(workspace.read(path) ?? '') && !hasMain(workspace.read(path));
+  if (path.endsWith('.java')) return /@WebServlet\b|extends\s+HttpServlet\b|^\s*@(Rest)?Controller\b|extends\s+SpringBootServletInitializer\b/m.test(workspace.read(path) ?? '') && !hasMain(workspace.read(path));
   if (front.owns(path)) return true;
   return path.startsWith(p.webapp + '/') && /\.(jsp|html?)$/i.test(path);
 };

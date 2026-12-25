@@ -3,6 +3,7 @@ import { h, formDialog, dialog, alertBox, confirmBox, download, pickFiles, toast
 import { workspace, baseName, parentOf, filesToProjects, isTextPath, decodeText, toBytes } from './workspace.js';
 import { readZip, writeZip } from './zip.js';
 import { projectFiles, sampleFiles, SAMPLES } from './samples.js';
+import { reactFiles } from './template.js';
 import { openFile, hooks } from './editor.js';
 import { packageOf, blank } from './assist.js';
 import { workbench } from './workbench.js';
@@ -34,6 +35,23 @@ export async function newProject(web = false) {
   if (!v) return;
   await workspace.apply(projectFiles(v.name, { web, context: v.context || v.name }));
   hooks.reveal?.(v.name);
+}
+
+/** React + Spring Boot のひな形。作ったら、画面の App.jsx のパスを返す */
+export async function newReactProject() {
+  const known = prefs.get('dbPassword');
+  let name = 'TaskApp';
+  for (let i = 2; workspace.exists(name); i++) name = `TaskApp${i}`;
+  const v = await formDialog({
+    title: '新規 React + Spring Boot プロジェクト', header: { title: 'React + Spring Boot プロジェクト', message: '画面（React）・API（Spring Boot）・データベース（MySQL）がつながった、小さなアプリを作成します。' },
+    fields: [{ name: 'name', label: 'プロジェクト名(P):', value: name }, { name: 'database', label: 'データベース名(D):', value: name.toLowerCase() }, { name: 'password', label: 'root のパスワード(W):', type: 'password', value: known ?? '', autocomplete: 'off' }],
+    extra: h('p.note', {}, 'データベースは、最初に動かしたときに作られます。パスワードは application.properties に書き込まれます。', h('br'), 'Spring Boot の jar は Maven Central の写し（Google）から取ります。送るのは部品の名前と版だけです。'),
+    check: (x) => badFile(x.name) ?? (!/^[A-Za-z][\w-]*$/.test(x.name) ? 'プロジェクト名は、英字で始まる英数字と - _ で入力してください（URL になります）。' : workspace.exists(x.name) ? 'その名前のプロジェクトは既に存在します。'
+      : !/^[A-Za-z]\w{0,63}$/.test(x.database) ? 'データベース名は、英字で始まる英数字と _ で入力してください。' : null),
+  });
+  if (!v) return null;
+  await workspace.apply(reactFiles(v.name, v));
+  return `${v.name}/frontend/src/App.jsx`;
 }
 
 export async function newPackage(path) {
