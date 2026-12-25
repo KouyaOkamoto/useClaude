@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -80,6 +80,47 @@ async function link(t) {
   }, [args, String(++n).padStart(3, '0'), nul, edit]);
   const ok = async (args, want, code = 0, o) => { const r = await ask(args, o); assert.equal(r.code, code, `${args.join(' ')}: ${r.text}`); assert.match(r.text, want); return r.text; };
   return { ask, ok };
+}
+
+/** Spring Boot 4.0（JDBC）と JSTL。大きいのでリポジトリには入れず、Maven Central から 1 回だけ取って一時フォルダーに置く */
+const SPRING = {
+  'com/zaxxer': 'HikariCP:7.0.2',
+  'commons-logging': 'commons-logging:1.3.5',
+  'com/fasterxml/jackson/core': 'jackson-annotations:2.20',
+  'tools/jackson/core': 'jackson-core:3.0.2 jackson-databind:3.0.2',
+  'jakarta/annotation': 'jakarta.annotation-api:3.0.0',
+  'org/jspecify': 'jspecify:1.0.0',
+  'org/slf4j': 'jul-to-slf4j:2.0.17 slf4j-api:2.0.17',
+  'org/apache/logging/log4j': 'log4j-api:2.25.2 log4j-to-slf4j:2.25.2',
+  'ch/qos/logback': 'logback-classic:1.5.21 logback-core:1.5.21',
+  'io/micrometer': 'micrometer-commons:1.16.0 micrometer-observation:1.16.0',
+  'org/yaml': 'snakeyaml:2.5',
+  'org/springframework': ['aop', 'beans', 'context', 'core', 'expression', 'jdbc', 'tx', 'web', 'webmvc'].map((x) => `spring-${x}:7.0.1`).join(' '),
+  'org/springframework/boot': ['', '-autoconfigure', '-http-converter', '-jackson', '-jdbc', '-persistence', '-servlet', '-sql', '-transaction', '-webmvc'].map((x) => `spring-boot${x}:4.0.0`).join(' '),
+  'org/glassfish/web': 'jakarta.servlet.jsp.jstl:3.0.1',
+  'jakarta/servlet/jsp/jstl': 'jakarta.servlet.jsp.jstl-api:3.0.2',
+};
+async function springJars(context) {
+  const { mkdir, readFile, writeFile, rename } = await import('node:fs/promises');
+  const dir = `${(await import('node:os')).tmpdir()}/java-ide-e2e-jars`;
+  await mkdir(dir, { recursive: true });
+  return Promise.all(Object.entries(SPRING).flatMap(([group, list]) => list.split(' ').map(async (x) => {
+    const [name, version] = x.split(':');
+    const file = `${name}-${version}.jar`;
+    let data = await readFile(`${dir}/${file}`).catch(() => null);
+    if (!data) {
+      let r; // Maven Central は、あるのに 404 を返すことがあるので、だめなら Google の写しから取る
+      for (const host of ['repo1.maven.org', 'maven-central.storage-download.googleapis.com']) {
+        r = await context.request.get(`https://${host}/maven2/${group}/${name}/${version}/${file}`);
+        if (r.ok()) break;
+      }
+      assert.ok(r.ok(), `${file}: HTTP ${r.status()}`);
+      data = await r.body();
+      await writeFile(`${dir}/${file}.part`, data);
+      await rename(`${dir}/${file}.part`, `${dir}/${file}`);
+    }
+    return [file, data.toString('base64')];
+  })));
 }
 
 const SCENARIOS = {
@@ -1307,6 +1348,78 @@ case L-8
   },
 
   /** 何度配備し直しても壊れないこと（CheerpJ。java/src/org/apache/tomcat/…/WebXmlParser.java）と、余分に配備しないこと */
+  async spring(t) {
+    const { page } = t;
+    const M = 'WebSample/src/main/';
+    const jars = await springJars(t.context);
+    await page.evaluate(async ([lib, list]) => { await window.ide.workspace.apply(new Map(list.map(([n, x]) => [lib + n, Uint8Array.from(atob(x), (c) => c.charCodeAt(0))]))); }, [M + 'webapp/WEB-INF/lib/', jars]);
+    await t.write(M + 'java/application.properties', `spring.datasource.url=jdbc:mysql://localhost:3306/spring\nspring.datasource.username=root\nspring.datasource.password=${PASSWORD}\n`);
+    await t.write(M + 'java/boot/App.java', `package boot;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.servlet.support.SpringBootServletInitializer;
+@SpringBootApplication
+public class App extends SpringBootServletInitializer {
+	@Override protected SpringApplicationBuilder configure(SpringApplicationBuilder b) { return b.sources(App.class); }
+}
+`);
+    // kept は、jar のクラスを読み直したかどうか。own は、配備のたびに読み直すクラス
+    const api = (extra) => `package boot;
+import java.util.List;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+@RestController
+public class Api {
+	public static class Item {
+		private String name;
+		public Item() { }
+		public Item(String name) { this.name = name; }
+		public String getName() { return name; }
+		public void setName(String name) { this.name = name; }
+		${extra}
+	}
+	private final JdbcTemplate db;
+	public Api(JdbcTemplate db) { this.db = db; }
+	@GetMapping("/api/items") public List<Item> list() { return db.query("SELECT name FROM item ORDER BY id", (r, n) -> new Item(r.getString(1))); }
+	@PostMapping("/api/items") @Transactional public Item add(@RequestBody Item x) {
+		db.update("INSERT INTO item (name) VALUES (?)", x.getName());
+		if (x.getName().equals("bad")) throw new IllegalStateException("取り消す");
+		return x;
+	}
+	@GetMapping("/api/kept") public String kept() { return "kept=" + System.identityHashCode(JdbcTemplate.class) + " own=" + System.identityHashCode(Item.class) + "."; }
+}
+`;
+    await t.write(M + 'java/boot/Api.java', api(''));
+    await t.write(M + 'webapp/jstl.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><%@ taglib prefix="c" uri="jakarta.tags.core"%><c:forEach begin="1" end="3" var="i">[${i}]</c:forEach>');
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    await ok(['sql', "CREATE DATABASE spring; USE spring; CREATE TABLE item (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50)); INSERT INTO item (name) VALUES ('最初')"], /Query OK/);
+    const kept = async () => /kept=(\d+) own=(\d+)/.exec(await ok(['http', '/WebSample/api/kept'], /kept=/)).slice(1);
+    await ok(['http', '/WebSample/api/items'], /HTTP 200[\s\S]*\[\{"name":"最初"\}\]/);
+    const post = (name) => ['http', 'POST', '/WebSample/api/items', '-H', 'Content-Type: application/json', '-d', JSON.stringify({ name })];
+    await ok(post('bad'), /HTTP 500/, 0);
+    await ok(post('次'), /HTTP 200/);
+    await ok(['http', '/WebSample/jstl.jsp'], /\[1\]\[2\]\[3\]/);
+    const a = await kept();
+
+    // 直すと、プロジェクトのクラスだけを読み直す
+    await ok(['http', '/WebSample/api/items'], /\[\{"extra":"増やした","name":"最初"\},\{"extra":"増やした","name":"次"\}\]/, 0, { edit: [M + 'java/boot/Api.java', api('public String getExtra() { return "増やした"; }')] });
+    const b = await kept();
+    assert.equal(b[0], a[0], 'jar のクラスを使い回していない');
+    assert.notEqual(b[1], a[1]);
+    // jar が変わったら読み直す
+    await page.evaluate(async (f) => { const m = new Map([[f, undefined]]); await window.ide.workspace.apply(m); }, M + 'webapp/WEB-INF/lib/jul-to-slf4j-2.0.17.jar');
+    const c = await kept();
+    assert.notEqual(c[0], b[0], 'jar が変わったのに読み直していない');
+    // サーバーを止めたら捨てる
+    await page.evaluate(async () => { const m = await import('./js/servers.js'); await m.stopServer(); });
+    assert.notEqual((await kept())[0], c[0], 'サーバーを止めても残っている');
+    await ok(['http', '/WebSample/jstl.jsp'], /\[1\]\[2\]\[3\]/);
+  },
+
   async redeploy(t) {
     const { page } = t;
     const X = 'WebSample/src/main/webapp/WEB-INF/web.xml';

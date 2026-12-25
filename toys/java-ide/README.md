@@ -71,6 +71,8 @@ Java      CheerpJ 5.0（Java 21）の上の vendor/jars/ide.jar。JDK の javac 
 Tomcat    組み込み Tomcat 11 に、ソケットを使わない ProtocolHandler をつなぐ（Web.java）
           内部ブラウザーの要求は sw.js → ページ → Tomcat と届く
 JUnit     JUnit 5.14 を、テストを初めて動かすときに読む（ide/junit/Tests.java）
+Spring    WEB-INF/lib に spring-core があると、jar のクラスを配備のあいだで使い回し、jar の中の @WebServlet などは探さない
+          （Libs.java）。jar が変わるか、サーバーを止めると読み直す
 MySQL     mysqld を Emscripten で WebAssembly にしたもの。Worker とスレッドで動く
 JDBC      Connector/J のソケットだけを差し替え、MySQL のプロトコルをメモリの上で直接やりとりする（MySocket.java）
 ```
