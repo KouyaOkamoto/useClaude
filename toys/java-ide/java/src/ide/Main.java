@@ -338,13 +338,15 @@ public final class Main {
     }
 
     /** コンパイルしたクラスと、クラスパスの上のファイル（src の中の properties など）を読むクラスローダー */
-    static final class Loader extends java.net.URLClassLoader {
+    static final class Loader extends JarLoader {
         private final Map<String, byte[]> classes;
 
         Loader(Map<String, byte[]> classes, String classPath, ClassLoader parent) throws IOException {
-            super(urls(classPath), parent);
+            super("app", java.util.Arrays.stream(classPath.split(File.pathSeparator)).filter(p -> !p.isEmpty()).map(File::new).toList(), parent);
             this.classes = classes;
         }
+
+        byte[] code(String name) { return classes.get(name); }
 
         private static URL[] urls(String classPath) throws IOException {
             List<URL> l = new ArrayList<>();

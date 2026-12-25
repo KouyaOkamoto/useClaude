@@ -69,7 +69,7 @@ final class Build {
             return new SimpleJavaFileObject(URI.create("mem:///" + name.replace('.', '/') + kind.extension), kind) {
                 @Override public OutputStream openOutputStream() {
                     return new ByteArrayOutputStream() {
-                        @Override public void close() { classes.put(name, toByteArray()); }
+                        @Override public void close() { classes.put(name, Reflect.adapt(toByteArray())); }
                     };
                 }
             };

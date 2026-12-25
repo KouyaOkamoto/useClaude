@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -100,11 +100,11 @@ const SPRING = {
   'org/glassfish/web': 'jakarta.servlet.jsp.jstl:3.0.1',
   'jakarta/servlet/jsp/jstl': 'jakarta.servlet.jsp.jstl-api:3.0.2',
 };
-async function springJars(context) {
+async function springJars(context, want = () => true) {
   const { mkdir, readFile, writeFile, rename } = await import('node:fs/promises');
   const dir = `${(await import('node:os')).tmpdir()}/java-ide-e2e-jars`;
   await mkdir(dir, { recursive: true });
-  return Promise.all(Object.entries(SPRING).flatMap(([group, list]) => list.split(' ').map(async (x) => {
+  return Promise.all(Object.entries(SPRING).flatMap(([group, list]) => list.split(' ').filter(want).map(async (x) => {
     const [name, version] = x.split(':');
     const file = `${name}-${version}.jar`;
     let data = await readFile(`${dir}/${file}`).catch(() => null);
@@ -1387,6 +1387,8 @@ public class Api {
 		if (x.getName().equals("bad")) throw new IllegalStateException("取り消す");
 		return x;
 	}
+	public record Pair(String name, List<Integer> values) { }
+	@PostMapping("/api/pair") public Pair pair(@RequestBody Pair p, @RequestParam String suffix, @RequestParam(defaultValue = "9") int more) { return new Pair(p.name() + suffix, List.of(p.values().get(0) + 1, more)); }
 	@GetMapping("/api/kept") public String kept() { return "kept=" + System.identityHashCode(JdbcTemplate.class) + " own=" + System.identityHashCode(Item.class) + "."; }
 }
 `;
@@ -1403,10 +1405,15 @@ public class Api {
     await ok(post('bad'), /HTTP 500/, 0);
     await ok(post('次'), /HTTP 200/);
     await ok(['http', '/WebSample/jstl.jsp'], /\[1\]\[2\]\[3\]/);
+    // record と、引数の名前（CheerpJ のリフレクションにないものを Reflect.java で補う）
+    await ok(['http', 'POST', '/WebSample/api/pair?suffix=!', '-H', 'Content-Type: application/json', '-d', '{"name":"組","values":[1,2]}'], /HTTP 200[\s\S]*\{"name":"組!","values":\[2,9\]\}/);
+    const log = await page.evaluate(async () => (await import('./js/servers.js')).serverConsole().text);
+    assert.match(log, /Started App in/);
+    assert.ok(!log.includes('\x1b'), 'ログに色の記号が残っている');
     const a = await kept();
 
     // 直すと、プロジェクトのクラスだけを読み直す
-    await ok(['http', '/WebSample/api/items'], /\[\{"extra":"増やした","name":"最初"\},\{"extra":"増やした","name":"次"\}\]/, 0, { edit: [M + 'java/boot/Api.java', api('public String getExtra() { return "増やした"; }')] });
+    await ok(['http', '/WebSample/api/items'], /\[\{"name":"最初","extra":"増やした"\},\{"name":"次","extra":"増やした"\}\]/, 0, { edit: [M + 'java/boot/Api.java', api('public String getExtra() { return "増やした"; }')] });
     const b = await kept();
     assert.equal(b[0], a[0], 'jar のクラスを使い回していない');
     assert.notEqual(b[1], a[1]);
@@ -1418,6 +1425,64 @@ public class Api {
     await page.evaluate(async () => { const m = await import('./js/servers.js'); await m.stopServer(); });
     assert.notEqual((await kept())[0], c[0], 'サーバーを止めても残っている');
     await ok(['http', '/WebSample/jstl.jsp'], /\[1\]\[2\]\[3\]/);
+  },
+
+  async record(t) {
+    const { page } = t;
+    const R = 'HelloJava/src/t/R.java';
+    await t.write(R, `package t;
+import java.lang.annotation.*;
+import java.lang.reflect.*;
+import java.util.*;
+import java.util.function.*;
+public class R {
+	@Retention(RetentionPolicy.RUNTIME) @interface Note { String value(); }
+	record P(@Note("め") int a, List<String> b) { static int count; P { count++; } }
+	record Empty() { }
+	record G<X>(X x) { }
+	static class C { void hello(String who, int times) { } }
+	public static void main(String[] args) throws Exception {
+		System.out.println("1 " + P.class.isRecord() + C.class.isRecord() + Record.class.isRecord() + " " + Arrays.toString(P.class.getRecordComponents()) + Arrays.toString(C.class.getRecordComponents()) + Empty.class.getRecordComponents().length);
+		RecordComponent[] c = P.class.getRecordComponents();
+		System.out.println("2 " + c[1].getGenericType() + " " + c[0].getAnnotation(Note.class).value() + " " + c[0].getAccessor().invoke(new P(7, null)) + " " + c[0].getDeclaringRecord().getSimpleName() + " " + G.class.getRecordComponents()[0].getGenericType());
+		Parameter[] m = C.class.getDeclaredMethod("hello", String.class, int.class).getParameters();
+		System.out.println("3 " + m[0].isNamePresent() + " " + m[0].getName() + " " + m[1].getName() + " " + P.class.getDeclaredConstructors()[0].getParameters()[1].getName());
+		Predicate<Class<?>> p = Class::isRecord;
+		Function<Parameter, String> f = Parameter::getName;
+		System.out.println("4 " + p.test(P.class) + p.test(C.class) + " " + f.apply(m[1]));
+		System.out.println("5 " + String.class.getMethod("charAt", int.class).getParameters()[0].getName());
+	}
+}
+`);
+    const out = await t.run(R);
+    assert.match(out, /1 truefalsefalse \[int a, java\.util\.List(<java\.lang\.String>)? b\]null0/);
+    assert.match(out, /2 java\.util\.List<java\.lang\.String> め 7 P X/);
+    assert.match(out, /3 true who times b/);
+    assert.match(out, /4 truefalse times/);
+    assert.match(out, /5 arg0/);
+
+    // Spring を使わない Web アプリと、jar の中の Jackson
+    const jars = await springJars(t.context, (x) => x.startsWith('jackson'));
+    await page.evaluate(async (list) => { const m = new Map(); for (const [n, x] of list) for (const d of ['WebSample/src/main/webapp/WEB-INF/lib/', 'HelloJava/lib/']) m.set(d + n, Uint8Array.from(atob(x), (c) => c.charCodeAt(0))); await window.ide.workspace.apply(m); }, jars);
+    const json = `var m = new tools.jackson.databind.json.JsonMapper(); String s = m.writeValueAsString(new P("名", java.util.List.of(1, 2))); String r = s + " " + m.readValue(s, P.class);`;
+    await t.write('HelloJava/src/t/J.java', `package t;\npublic class J {\n\trecord P(String name, java.util.List<Integer> values) { }\n\tpublic static void main(String[] a) { ${json} System.out.println(r); }\n}\n`);
+    const want = /\{"name":"名","values":\[1,2\]\} P\[name=名, values=\[1, 2\]\]/;
+    assert.match(await t.run('HelloJava/src/t/J.java'), want);
+    await t.write('WebSample/src/main/java/servlet/Json.java', `package servlet;
+import java.io.IOException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+@WebServlet("/json")
+public class Json extends HttpServlet {
+	public record P(String name, java.util.List<Integer> values) { }
+	@Override protected void doGet(HttpServletRequest q, HttpServletResponse res) throws IOException { res.setContentType("text/plain; charset=UTF-8"); ${json} res.getWriter().print(r); }
+}
+`);
+    const { ok } = await link(t);
+    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    await ok(['http', '/WebSample/json'], want);
   },
 
   async redeploy(t) {
