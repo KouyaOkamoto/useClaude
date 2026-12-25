@@ -96,7 +96,7 @@ final class Web {
             tomcat.getHost().removeChild(old);
             old.destroy();
         }
-        Libs libs = Libs.of(folder);
+        Libs libs = Libs.of(folder, cp);
         // Tomcat.addWebapp は追加と同時に開始してしまうので、同じ準備を自分でして、設定してから追加する
         org.apache.catalina.core.StandardContext ctx = new org.apache.catalina.core.StandardContext() {
             @Override public org.apache.tomcat.InstanceManager createInstanceManager() { return keepAnnotations(super.createInstanceManager()); }

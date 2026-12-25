@@ -1,6 +1,7 @@
 // ブラウザ内の Java（CheerpJ・Java 21）。中身は vendor/jars/ide.jar（java/src/ide）。
 // CheerpJ はページのメインスレッドで動く。利用者のプログラムはループのたびに制御を返すので、実行中も画面は動く。
 import { TAB, whenClosed } from './tab.js';
+import { maven } from './maven.js';
 import { workspace, toBytes } from './workspace.js';
 import { note, track } from './log.js';
 import { Tap, recorder } from './trace.js';
@@ -174,7 +175,7 @@ class Java extends EventTarget {
   // ---------------------------------------------------------------- コンパイル
 
   /** プロジェクトのコンパイルに渡すもの。overrides は保存していないエディタの内容 */
-  async #input(name, overrides = null, skip = []) {
+  async #input(name, overrides = null, skip = [], deploying = false) {
     const p = workspace.project(name);
     const libs = [];
     for (const l of p.libs) {
@@ -187,8 +188,24 @@ class Java extends EventTarget {
       }
       libs.push(path);
     }
+    // /files（IndexedDB）に置くと、いくつものスレッドが同時に読んだときに、あるのに「ない」になることがある。配備も、ここに置いたものを使う（java/src/ide/Libs.java）
+    for (const { jar, scope } of (await maven.of(name)).jars) {
+      if (deploying && scope === 'test') continue;
+      const path = `/str/${jar.id}`; // フォルダーは作れない
+      if (this.#written.get(path) !== jar) {
+        window.cheerpOSAddStringFile(path, await jar.load());
+        this.#written.set(path, jar);
+      }
+      libs.push(path);
+    }
     const files = workspace.javaFiles(name).filter((k) => !skip.some((s) => k.startsWith(s + '/'))).map((k) => k + '\0' + (overrides?.get(k) ?? workspace.read(k)) + '\0').join('');
     return { p, libs, files, classPath: [...CORE, ...(p.web ? TOMCAT : []), ...(p.junit ? JUNIT : []), ...libs].join(':') };
+  }
+
+  async #put(path, data) {
+    const error = String(await this.#call('write', path, signed(toBytes(data).slice())));
+    if (error) throw new Error(error);
+    this.#written.set(path, data);
   }
 
   async check(name, overrides) {
@@ -331,9 +348,7 @@ class Java extends EventTarget {
     for (const [k, data] of want) {
       const path = `${folder}/${k}`;
       if (this.#written.get(path) === data) continue;
-      const error = String(await this.#call('write', path, signed(toBytes(data).slice())));
-      if (error) throw new Error(error);
-      this.#written.set(path, data);
+      await this.#put(path, data);
       changed++;
     }
     for (const path of [...this.#written.keys()]) {
@@ -349,7 +364,7 @@ class Java extends EventTarget {
 
   async deploy(server, name, breakpoints = null, screen = null) {
     const { folder } = await this.publish(name, screen);
-    const { p, files, classPath } = await this.#input(name, null, workspace.project(name).tests);
+    const { p, files, classPath } = await this.#input(name, null, workspace.project(name).tests, true);
     return this.#server('deploy', 'deploy', server, p.context ? '/' + p.context : '', folder, classPath, files, breakpoints);
   }
 

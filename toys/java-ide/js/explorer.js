@@ -2,6 +2,7 @@
 import { h, icon, fileIcon, showMenu } from './ui.js';
 import { workspace, parentOf, baseName } from './workspace.js';
 import { workbench, Tree } from './workbench.js';
+import { maven } from './maven.js';
 import { openFile, hooks, textEditors } from './editor.js';
 import { structure } from './assist.js';
 import { builder } from './problems.js';
@@ -52,6 +53,7 @@ function render() {
         p.web && { id: name + ':tomcat', icon: 'library', label: 'サーバー・ランタイム', extra: '[Apache Tomcat v11.0]', children: SERVER_LIBS.map(jar) },
         p.junit && { id: name + ':junit', icon: 'library', label: 'JUnit 5', children: ['junit-jupiter-api-5.14.5.jar', 'junit-jupiter-params-5.14.5.jar', 'junit-jupiter-engine-5.14.5.jar'].map(jar) },
         { id: name + ':libs', icon: 'library', label: '参照ライブラリー', children: [...(p.web ? [] : [jar(SERVER_LIBS[0])]), ...jars] },
+        maven.now(name) && { id: name + ':maven', icon: 'library', label: 'Maven の依存関係', extra: maven.now(name).message && `[${maven.now(name).message}]`, children: maven.now(name).jars.map((x) => jar(x.jar.name)) },
         ...files(name).filter((x) => !p.sources.includes(x.path)).map((x) => folder(x, p))].filter(Boolean);
     } });
   }));
@@ -93,6 +95,7 @@ hooks.reveal = reveal;
 const follow = () => { const p = workbench.active?.path; if (linked && p && workspace.isFile(p) && selectedPath() !== p) reveal(p); };
 
 workspace.addEventListener('change', render);
+maven.addEventListener('change', render);
 builder.addEventListener('change', render);
 workbench.addEventListener('editor', follow);
 export const initExplorer = render;

@@ -132,7 +132,7 @@ const GUIDE = `# このフォルダーについて（AI エージェント向け
 - Java 21、Tomcat 11（Jakarta EE。\`javax.servlet\` ではなく \`jakarta.servlet\`）、MySQL 9.7
 - JDBC は \`jdbc:mysql://localhost:3306/データベース名\`。Connector/J は IDE に入っている
 - Web アプリの URL は \`http://localhost:8080/プロジェクト名/\`。ブラウザーの IDE の中からだけ開ける
-- フォルダー 1 つが 1 つのプロジェクト。構成は \`.classpath\` と \`.settings/\` に従う。Maven・Gradle は使えない。ライブラリは \`WEB-INF/lib\` に jar を置く
+- フォルダー 1 つが 1 つのプロジェクト。構成は \`.classpath\` と \`.settings/\` に従う。ライブラリは、プロジェクトの一番上の \`pom.xml\` に書けば IDE が Maven Central からそろえる（書いた部品の名前と版が、Google の写しに送られる）。\`WEB-INF/lib\` に jar を置いてもよい。\`mvn\` と Gradle は使えない
 - 使えないもの: 外のネットワークへの接続、非同期サーブレット
 - \`bin\`・\`build/classes\`・\`target\` と \`${STATUS_DIR}\` は、IDE に反映されない
 

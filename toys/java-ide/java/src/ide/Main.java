@@ -88,7 +88,7 @@ public final class Main {
             if (breakpoints != null) Dbg.begin(breakpoints);
             RunGroup g = new RunGroup(id);
             GROUPS.put(id, g);
-            ClassLoader loader = new Loader(r.classes, runPath, Main.class.getClassLoader());
+            ClassLoader loader = new Loader(r.classes, onDisk(r.classes, runPath), Main.class.getClassLoader());
             Thread t = new Thread(g, () -> main(g, loader, mainClass, args.isEmpty() ? new String[0] : args.substring(0, args.length() - 1).split("\0", -1)), "main", 1 << 26);
             t.setContextClassLoader(loader);
             t.start();
@@ -149,7 +149,7 @@ public final class Main {
             if (junit == null) junit = new JUnitLoader(junitPath);
             RunGroup g = new RunGroup(id);
             GROUPS.put(id, g);
-            ClassLoader loader = new Loader(r.classes, runPath, junit);
+            ClassLoader loader = new Loader(r.classes, onDisk(r.classes, runPath), junit);
             java.util.function.Consumer<Map<String, Object>> events = m -> {
                 m.put("type", "test");
                 m.put("console", id);
@@ -227,7 +227,8 @@ public final class Main {
             Path p = Path.of(path);
             if (Files.isRegularFile(p) && Files.size(p) == data.length && java.util.Arrays.equals(Files.readAllBytes(p), data)) return "";
             Files.createDirectories(p.getParent());
-            Files.write(p, data);
+            // Files.write は 8 KB ずつ書く。CheerpJ はそのたびにファイル全体を写すので、大きい jar では何 GB も使ってタブが落ちる
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(p.toFile())) { out.write(data); }
             return "";
         } catch (Throwable e) {
             return trace(e);
@@ -338,6 +339,19 @@ public final class Main {
     }
 
     /** コンパイルしたクラスと、クラスパスの上のファイル（src の中の properties など）を読むクラスローダー */
+    /** Spring は、フォルダーの中の .class を探して部品を見つける。使うときだけ、コンパイルしたものをフォルダーにも置いて、クラスパスの先頭に足す */
+    private static String onDisk(Map<String, byte[]> classes, String runPath) throws IOException {
+        if (!runPath.contains("spring-core-")) return runPath;
+        java.nio.file.Path top = java.nio.file.Path.of(System.getProperty("user.dir")).resolveSibling("classes");
+        clear(top.toString());
+        for (Map.Entry<String, byte[]> e : classes.entrySet()) {
+            java.nio.file.Path f = top.resolve(e.getKey().replace('.', '/') + ".class");
+            java.nio.file.Files.createDirectories(f.getParent());
+            java.nio.file.Files.write(f, e.getValue());
+        }
+        return top + "/" + File.pathSeparator + runPath;
+    }
+
     static final class Loader extends JarLoader {
         private final Map<String, byte[]> classes;
 
@@ -347,6 +361,22 @@ public final class Main {
         }
 
         byte[] code(String name) { return classes.get(name); }
+
+        /** Mockito の動かし方。ふつうは自分の JVM にエージェントを付けるが、CheerpJ ではそこで止まってしまうので、付けない方式にする（final なクラスと static メソッドはモックにできない） */
+        private static final Map<String, String> MOCKITO = Map.of("mockito-extensions/org.mockito.plugins.MockMaker", "mock-maker-subclass", "mockito-extensions/org.mockito.plugins.MemberAccessor", "member-accessor-reflection");
+
+        @Override public java.util.Enumeration<URL> findResources(String name) throws IOException {
+            String text = MOCKITO.get(name);
+            if (text == null) return super.findResources(name);
+            return java.util.Collections.enumeration(List.of(URL.of(java.net.URI.create("ide:/" + name), new java.net.URLStreamHandler() {
+                @Override protected java.net.URLConnection openConnection(URL u) {
+                    return new java.net.URLConnection(u) {
+                        @Override public void connect() { }
+                        @Override public java.io.InputStream getInputStream() { return new java.io.ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)); }
+                    };
+                }
+            })));
+        }
 
         private static URL[] urls(String classPath) throws IOException {
             List<URL> l = new ArrayList<>();

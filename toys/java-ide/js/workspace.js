@@ -134,6 +134,8 @@ class Workspace extends EventTarget {
       .map((x) => x.getAttribute('path')).filter((x) => x && !x.startsWith('/') && files.some((f) => f.startsWith(x + '/')));
     if (!sources.length) sources = ['src/main/java', 'src'].filter((d) => files.some((f) => f.startsWith(d + '/'))).slice(0, 1);
     if (!classpath && files.some((f) => f.startsWith('src/test/java/')) && !sources.includes('src')) sources.push('src/test/java');
+    // Maven の形。設定ファイル（application.properties など）も、クラスと同じ所に置かれる
+    if (files.includes('pom.xml')) for (const d of ['src/main/resources', 'src/test/resources']) if (files.some((f) => f.startsWith(d + '/')) && !sources.some((s) => `${d}/`.startsWith(s + '/'))) sources.push(d);
     let webapp = [...(component?.querySelectorAll('wb-resource[deploy-path="/"]') ?? [])]
       .map((x) => x.getAttribute('source-path').replace(/^\//, '')).find((d) => files.some((f) => f.startsWith(d + '/')));
     webapp ??= ['src/main/webapp', 'WebContent', 'webapp'].find((d) => files.some((f) => f.startsWith(d + '/')));
@@ -147,7 +149,7 @@ class Workspace extends EventTarget {
     const junit = classpath ? Boolean(classpath.querySelector('classpathentry[kind="con"][path^="org.eclipse.jdt.junit.JUNIT_CONTAINER"]:not([path$="/3"], [path$="/4"])'))
       : files.some((f) => f.endsWith('.java') && /^\s*import\s+(static\s+)?org\.junit\.jupiter\./m.test(this.files.get(p + f)));
     const info = {
-      name, web: Boolean(webapp), front: front ? p + front : null, sources: sources.map((d) => p + d), tests: sources.filter((d) => marked.includes(d) || /^(src\/)?test(\/java)?$/.test(d)).map((d) => p + d), junit, webapp: webapp && p + webapp, context: context.replace(/^\//, ''),
+      name, web: Boolean(webapp), front: front ? p + front : null, sources: sources.map((d) => p + d), tests: sources.filter((d) => marked.includes(d) || /^(src\/)?test(\/(java|resources))?$/.test(d)).map((d) => p + d), junit, webapp: webapp && p + webapp, context: context.replace(/^\//, ''),
       // Connector/J は、認証に手を入れたものを常に使う（java/patched）
       libs: [...new Set(libs)].filter((f) => !/mysql-connector/i.test(f)).map((f) => p + f),
     };

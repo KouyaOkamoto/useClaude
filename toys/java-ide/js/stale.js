@@ -12,7 +12,7 @@ export function deployed(project) {
   const p = workspace.project(project);
   const inside = (dirs, f) => dirs.some((d) => f.startsWith(d + '/'));
   return workspace.under(project).filter((f) => !f.endsWith('/') && (p.webapp && f.startsWith(p.webapp + '/') || p.front && f.startsWith(p.front + '/') || inside(p.sources, f) && !inside(p.tests, f)
-    || p.libs.includes(f) || f === `${project}/.classpath` || f === `${project}/.settings/org.eclipse.wst.common.component`)).sort();
+    || p.libs.includes(f) || f === `${project}/pom.xml` || f === `${project}/.classpath` || f === `${project}/.settings/org.eclipse.wst.common.component`)).sort();
 }
 
 /** 表示用に、ソースフォルダーと Web のフォルダーを省いたパス */

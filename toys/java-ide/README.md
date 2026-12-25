@@ -17,8 +17,20 @@ Eclipse Foundation とは関係ない。
 - PC のフォルダーとの連携。PC の Claude Code などに書いてもらったコードを、そのままここで動かせる
 - パースペクティブ、ビューとエディタのタブのドラッグ、エディタの分割（タブを端へドラッグ、または Ctrl+\）、ライト / ダーク
 
-ファイルは IndexedDB に入り、どこにも送らない。**ブラウザーのデータを消すと失われる**ので、大事なものは zip に書き出すこと。
+ファイルは IndexedDB に入り、どこにも送らない（`pom.xml` があるときだけ、jar を取るために部品の名前と版を送る。下の「pom.xml の jar」）。**ブラウザーのデータを消すと失われる**ので、大事なものは zip に書き出すこと。
 2 つ目のタブで開いたときの MySQL は、保存しない別のデータベースになる。
+
+## pom.xml の jar
+
+プロジェクトの一番上に `pom.xml` を置くと、書いてある jar と、その先で要る jar を Maven Central からそろえる。jar を手で置かなくても、Spring Boot のアプリを配備できる。
+
+- 親・`properties`・`dependencyManagement`（BOM の import も）・`scope`・`exclusions` を Maven と同じ決まりで読む（`js/pom.js`）。Maven は動かさないので、プラグイン・プロファイル・複数モジュール・版の範囲（`[1,2)`）・Maven Central の外のリポジトリーには対応しない
+- Maven Central そのものはブラウザーから読めないので、Google が公開している写し（`storage.googleapis.com/maven-central`）から取る。**部品の名前と版が Google に送られる**。コードは送らない
+- 取った jar はブラウザーのキャッシュに置く。2 回目からはネットにつながらなくても動く。ワークスペースと PC のフォルダーには書かない
+- Tomcat・JUnit・Connector/J は IDE のものを使う。`WEB-INF/lib` に同じ名前の jar があれば、そちらを使う
+- 取れないものは「問題」ビューに出る。`src/main/resources` の中身は、クラスと同じ所に置かれる
+- Spring Boot は、`SpringBootServletInitializer` を継承したクラスと Web のフォルダー（`src/main/webapp`）を作り、「サーバーで実行」で動かす。`main` からは起動できない
+- Lombok は働かない
 
 ## React の画面
 
@@ -87,7 +99,7 @@ Tomcat    組み込み Tomcat 11 に、ソケットを使わない ProtocolHandl
           内部ブラウザーの要求は sw.js → ページ → Tomcat と届く
 JUnit     JUnit 5.14 を、テストを初めて動かすときに読む（ide/junit/Tests.java）
 Spring    WEB-INF/lib に spring-core があると、jar のクラスを配備のあいだで使い回し、jar の中の @WebServlet などは探さない
-          （Libs.java）。jar が変わるか、サーバーを止めると読み直す
+          （Libs.java）。pom.xml の jar は、WEB-INF/lib に写さず /str（メモリーの上）から直接読む。jar が変わるか、サーバーを止めると読み直す
 React     esbuild の WebAssembly 版を Worker で動かす（front.js）。React は npm の .tgz のまま置き、使うときに開く（npm.js）
 MySQL     mysqld を Emscripten で WebAssembly にしたもの。Worker とスレッドで動く
 JDBC      Connector/J のソケットだけを差し替え、MySQL のプロトコルをメモリの上で直接やりとりする（MySocket.java）
@@ -108,7 +120,10 @@ AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイ�
 - Tomcat の弱参照の表の中身が、入れた直後に消えることがある（`Web.java` の `StrongMap`）
 - 基本型の配列を `Serializable[]` に入れると `ClassCastException` になる。JUnit の `@ValueSource` がこれに当たるので、そのクラスだけ `java/src/org/junit` のものに差し替えている
 - `Class.isRecord` がいつも false、`Parameter` の名前がいつも `arg0` になる。Jackson が record を `{}` にし、Spring が引数の名前を見つけられないので、
-  利用者のクラスと jar のクラスを読むときに、呼び出しを `Reflect.java` の実装に置き換える（`isSealed` と `getNestHost` は直していない）
+  利用者のクラスと jar のクラスを読むときに、呼び出しを `Reflect.java` の実装に置き換える（`isSealed` と `getNestHost` は直していない）。`Field.getAnnotatedType`（Bean Validation が使う）も同じ
+- `/files`（IndexedDB）をいくつものスレッドが同時に読むと、あるファイルを「ない」と答えたり、メモリーを何 GB も使ってタブが落ちたりする。`pom.xml` の jar は、そこに置かずに `/str` に置く
+- Mockito は自分の JVM にエージェントを付けようとして止まるので、付けない方式を選ばせる（`Main.java` の `Loader`）
+- Spring 7 のテストは JUnit 6 のメソッドを 1 つ呼ぶので、JUnit 5 の同じものに読み替える（`Reflect.java`）
 
 ## 制限
 
@@ -117,7 +132,7 @@ AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイ�
 - PC のブラウザー向け。シークレットウィンドウなど Service Worker を使えない画面では、MySQL が動かない
 - 最初に約 22 MB（MySQL）と CheerpJ の実行環境をダウンロードする。準備に十数秒かかる
 - Java のスレッドは協調型。実行も普通の JVM より遅い
-- テストは JUnit 5 だけ。JUnit 4・Mockito・AssertJ・カバレッジはない。最初のテストは準備に 10 秒ほどかかる
+- テストは JUnit 5 だけ。JUnit 4 はない。Mockito と AssertJ は `pom.xml` に書けば使える（final なクラスと static メソッドはモックにできない）。最初のテストは準備に 10 秒ほどかかる
 - 非同期サーブレットは使えない。外のネットワークへの接続もできない
 - `NullPointerException` の詳しい説明（どの変数が null か）は出ない。`new int[-1]` は `ArithmeticException` になる
 - Ctrl+N / Ctrl+W はブラウザーに取られるので、Alt+N / Alt+W を使う
