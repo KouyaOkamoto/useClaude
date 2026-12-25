@@ -9,6 +9,7 @@ import { Resolver, readPom } from './pom.js';
 const MIRROR = 'https://storage.googleapis.com/storage/v1/b/maven-central/o/';
 const CACHE = 'java-ide-maven';
 const LIMIT = 8;
+const STALL = 20000;
 
 /** IDE に入っているので、取らないもの。Tomcat・JUnit・Connector/J が 2 つになると動かない */
 const PROVIDED = [/^org\.junit\./, /^org\.opentest4j:/, /^org\.apiguardian:/, /^(com\.mysql:mysql-connector-j|mysql:mysql-connector-java)$/, /^org\.springframework\.boot:spring-boot-(devtools|docker-compose)$/];
@@ -26,13 +27,28 @@ async function get(path) {
   let why;
   for (let i = 0; i < 3; i++) {
     if (i) await new Promise((r) => { setTimeout(r, 500 * i); });
+    // 何も届かないまま 20 秒たったら、あきらめて取り直す
+    const stop = new AbortController();
+    let timer = 0;
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), STALL); };
+    wait();
     let r;
-    try { r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }); } catch { why = 'ネットにつながりません'; continue; }
+    try { r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: stop.signal }); } catch { clearTimeout(timer); why = stop.signal.aborted ? '返事がありません' : 'ネットにつながりません'; continue; }
+    if (!r.ok) clearTimeout(timer);
     if (r.status === 404) throw new Error('Maven Central に見つかりません');
     if (!r.ok) { why = `HTTP ${r.status}`; continue; }
     // 途中で切れたものを残さないように、最後まで読んでから入れる
     let data;
-    try { data = await r.arrayBuffer(); } catch { why = '途中で切れました'; continue; }
+    try {
+      const parts = [];
+      for (const reader = r.body.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        wait();
+      }
+      data = await new Blob(parts).arrayBuffer();
+    } catch { why = '途中で切れました'; continue; } finally { clearTimeout(timer); }
     await store?.put(url, new Response(data)).catch(() => { /* 容量切れ。取り直せばよい */ });
     return new Response(data);
   }

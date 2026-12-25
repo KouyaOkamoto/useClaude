@@ -1312,6 +1312,7 @@ sh .java-ide/ide.sh excel WebSample/test/IT1.scenario --spec WebSample/docs   # 
 - 変更したら、ここまでの方法で実際に動かして確かめること
 - JUnit 5 は IDE に入っている。jar を置く必要はなく、テストを \`test\`（Maven の形なら \`src/test/java\`）フォルダーに書けば \`test\` で動く（\`.classpath\` には自動で足される）。Mockito・AssertJ などは \`pom.xml\` に書けば使える（final なクラスと static メソッドはモックにできない）
 - \`pom.xml\` を書き換えると、次の \`build\` や \`http\` で jar がそろう（はじめは時間がかかる）。取れなかったものは \`build\` の「警告」に出る。jar は PC のフォルダーには書かれない。プラグイン・プロファイル・複数モジュール・Lombok には対応していない
+- React + Spring Boot で新しく作るときは、利用者に IDE の「新規 → React + Spring Boot プロジェクト」で作ってもらうと、\`pom.xml\`・画面・API・テーブル・テストがそろった動く形から始められる
 - Spring Boot は \`main\` からは起動できない。\`SpringBootServletInitializer\` を継承したクラスと \`src/main/webapp\` フォルダーのある Web プロジェクトにして、\`http\` や \`open\` で Tomcat に配備する。\`@WebMvcTest\` などのテストは \`test\` で動く
 - React の画面も作れる。Web プロジェクトの中のフォルダーに、Vite と同じ形（\`frontend/index.html\` に \`<script type="module" src="/src/main.jsx">\`、部品は \`frontend/src/\`、そのまま置くものは \`frontend/public/\`）で書くと、IDE がまとめて \`/プロジェクト名/\` で表示する。npm install も npm run build も要らない（\`node_modules\` は使われない）
   - 使える npm の部品は \`react\` と \`react-dom\` だけ。TypeScript（\`.tsx\`）・CSS・CSS Modules・画像・JSON の import と、\`@/\`（\`src/\` のこと）も使える。型の検査はしないので、型の間違いは出ない

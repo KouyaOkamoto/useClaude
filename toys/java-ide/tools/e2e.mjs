@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|maven|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|maven|template|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -288,7 +288,7 @@ const SCENARIOS = {
 
     // AI から
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     // いま開いているページ。入力した値はそのまま
@@ -321,7 +321,7 @@ const SCENARIOS = {
     await t.write(W + 'err.jsp', '<% if (true) throw new IllegalStateException("だめ"); %>');
     await t.write(W + 'csv.jsp', '<%@ page contentType="text/csv; charset=UTF-8"%><% response.setHeader("Content-Disposition", "attachment; filename=a.csv"); %>a,b');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
 
@@ -378,7 +378,7 @@ const SCENARIOS = {
   async snapshot(t) {
     const { page } = t;
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const file = (name) => page.evaluate(async (n) => window.ide.folder.readSnapshot(n), name);
@@ -449,7 +449,7 @@ const SCENARIOS = {
     await t.write(W + 'save.jsp', top + `<% if (request.getParameter("del") != null) s.executeUpdate("DELETE FROM book WHERE id = " + request.getParameter("del")); else try (PreparedStatement p = c.prepareStatement("INSERT INTO book (title, memo) VALUES (?, ?)")) { p.setString(1, request.getParameter("title")); p.setString(2, request.getParameter("memo").replace("\\r", "")); p.executeUpdate(); } response.sendRedirect("books.jsp?done=1"); } %>`);
     await t.write(W + 'none.jsp', '<%@ page contentType="application/json; charset=UTF-8"%><% response.setStatus(404); %>{"error":"見つかりません"}');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const F = 'WebSample/test/IT1.scenario';
@@ -592,7 +592,7 @@ case S-10 --restore 二冊
       %>{"id": "<%=request.getParameter("id")%>", "password": "<%=String.valueOf(request.getParameter("password")).replace("\\"", "\\\\\\"")%>", "pin": "<%=request.getParameter("pin")%>", "n": 1}`);
     await t.write(W + 'form.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><title>f</title><form><input type="hidden" name="_csrf" value="CANARY-csrf"><a href="<%=response.encodeURL("form.jsp")%>">次</a><label>ID <input name="id"></label><label>合言葉 <input type="password" name="pw"></label></form>');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     await ok(['sql', "CREATE DATABASE mk; USE mk; CREATE TABLE u (id INT PRIMARY KEY, name VARCHAR(20), hash VARCHAR(40)); INSERT INTO u VALUES (1, 'a', 'CANARY-old')"], /1 row/);
@@ -738,7 +738,7 @@ public class Count extends HttpServlet {
     await jsp('attr.jsp', '<form onsubmit="return confirm(\'よい？\')"><button>送る</button></form>');
     await jsp('anim.jsp', '<style>input:checked ~ div { background: rgb(255,0,0); } div { height: 300px; background: rgb(0,0,255); transition: background .25s; }</style><input type="checkbox" id="c"><label for="c">動かす</label><div></div>');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const F = 'WebSample/test/Q.scenario';
@@ -850,7 +850,7 @@ public class Pb {
   async coverage(t) {
     const { page } = t;
     const { ask, ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     // いろいろな書き方で、付けても付けなくても同じに動き、通った行だけが記録される。// の後ろが期待（n: 通らない、p: 一部、a: いつも成り立つ if）
@@ -992,7 +992,7 @@ public class S extends HttpServlet {
     await t.write(W + 'in.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><% if (request.getParameter("u") != null) session.setAttribute("u", request.getParameter("u")); if (request.getParameter("out") != null) { session.invalidate(); out.print("出ました"); return; } if (session.getAttribute("u") == null) { response.sendRedirect("login.html"); return; } %><!DOCTYPE html><title>in</title><p><%=session.getAttribute("u")%> さん</p>');
     await t.write(W + 'login.html', '<!DOCTYPE html><title>login</title><p>login</p>');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const P = '/WebSample/in.jsp';
@@ -1102,7 +1102,7 @@ public class Boot implements ServletContextListener {
 `);
     await t.write(W + 'day.jsp', '<%@ page contentType="text/html; charset=UTF-8" import="java.util.*,java.text.*"%><!DOCTYPE html><title>day</title><% if (request.getParameter("in") != null) session.setAttribute("u", "yamada"); %><p>jsp=<%=new SimpleDateFormat("yyyy-MM-dd").format(new Date())%></p><p>boot=<%=application.getAttribute("boot")%></p><p>u=<%=session.getAttribute("u")%></p>');
     const { ok, ask } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const real = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
@@ -1262,7 +1262,7 @@ public class ${name} extends HttpServlet {
     await t.write(W + 'Lock.java', reserve('Lock', true));
     await t.write('WebSample/src/main/webapp/pr.jsp', '<%@ page contentType="text/plain; charset=UTF-8"%><% String u = request.getParameter("u"); if (u != null) session.setAttribute("u", u); String ms = request.getParameter("ms"); if (ms != null) Thread.sleep(Long.parseLong(ms)); if (request.getParameter("bad") != null) throw new RuntimeException("わざと"); String st = request.getParameter("st"); if (st != null) response.setStatus(Integer.parseInt(st)); %>u=<%=session.getAttribute("u")%>');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const F = 'WebSample/test/P.scenario';
@@ -1395,7 +1395,7 @@ public class Api {
     await t.write(M + 'java/boot/Api.java', api(''));
     await t.write(M + 'webapp/jstl.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><%@ taglib prefix="c" uri="jakarta.tags.core"%><c:forEach begin="1" end="3" var="i">[${i}]</c:forEach>');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     await ok(['sql', "CREATE DATABASE spring; USE spring; CREATE TABLE item (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50)); INSERT INTO item (name) VALUES ('最初')"], /Query OK/);
@@ -1488,10 +1488,47 @@ public class Json extends HttpServlet {
 }
 `);
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     await ok(['http', '/WebSample/json'], want);
+  },
+
+  async template(t) {
+    const { page } = t;
+    // ようこそ画面から作る。パスワードは、初期設定のものが入っている
+    await page.evaluate(() => window.ide.commands.welcome());
+    await page.click('.card:has-text("React + Spring Boot")');
+    assert.equal(await page.inputValue('#f-name'), 'TaskApp');
+    await page.fill('#f-name', '1App');
+    assert.ok(await page.isDisabled('dialog .primary'));
+    await page.fill('#f-name', 'Todo');
+    await page.fill('#f-database', 'todo_db');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => document.querySelector('.toasts')?.innerText.includes('▶ を押すと'));
+    // 開いた App.jsx のまま、▶ を押すだけで動く
+    await t.command('run');
+    const f = () => t.frame();
+    await page.waitForFunction(() => document.querySelector('.browser iframe')?.contentDocument?.body?.innerText.includes('残り 2 件'), null, { timeout: 90000 });
+    assert.deepEqual(await f().locator('li span').allInnerTexts(), ['React の画面を見る', 'やることを追加する', 'App.jsx を書き換える']);
+
+    const { ok } = await link(t);
+    await page.click('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    await ok(['build', 'Todo'], /^エラーはありません/);
+    await ok(['fill', 'やること', '牛乳を買う'], /入力しました/);
+    await ok(['click', '追加', '--nth', '1'], /POST \/Todo\/api\/tasks → 201[\s\S]*牛乳を買う[\s\S]*残り 3 件/);
+    await ok(['click', '追加', '--nth', '1'], /POST \/Todo\/api\/tasks → 400[\s\S]*やることを入力してください/);
+    await ok(['click', '削除', '--nth', '1'], /DELETE \/Todo\/api\/tasks\/1 → 204/);
+    await f().locator('li input').first().click();
+    await f().locator('text=残り 2 件').waitFor();
+    await ok(['sql', '--db', 'todo_db', 'SELECT id, title, done FROM task ORDER BY id'], /2 .*やることを追加する .*1[\s\S]*3 .*0[\s\S]*4 .*牛乳を買う .*0/);
+    await ok(['http', 'DELETE', '/Todo/api/tasks/99'], /HTTP 404[\s\S]*99 番はありません/, 0);
+    // 配備し直しても、データは増えない
+    await ok(['http', '/Todo/api/tasks'], /HTTP 200[\s\S]*牛乳を買う/, 0, { edit: ['Todo/src/main/java/app/task/Task.java', await page.evaluate(() => window.ide.workspace.read('Todo/src/main/java/app/task/Task.java') + '// 直した\n')] });
+    await ok(['sql', '--db', 'todo_db', 'SELECT COUNT(*) AS c FROM task'], /\b3\b/);
+    await ok(['test', 'Todo'], /成功 4、失敗 0/);
   },
 
   async maven(t) {
@@ -1543,7 +1580,7 @@ public class Api {
 }
 `);
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     await ok(['build', 'WebSample'], /org\.springframework/, 1);
@@ -1605,6 +1642,12 @@ class WebTest {
     await ok(['build', 'WebSample'], /警告 +WebSample\/pom\.xml:\d+ +com\.example:nothing:1\.0 を取れません: Maven Central に見つかりません/, 0, { edit: ['WebSample/pom.xml', pom(dep('com.example', 'nothing', '<version>1.0</version>'))] });
     await ok(['build', 'WebSample'], /警告 +WebSample\/pom\.xml:\d+ +com\.example:none の version が分かりません/, 0, { edit: ['WebSample/pom.xml', pom(dep('com.example', 'none'))] });
     await ok(['build', 'WebSample'], /エラー +WebSample\/pom\.xml:\d+ +pom\.xml を読めません: 閉じタグ/, 1, { edit: ['WebSample/pom.xml', pom('<dependency><a></dependency>')] });
+    // 返事が来ないときは、取り直す
+    let held = 0;
+    await page.context().route(/commons-lang3-3\.19\.0\.jar/, (r) => { if (held++) r.continue(); });
+    await ok(['build', 'WebSample'], /エラーはありません/, 0, { edit: ['WebSample/pom.xml', pom(dep('org.apache.commons', 'commons-lang3', '<version>3.19.0</version>'))] });
+    assert.equal(held, 2);
+    await page.context().unroute(/commons-lang3-3\.19\.0\.jar/);
     // 2 回目からは、ネットにつながらなくても動く
     await page.context().route('https://storage.googleapis.com/**', (r) => r.abort());
     await ok(['build', 'WebSample'], /エラーはありません/, 0, { edit: ['WebSample/pom.xml', pom()] });
@@ -1679,7 +1722,7 @@ export default function App() {
       'src/logo.svg': [...svg('red')],
     }).map(([k, v]) => [F + k, v]));
     const { ok, ask } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
 
@@ -1742,7 +1785,7 @@ public class Boot implements ServletContextListener {
 `);
     await t.write('WebSample/src/main/webapp/rd.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><title>rd</title><p>boot=<%=application.getAttribute("boot")%></p>');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const count = () => page.evaluate(async () => (await import('./js/servers.js')).serverConsole().text.split('[配備]').length - 1);
@@ -1791,7 +1834,7 @@ public class Boot implements ServletContextListener {
   async excel(t) {
     const { page } = t;
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     await t.write('WebSample/src/main/webapp/xl.jsp', `<%@ page contentType="text/html; charset=UTF-8" import="java.sql.*"%><!DOCTYPE html><title>xl</title><h1>備品 &lt;一覧&gt;</h1><%
@@ -1911,7 +1954,7 @@ case [X]-03-${'なが'.repeat(16)}2 名前が重なる
   async difference(t) {
     const { page } = t;
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const D = 'HelloJava/src/df/D.java';
@@ -1951,7 +1994,7 @@ public class D {
     await t.write(W + 'p.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>p</title><p>はい</p><form action="p.jsp"><label>合言葉 <input type="password" name="q"></label><button>送る</button></form>');
     await t.write('WebSample/test/make.sql', 'SELECT 1;');
     const { ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const F = 'WebSample/test/S.scenario';
@@ -2040,7 +2083,7 @@ case A-3 --restore 二
   async gaps(t) {
     const { page } = t;
     const { ask, ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const bad = [];
@@ -2206,7 +2249,7 @@ public class ItemServlet extends HttpServlet {
 `);
     await t.write('HelloJava/src/tr/Loop.java', 'package tr;\npublic class Loop {\n\tpublic static void main(String[] args) {\n\t\tint sum = 0;\n\t\tfor (int i = 1; i <= 3; i++) {\n\t\t\tsum += i;\n\t\t}\n\t\tint[] a = {1, 2};\n\t\tString s = null;\n\t\tSystem.out.println("合計 " + sum);\n\t\tSystem.out.println(s.length());\n\t}\n}\n');
     const { ask, ok } = await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
 
@@ -2252,7 +2295,7 @@ public class ItemServlet extends HttpServlet {
   async recover(t) {
     const { page } = t;
     await link(t);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
     const at = async (p, f, ...a) => p.evaluate(`(async (...a) => { const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('work'); const d = await root.getDirectoryHandle('.java-ide', { create: true }); return (${f})(d, ...a); })(${a.map((x) => JSON.stringify(x)).join(',')})`);
@@ -2762,7 +2805,7 @@ public class DbServlet extends HttpServlet {
 
     // 許可するまでは動かない
     await ok(['run', 'HelloJava/src/intro/Hello.java'], /許可されていません/, 126);
-    await page.check('.claude section:has-text("Claude からの実行") input');
+    await page.click('.claude section:has-text("Claude からの実行") input');
     await page.click('dialog .primary');
     await page.waitForFunction(() => window.ide.folder.agent);
 

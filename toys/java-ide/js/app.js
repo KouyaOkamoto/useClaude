@@ -203,9 +203,16 @@ function welcome() {
   const element = h('div.welcome', {}, h('div.welcome-in', {}, h('h1', {}, 'ようこそ'), h('p', {}, 'Java・Tomcat・MySQL がすべてこのタブの中で動きます。インストールは要りません。'),
     h('div.cards', {}, card('import', 'プロジェクトを取り込む', '配られた zip やフォルダーを、そのまま開きます', () => wizards.openProjects()), card('project', 'Java プロジェクトを作る', '空のプロジェクトから始めます', () => wizards.newProject(false)),
       card('java', 'Java を動かしてみる', 'Hello.java を開いて、上の ▶ を押すと実行できます', () => sample('HelloJava', 'src/intro/Hello.java')), card('debug', 'デバッガを使ってみる', 'Average.java の中の手順どおりに、バグを探します', () => sample('HelloJava', 'src/debug/Average.java')),
-      card('junit', 'テストを書いてみる', 'PriceTest.java を ▶ で実行し、失敗を直してバーを緑にします', () => sample('JUnitSample', 'test/shop/PriceTest.java')), card('database', 'データベースを使ってみる', 'setup.sql を実行してから、main/Main.java を動かします', () => sample('JdbcSample', 'sql/setup.sql')), card('webproject', 'Web アプリを動かしてみる', 'サーブレットを開いて ▶ を押すと、Tomcat が始まります', () => sample('WebSample', 'src/main/java/servlet/HelloServlet.java'))),
+      card('junit', 'テストを書いてみる', 'PriceTest.java を ▶ で実行し、失敗を直してバーを緑にします', () => sample('JUnitSample', 'test/shop/PriceTest.java')), card('database', 'データベースを使ってみる', 'setup.sql を実行してから、main/Main.java を動かします', () => sample('JdbcSample', 'sql/setup.sql')), card('webproject', 'Web アプリを動かしてみる', 'サーブレットを開いて ▶ を押すと、Tomcat が始まります', () => sample('WebSample', 'src/main/java/servlet/HelloServlet.java')), card('webproject', 'React + Spring Boot で作る', '画面・API・データベースがつながったアプリから始めます', newReact)),
     h('p.note', {}, 'ファイルとデータベースは、このブラウザーの中だけに保存されます。ブラウザーのデータを消すと失われるので、大事なものは「ファイル → エクスポート」で書き出してください。')));
   workbench.open({ id: 'welcome', title: 'ようこそ', icon: 'welcome', element, dirty: false });
+}
+async function newReact() {
+  const file = await wizards.newReactProject();
+  if (!file) return;
+  reveal(file);
+  openFile(file);
+  toast('▶ を押すと、Tomcat に配備してブラウザーに表示します');
 }
 async function sample(project, file) {
   if (!workspace.exists(project)) await workspace.apply(sampleFiles(project));
@@ -229,7 +236,7 @@ const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen()
 const has = () => Boolean(target());
 const split = (side) => { if (!workbench.splitEditor(side)) toast('分割するには、ファイルをもう 1 つ開いてください'); };
 const C = {
-  newJavaProject: ['Java プロジェクト', 'project', '', () => wizards.newProject(false)], newWebProject: ['動的 Web プロジェクト', 'webproject', '', () => wizards.newProject(true)],
+  newJavaProject: ['Java プロジェクト', 'project', '', () => wizards.newProject(false)], newWebProject: ['動的 Web プロジェクト', 'webproject', '', () => wizards.newProject(true)], newReactProject: ['React + Spring Boot プロジェクト', 'webproject', '', newReact],
   newPackage: ['パッケージ', 'package', '', () => wizards.newPackage(target())], newClass: ['クラス', 'class', '', () => wizards.newType(target(), 'class')], newInterface: ['インターフェース', 'interface', '', () => wizards.newType(target(), 'interface')], newEnum: ['列挙型', 'enum', '', () => wizards.newType(target(), 'enum')], newRecord: ['レコード', 'record', '', () => wizards.newType(target(), 'record')], newAnnotation: ['注釈', 'annotation', '', () => wizards.newType(target(), 'annotation')],
   newServlet: ['サーブレット', 'servlet', '', () => wizards.newServlet(target())], newJsp: ['JSP ファイル', 'jsp', '', () => wizards.newFile(target(), 'jsp')], newHtml: ['HTML ファイル', 'html', '', () => wizards.newFile(target(), 'html')], newCss: ['CSS ファイル', 'css', '', () => wizards.newFile(target(), 'css')], newWebXml: ['web.xml（デプロイメント記述子）', 'xml', '', () => wizards.newFile(target(), 'xml')], newSql: ['SQL ファイル', 'sql', '', () => wizards.newFile(target(), 'sql')], newFolder: ['フォルダー', 'folder', '', () => wizards.newFolder(target())], newFile: ['ファイル', 'file', '', () => wizards.newFile(target())], samples: ['サンプル・プロジェクト…', 'project', '', () => wizards.addSamples()],
   openProjects: ['ファイル・システムからプロジェクトを開く…', 'import', '', () => wizards.openProjects()], importProjects: ['インポート(I)…', 'import', '', () => wizards.openProjects()], exportProjects: ['エクスポート(O)…', 'export', '', () => wizards.exportProjects(target()?.split('/')[0])],
@@ -265,7 +272,7 @@ function properties() {
   return dialog({ title: `${baseName(t)} のプロパティー`, width: 560, content: h('table.keys', {}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))), buttons: [{ label: 'OK', value: true, primary: true }] });
 }
 
-const newItems = () => [item('newJavaProject'), item('newWebProject'), '-', item('newPackage'), item('newClass'), item('newInterface'), item('newEnum'), item('newRecord'), item('newAnnotation'), '-', item('newTest'), '-', item('newServlet'), item('newJsp'), item('newHtml'), item('newCss'), item('newWebXml'), item('newSql'), '-', item('newFolder'), item('newFile'), '-', item('samples')];
+const newItems = () => [item('newJavaProject'), item('newWebProject'), item('newReactProject'), '-', item('newPackage'), item('newClass'), item('newInterface'), item('newEnum'), item('newRecord'), item('newAnnotation'), '-', item('newTest'), '-', item('newServlet'), item('newJsp'), item('newHtml'), item('newCss'), item('newWebXml'), item('newSql'), '-', item('newFolder'), item('newFile'), '-', item('samples')];
 const runItems = () => [item('runServer'), item('runJava'), item('runTest'), '-', item('runConfig')];
 const debugItems = () => [item('debugServer'), item('debugJava'), item('debugTest')];
 const perspectiveItems = () => Object.entries(PERSPECTIVES).map(([k, p]) => ({ label: p.label, icon: p.icon, checked: workbench.perspective === k, run: () => workbench.setPerspective(k) }));
