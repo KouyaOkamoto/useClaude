@@ -2,18 +2,12 @@ package ide;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.URL;
 import java.net.URLClassLoader;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 
 import org.apache.tomcat.JarScanType;
 
@@ -32,19 +26,13 @@ final class Libs {
 
     private Libs(String key, File[] jars) throws IOException {
         this.key = key;
-        List<URL> urls = new ArrayList<>();
-        for (File f : jars) {
-            urls.add(f.toURI().toURL());
-            try (JarFile jar = new JarFile(f)) {
-                for (Enumeration<JarEntry> e = jar.entries(); e.hasMoreElements();) {
-                    String n = e.nextElement().getName();
-                    if (!n.startsWith("META-INF/")) continue;
-                    if (n.endsWith(".tld")) tlds.add(f.getName());
-                    if (n.equals("META-INF/web-fragment.xml") || n.startsWith("META-INF/resources/")) fragments.add(f.getName());
-                }
+        loader = new JarLoader("WEB-INF/lib", Arrays.asList(jars), Libs.class.getClassLoader()) {
+            @Override protected void entry(File jar, String n) {
+                if (!n.startsWith("META-INF/")) return;
+                if (n.endsWith(".tld")) tlds.add(jar.getName());
+                if (n.equals("META-INF/web-fragment.xml") || n.startsWith("META-INF/resources/")) fragments.add(jar.getName());
             }
-        }
-        loader = new URLClassLoader("WEB-INF/lib", urls.toArray(new URL[0]), Libs.class.getClassLoader());
+        };
     }
 
     /** 使い回す jar。Spring を使わないアプリなら null */

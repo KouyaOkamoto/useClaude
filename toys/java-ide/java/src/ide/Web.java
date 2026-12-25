@@ -107,7 +107,17 @@ final class Web {
         ctx.setParentClassLoader(libs == null ? Web.class.getClassLoader() : libs.loader);
         ctx.addLifecycleListener(new Tomcat.DefaultWebXmlListener());
         ctx.addLifecycleListener(event -> {
-            if (event.getType().equals(Lifecycle.CONFIGURE_START_EVENT)) useJavac(event.getLifecycle());
+            if (!event.getType().equals(Lifecycle.CONFIGURE_START_EVENT)) return;
+            useJavac(event.getLifecycle());
+            // jar のクラス。Spring のアプリでは JarLoader が、利用者のクラスでは Build が、もう済ませている
+            if (libs == null && ctx.getLoader().getClassLoader() instanceof org.apache.catalina.loader.WebappClassLoaderBase l) {
+                l.addTransformer(new java.lang.instrument.ClassFileTransformer() {
+                    @Override public byte[] transform(ClassLoader loader, String name, Class<?> c, java.security.ProtectionDomain d, byte[] code) {
+                        byte[] b = Reflect.adapt(code);
+                        return b == code ? null : b;
+                    }
+                });
+            }
         });
         org.apache.catalina.startup.ContextConfig config = new org.apache.catalina.startup.ContextConfig() {
             // 使い回す理由は、org/apache/tomcat/util/descriptor/web/WebXmlParser.java

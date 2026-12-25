@@ -91,6 +91,8 @@ AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイ�
 - `ExecutorService` を `shutdown` するとページごと固まる。boolean の `VarHandle.compareAndSet` が終わらないためで、`Pools.java` でよけている
 - Tomcat の弱参照の表の中身が、入れた直後に消えることがある（`Web.java` の `StrongMap`）
 - 基本型の配列を `Serializable[]` に入れると `ClassCastException` になる。JUnit の `@ValueSource` がこれに当たるので、そのクラスだけ `java/src/org/junit` のものに差し替えている
+- `Class.isRecord` がいつも false、`Parameter` の名前がいつも `arg0` になる。Jackson が record を `{}` にし、Spring が引数の名前を見つけられないので、
+  利用者のクラスと jar のクラスを読むときに、呼び出しを `Reflect.java` の実装に置き換える（`isSealed` と `getNestHost` は直していない）
 
 ## 制限
 

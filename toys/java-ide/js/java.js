@@ -67,7 +67,7 @@ class Java extends EventTarget {
       s.onerror = () => reject(new Error('Java の実行環境（CheerpJ）を読み込めませんでした。ネットワークを確認してください'));
       document.head.append(s);
     });
-    await window.cheerpjInit({ version: 21, status: 'none', natives: this.#natives(), javaProperties: ['user.dir=' + CWD, 'java.awt.headless=true'] });
+    await window.cheerpjInit({ version: 21, status: 'none', natives: this.#natives(), javaProperties: ['user.dir=' + CWD, 'java.awt.headless=true', 'spring.output.ansi.enabled=never'] });
     const lib = await window.cheerpjRunLibrary([...CORE, ...TOMCAT].join(':'));
     this.#main = await lib.ide.Main;
     this.#set('loading', 'コンパイラを準備中…');
