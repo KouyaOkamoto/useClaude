@@ -1,0 +1,45 @@
+# 先に: sh .java-ide/ide.sh db save start --db deepsea（1 回も引いていない状態）
+set --db deepsea --table draw,wallet --restore start --width 390
+
+case IT1-01 10 回引くと 100 枚減って、10 件記録される
+  open /DeepSeaGacha/
+  expect "0 / 12 種" 300
+  click "10 回引く"
+  wait 5
+  expect-sql "SELECT COUNT(*), COUNT(DISTINCT creature_id) > 0 FROM draw" 10 1
+  expect-sql "SELECT SUM(c.rarity <> 'N') > 0 FROM draw d JOIN creature c ON c.id = d.creature_id" 1
+  click 海へ戻る
+  expect "10 回"
+
+case IT1-02 足りなければ 409 で、何も変わらない
+  sql "UPDATE wallet SET coins = 99"
+  http POST /DeepSeaGacha/api/draws -d '{"count":10}' --status 409 --json '{"message":"コインが足りません"}'
+  expect-sql "SELECT coins, (SELECT COUNT(*) FROM draw) FROM wallet" 99 0
+
+case IT1-03 1 回と 10 回のほかは 400
+  http POST /DeepSeaGacha/api/draws -d '{"count":-10}' --status 400
+  http POST /DeepSeaGacha/api/draws -d '{"count":1000}' --status 400
+  expect-db 0
+
+case IT1-04 同時に 3 つ頼んでも、1 回分のコインでは 1 つしか引けない
+  sql "UPDATE wallet SET coins = 10"
+  parallel --statuses 200,409,409
+    http POST /DeepSeaGacha/api/draws -d '{"count":1}' --session a
+    http POST /DeepSeaGacha/api/draws -d '{"count":1}' --session b
+    http POST /DeepSeaGacha/api/draws -d '{"count":1}' --session c
+  end
+  expect-sql "SELECT coins, (SELECT COUNT(*) FROM draw) FROM wallet" 0 1
+
+case IT1-05 49 回外したあとは SSR（シーラカンス）
+  sql "UPDATE wallet SET since_ssr = 49"
+  http POST /DeepSeaGacha/api/draws -d '{"count":1}'
+  expect-sql "SELECT creature_id FROM draw" 2
+  expect-sql "SELECT since_ssr FROM wallet" 0
+
+case IT1-06 コインは、100 枚より少ないときだけもらえる
+  http POST /DeepSeaGacha/api/allowance -d '{}' --status 409
+  sql "UPDATE wallet SET coins = 99"
+  open /DeepSeaGacha/
+  click "コインを 300 枚もらう"
+  expect 399
+  expect-sql "SELECT coins FROM wallet" 399

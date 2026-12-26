@@ -140,6 +140,10 @@ AI からの実行は、`ide.sh` が `.java-ide/requests` に依頼のファイ�
 - `NullPointerException` の詳しい説明（どの変数が null か）は出ない。`new int[-1]` は `ArithmeticException` になる
 - Ctrl+N / Ctrl+W はブラウザーに取られるので、Alt+N / Alt+W を使う
 
+## 作例
+
+- [`examples/DeepSeaGacha`](examples/DeepSeaGacha/README.md): 深海の生き物を集めるガチャ。React + Spring Boot + MySQL。IDE の中だけで作って、テストまで通したもの
+
 ## 開発
 
 ```sh
