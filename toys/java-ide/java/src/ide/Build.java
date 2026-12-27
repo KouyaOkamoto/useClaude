@@ -81,6 +81,11 @@ final class Build {
      * JShell と同じ JavacTaskPool で使い回す。前のコンパイルのクラスは、そのつど忘れさせる
      */
     static final class Workshop {
+        /**
+         * 配備は裏のスレッドで、「問題」の検査や JSP のコンパイルは別のスレッドで動く。javac の中身と jar の表を使い回しているので、
+         * 重なると、できたクラスが相手のほうに入ったり、表が壊れて止まらなくなったりする。必ず 1 つずつ動かす
+         */
+        static final Object LOCK = new Object();
         final JavacTaskPool pool = new JavacTaskPool(1);
         final MemoryFiles files;
         /** クラスパスに、配備のたびに中身が変わる WEB-INF/classes があるか（JSP のコンパイル） */
@@ -98,7 +103,7 @@ final class Build {
         }
 
         <Z> Z run(List<String> options, DiagnosticCollector<JavaFileObject> dc, List<Source> units, JavacTaskPool.Worker<Z> worker) {
-            return pool.getTask(new java.io.StringWriter(), files, dc, options, null, units, task -> {
+            synchronized (LOCK) { return pool.getTask(new java.io.StringWriter(), files, dc, options, null, units, task -> {
                 Context context = ((JavacTaskImpl) task).getContext(); // call() の後は取れなくなる
                 int now = deploys;
                 if (deployed && seen != now) {
@@ -115,7 +120,7 @@ final class Build {
                     }
                     for (Symbol.ClassSymbol c : mine) syms.removeClass(c.packge().modle, c.flatname);
                 }
-            });
+            }); }
         }
     }
 
@@ -150,9 +155,11 @@ final class Build {
     /** purpose ごとに分ける（オプションの違う使い方を混ぜない） */
     static Workshop workshop(String purpose, String classPath) throws java.io.IOException {
         String key = purpose + "\n" + classPath;
-        Workshop w = WORKSHOPS.get(key);
-        if (w == null) WORKSHOPS.put(key, w = new Workshop(classPath));
-        return w;
+        synchronized (Workshop.LOCK) {
+            Workshop w = WORKSHOPS.get(key);
+            if (w == null) WORKSHOPS.put(key, w = new Workshop(classPath));
+            return w;
+        }
     }
 
     static final class Result {
@@ -166,11 +173,12 @@ final class Build {
     static Result compile(String classPath, List<Source> units) throws java.io.IOException {
         Workshop w = workshop("build", classPath);
         DiagnosticCollector<JavaFileObject> dc = new DiagnosticCollector<>();
-        w.files.classes = new LinkedHashMap<>();
         Result r = new Result();
-        r.ok = units.isEmpty() || w.run(OPTIONS, dc, units, JavacTask::call);
+        synchronized (Workshop.LOCK) {
+            w.files.classes = r.classes = new LinkedHashMap<>();
+            r.ok = units.isEmpty() || w.run(OPTIONS, dc, units, JavacTask::call);
+        }
         r.diagnostics = dc.getDiagnostics();
-        r.classes = w.files.classes;
         return r;
     }
 

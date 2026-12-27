@@ -15,6 +15,10 @@ export function toOuter(href) {
 }
 
 class Web {
+  /** 1 以上のあいだは、「このサイトを離れますか」を出さずにページを替える。出ると、人が答えるまで IDE ごと止まるので、AI が操作しているときと、自動の読み込み直しで使う */
+  quiet = 0;
+  /** 確認を出すページから離れた */
+  asked = false;
   server = 0;
   /** 配備し直している間は、アプリが一瞬なくなって 404 になるので、終わるまで待つ */
   deploying = Promise.resolve();
@@ -131,9 +135,12 @@ function rewrite(html) {
   const script = `<script>(()=>{const P=${JSON.stringify(PREFIX)},O=${JSON.stringify(ORIGIN)},f=(u)=>u.startsWith(O)?P+u.slice(O.length):u.startsWith("/")&&!u.startsWith("//")&&!u.startsWith(P)?P+u:u;`
     // AI が操作しているあいだは、ダイアログの答えを IDE に聞く（js/page.js）
     + 'for(const k of["alert","confirm","prompt"]){const o=window[k].bind(window);window[k]=(m="",d)=>{let g;try{g=top.ideDialog}catch(e){}return g?g(k,String(m),d):k==="prompt"&&d!==undefined?o(m,d):o(m)}}'
+    + 'addEventListener("beforeunload",(e)=>{if(!e.isTrusted)return;let q;try{q=top.ideLeave}catch(x){}if(!q||!q())return;e.stopImmediatePropagation();const s=document.createEvent("BeforeUnloadEvent");s.initEvent("beforeunload",false,true);dispatchEvent(s);if(s.defaultPrevented||s.returnValue)q(true)},true);'
     + 'addEventListener("click",(e)=>{const a=e.target.closest&&e.target.closest("a[href]");if(a)a.setAttribute("href",f(a.getAttribute("href")))},true);'
     + 'addEventListener("submit",(e)=>{const a=e.target.getAttribute("action");if(a)e.target.setAttribute("action",f(a))},true);document.currentScript.remove()})()</scr' + 'ipt>';
   return /<head[^>]*>/i.test(text) ? text.replace(/<head[^>]*>/i, (h) => h + script) : /<html[^>]*>/i.test(text) ? text.replace(/<html[^>]*>/i, (h) => h + script) : /^\s*<!doctype[^>]*>/i.test(text) ? text.replace(/^\s*<!doctype[^>]*>/i, (h) => h + script) : script + text;
 }
 
 export const web = new Web();
+// ページに差し込んだ処理が呼ぶ。asked は、確認を出すページだったとき
+window.ideLeave = (asked) => { if (asked) web.asked = true; return web.quiet > 0; };

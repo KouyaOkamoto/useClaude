@@ -2,7 +2,7 @@
 // 1 行が 1 つの命令で、書き方は ide.sh と同じ。case で始まる行でケースに分ける。
 import { formatResult } from './mysql-client.js';
 
-const STEPS = new Set(['open', 'look', 'fill', 'click', 'expect', 'http', 'sql', 'shot', 'wait', 'expect-db', 'expect-sql']);
+const STEPS = new Set(['open', 'look', 'fill', 'click', 'drag', 'expect', 'http', 'sql', 'shot', 'wait', 'expect-db', 'expect-sql']);
 const SETTINGS = { '--db': 'db', '--table': 'table', '--restore': 'restore', '--width': 'width', '--secret': 'secret', '--hide-column': 'hide', '--today': 'today' };
 const TOKYO = 9 * 3600000;
 const DAY = 86400000;
@@ -78,6 +78,7 @@ export function parse(text) {
         group.broken = true; // 書き方の間違いで抜けたら、数は確かめない
         group.group.push({ line: n + 1, text: line, name, words: given, ...expectations(name, args) });
         group.words.push(name, ...given); // 証跡が古いかどうか（js/stale.js）は、中の手順も合わせて見る
+        if (group.group.at(-1).want.save) throw new Error('--save は、parallel の中では使えません');
         group.broken = was;
         return;
       }
@@ -143,6 +144,21 @@ export function parse(text) {
   if (!errors.length && !cases.length) errors.push('case の行がありません');
   if (errors.length) throw new Error(errors.join('\n'));
   for (const c of cases) c.set = { ...common, ...c.set };
+  // 名前の書き間違い。--save を使わないファイルの ${…} は、ただの文字
+  const all = [before, ...[...states.values()].map((c) => c.steps), ...cases.map((c) => c.steps)];
+  if (all.flat().some((s) => s.want?.save)) {
+    const see = (steps, names) => {
+      for (const s of steps.flatMap((x) => x.group ?? [x])) {
+        for (const [, k] of s.words.join('\n').matchAll(NAMED)) if (!names.has(k)) errors.push(`${s.line} 行目: \${${k}} は、ここまでの http … --save で付けていない名前です\n    ${s.text}`);
+        for (const w of s.want?.save ?? []) names.add(w.name);
+      }
+      return names;
+    };
+    const first = see(before, new Set());
+    for (const c of states.values()) see(c.steps, new Set());
+    for (const c of cases) see(c.steps, new Set(first));
+    if (errors.length) throw new Error(errors.join('\n'));
+  }
   for (const c of states.values()) {
     c.set = { db: common.db, ...(common.today === undefined ? {} : { today: common.today }), ...c.set };
     if (!c.set.db) throw new Error(`${c.line} 行目: state には、set か state の行に --db が必要です`);
@@ -151,17 +167,42 @@ export function parse(text) {
   return { before, states, cases };
 }
 
+const NAMED = /\$\{([\w\u0080-\uffff]+)\}/g;
+/** ${名前} を、--save で付けた値に替えた手順 */
+export function bind(step, vars) {
+  if (!vars.size) return step;
+  const put = (v) => (typeof v === 'string' ? v.replace(NAMED, (all, k) => vars.get(k) ?? all) : Array.isArray(v) ? v.map(put) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, put(x)])) : v);
+  const { want } = step;
+  return { ...step, args: put(step.args), ...(want ? { want: { ...want, has: put(want.has), exact: put(want.exact), json: put(want.json) } } : {}) };
+}
+/** 応答の本文から --save の値を取り出す。Map。取り出せなければ、理由の文 */
+export function pick(save, body) {
+  let json;
+  try { json = JSON.parse(body); } catch { return '--save: 応答の本文が JSON ではありません'; }
+  const out = new Map();
+  for (const { name, path } of save) {
+    const v = path.reduce((x, k) => (x !== null && typeof x === 'object' && Object.hasOwn(x, k) ? x[k] : undefined), json);
+    if (v === undefined || v === null) return `--save: 応答に /${path.join('/')} がありません`;
+    out.set(name, typeof v === 'string' ? v : JSON.stringify(v));
+  }
+  return out;
+}
+
 /** どの手順にも付けられる確かめ方を抜き出す。--status 番号、--has 文字、--blocked（入力チェックで止まる）、--exact 文字（改行と空白も区別）。
  * http には、--empty（本文がない）と --json '…'（書き方や項目の順番によらず、中身が同じ）も */
 function expectations(name, args) {
-  if (!['open', 'click', 'fill', 'http', 'sql'].includes(name)) return { args };
+  if (!['open', 'click', 'fill', 'drag', 'http', 'sql'].includes(name)) return { args };
   const rest = [];
   const want = { status: null, has: [], exact: [], json: null, empty: false, blocked: false };
   while (args.length) {
     const a = args.shift();
     if (a === '--blocked') want.blocked = true;
     else if (a === '--empty' && name === 'http') want.empty = true;
-    else if (['--status', '--has', '--exact'].includes(a) || (a === '--json' && name === 'http')) {
+    else if (a === '--save' && name === 'http') {
+      const m = /^([\w\u0080-\uffff]+)=((?:\/[^/]*)+)$/.exec(args.shift() ?? '');
+      if (!m) throw new Error('--save は、名前=/場所 と書きます（例: --save token=/token、--save id=/items/0/id）');
+      (want.save ??= []).push({ name: m[1], path: m[2].slice(1).split('/').map((x) => x.replace(/~1/g, '/').replace(/~0/g, '~')) });
+    } else if (['--status', '--has', '--exact'].includes(a) || (a === '--json' && name === 'http')) {
       if (!args.length) throw new Error(`${a} に値がありません`);
       const v = args.shift();
       if (a === '--has') want.has.push(v);

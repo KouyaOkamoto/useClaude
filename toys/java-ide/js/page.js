@@ -4,7 +4,7 @@ import { isSecret, plain as shown, secrets } from './mask.js';
 import { web } from './web.js';
 
 /** できない理由を、そのまま AI に返す */
-export class Unable extends Error { constructor(message, code = 1) { super(message); this.code = code; } }
+export class Unable extends Error { constructor(message, code = 1, missing = false) { super(message); this.code = code; this.missing = missing; } }
 
 const FIELDS = 'input:not([type=hidden],[type=submit],[type=button],[type=reset],[type=image]),textarea,select';
 const BUTTONS = 'button,input[type=submit],input[type=button],input[type=reset],input[type=image],[role=button]';
@@ -79,18 +79,21 @@ function css(doc, selector) {
   try { return [...doc.querySelectorAll(selector)]; } catch { throw new Unable(`CSS セレクターの書き方が違います: ${selector}`, 2); }
 }
 
-/** 名前に合う要素をすべて。field: 入力欄だけ */
+/** ファイルの欄は、見えないようにして、別のボタンから開く画面が多い */
+const hiddenFile = (e) => e.type === 'file' && e.localName === 'input' && !visible(e);
+
+/** 名前に合う要素をすべて。field: 入力欄だけ。隠れたファイルの欄は、名前がちょうど合うときだけ */
 function matches(doc, name, { field = false, within = null } = {}) {
   let pool;
   let tiers;
   if (/^css=/.test(name)) {
-    pool = css(doc, name.slice(4)).filter(visible);
+    pool = css(doc, name.slice(4)).filter((e) => visible(e) || field && hiddenFile(e));
     tiers = [() => true];
   } else {
-    pool = css(doc, field ? FIELDS : `${CLICKS},${FIELDS}`).filter(visible);
+    pool = css(doc, field ? FIELDS : `${CLICKS},${FIELDS}`).filter((e) => visible(e) || field && hiddenFile(e));
     const want = plain(name);
     if (!want) throw new Unable('対象の名前が空です', 2);
-    tiers = [(e) => names(e).includes(want), (e) => e.name === name || e.id === name, (e) => names(e).some((n) => n.includes(want))];
+    tiers = [(e) => names(e).includes(want), (e) => e.name === name || e.id === name, (e) => !hiddenFile(e) && names(e).some((n) => n.includes(want))];
   }
   if (within !== null) {
     // その文字のある行から外へたどって、最初に見つかる範囲で選ぶ。
@@ -117,7 +120,7 @@ function row(e) { const r = e.closest('tr,li,[role=row]'); return r ? `　…「
 
 export function find(doc, name, { nth, ...o } = {}) {
   const list = matches(doc, name, o);
-  if (!list.length) throw new Unable(`${o.field ? '入力欄' : '押せるもの'}が見つかりません: ${name}${o.within == null ? '' : `（「${o.within}」の近く）`}\n画面にあるものは look で確かめられます。`);
+  if (!list.length) throw new Unable(`${o.field ? '入力欄' : '押せるもの'}が見つかりません: ${name}${o.within == null ? '' : `（「${o.within}」の近く）`}\n画面にあるものは look で確かめられます。`, 1, true);
   if (nth !== undefined) { if (!list[nth - 1]) throw new Unable(`${list.length} 個しかありません: ${name}`); return list[nth - 1]; }
   if (list.length > 1) throw new Unable(`「${name}」に合うものが ${list.length} 個あります。--in 同じ行の文字、または --nth 番号 で 1 つに決めてください:\n${list.slice(0, 20).map((e, i) => `  ${i + 1}. ${describe(e)}${row(e)}`).join('\n')}${list.length > 20 ? '\n  …' : ''}`, 2);
   return list[0];
@@ -126,7 +129,9 @@ export function find(doc, name, { nth, ...o } = {}) {
 /** 名前の一部だけで選んだときの注意。目当てのボタンが消えていて、似た名前の別のものを選んだのかもしれない */
 export const loose = (e, name) => (/^css=/.test(name) || names(e).includes(plain(name)) || e.name === name || e.id === name || squeeze(e.textContent) === squeeze(name) ? [] : [`注意: 「${name}」にちょうど合うものがないので、名前の一部が合う${describe(e)}を選びました。`]);
 
-export const count = (doc, name) => (/^css=/.test(name) ? css(doc, name.slice(4)).filter(visible).length : holders(doc, name).length);
+/** 閉じた選択欄の選択肢は、欄が見えていれば数える */
+const countable = (e) => visible(/^(option|optgroup)$/.test(e.localName) ? e.closest('select') ?? e : e);
+export const count = (doc, name) => (/^css=/.test(name) ? css(doc, name.slice(4)).filter(countable).length : holders(doc, name).length);
 
 /** --in の範囲の文字（省くとページ全体） */
 export function textOf(doc, within = null) {
@@ -170,7 +175,8 @@ export function click(e) {
     note.push('新しいタブで開く指定ですが、このタブで開きました。');
     setTimeout(() => { t.target = old; }, 0);
   }
-  e.click();
+  // SVG の中の要素には click() がない
+  if (e.click) e.click(); else e.dispatchEvent(new win.MouseEvent('click', o));
   return note;
 }
 
@@ -223,6 +229,67 @@ export function fill(e, value, file) {
   return { said: `${what}に「${e.type === 'password' ? '＊'.repeat(e.value.length) : e.value}」`, note };
 }
 
+/**
+ * draggable な要素をつかんで、別の場所に落とす（HTML のドラッグ＆ドロップ）。to は、落とす先に見える文字か css=
+ */
+export async function drag(doc, name, to, { nth, toNth } = {}) {
+  const win = doc.defaultView;
+  const choose = (list, what, n, option) => {
+    if (n !== undefined) { if (!list[n - 1]) throw new Unable(`${list.length} 個しかありません: ${what}`); return list[n - 1]; }
+    if (list.length > 1) throw new Unable(`「${what}」に合うものが ${list.length} 個あります。${option} 番号 で 1 つに決めてください:\n${list.slice(0, 20).map((e, i) => `  ${i + 1}. ${e.localName}「${squeeze(e.innerText).slice(0, 40)}」`).join('\n')}`, 2);
+    return list[0];
+  };
+  const look = (text) => {
+    if (/^css=/.test(text)) return css(doc, text.slice(4)).filter(visible);
+    const named = css(doc, '[aria-label]').filter((e) => visible(e) && plain(e.getAttribute('aria-label')) === plain(text));
+    return named.length ? named : holders(doc, text);
+  };
+  const found = look(name);
+  if (!found.length) throw new Unable(`つかむものが見つかりません: ${name}\n画面にあるものは look で確かめられます。`, 1, true);
+  const from = choose([...new Set(found.map((e) => e.closest('[draggable=true]')).filter(Boolean))], name, nth, '--nth');
+  if (!from) throw new Unable(`「${name}」は、ドラッグできるもの（draggable）ではありません`);
+  const places = look(to).filter((e) => !from.contains(e));
+  if (!places.length) throw new Unable(`落とす先が見つかりません: ${to}`, 1, true);
+  const target = choose(places, to, toNth, '--to-nth');
+  ready(from);
+  const data = new win.DataTransfer();
+  const send = (e, type, cancelable) => {
+    const r = e.getBoundingClientRect();
+    return !e.dispatchEvent(new win.DragEvent(type, { bubbles: true, cancelable, composed: true, view: win, dataTransfer: data, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+  };
+  if (send(from, 'dragstart', true)) throw new Unable(`「${name}」のドラッグは、画面のほうで止められました`);
+  await wait(50); // つかんだことを画面が覚えて、描き直すのを待つ
+  let place = null;
+  try {
+    send(from, 'drag', true);
+    // 列の全体を指したときは中の一覧に、列の見出しを指したときはすぐ下の一覧に落とす。見出しでなければ、隣は試さない（受け付けない列の代わりに、隣の列に落ちてしまう）
+    const near = [target, ...target.querySelectorAll('*')];
+    const title = target.closest('h1,h2,h3,h4,h5,h6,header,[role=heading]');
+    if (title?.nextElementSibling) near.push(title.nextElementSibling, ...title.nextElementSibling.querySelectorAll('*'));
+    for (const e of near.filter((x) => visible(x) && !from.contains(x)).slice(0, 100)) {
+      send(e, 'dragenter', true);
+      await wait(20);
+      if (send(e, 'dragover', true)) { place = e; break; }
+      send(e, 'dragleave', false);
+    }
+    if (!place) throw new Unable(`「${to}」には落とせません（dragover を受け付けませんでした）。落とす場所を css= で選ぶこともできます`);
+    await wait(20);
+    send(place, 'drop', true);
+  } finally { send(from.isConnected ? from : doc.body, 'dragend', false); }
+  return [`動かしました: 「${squeeze(from.innerText).slice(0, 40) || name}」を「${to}」へ`];
+}
+
+/** 出ていないものは、少し待って探し直す。自分では変わらないページなら待たない */
+export async function appear(win, look, s = 5) {
+  const end = performance.now() + s * 1000;
+  for (;;) {
+    try { return look(win.document); } catch (e) {
+      if (!e.missing || performance.now() > end || !lively(win.document) && win.document.readyState === 'complete' && !web.active) throw e;
+    }
+    await wait(100);
+  }
+}
+
 /** 欄で Enter を押す */
 export function enter(e) {
   const win = e.ownerDocument.defaultView;
@@ -256,6 +323,7 @@ export async function operate(win, action, { accept = false, answer = null, time
   const first = web.log.length;
   const start = performance.now();
   let leaving = false;
+  web.asked = false;
   const leave = () => { leaving = true; };
   const invalid = (e) => said.push(`入力チェック: ${describe(e.target)}: ${e.target.validationMessage}`);
   // ページに差し込んである処理（web.js）が、alert などの代わりにこれを呼ぶ。本物のダイアログは、答えるまで IDE ごと止まる
@@ -285,6 +353,7 @@ export async function operate(win, action, { accept = false, answer = null, time
       if (now - start > time * 1000) { late = true; break; }
     }
     if (leaving && !late) { try { if (win.document === doc) said.push('画面は変わりませんでした（ダウンロードなど）。'); } catch { /* 同上 */ } }
+    if (web.asked) said.push('「このサイトを離れますか」の確認が出るページでしたが、出さずに離れました。');
     return { value, said, late, requests: web.log.slice(first).filter((r) => !/^(style|script|image|font)$/.test(r.destination ?? '')) };
   } finally {
     delete window.ideDialog;
@@ -299,8 +368,8 @@ export function outline(doc) {
   const lines = [];
   const same = new Map();
   for (const e of css(doc, `${FIELDS},${CLICKS}`)) {
-    if (!visible(e)) continue;
-    const flags = [e.required && '必須', e.matches(':disabled') && '無効', e.readOnly && e.matches('input,textarea') && '読み取り専用', e.maxLength > 0 && `${e.maxLength} 文字まで`].filter(Boolean);
+    if (!visible(e) && !hiddenFile(e)) continue;
+    const flags = [hiddenFile(e) && '隠れているファイルの欄', e.required && '必須', e.matches(':disabled') && '無効', e.readOnly && e.matches('input,textarea') && '読み取り専用', e.maxLength > 0 && `${e.maxLength} 文字まで`].filter(Boolean);
     const id = e.matches(FIELDS) && (e.name || e.id) ? ` (${e.name || e.id})` : '';
     let value = '';
     if (e.type === 'checkbox' || e.type === 'radio') value = e.checked ? ' = オン' : ' = オフ';

@@ -18,7 +18,7 @@ import { prefs } from './prefs.js';
 const EVIDENCE = 'evidence';
 export const SERVER = 'ローカル・ホスト の Tomcat v11.0 サーバー';
 const state = { status: 'stopped', debug: false, id: 0, page: null };
-/** 配備してあるもの: プロジェクト → 'ok'（同期済み）| 'dirty'（再公開が必要）| 'error' */
+/** 配備してあるもの: プロジェクト → 'ok'（同期済み）| 'dirty'（再公開が必要）| 'static'（置き直すだけでよい）| 'busy'（反映している途中）| 'error' */
 const published = new Map();
 /** 行と変数を記録できるようにコンパイルするプロジェクト（js/trace.js）。配備してあれば、配備し直しになる（true） */
 const recorded = new Set();
@@ -80,7 +80,7 @@ function menu(n, x = innerWidth / 2, y = innerHeight / 2) {
 
 function render() {
   const list = modules();
-  const label = { ok: '同期済み', dirty: '再公開', error: 'エラー' };
+  const label = { ok: '同期済み', dirty: '再公開', static: '再公開', busy: '公開中…', error: 'エラー' };
   const all = list.every((p) => published.get(p) === 'ok') ? '同期済み' : '再公開';
   tree.set([{ id: 'tomcat', icon: 'server', label: SERVER, openable: true, extra: `[${LABEL[state.status]}${state.status === 'started' ? (state.debug ? '（デバッグ）' : '') + '、' + all : ''}]`,
     children: list.map((p) => ({ id: 'm:' + p, icon: 'webproject', label: p, module: p, openable: true, extra: `[${label[state.status === 'started' ? published.get(p) ?? 'dirty' : 'ok']}]` })) }]);
@@ -146,6 +146,9 @@ async function screen(project) {
 }
 
 async function deploy(project) {
+  // 途中で変更が届くと 'dirty' か 'static' に変わる。そのときは、終わっても「同期済み」にしない
+  published.set(project, 'busy');
+  const done = (v) => { if (published.get(project) === 'busy') published.set(project, v); };
   const errors = (await builder.build(project)).filter((p) => p.error && !front.owns(p.file));
   if (errors.length) state.page?.write(`警告: プロジェクト ${project} にはコンパイル・エラーがあります。エラーのあるクラスは配備されません（${errors.length} 個）\n`, 'err');
   try {
@@ -157,9 +160,9 @@ async function deploy(project) {
     const job = java.deploy(state.id, project, points, files);
     web.deploying = job.catch(() => {});
     await job;
-    published.set(project, 'ok');
+    done('ok');
   } catch (e) {
-    published.set(project, 'error');
+    done('error');
     state.page?.write(String(e.message ?? e) + '\n', 'err');
     toast(`${project} を配備できませんでした。コンソールを見てください`, 'error');
   }
@@ -174,9 +177,10 @@ export function publish(used = null) {
       const why = published.get(p);
       const old = p === used && (born.get(p) ?? '') !== day;
       if (why === 'ok' && !old) continue;
-      if (why === 'static' && !old) await java.publish(p, await screen(p));
-      else await deploy(p);
-      published.set(p, published.get(p) === 'static' ? 'ok' : published.get(p));
+      if (why !== 'static' || old) { await deploy(p); continue; }
+      published.set(p, 'busy');
+      try { await java.publish(p, await screen(p)); } catch (e) { published.set(p, 'dirty'); throw e; }
+      if (published.get(p) === 'busy') published.set(p, 'ok');
     }
     render();
   });
@@ -194,8 +198,8 @@ async function refresh() {
   try { url = e && toOuter(e.frame.contentWindow.location.href); } catch { /* 外のサイト */ }
   if (!url?.startsWith('http://localhost:8080/') || !list.includes(projectOf(url))) return;
   const loaded = new Promise((done) => { e.frame.addEventListener('load', done, { once: true }); setTimeout(done, 10000); });
-  e.reload();
-  await loaded;
+  web.quiet++;
+  try { e.reload(); await loaded; } finally { web.quiet--; }
   // 描くのも、API を呼ぶのも、読み込みのあと
   const start = performance.now();
   for (let last = start; performance.now() - last < 200 && performance.now() - start < 5000;) {
@@ -252,8 +256,10 @@ export async function prepare(project, debug = state.debug) {
     if (!published.has(project)) published.set(project, 'dirty');
     clearTimeout(timer);
     await publish(project);
-    await refresh();
   }
+  // 配備している間に保存されたものも、反映してから使う
+  for (let i = 0; i < 5 && ['dirty', 'static'].includes(published.get(project)); i++) { clearTimeout(timer); await publish(project); }
+  await refresh();
   return published.get(project) !== 'error';
 }
 
@@ -418,9 +424,22 @@ export function openBrowser(url) {
   if (url) e.go(url);
   return e;
 }
-/** 内部ブラウザーに表示し、読み込みが終わるのを待つ。{ status, url, title, text } を返す */
-export async function show(url) {
+/** 内部ブラウザーに表示し、読み込みが終わるのを待つ。{ status, url, title, text } を返す。# の後ろだけが違うときは読み込みが起きないので、reload を付けなければ、画面が変わるのを待つだけ */
+export async function show(url, reload = false) {
   const { frame } = openBrowser();
+  const next = new URL(toInner(url), location.href).href;
+  let now = '';
+  try { now = frame.contentWindow.location.href; } catch { /* 外のサイト */ }
+  if (next.includes('#') && next !== now && next.split('#')[0] === now.split('#')[0]) {
+    const win = frame.contentWindow;
+    const changed = new Promise((done) => { win.addEventListener('hashchange', done, { once: true }); setTimeout(done, 2000); });
+    win.location.href = next;
+    await changed;
+    if (!reload) {
+      openBrowser().address.value = url;
+      return { status: win.performance.getEntriesByType('navigation')[0]?.responseStatus || 0, url: toOuter(win.location.href), title: win.document.title, text: win.document.body?.innerText ?? '' };
+    }
+  }
   const loaded = new Promise((resolve) => {
     const done = () => { if (frame.contentWindow.location.href === 'about:blank') return; frame.removeEventListener('load', done); resolve(); };
     frame.addEventListener('load', done);

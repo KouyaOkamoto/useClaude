@@ -15,7 +15,7 @@ import { MySQLClient, splitSql, formatResult } from './mysql-client.js';
 import { databaseOf, dump, load, reset } from './snapshot.js';
 import * as script from './scenario.js';
 import { candidates, place, recorder } from './trace.js';
-import { clean, cleanReason, learn, maskCommand, maskDiff, maskTables, setRules } from './mask.js';
+import { clean, cleanReason, isSecret, learn, maskCommand, maskDiff, maskTables, secrets, setRules } from './mask.js';
 import * as stale from './stale.js';
 import * as coverage from './coverage.js';
 import { evidenceBook, specBook } from './excel.js';
@@ -138,6 +138,7 @@ async function deploy(url) {
 
 /** http の準備（配備まで）をして、送る関数を返す。parallel は、全部の準備が済んでから同時に送る */
 async function request(args) {
+  if (args.includes('--save')) throw new Refused('--save を使えるのは、scenario の中だけです');
   const [o, rest] = options(args, { '-d': 'data', '--data': 'data', '-H': 'headers', '-X': 'method', '--timeout': 'timeout', '--session': 'session' }, true);
   const method = (o.method ?? (/^[A-Za-z]+$/.test(rest[0] ?? '') ? rest.shift() : o.data === undefined ? 'GET' : 'POST')).toUpperCase();
   if (!rest[0]) throw new Refused('使い方: http [GET|POST|PUT|DELETE] /プロジェクト名/パス [-d 本文] [-H "名前: 値"] [--session browser|名前]');
@@ -301,7 +302,7 @@ const COMMANDS = {
 
   /** 命令を動かし、通った行と変数・例外・SQL を付ける。コードは書き換えず、止めもしない */
   async debug(args) {
-    const usage = '使い方: debug [場所 …] [--limit 回数] run・test・http・open・fill・click・scenario の命令\n場所: BookDao.java（全部）、BookDao.java:42、BookDao.java:40-60、BookDao.java#insert。省くと、SQL と例外だけ';
+    const usage = '使い方: debug [場所 …] [--limit 回数] run・test・http・open・fill・click・drag・scenario の命令\n場所: BookDao.java（全部）、BookDao.java:42、BookDao.java:40-60、BookDao.java#insert。省くと、SQL と例外だけ';
     const files = projects().flatMap((p) => workspace.javaFiles(p));
     const places = [];
     let limit = 200;
@@ -318,7 +319,7 @@ const COMMANDS = {
       places.push({ ...p, text: a, file: found[0] });
     }
     const [name, ...rest] = args;
-    if (!['run', 'test', 'http', 'open', 'fill', 'click', 'scenario'].includes(name)) throw new Refused(usage);
+    if (!['run', 'test', 'http', 'open', 'fill', 'click', 'drag', 'scenario'].includes(name)) throw new Refused(usage);
     if (tracing) throw new Refused(usage);
     await startJava();
     tracing = { places: places.map((p) => `${p.file}\t${p.from}\t${p.to}\t${p.method}`).join('\n'), projects: new Set(places.map((p) => p.file.split('/')[0])), limit };
@@ -379,35 +380,44 @@ const COMMANDS = {
 
   async test(args) {
     const [on, plain] = flagsOf(args, ['--coverage', '--coverage-add']);
-    if (on.size) {
-      const target = options([...plain], { '--timeout': 'timeout' }, true)[1][0];
-      const names = target ? [resolve(target.split('#')[0]).split('/')[0]] : projects().filter((n) => testFiles(n).length);
-      return withCoverage(on.has('--coverage-add'), names, `test ${plain.join(' ')}`.trim(), () => COMMANDS.test(plain));
-    }
-    const [o, [target]] = options(args, { '--timeout': 'timeout' }, true);
+    const [o, targets] = options([...plain], { '--timeout': 'timeout' }, true);
+    // どれかが違っていれば、1 つも動かさずに断る
+    const picked = targets.map((t) => {
+      const [path, method, ...more] = t.split('#');
+      const p = resolve(path);
+      if (more.length || method !== undefined && !(method && p.endsWith('.java'))) throw new Refused(`メソッドは、ファイル.java#メソッド名 と書いてください: ${t}`);
+      return { t, p, method, project: p.split('/')[0] };
+    });
+    if (on.size) return withCoverage(on.has('--coverage-add'), picked.length ? [...new Set(picked.map((x) => x.project))] : projects().filter((n) => testFiles(n).length), `test ${plain.join(' ')}`.trim(), () => COMMANDS.test(plain));
     const time = seconds(o.timeout, 120);
-    const [path, method] = (target ?? '').split('#');
-    const p = path ? resolve(path) : null;
     let out = '';
-    for (const n of p ? [p.split('/')[0]] : projects()) {
+    for (const n of picked.length ? new Set(picked.map((x) => x.project)) : projects()) {
       const added = await prepareTests(n);
       if (added.length) out += `${n} のビルド・パス（.classpath）に追加しました: ${added.join('、')}\n`;
     }
-    const names = p ? [p.split('/')[0]] : projects().filter((n) => testFiles(n).length);
-    if (method && !p?.endsWith('.java')) throw new Refused('メソッドは、ファイル.java#メソッド名 と書いてください');
+    const names = picked.length ? [...new Set(picked.map((x) => x.project))] : projects().filter((n) => testFiles(n).length);
+    const plan = names.map((project) => {
+      const mine = picked.length ? picked.filter((x) => x.project === project) : [{ t: project, p: project }];
+      const selection = mine.flatMap(({ t, p, method }) => {
+        const list = selectTests(p).map((c) => (method ? `${c}#${method}` : c));
+        if (!list.length) throw new Refused(`JUnit 5 のテストがありません: ${t}`);
+        return list;
+      });
+      // クラスを丸ごと選んでいれば、その中のメソッドは重ねて選ばない
+      const all = [...new Set(selection)];
+      return { project, title: picked.length ? mine.map(({ p, method }) => baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '')).join('、') : project, target: mine.map((x) => x.t).join(' '), selection: all.filter((c) => !c.includes('#') || !all.includes(c.split('#')[0])) };
+    });
     let code = 0;
-    for (const project of names) {
-      const selection = selectTests(p ?? project).map((c) => (method ? `${c}#${method}` : c));
-      if (!selection.length) throw new Refused(`JUnit 5 のテストがありません: ${path}`);
+    for (const { project, title, target, selection } of plan) {
       await startJava();
       await build(project);
       const r = report([project]);
       if (r.errors) { out += `${project}: コンパイルエラーがあるので、テストしていません。\n${r.text}\n`; code = 1; continue; }
-      const { session, page, done } = await step('テストの開始', runTests(project, p ? baseName(p).replace(/\.java$/, '') + (method ? `#${method}` : '') : project, selection, false, recording(project)));
+      const { session, page, done } = await step('テストの開始', runTests(project, title, selection, false, recording(project)));
       const text = () => `${notes(project)}${describe(session)}${page.text.trim() ? `\n===== 出力 =====\n${page.text.trimEnd()}\n` : ''}`;
       let status;
       try { status = await limit(done, time, () => stop(page)); } catch (e) { e.output = out + text(); throw e; }
-      if (!session.nodes.size || !session.tests.length && !session.bad.length) { out += `動かせるテストがありません: ${target ?? project}\n${page.text}`; code = 1; continue; }
+      if (!session.nodes.size || !session.tests.length && !session.bad.length) { out += `動かせるテストがありません: ${target}\n${page.text}`; code = 1; continue; }
       out += names.length > 1 ? `■ ${project}\n${text()}\n` : text();
       if (status) code = 1;
     }
@@ -476,14 +486,15 @@ const COMMANDS = {
 
   /** 利用者に見せるため、IDE の中のブラウザーでページを開く */
   async open(args) {
-    const [o, [path]] = options(args, { '--timeout': 'timeout' }, true);
-    if (!path) throw new Refused('使い方: open /プロジェクト名/パス');
+    const [on, left] = flagsOf(args, ['--reload']);
+    const [o, [path]] = options(left, { '--timeout': 'timeout' }, true);
+    if (!path) throw new Refused('使い方: open /プロジェクト名/パス [--reload]');
     const url = address(path);
     const { project, log, failed } = await deploy(url);
     if (failed) return [failed, 1];
     const screen = Boolean(workspace.project(project).front);
     // React などの画面は、読み込みのあとに API を呼んで描くので、落ち着くまで待つ
-    const { value: r, said } = await ui.operate(openBrowser().frame.contentWindow, () => limit(show(url.href), seconds(o.timeout, 60)), screen ? {} : { quiet: 0 });
+    const { value: r, said } = await ui.operate(openBrowser().frame.contentWindow, () => limit(show(url.href, on.has('--reload')), seconds(o.timeout, 60)), screen ? {} : { quiet: 0 });
     const win = openBrowser().frame.contentWindow;
     if (screen) r.text = win.document.body?.innerText ?? '';
     const wrong = pageErrors(win);
@@ -508,7 +519,7 @@ const COMMANDS = {
       let e;
       for (let i = 0; i < pairs.length; i += 2) {
         try {
-          e = ui.find(win.document, pairs[i], { field: true, within: o.within ?? null, nth: nth(o.nth) });
+          e = await ui.appear(win, (doc) => ui.find(doc, pairs[i], { field: true, within: o.within ?? null, nth: nth(o.nth) }));
           const part = ui.loose(e, pairs[i]);
           const r = ui.fill(e, pairs[i + 1], (path) => { const p = resolve(path); return new File([toBytes(workspace.read(p))], baseName(p)); });
           out.push(`入力しました: ${r.said}`, ...part, ...r.note);
@@ -525,11 +536,25 @@ const COMMANDS = {
     const [on, left] = flagsOf(args, ['--accept']);
     const [o, [name, ...more]] = options(left, { '--in': 'within', '--nth': 'nth', '--answer': 'answer', '--timeout': 'timeout' }, true);
     if (!name || more.length) throw new Refused('使い方: click ボタンやリンクの文字 [--in 同じ行の文字] [--nth 番号] [--accept] [--answer 文字]');
-    return act(o, on.has('--accept'), (win) => {
-      const e = ui.find(win.document, name, { within: o.within ?? null, nth: nth(o.nth) });
+    return act(o, on.has('--accept'), async (win) => {
+      const e = await ui.appear(win, (doc) => ui.find(doc, name, { within: o.within ?? null, nth: nth(o.nth) }));
       const what = ui.describe(e);
       return [`押しました: ${what}`, ...ui.loose(e, name), ...ui.click(e)];
     });
+  },
+
+  /** つかんで落とす */
+  async drag(args) {
+    const [on, left] = flagsOf(args, ['--accept']);
+    const [o, [name, ...more]] = options(left, { '--to': 'to', '--nth': 'nth', '--to-nth': 'toNth', '--answer': 'answer', '--timeout': 'timeout' }, true);
+    if (!name || !o.to || more.length) throw new Refused('使い方: drag つかむものの文字 --to 落とす先の文字 [--nth 番号] [--to-nth 番号] [--accept]');
+    return act(o, on.has('--accept'), (win) => ui.appear(win, (doc) => doc).then(async () => {
+      const how = { nth: nth(o.nth), toNth: nth(o.toNth) };
+      for (const end = performance.now() + 5000; ;) {
+        try { return await ui.drag(win.document, name, o.to, how); } catch (e) { if (!e.missing || performance.now() > end) throw e; }
+        await ui.wait(100);
+      }
+    }));
   },
 
   /** 画面を確かめる。すべて合えば 0、1 つでも違えば 1 */
@@ -710,7 +735,7 @@ const COMMANDS = {
       const steps = [];
       const shots = [];
       const replies = [];
-      const x = { files, steps, shots, replies, failure: null, first: null, dbRead: 0 }; // failure は { kind: 'NG' か 'ERROR', line, command, reason, output }
+      const x = { files, steps, shots, replies, vars: new Map(), failure: null, first: null, dbRead: 0 }; // failure は { kind: 'NG' か 'ERROR', line, command, reason, output }
       const read = async (tables) => {
         const start = performance.now();
         const now = await withDatabase('表の読み取り', 60, async (query) => { await query('USE `' + db.replace(/`/g, '``') + '`'); return script.snapshot(query, db, tables); });
@@ -768,9 +793,10 @@ const COMMANDS = {
       const together = async (g) => {
         const start = performance.now();
         const sends = [];
-        const [trouble, code] = await attempt(async () => { for (const s of g.group) sends.push(await request([...s.args])); return ['', 0]; });
+        const group = g.group.map((s) => script.bind(s, x.vars));
+        const [trouble, code] = await attempt(async () => { for (const s of group) sends.push(await request([...s.args])); return ['', 0]; });
         const time = (d) => `${clock(d)}.${String(d.getMilliseconds()).padStart(3, '0')}`;
-        const done = trouble ? [] : await Promise.all(g.group.map(async (s, i) => {
+        const done = trouble ? [] : await Promise.all(group.map(async (s, i) => {
           const from = new Date();
           const out = await attempt(sends[i]);
           return { s, out, from, to: new Date() };
@@ -793,14 +819,20 @@ const COMMANDS = {
         if (bad) x.failure = { kind: bad.kind, name: 'http', line: bad.step.line, command: bad.step === g ? g.text : maskCommand(bad.step), reason: bad.reason, output: `${said}\n${bad.output.trim()}`.trim() };
         return !bad;
       };
-      const play = async (s) => {
-        if (s.name === 'parallel') return together(s);
+      const play = async (raw) => {
+        if (raw.name === 'parallel') return together(raw);
+        const s = script.bind(raw, x.vars);
         const start = performance.now();
         const run = special[s.name] ?? COMMANDS[s.name];
         const out = await attempt(() => run([...s.args]));
         const [text, code, status, thrown] = out;
         const broken = thrown || code === 2 || code > 100;
-        const reason = broken ? '手順を実行できませんでした' : script.judge(s, out);
+        let reason = broken ? '手順を実行できませんでした' : script.judge(s, out);
+        if (!reason && s.want?.save) {
+          const got = script.pick(s.want.save, out.body);
+          if (typeof got === 'string') reason = got;
+          else for (const [k, v] of got) { x.vars.set(k, v); if (v.length >= 4 && s.want.save.some((w) => w.name === k && [k, ...w.path].some(isSecret))) secrets.add(v); }
+        }
         // パスワードの欄に入れた値は、証跡に残さない
         const secret = s.name === 'fill' && /「＊+」/.test(text);
         steps.push({ line: s.line, command: secret ? 'fill（パスワードを含むので省略。入れた欄は output）' : maskCommand(s), ok: !reason, ...(status ? { status } : {}), seconds: Math.round((performance.now() - start) / 100) / 10, output: text.trim() });
@@ -1004,6 +1036,7 @@ const COMMANDS = {
   async restart(args, id) {
     const dirty = textEditors().filter((e) => e.dirty);
     if (dirty.length) throw new Refused(`IDE に保存していない編集があるので、再起動しません（${dirty.map((e) => short(e.path)).join('、')}）。利用者に、保存するか元に戻してもらってください。`, 1);
+    web.quiet++; // 開いているページの「このサイトを離れますか」で止まらないように
     note(`再起動します。動いていた処理: ${running().join('、') || 'なし'}`);
     // 途中だった依頼にも返事をする
     const old = working;
@@ -1049,12 +1082,12 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   status                                         状態と、実行できるもの
   build [プロジェクト]                           コンパイルして問題を出す
   run [--stdin '1行目\\n2行目\\n'] ファイル.java [引数…]   main を実行する
-  test [フォルダー | ファイル.java | ファイル.java#メソッド]   JUnit 5 のテストを実行する（省略するとすべて）
+  test [フォルダー | ファイル.java | ファイル.java#メソッド …]   JUnit 5 のテストを実行する（いくつでも。省略するとすべて）
   sql [--db 名前] "SELECT …"   |   sql -f ファイル.sql    SQL を実行する
   db save 名前 [--db データベース名]   |   db restore 名前   |   db list   データベースの状態を保存する・戻す（次に振られる番号も）
   http [メソッド] /プロジェクト名/パス [-d 本文] [-H "名前: 値"]   Tomcat に配備して要求を送る
     --session browser: 画面のブラウザーのログインで送る。--session 名前: 名前ごとに別のログインを使う。付けなければ、画面とは別の 1 組
-  open /プロジェクト名/パス                      IDE のブラウザーに表示して、利用者に見せる
+  open /プロジェクト名/パス [--reload]           IDE のブラウザーに表示して、利用者に見せる。# の後ろだけが違うときは、読み込み直さずに画面を移る（--reload で読み込み直す）
   screenshot [/プロジェクト名/パス] [-o プロジェクト名/evidence/名前.png]   ブラウザーのページを PNG で保存する
     パスを省くと、いま開いているページ。ふつうはページ全体。--visible: 最初の画面だけ、--width 1280: 幅、--wait 秒数: 撮る前に待つ、--no-bar: 上の URL と日時を入れない、--force: 上書き
   scenario ファイル.scenario [ケースの番号 …] [--force] [--no-evidence] [--coverage]   手順をまとめて実行し、画像・表の前後・合否を プロジェクト/evidence/ファイル名/ に残す。番号は IT1-ADD-* でもよい
@@ -1062,7 +1095,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
       [--spec 仕様書のフォルダーか .md] [--by 実施者]  仕様書の表と合わせて、エビデンスとテスト仕様書の 2 冊にする
     --stale: 何も動かさず、いまのコード・手順・データと合わない証跡を出す（あれば終了コード 1）。--stale --force で、それだけを撮り直す
     書き方は .java-ide/README.md の「手順をまとめて実行する」
-  debug [場所 …] 命令 …                          run・test・http・open・fill・click・scenario を動かし、通った行と変数・例外・SQL を起きた順に出す
+  debug [場所 …] 命令 …                          run・test・http・open・fill・click・drag・scenario を動かし、通った行と変数・例外・SQL を起きた順に出す
     場所: BookDao.java:42、BookDao.java:40-60、BookDao.java#insert、BookDao.java。省くと SQL と例外だけ
   run・test・scenario に --coverage を付けると        通った文の割合と、一度も通っていない行も出す（.jsp は対象外）
     2 回目からは、前回との差（新しく通った行・通らなくなった行）も出る
@@ -1072,6 +1105,7 @@ const HELP = `使い方: sh .java-ide/ide.sh コマンド …
   look                                           いま開いているページの、入力欄・ボタン・リンクと文字
   fill 欄の名前 値 [欄の名前 値 …] [--enter]     入力する。選択は選択肢の文字、チェックとラジオは on / off、ファイルはパス
   click ボタンやリンクの文字 [--accept] [--answer 文字]   押す。confirm は --accept がなければキャンセル。--answer は prompt に入れる文字
+  drag つかむものの文字 --to 落とす先の文字      ドラッグ＆ドロップ（draggable なもの）。いくつもあるときは --nth 番号、--to-nth 番号
   expect 文字 … [--exact 文字] [--not 文字] [--url 文字] [--title 文字] [--value 欄の名前 値] [--count 文字 数]   画面を確かめる。違えば終了コード 1
     対象は画面に見える名前か css=セレクター。いくつもあるときは --in 同じ行の文字、または --nth 番号
 `;
@@ -1122,7 +1156,8 @@ export async function serve() {
         events.dispatchEvent(new Event('change'));
         working = r.id;
         const start = performance.now();
-        const [text, code, status] = await answer(r);
+        web.quiet++;
+        const [text, code, status] = await answer(r).finally(() => { web.quiet--; });
         working = null;
         note(`依頼 ${r.args[0] ?? 'help'}: 終了コード ${code}${status ? `、HTTP ${status}` : ''}（${((performance.now() - start) / 1000).toFixed(1)} 秒）`);
         record.code = code;
@@ -1234,7 +1269,7 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
   expect 999円 --in こころ
 \`\`\`
 
-- 使える手順: \`open\` \`fill\` \`click\` \`expect\` \`look\` \`http\` \`sql\`（書き方は ide.sh と同じ）と、次のもの
+- 使える手順: \`open\` \`fill\` \`click\` \`drag\` \`expect\` \`look\` \`http\` \`sql\`（書き方は ide.sh と同じ）と、次のもの
   - \`shot [名前] [--width 幅] [--visible] [--no-bar]\`: 撮る。\`番号_1.png\` のように保存される
   - \`expect-db [表] +1 ~1 -1\`: ケースの始めからの、追加・変更・削除の行数。書かなかった種類は 0。変わらないなら \`expect-db 0\`
   - \`expect-sql "SELECT …" 値 …\`: 結果の値を、左上から順に比べる。NULL は \`NULL\`
@@ -1242,6 +1277,12 @@ case IT1-EDT-03 編集した本が一覧に出る --restore 編集後
 - \`open\`・\`click\`・\`fill\`・\`http\`・\`sql\` には、\`--status 番号\`（400 以上が正しいとき）、\`--has 文字\`（出力にあること。confirm の文章など）、\`--exact "1 行目\\n2 行目"\`（改行と空白も区別する）、\`--blocked\`（ブラウザーの入力チェックで止まること）を付けられる
 - \`http\` には、\`--json '…'\`（本文の JSON の中身が同じこと。項目の順番と空白は問わない。余分な項目があれば違いになる）と \`--empty\`（本文が空であること）も付けられる
 - 画面を通さずに直接送る確認は、\`http … --session browser\` で、画面のログインのまま送れる（\`http\` でログアウトすると、画面もログアウトになる）。何人かの利用者を使い分けるなら \`--session sato\` のように名前を付ける。どれも、次のケースには残らない
+- \`http … --save 名前=/場所\` で、応答の JSON の値に名前を付け、同じケースのあとの手順で \`\${名前}\` と書いて使える（\`before\` で付けた名前は、どのケースでも使える）。場所は \`/token\` や \`/items/0/id\` のように、項目の名前と番号を \`/\` でつなぐ。CSRF のトークンが要るアプリに、直接送るときに使う
+
+  \`\`\`
+  http GET /BookShelf/api/csrf --session a --save token=/token
+  http POST /BookShelf/api/books --session a -H "X-CSRF-TOKEN: \${token}" -d '{"title": "こころ"}' --status 201
+  \`\`\`
 - 「2 人が同時に予約したら 1 人だけ成功する」のような確認は、\`parallel\` と \`end\` の間に \`http\` を 2〜5 個書く。先に \`http … --session a\`・\`--session b\` でそれぞれログインしておく
 
   \`\`\`
@@ -1302,6 +1343,7 @@ sh .java-ide/ide.sh restart                               # 固まったとき�
 sh .java-ide/ide.sh look                                  # 開いているページの入力欄・ボタン・リンクと文字
 sh .java-ide/ide.sh fill 題名 "こころ" 値段 480            # 欄に入れる（--enter で最後に Enter）
 sh .java-ide/ide.sh click 登録                             # 押す。表の中なら click 編集 --in こころ、番号で選ぶなら click 編集 --nth 2
+sh .java-ide/ide.sh drag TASK-10 --to レビュー中           # つかんで落とす（draggable なもの）
 sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody tr" 31   # 確かめる
 sh .java-ide/ide.sh debug click 登録                       # 流れた SQL（値・件数・時間）と、途中で起きた例外を見る
 sh .java-ide/ide.sh debug BookDao.java#insert click 登録    # メソッドの、通った行と変数の値も見る。:42 や :40-60 でもよい
@@ -1326,6 +1368,9 @@ sh .java-ide/ide.sh excel WebSample/test/IT1.scenario --spec WebSample/docs   # 
 - 画面のテストは、\`open\` → \`look\` で欄やボタンの名前を知る → \`fill\` \`click\` → \`expect\` → \`screenshot\`（パスなし）の順に進める。\`expect\` が失敗しても、期待する値のほうを結果に合わせて書き換えないこと。失敗した画面も撮り、結果をそのまま報告する
 - 対象の名前は、ちょうど合うものが優先。なければ名前の一部が合うものを選び、出力に「注意: …名前の一部が合う…」と出る。目当てのボタンが画面から消えていて別のものを押した可能性があるので、出たら必ず確かめること
 - 合うものがいくつもあるときは、何も押さずに候補を出して終了コード 2。\`--in 同じ行の文字\` か \`--nth 番号\`（1 から。\`--in\` と一緒なら、その中での番号）で 1 つに決める
+- \`fill\`・\`click\`・\`drag\` は、対象がまだ出ていなければ 5 秒まで待つ。API の返事を待つ画面でも、前に \`expect\` を書かなくてよい
+- ファイルの欄は \`fill 添付 WebSample/test/a.png\` のように、このフォルダーの中のパスを入れる。隠れた欄（ボタンから開くもの）も、名前がちょうど合うか、\`css=input[type=file]\` なら選べる
+- 入力の途中のページから移るときの「このサイトを離れますか」は、出さずに移る。出るはずのページだったことは、出力に書かれる
 - \`confirm\` は、\`click\` に \`--accept\` を付けたときだけ OK になる。\`alert\` などの文字は出力に出るが、スクリーンショットには写らない
 - 画面からの登録・削除も DB を変える。テストの前に \`db save\` し、ケースごとや最後に \`db restore\` すれば、データも番号も毎回同じになる。テストで足したデータを残すときは、利用者に伝えること
 - \`db restore\` は、そのデータベースの今の中身をすべて置き換える。戻す前の状態は \`before-restore\` に 1 つだけ残る（\`db restore before-restore\` で取り消せる）。自分で保存していない変更があるかもしれないときは、利用者に確かめること

@@ -105,7 +105,9 @@ export function restore(old) {
 note('===== IDE のページを読み込みました =====');
 window.addEventListener('error', (e) => note(`エラー: ${e.message ?? ''} ${e.filename ? `${e.filename.split('/').pop()}:${e.lineno}` : ''}`));
 window.addEventListener('unhandledrejection', (e) => note(`エラー: ${e.reason?.message ?? e.reason}`));
+/** console.error の文を受け取るもの（js/java.js が、部品を読めなかったことを知る） */
+export const listeners = new Set();
 for (const k of ['error', 'warn']) {
   const old = console[k].bind(console);
-  console[k] = (...a) => { old(...a); try { note(`console.${k}: ${a.map((x) => x?.message ?? x).join(' ')}`); } catch { /* 文字にできないもの */ } };
+  console[k] = (...a) => { old(...a); try { const s = a.map((x) => x?.message ?? x).join(' '); note(`console.${k}: ${s}`); if (k === 'error') for (const f of listeners) f(s); } catch { /* 文字にできないもの */ } };
 }

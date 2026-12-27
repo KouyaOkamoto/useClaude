@@ -76,6 +76,7 @@ WebSample/frontend/public/           そのまま置くファイル
   sh .java-ide/ide.sh look
   sh .java-ide/ide.sh fill 題名 こころ 値段 480
   sh .java-ide/ide.sh click 編集 --in こころ      # 「こころ」のある行の「編集」。confirm に OK するなら --accept
+  sh .java-ide/ide.sh drag TASK-10 --to レビュー中   # ドラッグ＆ドロップ
   sh .java-ide/ide.sh expect 登録しました --not エラー --count "css=tbody tr" 31   # 違えば終了コード 1
   # 通った行と変数・例外・SQL を、起きた順に見る。コードは書き換えず、止めもしない
   sh .java-ide/ide.sh debug BookDao.java#insert click 登録
