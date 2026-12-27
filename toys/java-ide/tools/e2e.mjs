@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 通しの検証。本物のブラウザで、Java・Tomcat・MySQL を動かして確かめる。
 //   node toys/java-dojo/tools/serve.mjs 8000 &
-//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|npm|maven|template|excel|trace …]   （省略するとすべて。2つずつ並べて走らせる）
+//   node toys/java-ide/tools/e2e.mjs [java|threads|debug|editor|jdbc|terminal|web|storage|folder|agent|junit|split|shot|drive|recover|snapshot|cases|mask|tabs|quick|crypto|reset|coverage|gaps|stale|session|difference|today|clock|parallel|redeploy|spring|record|react|npm|maven|template|excel|trace|board|resave|range …]   （省略するとすべて。2つずつ並べて走らせる）
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -3022,6 +3022,171 @@ public class DbServlet extends HttpServlet {
     await t.command('claude');
     await page.uncheck('.claude section:has-text("Claude からの実行") input');
     await ok(['status'], /許可されていません/, 126);
+  },
+  /** 画面の操作の細かいところ: # だけの移動、隠れたファイルの欄、ドラッグ、SVG、選択肢、遅れて出る欄、離れる確認、応答の値の受け渡し */
+  async board(t) {
+    const { page } = t;
+    const W = 'WebSample/src/main/webapp/';
+    await t.write(W + 'board.jsp', `<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>板</title><p id="where"></p>
+<section><h2>未着手</h2><ul class="col" data-s="未着手"><li draggable="true">TASK-10 直す</li><li draggable="true">TASK-11 足す</li></ul></section>
+<section aria-label="レビュー中"><h2>レビュー中</h2><ul class="col" data-s="レビュー中" style="min-height:40px"></ul></section><div id="shut">受け付けない所</div><ul class="col" data-s="隣"><li>隣の札</li></ul>
+<svg width="60" height="30"><g role="button" aria-label="棒グラフ" tabindex="0"><rect width="60" height="30"/></g></svg>
+<label>状態 <select><option>未着手</option><option>進行中</option><option>完了</option></select></label>
+<label for="f">添付するファイル</label><input type="file" id="f" style="display:none"><button onclick="f.click()">選ぶ</button><p id="log"></p><div id="late"></div>
+<script>const say=(x)=>log.append(x+" / ");where.textContent="場所"+location.hash;addEventListener("hashchange",()=>where.textContent="場所"+location.hash);say("読込"+(performance.getEntriesByType("navigation")[0].type));
+document.querySelector("svg g").addEventListener("click",()=>say("棒を押した"));f.addEventListener("change",()=>say("選んだ "+f.files[0].name));
+let held;for(const li of document.querySelectorAll("li")){li.addEventListener("dragstart",(e)=>{held=li;e.dataTransfer.setData("text/plain",li.textContent)});li.addEventListener("dragend",()=>say("終わり"))}
+for(const u of document.querySelectorAll(".col")){u.addEventListener("dragover",(e)=>e.preventDefault());u.addEventListener("drop",(e)=>{e.preventDefault();u.append(held);say(e.dataTransfer.getData("text/plain")+"→"+u.dataset.s)})}
+setTimeout(()=>{late.innerHTML='<label>遅い欄 <input></label><button onclick="say(\\'遅い釦\\')">遅いボタン</button>'},2500)</script>`);
+    await t.write(W + 'edit.jsp', '<%@ page contentType="text/html; charset=UTF-8"%><!DOCTYPE html><title>編集</title><label>題 <input oninput="d=1"></label><a href="board.jsp">戻る</a><script>let d=0;addEventListener("beforeunload",(e)=>{if(d){e.preventDefault();e.returnValue="x"}})</script>');
+    await t.write(W + 'token.jsp', '<%@ page contentType="application/json; charset=UTF-8"%><% if (session.getAttribute("t") == null) session.setAttribute("t", "tk-" + session.getId()); %>{"token": "<%= session.getAttribute("t") %>", "items": [{"id": 7}]}');
+    await t.write(W + 'post.jsp', '<%@ page contentType="application/json; charset=UTF-8"%><% if (!String.valueOf(session.getAttribute("t")).equals(request.getHeader("X-CSRF-TOKEN"))) { response.setStatus(403); return; } %>{"id": "<%= request.getParameter("id") %>"}');
+    await t.write('HelloJava/test/ta/OneTest.java', 'package ta;\nimport org.junit.jupiter.api.Test;\nclass OneTest { @Test void a() {} @Test void b() {} }\n');
+    await t.write('HelloJava/test/ta/TwoTest.java', 'package ta;\nimport org.junit.jupiter.api.Test;\nclass TwoTest { @Test void c() {} @Test void d() { throw new IllegalStateException("二つ目"); } }\n');
+    const { ok } = await link(t);
+    await page.click('.claude section:has-text("Claude からの実行") input');
+    await page.click('dialog .primary');
+    await page.waitForFunction(() => window.ide.folder.agent);
+    // 「このサイトを離れますか」が出たら、人が答えるまで止まる。出たことだけ覚えて、先へ進める
+    const asked = [];
+    page.on('dialog', (d) => { asked.push(d.type()); d.accept().catch(() => {}); });
+    const wrong = [];
+    const check = async (name, run) => { try { await run(); } catch (e) { wrong.push(`${name}: ${e.message.slice(0, 700)}`); } };
+
+    await ok(['open', '/WebSample/board.jsp#/a'], /HTTP 200[\s\S]*場所#\/a/);
+    await check('4 # だけの移動', async () => {
+      const start = Date.now();
+      await ok(['open', '/WebSample/board.jsp#/b', '--timeout', '8'], /URL: \S+#\/b[\s\S]*場所#\/b/);
+      assert(Date.now() - start < 5000);
+      await ok(['open', '/WebSample/board.jsp#/c', '--reload', '--timeout', '8'], /場所#\/c[\s\S]*読込reload/);
+    });
+    await ok(['open', '/WebSample/board.jsp?1', '--timeout', '20'], /HTTP 200/);
+    await check('10 遅れて出る欄', async () => {
+      await ok(['fill', '遅い欄', 'あ'], /「あ」/);
+      await ok(['open', '/WebSample/board.jsp?2'], /HTTP 200/);
+      await ok(['click', '遅いボタン'], /遅い釦/);
+      const start = Date.now();
+      await ok(['click', 'ないボタン'], /ないボタン/, 1);
+      assert(Date.now() - start < 9000);
+    });
+    await check('5 隠れたファイルの欄', async () => {
+      await ok(['look'], /添付するファイル.*隠れているファイルの欄/);
+      await ok(['fill', '添付するファイル', W + 'token.jsp'], /選んだ token\.jsp/);
+      await ok(['fill', 'css=input[type=file]', W + 'post.jsp'], /選んだ post\.jsp/);
+    });
+    await check('6 ドラッグ', async () => {
+      await ok(['drag', 'TASK-10', '--to', 'レビュー中'], /動かしました[\s\S]*TASK-10 直す→レビュー中 \/ 終わり/);
+      await ok(['drag', 'TASK-11', '--to', 'css=.col[data-s=レビュー中]'], /TASK-11 足す→レビュー中/);
+      await ok(['drag', 'TASK-10', '--to', '未着手', '--to-nth', '1'], /TASK-10 直す→未着手/); // 見出しなら、すぐ下の一覧
+      await ok(['drag', 'TASK-10', '--to', '受け付けない所'], /落とせません/, 1); // 隣の一覧には落とさない
+      await ok(['drag', 'TASK-10'], /使い方: drag/, 2);
+    });
+    await check('8 SVG', () => ok(['click', '棒グラフ'], /棒を押した/));
+    await check('9 選択肢', () => ok(['expect', '--count', 'css=select option', '3'], /すべて/));
+    await check('7 テストを 2 つ', async () => {
+      const text = await ok(['test', 'HelloJava/test/ta/OneTest.java', 'HelloJava/test/ta/TwoTest.java'], /二つ目/, 1);
+      assert.match(text, /4/);
+      await ok(['test', 'HelloJava/test/ta/OneTest.java#a', 'HelloJava/test/ta/TwoTest.java#c'], /2/);
+      await ok(['test', 'HelloJava/test/ta/OneTest.java', 'HelloJava/test/ta/None.java'], /None/, 2);
+    });
+    const F = 'WebSample/test/B.scenario';
+    const run = (text, want, code = 0) => ok(['scenario', F, '--force'], want, code, { edit: [F, text] });
+    const get = '  http GET /WebSample/token.jsp --session a --save token=/token --save id=/items/0/id\n';
+    const post = '  http POST /WebSample/post.jsp -d "id=${id}" --session a -H "X-CSRF-TOKEN: ${token}"';
+    const good = post + ' --status 200 --json \'{"id": "${id}"}\'\n';
+    await check('3 応答の値', async () => {
+      await run(`case A 送れる\n${get}${good}  parallel --statuses 200,200\n${post}\n${post}\n  end\ncase B 印がない\n  http POST /WebSample/post.jsp -d id=1 --session a --status 403\n`, /OK\s+A[\s\S]*OK\s+B/);
+      const kept = await page.evaluate(() => window.ide.workspace.under('WebSample/evidence/B').filter((k) => /\.(txt|json)$/.test(k)).map((k) => window.ide.workspace.read(k)).join('\n'));
+      assert.match(kept, /post\.jsp/);
+      assert.doesNotMatch(kept, /tk-/); // 証跡に値を残さない
+      await run(`before\n${get}case A 前の手順の値\n${good}`, /OK\s+A/);
+      await run(`case A\n${get}case B\n${good}`, /4 行目: \$\{id\} は/, 2);
+      await run('case A\n  http GET /WebSample/token.jsp --save x=/none\n', /応答に \/none がありません/, 1);
+      await run('case A\n  http GET /WebSample/token.jsp --save x\n', /--save は、名前=\/場所/, 2);
+    });
+    await check('11 離れる確認', async () => {
+      const type = () => page.frames().find((f) => f.url().includes('edit.jsp')).locator('input').pressSequentially('x'); // 本物のキーでないと、確認は出ない
+      const edit = async () => { await ok(['open', '/WebSample/edit.jsp'], /HTTP 200/); await type(); };
+      await edit();
+      await ok(['open', '/WebSample/board.jsp?3'], /HTTP 200/);
+      await edit();
+      await ok(['click', '戻る'], /「このサイトを離れますか」の確認が出るページでした/);
+      await edit();
+      await run('case A\n  open /WebSample/board.jsp?4\ncase B\n  open /WebSample/board.jsp?5\n', /OK\s+B/);
+      await edit();
+      await t.write(W + 'part.jsp', 'x'); // 保存したあとの、自動の読み込み直し
+      await page.waitForTimeout(2500);
+      assert.deepEqual(asked, []);
+      // 人が自分で移るときは、いままでどおり出る
+      await type();
+      await page.frames().find((f) => f.url().includes('edit.jsp')).evaluate(() => { location.href = 'token.jsp'; });
+      await page.waitForTimeout(1500);
+      assert.deepEqual(asked, ['beforeunload']);
+    });
+    assert.equal(wrong.join('\n'), '');
+  },
+
+  /** 配備している間に保存しても、あとの内容が反映される */
+  async resave(t) {
+    const { page } = t;
+    const F = 'WebSample/src/main/java/rs/V.java';
+    const code = (n) => `package rs;\nimport jakarta.servlet.annotation.WebServlet; import jakarta.servlet.http.*;\n@WebServlet(urlPatterns = "/v", loadOnStartup = 1)\npublic class V extends HttpServlet {\n\t@Override public void init() { try { Thread.sleep(700); } catch (InterruptedException e) { } }\n\t@Override protected void doGet(HttpServletRequest q, HttpServletResponse p) throws java.io.IOException { p.getWriter().print("v${n}"); }\n}\n`;
+    const got = await page.evaluate(async ([f, list]) => {
+      const { prepare } = await import('./js/servers.js');
+      const { web } = await import('./js/web.js');
+      const ws = window.ide.workspace;
+      const out = [];
+      await ws.apply(new Map([[f, list[0]]]));
+      await prepare('WebSample');
+      for (let i = 1; i < list.length; i += 2) {
+        await ws.apply(new Map([[f, list[i]]]));
+        const job = prepare('WebSample');
+        await new Promise((r) => { setTimeout(r, 150 * i); }); // 配備のいろいろな所で
+        await ws.apply(new Map([[f, list[i + 1]]]));
+        await job;
+        await prepare('WebSample');
+        const r = await web.ask({ method: 'GET', path: '/WebSample/v', query: '', headers: [], body: null });
+        out.push(new TextDecoder().decode(r.body));
+      }
+      return out;
+    }, [F, [0, 1, 2, 3, 4, 5, 6, 7, 8].map(code)]);
+    assert.deepEqual(got, ['v2', 'v4', 'v6', 'v8']);
+  },
+
+  /** jar の一部だけを渡せないサーバーでも動く。jar を読めないときは、待ち続けずに失敗になる */
+  async range() {
+    const { createServer, get } = await import('node:http');
+    const visit = async (when = '') => {
+      let sent = 0;
+      let broken = when === 'start';
+      const server = createServer((q, s) => {
+        const jar = q.url.endsWith('.jar');
+        if (jar && broken && /tomcat-embed/.test(q.url)) { s.writeHead(503).end(); return; }
+        const headers = { ...q.headers };
+        if (jar) { delete headers.range; sent++; }
+        get(new URL(q.url, URL_), { headers }, (r) => { s.writeHead(r.statusCode, r.headers); r.pipe(s); });
+      });
+      await new Promise((r) => { server.listen(0, r); });
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'ja-JP' });
+      try {
+        const page = await context.newPage();
+        await page.goto(`http://localhost:${server.address().port}${new URL(URL_).pathname}`);
+        await page.waitForSelector('#f-password', { timeout: 20000 });
+        await page.fill('#f-password', PASSWORD);
+        await page.fill('#f-repeat', PASSWORD);
+        await page.click('dialog .primary');
+        if (when !== 'start') await page.waitForFunction(() => window.ide.java.state === 'ready', null, { timeout: 60000 });
+        broken ||= when === 'later';
+        const run = page.evaluate(() => import('./js/servers.js').then((m) => m.prepare('WebSample')).then((v) => `終わり ${v}`, (e) => `失敗 ${e.message}`));
+        run.catch(() => {});
+        return [await Promise.race([run, new Promise((done) => { setTimeout(() => done('終わらない'), 60000); })]), sent];
+      } finally { await context.close(); server.closeAllConnections(); server.close(); }
+    };
+    const [[whole, sent], [first], [later]] = await Promise.all([visit(), visit('start'), visit('later')]);
+    assert.equal(whole, '終わり true');
+    assert(sent > 0);
+    assert.match(first, /失敗 .*読み込めませんでした.*restart/);
+    assert.match(later, /失敗 .*読み込めませんでした.*restart/);
   },
 };
 

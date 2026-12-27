@@ -22,11 +22,38 @@ self.addEventListener('fetch', (e) => {
     const page = from && inside(new URL(from.url).pathname);
     if (page) return toTomcat(e.request, url.pathname, url.search, page[1]);
     if (e.request.cache === 'only-if-cached' && e.request.mode !== 'same-origin') return Response.error();
-    const r = await fetch(e.request);
+    const r = await (e.request.headers.has('Range') ? ranged(e.request) : fetch(e.request));
     if (r.status === 0 || r.type === 'opaqueredirect') return r;
     return new Response(r.body, { status: r.status, statusText: r.statusText, headers: isolate(new Headers(r.headers)) });
   })());
 });
+
+/**
+ * Java（CheerpJ）は jar を少しずつ Range で読み、応答が 206 でないと、二度と読み直さずに止まる。
+ * サーバーが全体（200）を返したときは切り出して渡し、失敗したときは取り直す
+ */
+const whole = new Map();
+async function ranged(request) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range'));
+  let r;
+  let failed;
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise((done) => { setTimeout(done, 300 * 2 ** i); });
+    try { r = await (whole.get(request.url) ?? fetch(request, i ? { cache: 'reload' } : {})); } catch (e) { failed = e; r = null; continue; }
+    if (r instanceof ArrayBuffer) break;
+    if (r.status === 206 && r.headers.has('Content-Range') && !r.headers.has('Content-Encoding') || r.status === 404 || r.status === 416) return r;
+    if (r.status !== 200 || !m || !m[1] && !m[2]) continue;
+    const job = r.arrayBuffer();
+    whole.set(request.url, job);
+    try { r = await job; break; } catch (e) { failed = e; r = null; } finally { setTimeout(() => whole.delete(request.url), 10000); }
+  }
+  if (!(r instanceof ArrayBuffer)) { if (r) return r; throw failed; }
+  const size = r.byteLength;
+  const from = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const to = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (from >= size) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+  return new Response(r.slice(from, to + 1), { status: 206, headers: { 'Content-Type': 'application/octet-stream', 'Content-Range': `bytes ${from}-${to}/${size}`, 'Content-Length': String(to - from + 1) } });
+}
 
 function isolate(h) {
   h.set('Cross-Origin-Opener-Policy', 'same-origin');

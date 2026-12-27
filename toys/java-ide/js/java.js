@@ -3,7 +3,7 @@
 import { TAB, whenClosed } from './tab.js';
 import { maven } from './maven.js';
 import { workspace, toBytes } from './workspace.js';
-import { note, track } from './log.js';
+import { note, track, listeners } from './log.js';
 import { Tap, recorder } from './trace.js';
 
 const LOADER = 'https://cjrtnc.leaningtech.com/5.0/loader.js';
@@ -44,6 +44,7 @@ class Java extends EventTarget {
   #serverJobs = new Map();
 
   #set(state, message = '') {
+    if (this.#error && state !== 'error') return;
     this.state = state;
     this.message = message;
     note(`Java: ${state} ${message}`);
@@ -51,7 +52,7 @@ class Java extends EventTarget {
   }
 
   start() {
-    return (this.#loading ??= this.#load().catch((e) => {
+    return (this.#loading ??= Promise.race([this.#load(), this.#failure]).catch((e) => {
       console.error(e);
       this.#set('error', String(e?.message ?? e));
       throw e;
@@ -162,11 +163,27 @@ class Java extends EventTarget {
     for (const [id, p] of this.#pipes) if (p.console === console) { p.close(); this.#pipes.delete(id); }
   }
 
+  /** 部品を読めなかった。CheerpJ は二度と読み直さないので、待っている処理も、このあとの処理も、失敗として終わらせる */
+  #error = null;
+  #fail;
+  #failure = new Promise((_, no) => { this.#fail = no; });
+  broken(name) {
+    if (this.#error) return;
+    const error = `${name}を読み込めませんでした。ネットワークを確かめて、IDE を読み込み直してください（sh .java-ide/ide.sh restart）。`;
+    this.#error = new Error(error);
+    this.#failure.catch(() => {});
+    this.#fail(this.#error);
+    this.#set('error', error);
+    for (const [job, done] of this.#serverJobs) { this.#serverJobs.delete(job); done({ error }); }
+    for (const [id, done] of this.#responses) { this.#responses.delete(id); done({ status: 500, headers: [['Content-Type', 'text/plain; charset=utf-8']], body: enc.encode(error) }); }
+  }
+
   /** Java のメソッドは1つずつ呼ぶ */
   #call(name, ...args) {
     const job = this.#queue.then(async () => {
       await this.start();
-      return track(`Java ${name}`, this.#main[name](...args));
+      if (this.#error) throw this.#error;
+      return track(`Java ${name}`, Promise.race([this.#main[name](...args), this.#failure]));
     });
     this.#queue = job.catch(() => {});
     return job;
@@ -385,3 +402,6 @@ class Java extends EventTarget {
 }
 
 export const java = new Java();
+
+// Java の部品（jar）を読めなかったとき、CheerpJ は記録に書くだけで、待っている処理は終わらない。ここで失敗にする
+listeners.add((text) => { const m = /^Network error for (\S+):/.exec(text); if (m) java.broken(m[1].startsWith('http') ? `Java の部品（${m[1].split('/').pop()}）` : 'Java の部品'); });
